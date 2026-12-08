@@ -117,25 +117,14 @@ final class VideoEngine {
         .resolve('highlights-thumbnails/'),
   );
 
-  static Future<VideoEngine> discover({String? directory}) async {
+  static Future<VideoEngine> discover() async {
     final extension = Platform.isWindows ? '.exe' : '';
-    final separator = Platform.isWindows ? ';' : ':';
-    final searchPath = Platform.environment['PATH'] ?? '';
-    final directories = [
-      if (directory != null && directory.trim().isNotEmpty)
-        directory.trim()
-      else ...[
-        File(Platform.resolvedExecutable).parent.path,
-        ...searchPath.split(separator),
-      ],
-    ];
+    final distribution = File(Platform.resolvedExecutable).parent.uri
+        .resolve('ffmpeg/');
 
-    for (final entry in directories) {
-      final path = entry.trim().replaceAll('"', '');
-      if (path.isEmpty) continue;
-      final uri = Directory(path).absolute.uri;
-      final ffmpeg = File.fromUri(uri.resolve('ffmpeg$extension'));
-      final ffprobe = File.fromUri(uri.resolve('ffprobe$extension'));
+    for (final directory in [distribution.resolve('bin/'), distribution]) {
+      final ffmpeg = File.fromUri(directory.resolve('ffmpeg$extension'));
+      final ffprobe = File.fromUri(directory.resolve('ffprobe$extension'));
       if (await ffmpeg.exists() && await ffprobe.exists()) {
         return VideoEngine._(ffmpeg.path, ffprobe.path);
       }

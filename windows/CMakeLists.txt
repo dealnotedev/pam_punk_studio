@@ -57,6 +57,14 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Fetch the Windows FFmpeg distribution used by the video editor.
+include(FetchContent)
+FetchContent_Declare(ffmpeg_dist
+  URL "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z"
+  URL_HASH SHA256=835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c
+  TLS_VERIFY ON)
+FetchContent_MakeAvailable(ffmpeg_dist)
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
@@ -80,6 +88,9 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
+install(DIRECTORY "${ffmpeg_dist_SOURCE_DIR}/"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/ffmpeg" COMPONENT Runtime)
+
 
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"

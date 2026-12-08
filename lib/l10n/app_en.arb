@@ -9,9 +9,6 @@
       }
     }
   },
-  "chooseFfmpegFolder": "Choose FFmpeg folder",
-  "chooseFfmpegFolderMenu": "Choose FFmpeg folder…",
-  "ffmpegToolsFound": "FFmpeg and FFprobe found.",
   "conversionCanceled": "Conversion canceled.",
   "outputFolderOpenFailed": "Could not open the folder. {details}",
   "@outputFolderOpenFailed": {
@@ -28,7 +25,6 @@
   "openVideo": "Open video",
   "openVideoTooltip": "Open video (Ctrl+O)",
   "openVideoShortcut": "Ctrl+O",
-  "settings": "Settings",
   "openingVideo": "Opening {fileName}…",
   "@openingVideo": {
     "placeholders": {
@@ -155,7 +151,7 @@
   "windowRestore": "Restore down",
   "windowMaximize": "Maximize",
   "windowClose": "Close",
-  "errorVideoToolsMissing": "FFmpeg and FFprobe could not be found. Add the folder containing both tools to PATH or place them next to the app.",
+  "errorVideoToolsMissing": "The bundled FFmpeg and FFprobe executables are missing. Restore the ffmpeg folder beside the application executable.",
   "errorReadVideo": "Could not read the video.",
   "errorMissingVideoTrack": "This file does not contain a video track.",
   "errorUnknownVideoDuration": "Could not determine the video duration.",

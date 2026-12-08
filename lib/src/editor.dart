@@ -64,11 +64,9 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _exporting = false;
   bool _cancelling = false;
   bool _dragging = false;
-  bool _changingSettings = false;
   bool _playPastOutPoint = false;
 
-  bool get _controlsLocked => _exporting || _changingSettings;
-  bool get _busy => _loading || _controlsLocked;
+  bool get _busy => _loading || _exporting;
   bool get _canEdit => _video != null && !_busy;
   AppLocalizations get _l10n => AppLocalizations.of(context)!;
 
@@ -227,29 +225,6 @@ class _ClipEditorState extends State<ClipEditor> {
       if (mounted && _video == video) setState(() => _frames = frames);
     } catch (_) {
       // The timeline remains usable when thumbnails cannot be generated.
-    }
-  }
-
-  Future<void> _selectTools() async {
-    final directory = await getDirectoryPath(
-      confirmButtonText: _l10n.chooseFfmpegFolder,
-    );
-    if (!mounted || directory == null || _busy) return;
-    setState(() => _changingSettings = true);
-    var retry = false;
-    try {
-      final engine = await VideoEngine.discover(directory: directory);
-      if (!mounted) return;
-      setState(() => _engine = engine);
-      retry = _video == null && _lastSource != null;
-      if (!retry) _notify(_l10n.ffmpegToolsFound);
-    } catch (error) {
-      if (mounted) _notify(localizedFailure(error, _l10n));
-    } finally {
-      if (mounted) setState(() => _changingSettings = false);
-    }
-    if (mounted && retry) {
-      await _load(_lastSource!);
     }
   }
 
@@ -573,7 +548,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   Widget _gallery({bool showGrid = false}) {
-    final enabled = showGrid ? !_busy : !_controlsLocked;
+    final enabled = showGrid ? !_busy : !_exporting;
     final loadCover = _engine?.highlightCover;
     final sidebar = _sidebarGallery;
     if (!showGrid &&
@@ -617,7 +592,7 @@ class _ClipEditorState extends State<ClipEditor> {
               size: 16,
               borderRadius: radius,
               tooltip: l10n.backToGallery,
-              onTap: _controlsLocked ? null : _returnToGallery,
+              onTap: _exporting ? null : _returnToGallery,
               iconWidget: Icon(
                 Icons.arrow_back,
                 size: 16,
@@ -629,7 +604,7 @@ class _ClipEditorState extends State<ClipEditor> {
               style: CustomButtonStyle.secondary,
               text: l10n.backToHighlights,
               prefixIcon: Icons.arrow_back,
-              onTap: _controlsLocked ? null : _returnToGallery,
+              onTap: _exporting ? null : _returnToGallery,
             ),
           const SizedBox(width: 6),
         ],
@@ -650,7 +625,7 @@ class _ClipEditorState extends State<ClipEditor> {
             size: 16,
             borderRadius: radius,
             tooltip: l10n.openVideoTooltip,
-            onTap: _controlsLocked ? null : _pickVideo,
+            onTap: _exporting ? null : _pickVideo,
             iconWidget: Icon(
               Icons.folder_open_outlined,
               size: 16,
@@ -660,28 +635,11 @@ class _ClipEditorState extends State<ClipEditor> {
         else
           CustomButton(
             style: CustomButtonStyle.secondary,
-            onTap: _controlsLocked ? null : _pickVideo,
+            onTap: _exporting ? null : _pickVideo,
             prefixIcon: Icons.folder_open_outlined,
             text: l10n.openVideo,
             tooltip: l10n.openVideoShortcut,
           ),
-        const SizedBox(width: 6),
-        ListenerMenu<String>(
-          tooltip: l10n.settings,
-          icon: Icons.settings_outlined,
-          onSelected: _controlsLocked
-              ? null
-              : (_) {
-                  if (_busy) return;
-                  unawaited(_selectTools());
-                },
-          items: [
-            ListenerMenuItem(
-              value: 'ffmpeg',
-              label: l10n.chooseFfmpegFolderMenu,
-            ),
-          ],
-        ),
       ],
     );
   }

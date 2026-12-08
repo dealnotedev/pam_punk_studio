@@ -8,7 +8,7 @@ H.265 is the default export codec. H.264 is also available. Both profiles save a
 
 ## Build
 
-You need Flutter with Windows support and Visual Studio with the Desktop development with C++ workload. The first build downloads the native video player libraries.
+You need Flutter with Windows support and Visual Studio with the Desktop development with C++ workload. The first build downloads the native video player libraries and the [FFmpeg 9.1 Essentials distribution for Windows x64](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
 
 ```powershell
 flutter pub get
@@ -16,7 +16,7 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-Export requires `ffmpeg.exe` and `ffprobe.exe`. Lina looks for both beside the executable and on PATH. You can also choose their folder in Settings for the current session. The FFmpeg build needs `libx265` for H.265 and `libx264` for H.264. Run the executable from `build\windows\x64\runner\Release` with the accompanying DLLs and `data` folder.
+Run the executable from `build\windows\x64\runner\Release`. Keep the accompanying DLLs and the `data` and `ffmpeg` folders beside it when moving or sharing the build. The app automatically uses the bundled `ffmpeg.exe` and `ffprobe.exe` from `ffmpeg\bin`.
 
 ## NVIDIA Highlights
 
