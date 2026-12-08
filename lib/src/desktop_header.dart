@@ -12,10 +12,12 @@ class DesktopFrame extends StatelessWidget {
     super.key,
     required this.customFrame,
     required this.child,
+    this.onOpenExports,
   });
 
   final bool customFrame;
   final Widget child;
+  final VoidCallback? onOpenExports;
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +26,10 @@ class DesktopFrame extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DesktopHeader(customFrame: customFrame),
+          DesktopHeader(
+            customFrame: customFrame,
+            onOpenExports: onOpenExports,
+          ),
           Expanded(child: child),
         ],
       ),
@@ -33,9 +38,14 @@ class DesktopFrame extends StatelessWidget {
 }
 
 class DesktopHeader extends StatefulWidget {
-  const DesktopHeader({super.key, required this.customFrame});
+  const DesktopHeader({
+    super.key,
+    required this.customFrame,
+    this.onOpenExports,
+  });
 
   final bool customFrame;
+  final VoidCallback? onOpenExports;
 
   @override
   State<DesktopHeader> createState() => _DesktopHeaderState();
@@ -147,6 +157,21 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                     ? DragToMoveArea(child: title)
                     : title,
               ),
+              if (widget.onOpenExports case final onOpenExports?) ...[
+                _ExportFolderButton(
+                  label: l10n.exportedVideos,
+                  tooltip: l10n.openExportFolderTooltip,
+                  onTap: onOpenExports,
+                ),
+                if (widget.customFrame) ...[
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 1,
+                    height: 16,
+                    child: ColoredBox(color: theme.border),
+                  ),
+                ],
+              ],
               if (widget.customFrame) ...[
                 const SizedBox(width: 5),
                 RippleIcon(
@@ -215,5 +240,71 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
       ),
     );
     return Material(type: MaterialType.transparency, child: toolbar);
+  }
+}
+
+class _ExportFolderButton extends StatelessWidget {
+  const _ExportFolderButton({
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final showLabel =
+        MediaQuery.sizeOf(context).width >= 520 &&
+        MediaQuery.textScalerOf(context).scale(12) <= 17;
+    final tint = theme.accentColor;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(7),
+      side: BorderSide(color: tint.withValues(alpha: 0.36)),
+    );
+    return Tooltip(
+      message: tooltip,
+      excludeFromSemantics: showLabel,
+      child: Semantics(
+        button: true,
+        child: Material(
+          color: tint.withValues(alpha: 0.10),
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            customBorder: shape,
+            hoverColor: tint.withValues(alpha: 0.16),
+            focusColor: tint.withValues(alpha: 0.24),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: showLabel ? 9 : 8),
+              child: SizedBox(
+                height: 30,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.folder_open_outlined, size: 16, color: tint),
+                    if (showLabel) ...[
+                      const SizedBox(width: 7),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: theme.textColorPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

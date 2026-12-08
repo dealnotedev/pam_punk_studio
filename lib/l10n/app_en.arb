@@ -137,6 +137,16 @@
   "playExportedVideo": "Play exported video",
   "pauseExportedVideo": "Pause exported video",
   "showInExplorer": "Show in File Explorer",
+  "exportedVideos": "Exported videos",
+  "openExportFolderTooltip": "Open export folder in File Explorer",
+  "openExportFolderFailed": "Could not open the export folder. {details}",
+  "@openExportFolderFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
   "dropVideoHere": "Drop the video here",
   "appTitle": "Pam Punk Studio",
   "highlightsChooseFolder": "Choose clips folder",

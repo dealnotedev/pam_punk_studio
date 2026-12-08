@@ -8,6 +8,9 @@ import 'l10n/app_localizations.dart';
 import 'src/desktop_header.dart';
 import 'src/editor.dart';
 import 'src/listener_ui/themes.dart';
+import 'src/localized_failure.dart';
+import 'src/video_engine.dart';
+import 'src/windows_explorer.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,6 +43,22 @@ class PamPunkStudioApp extends StatelessWidget {
   final String? source;
   final bool customFrame;
 
+  Future<void> _openExportFolder(BuildContext context) async {
+    try {
+      await WindowsExplorer.openDirectory(VideoEngine.exportDirectory);
+    } catch (error) {
+      if (!context.mounted) return;
+      final l10n = AppLocalizations.of(context)!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.openExportFolderFailed(localizedFailure(error, l10n)),
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -53,8 +72,13 @@ class PamPunkStudioApp extends StatelessWidget {
       themeMode: ThemeMode.dark,
       theme: Themes.light,
       darkTheme: Themes.dark,
-      builder: (context, child) =>
-          DesktopFrame(customFrame: customFrame, child: child!),
+      builder: (context, child) => DesktopFrame(
+        customFrame: customFrame,
+        onOpenExports: Platform.isWindows
+            ? () => _openExportFolder(context)
+            : null,
+        child: child!,
+      ),
       home: ClipEditor(initialSource: source),
     );
   }

@@ -85,4 +85,55 @@ void main() {
       'close',
     ]);
   });
+
+  testWidgets('the export folder action stays available above a dialog', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    var openRequests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => DesktopFrame(
+          customFrame: false,
+          onOpenExports: () => openRequests++,
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const AlertDialog(title: Text('Exporting')),
+              ),
+              child: const Text('Open dialog'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final exportFolder = find.byTooltip('Open export folder in File Explorer');
+    final exportLabel = find.text('Exported videos');
+    expect(exportLabel, findsOneWidget);
+    await tester.tap(exportLabel);
+    expect(openRequests, 1);
+
+    await tester.tap(find.text('Open dialog'));
+    await tester.pumpAndSettle();
+    expect(find.text('Exporting'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(480, 420);
+    await tester.pumpAndSettle();
+    expect(exportLabel, findsNothing);
+    await tester.tap(exportFolder);
+    expect(openRequests, 2);
+    expect(find.text('Exporting'), findsOneWidget);
+  });
 }

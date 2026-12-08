@@ -118,6 +118,13 @@ final class VideoEngine {
   final String _ffprobe;
   final _pendingCovers = <String, Future<File?>>{};
 
+  static Directory get exportDirectory {
+    final home = Platform.environment['USERPROFILE'] ?? Directory.current.path;
+    return Directory(
+      [home, 'Videos', 'Pam Punk Studio'].join(Platform.pathSeparator),
+    );
+  }
+
   static Directory get highlightCacheDirectory => Directory.fromUri(
     File(Platform.resolvedExecutable).parent.uri
         .resolve('highlights-thumbnails/'),

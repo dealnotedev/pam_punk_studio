@@ -342,8 +342,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   Future<String> _nextOutputPath(VideoInfo video) async {
-    final home = Platform.environment['USERPROFILE'] ?? Directory.current.path;
-    final directory = Directory('$home\\Videos\\Pam Punk Studio');
+    final directory = VideoEngine.exportDirectory;
     await directory.create(recursive: true);
     final filename = File(video.path).uri.pathSegments.last;
     final dot = filename.lastIndexOf('.');
@@ -728,19 +727,16 @@ class _ClipEditorState extends State<ClipEditor> {
               ),
               Semantics(
                 header: true,
-                child: Tooltip(
-                  message: filename,
-                  child: Text(
-                    filename,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.textColorPrimary,
-                      fontWeight: FontWeight.w800,
-                      fontStyle: FontStyle.italic,
-                      fontSize: compact ? 17 : 22,
-                      height: 1.15,
-                    ),
+                child: Text(
+                  filename,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.textColorPrimary,
+                    fontWeight: FontWeight.w800,
+                    fontStyle: FontStyle.italic,
+                    fontSize: compact ? 17 : 22,
+                    height: 1.15,
                   ),
                 ),
               ),
