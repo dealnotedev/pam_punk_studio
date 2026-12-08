@@ -1,13 +1,60 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/highlights_gallery.dart';
 
 void main() {
+  testWidgets('empty home gallery keeps a single scroll surface', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 260);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final folder = Directory.systemTemp.createTempSync('pam-punk-empty-home-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final empty = find.text('No clips yet');
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: HighlightsGallery(
+              showGrid: true,
+              initialFolder: folder.path,
+              onOpen: (_) {},
+              onPickVideo: () {},
+            ),
+          ),
+        ),
+      );
+      for (
+        var attempt = 0;
+        attempt < 100 && empty.evaluate().isEmpty;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(find.byType(Scrollable), findsOneWidget);
+    expect(find.text('NVIDIA Highlights'), findsOneWidget);
+    expect(empty, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final showGrid in [true, false]) {
     final layout = showGrid ? 'grid' : 'sidebar';
     testWidgets(
@@ -47,6 +94,7 @@ Future<void> _testGalleryResize(
   var videoPickerRequests = 0;
   String? openedPath;
   final selection = ValueNotifier<String?>(video.path);
+  final preview = showGrid ? _FakeGalleryHoverPlayback() : null;
   addTearDown(selection.dispose);
 
   final image = find.byType(Image);
@@ -74,6 +122,7 @@ Future<void> _testGalleryResize(
                 },
                 onOpen: (path) => openedPath = path,
                 onPickVideo: () => videoPickerRequests++,
+                createHoverPlayback: preview == null ? null : () => preview,
               ),
             ),
           ),
@@ -151,7 +200,91 @@ Future<void> _testGalleryResize(
   await tester.sendKeyEvent(LogicalKeyboardKey.enter);
   expect(openedPath, video.path);
   if (showGrid) {
+    final testPlayback = preview!;
     await tester.tap(openVideo);
     expect(videoPickerRequests, 1);
+
+    openedPath = null;
+    expect(find.byType(Slider), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(image));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    final slider = find.byType(Slider);
+    expect(slider, findsOneWidget);
+    final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
+    expect(scale.scale, closeTo(1.02, 0.002));
+    final track = tester.getRect(slider);
+    expect(track.center.dy, closeTo(tester.getBottomLeft(image).dy, 0.01));
+    final start = Offset(track.left + track.width * 0.25, track.center.dy);
+    final outside = Offset(track.left + track.width * 0.75, track.bottom + 85);
+    await mouse.moveTo(start);
+    await mouse.down(start);
+    await mouse.moveTo(Offset(outside.dx, start.dy));
+    await mouse.moveTo(outside);
+    await tester.pump();
+    expect(slider, findsOneWidget, reason: 'A held drag keeps its preview.');
+    expect(testPlayback.seeks, isEmpty);
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(testPlayback.seeks.single.inMilliseconds, closeTo(7500, 300));
+    expect(openedPath, isNull, reason: 'Scrubbing must not open the editor.');
+    expect(slider, findsNothing);
+    await mouse.removePointer();
+
+    tester.view.physicalSize = const Size(800, 230);
+    await tester.pump();
+    final title = find.text('NVIDIA Highlights', skipOffstage: false);
+    final grid = find.byType(SliverGrid);
+    final scroll = find.byType(CustomScrollView);
+    expect(scroll, findsOneWidget);
+    final titleBefore = tester.getTopLeft(title).dy;
+    final gridBefore = tester.getTopLeft(image).dy;
+    await tester.drag(scroll, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(grid, findsOneWidget);
+    final titleShift = tester.getTopLeft(title).dy - titleBefore;
+    final gridShift = tester.getTopLeft(image).dy - gridBefore;
+    expect(titleShift, lessThan(0));
+    expect(gridShift, closeTo(titleShift, 0.01));
+  }
+}
+
+class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
+  @override
+  final ValueNotifier<String?> visiblePath = ValueNotifier(null);
+
+  @override
+  final ValueNotifier<({Duration position, Duration duration})> progress =
+      ValueNotifier((
+        position: const Duration(seconds: 2),
+        duration: const Duration(seconds: 10),
+      ));
+
+  final seeks = <Duration>[];
+
+  @override
+  void enter(String path) => visiblePath.value = path;
+
+  @override
+  void leave(String path) {
+    if (visiblePath.value == path) clear();
+  }
+
+  @override
+  void clear() => visiblePath.value = null;
+
+  @override
+  void seek(String path, Duration position) {
+    if (visiblePath.value == path) seeks.add(position);
+  }
+
+  @override
+  Widget buildVideo() => const SizedBox.expand();
+
+  @override
+  void dispose() {
+    visiblePath.dispose();
+    progress.dispose();
   }
 }

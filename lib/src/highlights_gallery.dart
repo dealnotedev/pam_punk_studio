@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import 'clip_timeline.dart' show timecode;
+import 'gallery_hover_playback.dart';
 import 'listener_ui/buttons.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
@@ -20,8 +23,10 @@ class HighlightsGallery extends StatefulWidget {
     this.onFolderChanged,
     this.loadCover,
     this.onPickVideo,
+    this.homeNotice,
     this.showGrid = false,
     this.enabled = true,
+    this.createHoverPlayback,
   });
 
   static const videoExtensions = [
@@ -54,8 +59,11 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<String>? onFolderChanged;
   final Future<File?> Function(String path)? loadCover;
   final VoidCallback? onPickVideo;
+  final Widget? homeNotice;
   final bool showGrid;
   final bool enabled;
+  @visibleForTesting
+  final GalleryHoverPlayback Function()? createHoverPlayback;
 
   @override
   State<HighlightsGallery> createState() => _HighlightsGalleryState();
@@ -69,7 +77,8 @@ typedef _HighlightClip = ({
   int size,
 });
 
-class _HighlightsGalleryState extends State<HighlightsGallery> {
+class _HighlightsGalleryState extends State<HighlightsGallery>
+    with WidgetsBindingObserver {
   static const _refreshInterval = Duration(seconds: 5);
   static const _recordingCooldown = Duration(seconds: 4);
   static const _coverCacheSize = 64;
@@ -80,6 +89,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
   static const _clipNameSize = 14.0;
   static const _clipMetadataSize = 12.0;
   static const _captionTextHeight = 1.35;
+  static const _homeCardGap = 12.0;
+  static const _seekHitHeight = 24.0;
 
   final _covers = <_HighlightClip, Future<File?>>{};
   Future<void> _coverQueue = Future<void>.value();
@@ -90,11 +101,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
   bool _initialScan = true;
   bool _scanning = false;
   bool _choosingFolder = false;
+  bool _hoverAllowed = false;
+  bool _scrolling = false;
+  bool _hoverClearScheduled = false;
+  String? _scrubbingPath;
+  GalleryHoverPlayback? _hover;
   late final Timer _timer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _customFolder = widget.initialFolder;
     unawaited(_scan());
     _timer = Timer.periodic(_refreshInterval, (_) => unawaited(_scan()));
@@ -109,7 +126,41 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
   @override
   void dispose() {
     _timer.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _hover?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _clearHover();
+    if (widget.showGrid) setState(() {});
+  }
+
+  void _clearHover() {
+    _scrubbingPath = null;
+    _hover?.clear();
+  }
+
+  void _clearHoverAfterFrame() {
+    if (_hover == null || _hoverClearScheduled) return;
+    _hoverClearScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _hoverClearScheduled = false;
+      if (mounted) _clearHover();
+    });
+  }
+
+  bool _trackHomeScroll(ScrollNotification notification) {
+    if (notification.depth == 0) {
+      if (notification is ScrollStartNotification) {
+        _scrolling = true;
+        _clearHoverAfterFrame();
+      } else if (notification is ScrollEndNotification) {
+        _scrolling = false;
+      }
+    }
+    return false;
   }
 
   List<String> _defaultFolders() {
@@ -201,6 +252,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
         listEquals(_clips, clips)) {
       return;
     }
+    _clearHover();
     setState(() {
       _clips = clips;
       _visibleFolder = visibleFolder;
@@ -210,6 +262,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
   }
 
   Future<void> _chooseFolder() async {
+    _clearHover();
     setState(() => _choosingFolder = true);
     try {
       final selected = await getDirectoryPath(initialDirectory: _visibleFolder);
@@ -294,6 +347,100 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+    final header = _buildHeader(context);
+    final warning = _hasUnreadableFolders && _clips.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Text(
+              l10n.highlightsUnreadableFolders,
+              style: TextStyle(fontSize: 12, color: theme.colorScheme.error),
+            ),
+          )
+        : null;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final allowHover =
+        widget.showGrid &&
+        widget.enabled &&
+        !_choosingFolder &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        !MediaQuery.disableAnimationsOf(context);
+    if (_hoverAllowed && !allowHover) _clearHoverAfterFrame();
+    _hoverAllowed = allowHover;
+
+    if (widget.showGrid) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final inset = constraints.maxWidth >= 860 ? 16.0 : 12.0;
+          return NotificationListener<ScrollNotification>(
+            onNotification: _trackHomeScroll,
+            child: CustomScrollView(
+              clipBehavior: Clip.hardEdge,
+              semanticChildCount: _clips.length,
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.all(inset),
+                  sliver: SliverMainAxisGroup(
+                    slivers: [
+                      SliverToBoxAdapter(child: header),
+                      if (widget.homeNotice case final notice?)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                          sliver: SliverToBoxAdapter(child: notice),
+                        ),
+                      if (warning != null) SliverToBoxAdapter(child: warning),
+                      if (_clips.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: _buildEmpty(context),
+                        )
+                      else
+                        _buildClipSliver(
+                          context,
+                          constraints.maxWidth - 2 * inset,
+                          hover: _hover ??=
+                              widget.createHoverPlayback?.call() ??
+                              GalleryHoverPlayback(),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: theme.dividerColor, width: 0.5),
+            ),
+          ),
+          child: header,
+        ),
+        ?warning,
+        Expanded(
+          child: _clips.isEmpty
+              ? _buildEmpty(context)
+              : LayoutBuilder(
+                  builder: (context, constraints) => CustomScrollView(
+                    semanticChildCount: _clips.length,
+                    slivers: [_buildClipSliver(context, constraints.maxWidth)],
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final folder = _visibleFolder ?? _customFolder;
     final title = Semantics(
       header: true,
@@ -308,128 +455,116 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
         ),
       ),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: theme.dividerColor, width: 0.5),
-            ),
-          ),
-          child: Padding(
-            padding: widget.showGrid
-                ? const EdgeInsets.fromLTRB(16, 12, 12, 12)
-                : const EdgeInsets.fromLTRB(12, 9, 8, 9),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final pickVideo = widget.showGrid ? widget.onPickVideo : null;
-                final labeledOpen =
-                    constraints.maxWidth >= 440 &&
-                    MediaQuery.textScalerOf(context).scale(12) <= 18;
-                return Row(
+    return Padding(
+      padding: widget.showGrid
+          ? const EdgeInsets.fromLTRB(16, 12, 12, 12)
+          : const EdgeInsets.fromLTRB(12, 9, 8, 9),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final pickVideo = widget.showGrid ? widget.onPickVideo : null;
+          final openVideo = widget.enabled && pickVideo != null
+              ? () {
+                  _clearHover();
+                  pickVideo();
+                }
+              : null;
+          final labeledOpen =
+              constraints.maxWidth >= 440 &&
+              MediaQuery.textScalerOf(context).scale(12) <= 18;
+          return Row(
+            children: [
+              Icon(
+                Icons.video_library_outlined,
+                size: 18,
+                color: theme.colorScheme.secondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.video_library_outlined,
-                      size: 18,
-                      color: theme.colorScheme.secondary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (folder == null || _customFolder != null)
-                            title
-                          else
-                            Tooltip(message: folder, child: title),
-                          if (folder != null && _customFolder != null)
-                            Tooltip(
-                              message: folder,
-                              child: Text(
-                                _fileName(folder),
-                                overflow: TextOverflow.ellipsis,
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: theme.textColorSecondary,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (pickVideo != null) ...[
-                      if (labeledOpen)
-                        CustomButton(
-                          text: l10n.openVideo,
-                          tooltip: l10n.openVideoTooltip,
-                          style: CustomButtonStyle.secondary,
-                          prefixIcon: Icons.video_file_outlined,
-                          onTap: widget.enabled ? pickVideo : null,
-                        )
-                      else
-                        RippleIcon(
-                          tooltip: l10n.openVideoTooltip,
-                          size: 16,
-                          padding: 6,
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: widget.enabled ? pickVideo : null,
-                          iconWidget: Icon(
-                            Icons.video_file_outlined,
-                            size: 16,
-                            color: theme.textColorPrimary,
+                    if (folder == null || _customFolder != null)
+                      title
+                    else
+                      Tooltip(message: folder, child: title),
+                    if (folder != null && _customFolder != null)
+                      Tooltip(
+                        message: folder,
+                        child: Text(
+                          _fileName(folder),
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: theme.textColorSecondary,
                           ),
                         ),
-                      const SizedBox(width: 5),
-                    ],
-                    RippleIcon(
-                      tooltip: l10n.highlightsChooseFolder,
-                      size: 16,
-                      padding: 6,
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: widget.enabled && !_choosingFolder
-                          ? _chooseFolder
-                          : null,
-                      iconWidget: Icon(
-                        Icons.folder_open_outlined,
-                        size: 16,
-                        color: theme.textColorPrimary,
                       ),
-                    ),
-                    RippleIcon(
-                      tooltip: l10n.highlightsRefresh,
-                      size: 16,
-                      padding: 6,
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => unawaited(_scan()),
-                      iconWidget: Icon(
-                        Icons.refresh,
-                        size: 16,
-                        color: theme.textColorPrimary,
-                      ),
-                    ),
                   ],
-                );
-              },
-            ),
-          ),
-        ),
-        if (_hasUnreadableFolders && _clips.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Text(
-              l10n.highlightsUnreadableFolders,
-              style: TextStyle(fontSize: 12, color: theme.colorScheme.error),
-            ),
-          ),
-        Expanded(child: _buildClips(context)),
-      ],
+                ),
+              ),
+              if (pickVideo != null) ...[
+                if (labeledOpen)
+                  CustomButton(
+                    text: l10n.openVideo,
+                    tooltip: l10n.openVideoTooltip,
+                    style: CustomButtonStyle.secondary,
+                    prefixIcon: Icons.video_file_outlined,
+                    onTap: openVideo,
+                  )
+                else
+                  RippleIcon(
+                    tooltip: l10n.openVideoTooltip,
+                    size: 16,
+                    padding: 6,
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: openVideo,
+                    iconWidget: Icon(
+                      Icons.video_file_outlined,
+                      size: 16,
+                      color: theme.textColorPrimary,
+                    ),
+                  ),
+                const SizedBox(width: 5),
+              ],
+              RippleIcon(
+                tooltip: l10n.highlightsChooseFolder,
+                size: 16,
+                padding: 6,
+                borderRadius: BorderRadius.circular(8),
+                onTap: widget.enabled && !_choosingFolder
+                    ? _chooseFolder
+                    : null,
+                iconWidget: Icon(
+                  Icons.folder_open_outlined,
+                  size: 16,
+                  color: theme.textColorPrimary,
+                ),
+              ),
+              RippleIcon(
+                tooltip: l10n.highlightsRefresh,
+                size: 16,
+                padding: 6,
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => unawaited(_scan()),
+                iconWidget: Icon(
+                  Icons.refresh,
+                  size: 16,
+                  color: theme.textColorPrimary,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildClips(BuildContext context) {
-    if (_clips.isEmpty) return _buildEmpty(context);
+  Widget _buildClipSliver(
+    BuildContext context,
+    double maxWidth, {
+    GalleryHoverPlayback? hover,
+  }) {
     final textScaler = MediaQuery.textScalerOf(context);
     final titleHeight = (textScaler.scale(_clipNameSize) * _captionTextHeight)
         .ceilToDouble();
@@ -438,36 +573,43 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
             .ceilToDouble();
     final captionHeight =
         titleHeight + metadataHeight + _captionGap + _captionPadding.vertical;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final padding = EdgeInsets.all(widget.showGrid ? 14 : 10);
-        final gap = widget.showGrid ? 12.0 : 9.0;
-        final available = (constraints.maxWidth - padding.horizontal).clamp(
-          1.0,
-          double.infinity,
-        );
-        final columns = widget.showGrid
-            ? (available / 275).floor().clamp(1, 7)
-            : 1;
-        final width = (available - (columns - 1) * gap) / columns;
-        return GridView.builder(
-          padding: padding,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            crossAxisSpacing: gap,
-            mainAxisSpacing: gap,
-            mainAxisExtent: width / _coverAspectRatio + captionHeight,
-          ),
-          itemCount: _clips.length,
-          findChildIndexCallback: _clipIndex,
-          itemBuilder: (context, index) => _buildClip(
+    final padding = widget.showGrid
+        ? const EdgeInsets.fromLTRB(14, 4, 14, 14)
+        : const EdgeInsets.all(10);
+    final gap = widget.showGrid ? _homeCardGap : 9.0;
+    final available = (maxWidth - padding.horizontal).clamp(
+      1.0,
+      double.infinity,
+    );
+    final columns = widget.showGrid ? (available / 275).floor().clamp(1, 7) : 1;
+    final width = (available - (columns - 1) * gap) / columns;
+    final height = width / _coverAspectRatio + captionHeight;
+    // Adjacent cards can both be animating, so each uses less than half a gap.
+    final hoverScale = math.min(1.02, 1 + (gap - 2) / math.max(width, height));
+    return SliverPadding(
+      padding: padding,
+      sliver: SliverGrid(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: gap,
+          mainAxisSpacing: gap,
+          mainAxisExtent: height,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (context, index) => _buildClip(
             context,
             _clips[index],
             titleHeight: titleHeight,
             metadataHeight: metadataHeight,
+            captionHeight: captionHeight,
+            hoverScale: hoverScale,
+            hover: hover,
+            allowHover: _hoverAllowed,
           ),
-        );
-      },
+          childCount: _clips.length,
+          findChildIndexCallback: _clipIndex,
+        ),
+      ),
     );
   }
 
@@ -506,7 +648,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     final style = TextStyle(fontSize: 13, color: color);
     if (widget.showGrid) {
       return Center(
-        child: SingleChildScrollView(
+        child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -569,6 +711,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     _HighlightClip clip, {
     required double titleHeight,
     required double metadataHeight,
+    required double captionHeight,
+    required double hoverScale,
+    required GalleryHoverPlayback? hover,
+    required bool allowHover,
   }) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
@@ -620,16 +766,56 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
         ),
       ],
     );
+    final cover = _buildCover(context, clip);
+    final thumbnail = hover == null
+        ? cover
+        : ValueListenableBuilder<String?>(
+            valueListenable: hover.visiblePath,
+            child: cover,
+            builder: (context, playingPath, cover) => Stack(
+              fit: StackFit.expand,
+              children: [
+                cover!,
+                if (allowHover && playingPath == clip.path)
+                  IgnorePointer(child: ClipRect(child: hover.buildVideo())),
+              ],
+            ),
+          );
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: _buildCover(context, clip)),
+        Expanded(child: thumbnail),
         Padding(padding: _captionPadding, child: caption),
       ],
     );
     final VoidCallback? open = widget.enabled
-        ? () => widget.onOpen(clip.path)
+        ? () {
+            _clearHover();
+            widget.onOpen(clip.path);
+          }
         : null;
+    void trackScrubbing(bool active) {
+      if (active) {
+        _scrubbingPath = clip.path;
+      } else if (_scrubbingPath == clip.path) {
+        _scrubbingPath = null;
+      }
+    }
+
+    final seekBar = hover == null
+        ? null
+        : ValueListenableBuilder<String?>(
+            valueListenable: hover.visiblePath,
+            child: const _IdlePreviewTrack(),
+            builder: (context, playingPath, track) =>
+                allowHover && playingPath == clip.path
+                ? _PreviewScrubber(
+                    path: clip.path,
+                    playback: hover,
+                    onScrubChanged: trackScrubbing,
+                  )
+                : track!,
+          );
     Widget decorate(String? path, Widget child) {
       final selected = _samePath(clip.path, path);
       return Semantics(
@@ -655,10 +841,18 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
                     focusColor: theme.colorScheme.secondary.withValues(
                       alpha: 0.23,
                     ),
-                    hoverColor: theme.accentColor.withValues(alpha: 0.11),
+                    hoverColor: Colors.transparent,
                   ),
                 ),
               ),
+              if (seekBar != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: captionHeight - _seekHitHeight / 2,
+                  height: _seekHitHeight,
+                  child: seekBar,
+                ),
               if (selected)
                 Positioned(
                   left: 0,
@@ -676,15 +870,217 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     }
 
     final selection = widget.selection;
+    final card = selection == null
+        ? decorate(widget.selectedPath, content)
+        : ValueListenableBuilder<String?>(
+            valueListenable: selection,
+            child: content,
+            builder: (context, path, child) => decorate(path, child!),
+          );
+    bool startHover() {
+      if (!_hoverAllowed ||
+          _scrolling ||
+          (_scrubbingPath != null && _scrubbingPath != clip.path)) {
+        return false;
+      }
+      hover?.enter(clip.path);
+      return true;
+    }
+
     return KeyedSubtree(
       key: ValueKey(clip.path),
-      child: selection == null
-          ? decorate(widget.selectedPath, content)
-          : ValueListenableBuilder<String?>(
-              valueListenable: selection,
-              child: content,
-              builder: (context, path, child) => decorate(path, child!),
+      child: hover == null
+          ? card
+          : _HoverHighlightCard(
+              enabled: allowHover,
+              scale: hoverScale,
+              onHover: startHover,
+              onExit: () => hover.leave(clip.path),
+              isScrubbing: () => _scrubbingPath == clip.path,
+              child: card,
             ),
+    );
+  }
+}
+
+class _HoverHighlightCard extends StatefulWidget {
+  const _HoverHighlightCard({
+    required this.enabled,
+    required this.scale,
+    required this.onHover,
+    required this.onExit,
+    required this.isScrubbing,
+    required this.child,
+  });
+
+  final bool enabled;
+  final double scale;
+  final bool Function() onHover;
+  final VoidCallback onExit;
+  final bool Function() isScrubbing;
+  final Widget child;
+
+  @override
+  State<_HoverHighlightCard> createState() => _HoverHighlightCardState();
+}
+
+class _HoverHighlightCardState extends State<_HoverHighlightCard> {
+  bool _hovering = false;
+  bool _pointerInside = false;
+
+  @override
+  void didUpdateWidget(covariant _HoverHighlightCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _hovering = false;
+  }
+
+  void _hover() {
+    _pointerInside = true;
+    if (!widget.enabled || !widget.onHover()) return;
+    if (!_hovering) setState(() => _hovering = true);
+  }
+
+  void _endHover() {
+    if (_hovering) setState(() => _hovering = false);
+    widget.onExit();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return MouseRegion(
+      onEnter: (_) => _hover(),
+      onHover: (_) => _hover(),
+      onExit: (_) {
+        _pointerInside = false;
+        if (!widget.isScrubbing()) _endHover();
+      },
+      child: NotificationListener<_PreviewScrubEnded>(
+        onNotification: (_) {
+          if (!_pointerInside) {
+            // Let the released seek reach the controller before leaving the card.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && !_pointerInside && !widget.isScrubbing()) {
+                _endHover();
+              }
+            });
+          }
+          return true;
+        },
+        child: AnimatedScale(
+          scale: _hovering && !reduceMotion ? widget.scale : 1,
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _IdlePreviewTrack extends StatelessWidget {
+  const _IdlePreviewTrack();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: Center(
+      child: SizedBox(
+        width: double.infinity,
+        height: 2,
+        child: ColoredBox(
+          color: Theme.of(context).accentColor.withValues(alpha: 0.30),
+        ),
+      ),
+    ),
+  );
+}
+
+class _PreviewScrubEnded extends Notification {}
+
+class _PreviewScrubber extends StatefulWidget {
+  const _PreviewScrubber({
+    required this.path,
+    required this.playback,
+    required this.onScrubChanged,
+  });
+
+  final String path;
+  final GalleryHoverPlayback playback;
+  final ValueChanged<bool> onScrubChanged;
+
+  @override
+  State<_PreviewScrubber> createState() => _PreviewScrubberState();
+}
+
+class _PreviewScrubberState extends State<_PreviewScrubber> {
+  double? _dragValue;
+  bool _adjusting = false;
+
+  @override
+  void dispose() {
+    if (_adjusting) widget.onScrubChanged(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    return ValueListenableBuilder(
+      valueListenable: widget.playback.progress,
+      builder: (context, progress, _) {
+        final duration = progress.duration;
+        final maximum = duration.inMicroseconds.toDouble();
+        if (maximum <= 0) return const _IdlePreviewTrack();
+        final value =
+            (_dragValue ?? progress.position.inMicroseconds.toDouble()).clamp(
+              0.0,
+              maximum,
+            );
+        return SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 2,
+            trackShape: const RectangularSliderTrackShape(),
+            activeTrackColor: theme.accentColor,
+            inactiveTrackColor: theme.accentColor.withValues(alpha: 0.30),
+            thumbColor: theme.accentColor,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+            overlayColor: theme.accentColor.withValues(alpha: 0.23),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+            showValueIndicator: ShowValueIndicator.never,
+          ),
+          child: Slider(
+            padding: EdgeInsets.zero,
+            value: value,
+            max: maximum,
+            label: l10n.highlightsPreviewPosition,
+            semanticFormatterCallback: (value) => l10n.playbackPosition(
+              timecode(
+                Duration(microseconds: value.round()),
+                showMilliseconds: false,
+              ),
+              timecode(duration, showMilliseconds: false),
+            ),
+            onChangeStart: (_) {
+              _adjusting = true;
+              widget.onScrubChanged(true);
+            },
+            onChanged: (value) => setState(() => _dragValue = value),
+            onChangeEnd: (value) {
+              _adjusting = false;
+              widget.onScrubChanged(false);
+              setState(() => _dragValue = null);
+              widget.playback.seek(
+                widget.path,
+                Duration(microseconds: value.round()),
+              );
+              _PreviewScrubEnded().dispatch(context);
+            },
+          ),
+        );
+      },
     );
   }
 }

@@ -453,37 +453,38 @@ class _ClipEditorState extends State<ClipEditor> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Padding(
-                      padding: EdgeInsets.all(wide ? 16 : 12),
-                      child: !showEditor
-                          ? _galleryHome()
-                          : Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(
-                                  child: RepaintBoundary(
-                                    child: _editorWorkspace(
-                                      video,
-                                      openingPath: openingPath,
-                                      showDrawer: showDrawer,
-                                    ),
-                                  ),
+                    if (!showEditor)
+                      _gallery(showGrid: true)
+                    else
+                      Padding(
+                        padding: EdgeInsets.all(wide ? 16 : 12),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: RepaintBoundary(
+                                child: _editorWorkspace(
+                                  video,
+                                  openingPath: openingPath,
+                                  showDrawer: showDrawer,
                                 ),
-                                if (wide) ...[
-                                  const SizedBox(width: 14),
-                                  SizedBox(
-                                    width: 264,
-                                    child: DecoratedBox(
-                                      decoration: theme.cardDecoration.copyWith(
-                                        color: theme.gallerySurface,
-                                      ),
-                                      child: _gallery(),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                              ),
                             ),
-                    ),
+                            if (wide) ...[
+                              const SizedBox(width: 14),
+                              SizedBox(
+                                width: 264,
+                                child: DecoratedBox(
+                                  decoration: theme.cardDecoration.copyWith(
+                                    color: theme.gallerySurface,
+                                  ),
+                                  child: _gallery(),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     if (_dragging && !_busy) _dropOverlay(),
                   ],
                 ),
@@ -492,30 +493,6 @@ class _ClipEditorState extends State<ClipEditor> {
           },
         ),
       ),
-    );
-  }
-
-  Widget _galleryHome() {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_error != null) ...[
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 128),
-            child: SingleChildScrollView(child: _errorPanel()),
-          ),
-          const SizedBox(height: 10),
-        ],
-        Expanded(
-          child: DecoratedBox(
-            decoration: theme.cardDecoration.copyWith(
-              color: theme.gallerySurface,
-            ),
-            child: _gallery(showGrid: true),
-          ),
-        ),
-      ],
     );
   }
 
@@ -534,6 +511,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final gallery = HighlightsGallery(
       enabled: enabled,
       showGrid: showGrid,
+      homeNotice: showGrid && _error != null ? _errorPanel() : null,
       selection: _selectedClip,
       loadCover: loadCover,
       initialFolder: _highlightsFolder,

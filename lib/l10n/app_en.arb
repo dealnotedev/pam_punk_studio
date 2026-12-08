@@ -21,6 +21,7 @@
   "dropSupportedVideo": "Drop a video file such as MP4, MKV, or MOV.",
   "backToGallery": "Back to the gallery",
   "highlightsTitle": "NVIDIA Highlights",
+  "highlightsPreviewPosition": "Preview position",
   "openVideo": "Open video",
   "openVideoTooltip": "Open video (Ctrl+O)",
   "openingVideo": "Opening {fileName}…",
