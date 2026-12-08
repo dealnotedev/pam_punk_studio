@@ -1,0 +1,214 @@
+{
+  "@@locale": "en",
+  "videoFileType": "Videos",
+  "previewStopFailed": "Could not stop the preview. {details}",
+  "@previewStopFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "chooseFfmpegFolder": "Choose FFmpeg folder",
+  "chooseFfmpegFolderMenu": "Choose FFmpeg folder…",
+  "ffmpegToolsFound": "FFmpeg and FFprobe found.",
+  "explorerMenuEnabled": "Send via Discord was added to File Explorer. On Windows 11, look under “Show more options.”",
+  "explorerMenuDisabled": "Send via Discord was removed from File Explorer.",
+  "explorerMenuUpdateFailed": "Could not update the File Explorer menu. {details}",
+  "@explorerMenuUpdateFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "conversionCanceled": "Conversion canceled.",
+  "discordFileCopied": "File copied. Choose a chat in Discord and press Ctrl+V.",
+  "discordFileCopiedOpenChat": "File copied. Open a chat in Discord and press Ctrl+V.",
+  "discordDragExport": "Open the folder and drag the exported MP4 into a Discord chat.",
+  "discordAttachExport": "Use “Open folder” to find the exported file and attach it in Discord.",
+  "outputFolderOpenFailed": "Could not open the folder. {details}",
+  "@outputFolderOpenFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "dropSupportedVideo": "Drop a video file such as MP4, MKV, or MOV.",
+  "backToGallery": "Back to the gallery",
+  "backToHighlights": "Back to highlights",
+  "highlightsTitle": "NVIDIA Highlights",
+  "openVideo": "Open video",
+  "openVideoTooltip": "Open video (Ctrl+O)",
+  "openVideoShortcut": "Ctrl+O",
+  "settings": "Settings",
+  "sendViaDiscord": "Send via Discord",
+  "explorerSendViaDiscord": "Send via Discord in File Explorer",
+  "openingVideo": "Opening {fileName}…",
+  "@openingVideo": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "previewUnavailable": "Preview unavailable. You can still trim and export the video.",
+  "pausePlaybackShortcut": "Pause (Space)",
+  "playSegmentShortcut": "Play selection (Space)",
+  "playbackPosition": "{position} / {duration}",
+  "@playbackPosition": {
+    "placeholders": {
+      "position": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "setStartHere": "Set start here",
+  "setEndHere": "Set end here",
+  "wholeClip": "Use the whole clip",
+  "selectionRange": "{start}  →  {end}",
+  "@selectionRange": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "segmentDuration": "Selection {duration}",
+  "@segmentDuration": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "videoCodec": "Video codec",
+  "hevcCodec": "H.265",
+  "avcCodec": "H.264",
+  "exportFileProfile": "MP4 · 720p60 · < 10 MB",
+  "cancel": "Cancel",
+  "convert": "Convert",
+  "convertForDiscord": "Convert for Discord",
+  "conversionProgress": "Conversion progress",
+  "stoppingFfmpeg": "Stopping FFmpeg…",
+  "startingFfmpeg": "Starting FFmpeg…",
+  "encodingProgress": "Pass {pass} of 2 · ~{percentage}%{retries, plural, =0{} other{ · Retry {retries}}}",
+  "@encodingProgress": {
+    "placeholders": {
+      "pass": {
+        "type": "int"
+      },
+      "percentage": {
+        "type": "int"
+      },
+      "retries": {
+        "type": "int"
+      }
+    }
+  },
+  "encodingProgressWithSpeed": "{progress} · {speed}",
+  "@encodingProgressWithSpeed": {
+    "placeholders": {
+      "progress": {
+        "type": "String"
+      },
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "openFolder": "Open folder",
+  "openingDiscord": "Opening Discord…",
+  "openDiscord": "Open Discord",
+  "dropVideoHere": "Drop the video here",
+  "appTitle": "Lina Video Converter",
+  "highlightsChooseFolder": "Choose clips folder",
+  "highlightsRefresh": "Refresh clips",
+  "highlightsFolderPickerError": "Could not open the folder picker.",
+  "highlightsUnreadableFolders": "Some folders could not be read.",
+  "highlightsChooseNvidiaFolder": "Choose the folder where NVIDIA saves your clips.",
+  "highlightsAutomaticUpdates": "New recordings will appear here automatically.",
+  "highlightsEmpty": "No clips yet",
+  "highlightsDropVideoHint": "Or drag a video into this window.",
+  "highlightsRecordedAt": "{date}  {time}",
+  "@highlightsRecordedAt": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "highlightsClipMetadata": "{game} · {recordedAt}",
+  "@highlightsClipMetadata": {
+    "placeholders": {
+      "game": {
+        "type": "String"
+      },
+      "recordedAt": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineSelectionLabel": "Timeline selection from {start} to {end}",
+  "@timelineSelectionLabel": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "windowMinimize": "Minimize",
+  "windowRestore": "Restore down",
+  "windowMaximize": "Maximize",
+  "windowClose": "Close",
+  "errorVideoToolsMissing": "FFmpeg and FFprobe could not be found. Add the folder containing both tools to PATH or place them next to the app.",
+  "errorReadVideo": "Could not read the video.",
+  "errorMissingVideoTrack": "This file does not contain a video track.",
+  "errorUnknownVideoDuration": "Could not determine the video duration.",
+  "errorInvalidTrimRange": "Select a valid range on the timeline.",
+  "errorOutputAlreadyExists": "That file already exists. Choose a different name.",
+  "errorSegmentTooLong": "The selected range is too long for the 10 MB limit.",
+  "errorEmptyEncode": "FFmpeg created an empty file.",
+  "errorEncodeSizeLimit": "Could not create a file smaller than 10 MB.",
+  "errorFfmpegExitCode": "FFmpeg exited with code {exitCode}.",
+  "@errorFfmpegExitCode": {
+    "placeholders": {
+      "exitCode": {
+        "type": "int"
+      }
+    }
+  },
+  "errorWithDiagnostics": "{message}\n{diagnostics}",
+  "@errorWithDiagnostics": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      },
+      "diagnostics": {
+        "type": "String"
+      }
+    }
+  },
+  "errorExportedVideoMissing": "The exported video was not found at {path}.",
+  "@errorExportedVideoMissing": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "errorWindowsSharingUnavailable": "File sharing is available on Windows only."
+}
