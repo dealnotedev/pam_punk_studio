@@ -105,14 +105,23 @@ void main() {
     expect(find.text('Maximize'), findsOneWidget);
     await mouse.removePointer();
 
-    await tester.drag(find.text('PAM PUNK STUDIO'), const Offset(35, 0));
+    final title = find.text('PAM PUNK STUDIO');
+    const dragOffset = Offset(35, 0);
+    await tester.dragFrom(tester.getCenter(title), dragOffset);
+    await tester.drag(header, dragOffset);
     await tester.tap(find.byTooltip('Minimize'));
     await tester.tap(maximize);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     expect(
       windowCalls,
-      containsAllInOrder(['startDragging', 'minimize', 'maximize', 'close']),
+      containsAllInOrder([
+        'startDragging',
+        'startDragging',
+        'minimize',
+        'maximize',
+        'close',
+      ]),
     );
     expect(find.byType(Dialog), findsOneWidget);
 

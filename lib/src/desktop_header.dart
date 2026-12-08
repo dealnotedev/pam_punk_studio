@@ -21,16 +21,15 @@ class DesktopFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Navigator barriers cover only the workspace. This overlay hosts title-bar tooltips.
+    // Keep title bar tooltips outside the workspace Navigator. Paint the header
+    // after the workspace so route barriers leave its semantics accessible.
     return Overlay.wrap(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        verticalDirection: VerticalDirection.up,
         children: [
-          DesktopHeader(
-            customFrame: customFrame,
-            onOpenExports: onOpenExports,
-          ),
           Expanded(child: child),
+          DesktopHeader(customFrame: customFrame, onOpenExports: onOpenExports),
         ],
       ),
     );
@@ -88,6 +87,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
     final title = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           DecoratedBox(
             decoration: ShapeDecoration(
@@ -109,7 +109,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
             ),
           ),
           const SizedBox(width: 10),
-          Expanded(
+          Flexible(
             child: Text(
               l10n.appTitle.toUpperCase(),
               maxLines: 1,
@@ -150,28 +150,23 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
       child: Stack(
         fit: StackFit.expand,
         children: [
+          if (widget.customFrame)
+            const DragToMoveArea(child: SizedBox.expand()),
           Row(
             children: [
               Expanded(
-                child: widget.customFrame
-                    ? DragToMoveArea(child: title)
-                    : title,
-              ),
-              if (widget.onOpenExports case final onOpenExports?) ...[
-                _ExportFolderButton(
-                  label: l10n.exportedVideos,
-                  tooltip: l10n.openExportFolderTooltip,
-                  onTap: onOpenExports,
+                child: Row(
+                  children: [
+                    Flexible(child: IgnorePointer(child: title)),
+                    if (widget.onOpenExports case final onOpenExports?)
+                      _ExportFolderButton(
+                        label: l10n.exportedVideos,
+                        tooltip: l10n.openExportFolderTooltip,
+                        onTap: onOpenExports,
+                      ),
+                  ],
                 ),
-                if (widget.customFrame) ...[
-                  const SizedBox(width: 10),
-                  SizedBox(
-                    width: 1,
-                    height: 16,
-                    child: ColoredBox(color: theme.border),
-                  ),
-                ],
-              ],
+              ),
               if (widget.customFrame) ...[
                 const SizedBox(width: 5),
                 RippleIcon(
@@ -265,11 +260,12 @@ class _ExportFolderButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(7),
       side: BorderSide(color: tint.withValues(alpha: 0.36)),
     );
-    return Tooltip(
-      message: tooltip,
-      excludeFromSemantics: showLabel,
-      child: Semantics(
-        button: true,
+    return Semantics(
+      container: true,
+      button: true,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: showLabel,
         child: Material(
           color: tint.withValues(alpha: 0.10),
           shape: shape,

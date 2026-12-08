@@ -64,6 +64,14 @@ void main() {
     expectIcon(maximize, Icons.open_in_full);
     expectIcon(close, Icons.close);
     expect(restore, findsNothing);
+    expect(
+      tester.semantics.simulatedAccessibilityTraversal(),
+      containsAll([
+        isSemantics(tooltip: 'Minimize', isButton: true, hasTapAction: true),
+        isSemantics(tooltip: 'Maximize', isButton: true, hasTapAction: true),
+        isSemantics(tooltip: 'Close', isButton: true, hasTapAction: true),
+      ]),
+    );
 
     await tester.tap(minimize);
     await tester.tap(maximize);
@@ -119,9 +127,34 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final exportFolder = find.byTooltip('Open export folder in File Explorer');
+    final exportFolder = find.byWidgetPredicate(
+      (widget) =>
+          widget is Tooltip &&
+          widget.message == 'Open export folder in File Explorer',
+    );
     final exportLabel = find.text('Exported videos');
+    final title = find.text('PAM PUNK STUDIO');
+
+    void expectExportFolderBesideTitle() {
+      expect(
+        tester.getTopLeft(exportFolder).dx - tester.getTopRight(title).dx,
+        closeTo(16, 1),
+      );
+      expect(tester.getCenter(exportFolder).dy, tester.getCenter(title).dy);
+    }
+
+    expectExportFolderBesideTitle();
     expect(exportLabel, findsOneWidget);
+    expect(
+      tester.semantics.simulatedAccessibilityTraversal(),
+      contains(
+        isSemantics(
+          label: 'Exported videos',
+          isButton: true,
+          hasTapAction: true,
+        ),
+      ),
+    );
     await tester.tap(exportLabel);
     expect(openRequests, 1);
 
@@ -131,7 +164,18 @@ void main() {
 
     tester.view.physicalSize = const Size(480, 420);
     await tester.pumpAndSettle();
+    expectExportFolderBesideTitle();
     expect(exportLabel, findsNothing);
+    expect(
+      tester.semantics.simulatedAccessibilityTraversal(),
+      contains(
+        isSemantics(
+          tooltip: 'Open export folder in File Explorer',
+          isButton: true,
+          hasTapAction: true,
+        ),
+      ),
+    );
     await tester.tap(exportFolder);
     expect(openRequests, 2);
     expect(find.text('Exporting'), findsOneWidget);
