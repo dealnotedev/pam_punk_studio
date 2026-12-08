@@ -299,6 +299,17 @@ Future<void> _testGalleryResize(
     expect(videoPickerRequests, 1);
 
     openedPath = null;
+    final cardSize = tester.getSize(cardShell);
+    final idleTrack = find.descendant(
+      of: card,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is SizedBox &&
+            widget.height == 2 &&
+            widget.child is ColoredBox,
+      ),
+    );
+    expect(idleTrack, findsNothing);
     expect(find.byType(Slider), findsNothing);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(image));
@@ -306,6 +317,7 @@ Future<void> _testGalleryResize(
     await tester.pump(const Duration(milliseconds: 160));
     final slider = find.byType(Slider);
     expect(slider, findsOneWidget);
+    expect(tester.getSize(cardShell), cardSize);
     final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
     expect(scale.scale, closeTo(1.02, 0.002));
     final track = tester.getRect(slider);
@@ -324,6 +336,8 @@ Future<void> _testGalleryResize(
     expect(testPlayback.seeks.single.inMilliseconds, closeTo(7500, 300));
     expect(openedPath, isNull, reason: 'Scrubbing must not open the editor.');
     expect(slider, findsNothing);
+    expect(idleTrack, findsNothing);
+    expect(tester.getSize(cardShell), cardSize);
     await mouse.removePointer();
 
     tester.view.physicalSize = const Size(800, 230);

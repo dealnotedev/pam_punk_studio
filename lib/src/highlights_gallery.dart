@@ -810,15 +810,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ? null
         : ValueListenableBuilder<String?>(
             valueListenable: hover.visiblePath,
-            child: const _IdlePreviewTrack(),
-            builder: (context, playingPath, track) =>
+            builder: (context, playingPath, _) =>
                 allowHover && playingPath == clip.path
                 ? _PreviewScrubber(
                     path: clip.path,
                     playback: hover,
                     onScrubChanged: trackScrubbing,
                   )
-                : track!,
+                : const SizedBox.shrink(),
           );
     Widget decorate(String? path, Widget child) {
       final selected = _samePath(clip.path, path);
