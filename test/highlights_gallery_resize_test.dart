@@ -50,8 +50,11 @@ void main() {
     });
 
     expect(find.byType(Scrollable), findsOneWidget);
-    expect(find.text('NVIDIA Highlights'), findsOneWidget);
+    expect(find.text('Gameplay recordings'), findsOneWidget);
     expect(empty, findsOneWidget);
+    expect(find.text(folder.path), findsNothing);
+    expect(find.text('Open in File Explorer'), findsNothing);
+    expect(find.byTooltip('Open in File Explorer'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -324,6 +327,7 @@ Future<void> _testGalleryResize(
                   return cover;
                 },
                 onOpen: (path) => openedPath = path,
+                openFolder: (_) async {},
                 onPickVideo: () => videoPickerRequests++,
                 createHoverPlayback: preview == null ? null : () => preview,
               ),
@@ -402,7 +406,11 @@ Future<void> _testGalleryResize(
     expect(coverRequests, 1);
   }
 
-  for (var step = 0; step < (showGrid ? 4 : 3); step++) {
+  final explorerButtons = showGrid
+      ? find.text('Open in File Explorer')
+      : find.byTooltip('Open in File Explorer');
+  final tabsToClip = (showGrid ? 4 : 3) + explorerButtons.evaluate().length;
+  for (var step = 0; step < tabsToClip; step++) {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
   }
@@ -457,19 +465,28 @@ Future<void> _testGalleryResize(
 
     tester.view.physicalSize = const Size(800, 230);
     await tester.pump();
-    final title = find.text('NVIDIA Highlights', skipOffstage: false);
+    final title = find.text('Gameplay recordings');
+    final header = find.ancestor(
+      of: title,
+      matching: find.byType(DecoratedBox),
+    );
     final grid = find.byType(SliverGrid);
     final scroll = find.byType(CustomScrollView);
     expect(scroll, findsOneWidget);
-    final titleBefore = tester.getTopLeft(title).dy;
+    expect(find.ancestor(of: title, matching: scroll), findsNothing);
+    expect(
+      tester.getRect(header),
+      Rect.fromLTRB(0, 0, 800, tester.getTopLeft(scroll).dy),
+    );
+    final titleBefore = tester.getRect(title);
+    final openVideoBefore = tester.getRect(openVideo);
     final gridBefore = tester.getTopLeft(image).dy;
     await tester.drag(scroll, const Offset(0, -80));
     await tester.pumpAndSettle();
     expect(grid, findsOneWidget);
-    final titleShift = tester.getTopLeft(title).dy - titleBefore;
-    final gridShift = tester.getTopLeft(image).dy - gridBefore;
-    expect(titleShift, lessThan(0));
-    expect(gridShift, closeTo(titleShift, 0.01));
+    expect(tester.getRect(title), titleBefore);
+    expect(tester.getRect(openVideo), openVideoBefore);
+    expect(tester.getTopLeft(image).dy, lessThan(gridBefore));
   }
 }
 

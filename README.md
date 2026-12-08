@@ -20,8 +20,9 @@ flutter build windows --release
 
 Run the executable from `build\windows\x64\runner\Release`. Keep the accompanying DLLs and the `data` and `ffmpeg` folders beside it when moving or sharing the build. The app automatically uses the bundled `ffmpeg.exe` and `ffprobe.exe` from `ffmpeg\bin`.
 
-## NVIDIA Highlights
+## Gameplay recordings
 
-- The NVIDIA Highlights gallery fills the workspace until you open a clip. It automatically scans `%LOCALAPPDATA%\Temp\Highlights` or `%TEMP%\Highlights`. If NVIDIA saves clips elsewhere, choose a folder in the gallery. The selected folder applies until you close the app.
+- The gallery finds recording folders at startup and shows them together after scanning. It reads the configured NVIDIA and OBS Studio folders, the Windows Xbox Game Bar folder, and supported default locations. Each section shows its folder path and an **Open in File Explorer** button.
+- The gallery skips the app's export folder and shows only folders with recordings. The newest recordings appear first within each section, and the newest recording in each section determines its position. Use **Add clips folder** to save another folder in the gallery across launches.
 - Hover over a clip in the main gallery to preview it without sound. Use the seek bar just below the preview to jump ahead or back.
 - Covers use the frame at 20 seconds or a frame near the end of a shorter clip. Pam Punk Studio preserves the frame's aspect ratio and stores JPGs up to 480 pixels tall in the `highlights-thumbnails` folder beside the executable.

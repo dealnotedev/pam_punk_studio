@@ -9,9 +9,13 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import 'clip_timeline.dart' show timecode;
 import 'gallery_hover_playback.dart';
+import 'gameplay_recording_library.dart';
+import 'gameplay_recording_sources.dart';
+import 'highlights_gallery_controller.dart';
 import 'listener_ui/buttons.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
+import 'windows_explorer.dart';
 
 class HighlightsGallery extends StatefulWidget {
   const HighlightsGallery({
@@ -26,31 +30,15 @@ class HighlightsGallery extends StatefulWidget {
     this.homeNotice,
     this.showGrid = false,
     this.enabled = true,
+    this.controller,
+    this.discoverSources,
+    this.openFolder,
     this.createHoverPlayback,
   });
 
-  static const videoExtensions = [
-    'mp4',
-    'mkv',
-    'mov',
-    'avi',
-    'webm',
-    'm4v',
-    'wmv',
-    'mpeg',
-    'mpg',
-    'mts',
-    'm2ts',
-    'ts',
-    'flv',
-  ];
+  static const videoExtensions = gameplayRecordingVideoExtensions;
 
-  static bool accepts(String path) {
-    final name = _fileName(path);
-    final dot = name.lastIndexOf('.');
-    return dot >= 0 &&
-        videoExtensions.contains(name.substring(dot + 1).toLowerCase());
-  }
+  static bool accepts(String path) => acceptsGameplayRecordingVideo(path);
 
   final ValueChanged<String> onOpen;
   final String? selectedPath;
@@ -62,21 +50,17 @@ class HighlightsGallery extends StatefulWidget {
   final Widget? homeNotice;
   final bool showGrid;
   final bool enabled;
+  final HighlightsGalleryController? controller;
+  @visibleForTesting
+  final Future<List<GameplayRecordingSource>> Function()? discoverSources;
+  @visibleForTesting
+  final Future<void> Function(String path)? openFolder;
   @visibleForTesting
   final GalleryHoverPlayback Function()? createHoverPlayback;
 
   @override
   State<HighlightsGallery> createState() => _HighlightsGalleryState();
 }
-
-typedef _HighlightClip = ({
-  String path,
-  String name,
-  String game,
-  DateTime modified,
-  int size,
-  _HighlightEvent? event,
-});
 
 enum _HighlightEvent {
   kill,
@@ -99,8 +83,6 @@ enum _HighlightEvent {
 
 class _HighlightsGalleryState extends State<HighlightsGallery>
     with WidgetsBindingObserver {
-  static const _refreshInterval = Duration(seconds: 5);
-  static const _recordingCooldown = Duration(seconds: 4);
   static const _coverCacheSize = 64;
   static const _sidebarDecodeWidth = 560;
   static const _coverAspectRatio = 16 / 9;
@@ -115,44 +97,92 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   static const _homeCardScale = 1.15;
   static const _singleCardMaxWidth = 550.0;
   static const _seekHitHeight = 24.0;
+  static final _windowsUserPath = RegExp(
+    r'^((?:\\\\\?\\)?[a-z]:[/\\]Users[/\\])([^/\\]+)',
+    caseSensitive: false,
+  );
+  static const _sharedUserFolders = {
+    'all users',
+    'default',
+    'default user',
+    'public',
+  };
 
-  final _covers = <_HighlightClip, Future<File?>>{};
+  final _covers = <GameplayRecordingClip, Future<File?>>{};
+  final _scrollController = ScrollController();
   Future<void> _coverQueue = Future<void>.value();
-  List<_HighlightClip> _clips = const [];
-  String? _customFolder;
-  String? _visibleFolder;
-  bool _hasUnreadableFolders = false;
-  bool _initialScan = true;
-  bool _scanning = false;
+  late HighlightsGalleryController _controller;
+  GameplayRecordingScan? _visibleScan;
   bool _choosingFolder = false;
   bool _hoverAllowed = false;
   bool _scrolling = false;
   bool _hoverClearScheduled = false;
   String? _scrubbingPath;
   GalleryHoverPlayback? _hover;
-  late final Timer _timer;
+
+  bool get _initialScan => _visibleScan == null;
+  bool get _hasUnreadableFolders => _visibleScan?.hasUnreadableFolders ?? false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _customFolder = widget.initialFolder;
-    unawaited(_scan());
-    _timer = Timer.periodic(_refreshInterval, (_) => unawaited(_scan()));
+    _attachController();
   }
 
   @override
   void didUpdateWidget(covariant HighlightsGallery oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.loadCover != widget.loadCover) _covers.clear();
+    if (oldWidget.controller != widget.controller ||
+        (widget.controller == null &&
+            (oldWidget.initialFolder != widget.initialFolder ||
+                oldWidget.discoverSources != widget.discoverSources))) {
+      _detachController(oldWidget);
+      _attachController();
+    }
   }
 
   @override
   void dispose() {
-    _timer.cancel();
+    _detachController(widget);
     WidgetsBinding.instance.removeObserver(this);
+    _scrollController.dispose();
     _hover?.dispose();
     super.dispose();
+  }
+
+  void _attachController() {
+    _controller =
+        widget.controller ??
+        HighlightsGalleryController(
+          initialFolder: widget.initialFolder,
+          discoverSources: widget.discoverSources,
+        );
+    _visibleScan = _controller.value;
+    _controller.addListener(_showLatestScan);
+    _controller.start();
+  }
+
+  void _detachController(HighlightsGallery previous) {
+    _controller.removeListener(_showLatestScan);
+    if (previous.controller == null) _controller.dispose();
+  }
+
+  void _showLatestScan() {
+    final next = _controller.value;
+    if (next == _visibleScan || (!_initialScan && (_scrolling || _belowTop))) {
+      return;
+    }
+    _clearHover();
+    setState(() => _visibleScan = next);
+  }
+
+  bool get _belowTop {
+    final positions = _scrollController.positions;
+    if (positions.length != 1) return false;
+    final position = positions.single;
+    return position.hasContentDimensions && position.extentBefore > 1;
   }
 
   @override
@@ -175,147 +205,66 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     });
   }
 
-  bool _trackHomeScroll(ScrollNotification notification) {
-    if (notification.depth == 0) {
-      if (notification is ScrollStartNotification) {
-        _scrolling = true;
-        _clearHoverAfterFrame();
-      } else if (notification is ScrollEndNotification) {
-        _scrolling = false;
+  bool _trackGalleryScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      _scrolling = true;
+      _clearHoverAfterFrame();
+    } else if (notification is ScrollEndNotification) {
+      _scrolling = false;
+      if (notification.metrics.extentBefore <= 1 &&
+          _controller.value != _visibleScan) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showLatestScan();
+        });
       }
     }
     return false;
-  }
-
-  List<String> _defaultFolders() {
-    final localAppData = Platform.environment['LOCALAPPDATA'];
-    final temp = Platform.environment['TEMP'];
-    final separator = Platform.pathSeparator;
-    final localFolder = localAppData == null || localAppData.isEmpty
-        ? null
-        : '$localAppData${separator}Temp${separator}Highlights';
-    final tempFolder = temp == null || temp.isEmpty
-        ? null
-        : '$temp${separator}Highlights';
-    return [
-      ?localFolder,
-      if (tempFolder != null && !_samePath(tempFolder, localFolder)) tempFolder,
-    ];
-  }
-
-  Future<void> _scan() async {
-    if (_scanning) return;
-    _scanning = true;
-    final customFolder = _customFolder;
-    final folders = customFolder == null ? _defaultFolders() : [customFolder];
-    final cutoff = DateTime.now().subtract(_recordingCooldown);
-    final clips = <_HighlightClip>[];
-    final scannedFolders = <String>[];
-    String? visibleFolder;
-    var hasUnreadableFolders = false;
-
-    try {
-      for (final folder in folders) {
-        final root = Directory(folder).absolute;
-        try {
-          if (!await root.exists()) continue;
-          var resolvedPath = root.path;
-          try {
-            resolvedPath = await root.resolveSymbolicLinks();
-          } on FileSystemException {
-            // The directory may still be readable through its original path.
-          }
-          if (scannedFolders.any((path) => _samePath(path, resolvedPath))) {
-            continue;
-          }
-          scannedFolders.add(resolvedPath);
-          visibleFolder ??= root.path;
-          await for (final entry in root.list(
-            recursive: true,
-            followLinks: false,
-          )) {
-            if (!mounted) return;
-            if (entry is! File || !HighlightsGallery.accepts(entry.path)) {
-              continue;
-            }
-            final stat = await entry.stat();
-            if (stat.type != FileSystemEntityType.file ||
-                stat.size == 0 ||
-                stat.modified.isAfter(cutoff)) {
-              continue;
-            }
-            final parent = entry.parent.path;
-            final name = _fileName(entry.path);
-            clips.add((
-              path: entry.path,
-              name: name,
-              game: _samePath(root.path, parent) ? '' : _fileName(parent),
-              modified: stat.modified,
-              size: stat.size,
-              event: _HighlightEvent.fromFilename(name),
-            ));
-          }
-        } on FileSystemException {
-          hasUnreadableFolders = true;
-        }
-      }
-    } finally {
-      _scanning = false;
-    }
-
-    if (!mounted) return;
-    if (customFolder != _customFolder) {
-      unawaited(_scan());
-      return;
-    }
-    clips.sort((a, b) {
-      final timeOrder = b.modified.compareTo(a.modified);
-      return timeOrder == 0 ? a.path.compareTo(b.path) : timeOrder;
-    });
-    if (!_initialScan &&
-        _visibleFolder == visibleFolder &&
-        _hasUnreadableFolders == hasUnreadableFolders &&
-        listEquals(_clips, clips)) {
-      return;
-    }
-    _clearHover();
-    setState(() {
-      _clips = clips;
-      _visibleFolder = visibleFolder;
-      _hasUnreadableFolders = hasUnreadableFolders;
-      _initialScan = false;
-    });
   }
 
   Future<void> _chooseFolder() async {
     _clearHover();
     setState(() => _choosingFolder = true);
     try {
-      final selected = await getDirectoryPath(initialDirectory: _visibleFolder);
-      if (!mounted || selected == null || _samePath(selected, _customFolder)) {
-        return;
-      }
-      setState(() {
-        _customFolder = selected;
-        _visibleFolder = null;
-        _clips = const [];
-        _initialScan = true;
-        _covers.clear();
-      });
+      final folders = _visibleScan?.folders;
+      final selected = await getDirectoryPath(
+        initialDirectory: folders?.firstOrNull?.path,
+      );
+      if (!mounted || selected == null) return;
+      await _controller.addFolder(selected);
+      if (!mounted) return;
       widget.onFolderChanged?.call(selected);
-      unawaited(_scan());
     } catch (_) {
       if (!mounted) return;
       final l10n = AppLocalizations.of(context)!;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10n.highlightsFolderPickerError)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l10n.highlightsAddFolderError)));
     } finally {
       if (mounted) setState(() => _choosingFolder = false);
     }
   }
 
-  Future<File?>? _coverFor(_HighlightClip clip) {
+  Future<void> _openRecordingFolder(String path) async {
+    _clearHover();
+    try {
+      final openFolder = widget.openFolder;
+      if (openFolder != null) {
+        await openFolder(path);
+      } else {
+        await WindowsExplorer.openDirectory(
+          Directory(path),
+          createIfMissing: false,
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      final message = AppLocalizations.of(context)!.highlightsOpenFolderError;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<File?>? _coverFor(GameplayRecordingClip clip) {
     final load = widget.loadCover;
     if (load == null) return null;
 
@@ -338,7 +287,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return _covers[clip] = cover;
   }
 
-  Widget _buildCover(BuildContext context, _HighlightClip clip) {
+  Widget _buildCover(BuildContext context, GameplayRecordingClip clip) {
     final theme = Theme.of(context);
     final placeholder = Center(
       child: Icon(
@@ -373,8 +322,21 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final header = _buildHeader(context);
-    final warning = _hasUnreadableFolders && _clips.isNotEmpty
+    final header = DecoratedBox(
+      decoration: BoxDecoration(
+        color: widget.showGrid ? theme.surfaceSecondary : null,
+        border: Border(
+          bottom: BorderSide(color: theme.dividerColor, width: 0.5),
+        ),
+      ),
+      child: _buildHeader(context),
+    );
+    final folders = _visibleScan?.folders ?? const <GameplayRecordingFolder>[];
+    final clipCount = folders.fold(
+      0,
+      (count, folder) => count + folder.clips.length,
+    );
+    final warning = _hasUnreadableFolders && folders.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Text(
@@ -395,7 +357,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     _hoverAllowed = allowHover;
 
     if (widget.showGrid) {
-      return LayoutBuilder(
+      final content = LayoutBuilder(
         builder: (context, constraints) {
           final inset = constraints.maxWidth >= 860 ? 16.0 : 12.0;
           final available = math.max(
@@ -419,14 +381,15 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           final gridWidth = columns * cardWidth + (columns - 1) * _homeCardGap;
           final sideInset = inset + math.max(0.0, (available - gridWidth) / 2);
           return NotificationListener<ScrollNotification>(
-            onNotification: _trackHomeScroll,
+            onNotification: _trackGalleryScroll,
             child: CustomScrollView(
+              controller: _scrollController,
               // Restore after scanning so the loading view cannot reset the offset.
               key: _initialScan
                   ? null
-                  : PageStorageKey(('highlights-home', _customFolder)),
+                  : PageStorageKey(('highlights-home', widget.initialFolder)),
               clipBehavior: Clip.hardEdge,
-              semanticChildCount: _clips.length,
+              semanticChildCount: clipCount,
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.symmetric(
@@ -435,21 +398,21 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   ),
                   sliver: SliverMainAxisGroup(
                     slivers: [
-                      SliverToBoxAdapter(child: header),
                       if (widget.homeNotice case final notice?)
                         SliverPadding(
                           padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
                           sliver: SliverToBoxAdapter(child: notice),
                         ),
                       if (warning != null) SliverToBoxAdapter(child: warning),
-                      if (_clips.isEmpty)
+                      if (folders.isEmpty)
                         SliverFillRemaining(
                           hasScrollBody: false,
                           child: _buildEmpty(context),
                         )
                       else
-                        _buildClipSliver(
+                        ..._buildFolderSlivers(
                           context,
+                          folders,
                           constraints.maxWidth - 2 * sideInset,
                           columns: columns,
                           hover: _hover ??=
@@ -464,28 +427,37 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           );
         },
       );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          Expanded(child: content),
+        ],
+      );
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: theme.dividerColor, width: 0.5),
-            ),
-          ),
-          child: header,
-        ),
+        header,
         ?warning,
         Expanded(
-          child: _clips.isEmpty
+          child: folders.isEmpty
               ? _buildEmpty(context)
               : LayoutBuilder(
-                  builder: (context, constraints) => CustomScrollView(
-                    semanticChildCount: _clips.length,
-                    slivers: [_buildClipSliver(context, constraints.maxWidth)],
-                  ),
+                  builder: (context, constraints) =>
+                      NotificationListener<ScrollNotification>(
+                        onNotification: _trackGalleryScroll,
+                        child: CustomScrollView(
+                          controller: _scrollController,
+                          semanticChildCount: clipCount,
+                          slivers: _buildFolderSlivers(
+                            context,
+                            folders,
+                            constraints.maxWidth,
+                          ),
+                        ),
+                      ),
                 ),
         ),
       ],
@@ -495,7 +467,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   Widget _buildHeader(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final folder = _visibleFolder ?? _customFolder;
     final title = Semantics(
       header: true,
       child: Text(
@@ -533,30 +504,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 color: theme.colorScheme.secondary,
               ),
               const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (folder == null || _customFolder != null)
-                      title
-                    else
-                      Tooltip(message: folder, child: title),
-                    if (folder != null && _customFolder != null)
-                      Tooltip(
-                        message: folder,
-                        child: Text(
-                          _fileName(folder),
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: theme.textColorSecondary,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+              Expanded(child: title),
               if (pickVideo != null) ...[
                 if (labeledOpen)
                   CustomButton(
@@ -582,11 +530,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 const SizedBox(width: 5),
               ],
               RippleIcon(
-                tooltip: l10n.highlightsChooseFolder,
+                tooltip: l10n.highlightsAddFolder,
                 size: 16,
                 padding: 6,
                 borderRadius: BorderRadius.circular(8),
-                onTap: widget.enabled && !_choosingFolder
+                onTap: widget.enabled && !_initialScan && !_choosingFolder
                     ? _chooseFolder
                     : null,
                 iconWidget: Icon(
@@ -600,7 +548,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 size: 16,
                 padding: 6,
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => unawaited(_scan()),
+                onTap: _initialScan
+                    ? null
+                    : () => unawaited(_controller.refresh(discover: true)),
                 iconWidget: Icon(
                   Icons.refresh,
                   size: 16,
@@ -614,10 +564,167 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  Widget _buildClipSliver(
+  List<Widget> _buildFolderSlivers(
     BuildContext context,
+    List<GameplayRecordingFolder> folders,
     double maxWidth, {
     int columns = 1,
+    GalleryHoverPlayback? hover,
+  }) {
+    var clipOffset = 0;
+    final slivers = <Widget>[];
+    for (final folder in folders) {
+      slivers.add(
+        SliverMainAxisGroup(
+          key: ValueKey(folder.path),
+          slivers: [
+            SliverToBoxAdapter(child: _buildFolderHeader(context, folder)),
+            _buildClipSliver(
+              context,
+              folder.clips,
+              maxWidth,
+              columns: columns,
+              hover: hover,
+              clipOffset: clipOffset,
+            ),
+          ],
+        ),
+      );
+      clipOffset += folder.clips.length;
+    }
+    return slivers;
+  }
+
+  Widget _buildFolderHeader(
+    BuildContext context,
+    GameplayRecordingFolder folder,
+  ) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final sources = folder.kinds
+        .map(
+          (kind) => switch (kind) {
+            GameplayRecordingSourceKind.nvidiaHighlights => 'NVIDIA Highlights',
+            GameplayRecordingSourceKind.nvidiaGallery =>
+              l10n.highlightsNvidiaGallery,
+            GameplayRecordingSourceKind.obs => 'OBS Studio',
+            GameplayRecordingSourceKind.xboxGameBar => 'Xbox Game Bar',
+            GameplayRecordingSourceKind.amdReLive => 'AMD Radeon ReLive',
+            GameplayRecordingSourceKind.outplayed => 'Outplayed',
+            GameplayRecordingSourceKind.medal => 'Medal',
+            GameplayRecordingSourceKind.geforceNow => 'GeForce NOW',
+            GameplayRecordingSourceKind.custom => null,
+          },
+        )
+        .nonNulls
+        .join(' · ');
+    final pathSpan = _folderPathSpan(
+      folder.path,
+      l10n.highlightsPathUser,
+      theme,
+    );
+    final displayPath = pathSpan.toPlainText();
+    final name = _fileName(displayPath);
+    final title = sources.isNotEmpty
+        ? sources
+        : (name.isEmpty ? displayPath : name);
+    final action = widget.openFolder != null || Platform.isWindows
+        ? () => unawaited(_openRecordingFolder(folder.path))
+        : null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showLabel =
+              constraints.maxWidth >= 420 &&
+              MediaQuery.textScalerOf(context).scale(12) <= 18;
+          return Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: theme.textColorPrimary,
+                        ),
+                      ),
+                    ),
+                    Text.rich(
+                      pathSpan,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: theme.textColorSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (showLabel)
+                CustomButton(
+                  text: l10n.highlightsOpenFolder,
+                  style: CustomButtonStyle.secondary,
+                  prefixIcon: Icons.folder_open_outlined,
+                  onTap: action,
+                )
+              else
+                RippleIcon(
+                  tooltip: l10n.highlightsOpenFolder,
+                  size: 16,
+                  padding: 6,
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: action,
+                  iconWidget: Icon(
+                    Icons.folder_open_outlined,
+                    size: 16,
+                    color: theme.textColorPrimary,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  TextSpan _folderPathSpan(String path, String userLabel, ThemeData theme) {
+    final profile = _windowsUserPath.firstMatch(path);
+    if (profile == null ||
+        _sharedUserFolders.contains(profile[2]!.toLowerCase())) {
+      return TextSpan(text: path);
+    }
+    return TextSpan(
+      text: profile[1],
+      children: [
+        TextSpan(
+          text: '[$userLabel]',
+          style: TextStyle(
+            color: theme.accentColor,
+            backgroundColor: theme.accentSubtle,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        TextSpan(text: path.substring(profile.end)),
+      ],
+    );
+  }
+
+  Widget _buildClipSliver(
+    BuildContext context,
+    List<GameplayRecordingClip> clips,
+    double maxWidth, {
+    required int columns,
+    required int clipOffset,
     GalleryHoverPlayback? hover,
   }) {
     final textScaler = MediaQuery.textScalerOf(context);
@@ -652,7 +759,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         delegate: SliverChildBuilderDelegate(
           (context, index) => _buildClip(
             context,
-            _clips[index],
+            clips[index],
             titleHeight: titleHeight,
             metadataHeight: metadataHeight,
             captionHeight: captionHeight,
@@ -660,17 +767,16 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             hover: hover,
             allowHover: _hoverAllowed,
           ),
-          childCount: _clips.length,
-          findChildIndexCallback: _clipIndex,
+          childCount: clips.length,
+          semanticIndexOffset: clipOffset,
+          findChildIndexCallback: (key) {
+            if (key is! ValueKey<String>) return null;
+            final index = clips.indexWhere((clip) => clip.path == key.value);
+            return index < 0 ? null : index;
+          },
         ),
       ),
     );
-  }
-
-  int? _clipIndex(Key key) {
-    if (key is! ValueKey<String>) return null;
-    final index = _clips.indexWhere((clip) => clip.path == key.value);
-    return index < 0 ? null : index;
   }
 
   Widget _buildEmpty(BuildContext context) {
@@ -683,16 +789,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           child: CircularProgressIndicator(
             strokeWidth: 2,
             color: theme.accentColor,
+            semanticsLabel: l10n.highlightsFindingFolders,
           ),
         ),
       );
     }
-    final missingFolder = _visibleFolder == null;
     final message = _hasUnreadableFolders
         ? l10n.highlightsUnreadableFolders
-        : missingFolder
-        ? l10n.highlightsChooseNvidiaFolder
-        : l10n.highlightsAutomaticUpdates;
+        : l10n.highlightsAddFolderHint;
     final color = _hasUnreadableFolders
         ? theme.colorScheme.error
         : theme.textColorSecondary;
@@ -731,17 +835,15 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   style: style,
                 ),
               ],
-              if (missingFolder) ...[
-                const SizedBox(height: 14),
-                CustomButton(
-                  text: l10n.highlightsChooseFolder,
-                  style: CustomButtonStyle.secondary,
-                  prefixIcon: Icons.folder_open_outlined,
-                  onTap: widget.enabled && !_choosingFolder
-                      ? _chooseFolder
-                      : null,
-                ),
-              ],
+              const SizedBox(height: 14),
+              CustomButton(
+                text: l10n.highlightsAddFolder,
+                style: CustomButtonStyle.secondary,
+                prefixIcon: Icons.folder_open_outlined,
+                onTap: widget.enabled && !_choosingFolder
+                    ? _chooseFolder
+                    : null,
+              ),
             ],
           ),
         ),
@@ -762,7 +864,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   Widget _buildClip(
     BuildContext context,
-    _HighlightClip clip, {
+    GameplayRecordingClip clip, {
     required double titleHeight,
     required double metadataHeight,
     required double captionHeight,
@@ -820,7 +922,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ),
       ],
     );
-    final event = clip.event;
+    final event = _HighlightEvent.fromFilename(clip.name);
     final thumbnail = Stack(
       fit: StackFit.expand,
       children: [

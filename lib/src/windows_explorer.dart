@@ -14,12 +14,20 @@ final class WindowsExplorerUnavailable implements Exception {
 class WindowsExplorer {
   WindowsExplorer._();
 
-  static Future<void> openDirectory(Directory directory) async {
+  static Future<void> openDirectory(
+    Directory directory, {
+    bool createIfMissing = true,
+  }) async {
     if (!Platform.isWindows) {
       throw const WindowsExplorerUnavailable();
     }
 
-    final folder = await directory.absolute.create(recursive: true);
+    final folder = directory.absolute;
+    if (createIfMissing) {
+      await folder.create(recursive: true);
+    } else if (!await folder.exists()) {
+      throw FileSystemException('Folder unavailable', folder.path);
+    }
     final windows = Platform.environment['SystemRoot'];
     await Process.start(
       windows == null ? 'explorer.exe' : '$windows\\explorer.exe',

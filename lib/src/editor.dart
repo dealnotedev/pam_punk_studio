@@ -15,6 +15,7 @@ import 'clip_timeline.dart';
 import 'export_plan_summary.dart';
 import 'export_result_sheet.dart';
 import 'highlights_gallery.dart';
+import 'highlights_gallery_controller.dart';
 import 'listener_ui/buttons.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
@@ -38,6 +39,7 @@ class ClipEditor extends StatefulWidget {
 class _ClipEditorState extends State<ClipEditor> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _selectedClip = ValueNotifier<String?>(null);
+  final _recordingGallery = HighlightsGalleryController(persistFolders: true);
   late final Player _player;
   late final VideoController _controller;
   late final AppLifecycleListener _lifecycle;
@@ -51,7 +53,6 @@ class _ClipEditorState extends State<ClipEditor> {
   String? _lastSource;
   Object? _error;
   Object? _previewError;
-  String? _highlightsFolder;
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
@@ -108,6 +109,7 @@ class _ClipEditorState extends State<ClipEditor> {
   void dispose() {
     _job?.cancel();
     _selectedClip.dispose();
+    _recordingGallery.dispose();
     _lifecycle.dispose();
     unawaited(_positions.cancel());
     unawaited(_playerErrors.cancel());
@@ -518,7 +520,6 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!showGrid &&
         sidebar != null &&
         sidebar.enabled == enabled &&
-        sidebar.initialFolder == _highlightsFolder &&
         sidebar.loadCover == loadCover) {
       return sidebar;
     }
@@ -529,8 +530,7 @@ class _ClipEditorState extends State<ClipEditor> {
       homeNotice: showGrid && _error != null ? _errorPanel() : null,
       selection: _selectedClip,
       loadCover: loadCover,
-      initialFolder: _highlightsFolder,
-      onFolderChanged: (folder) => _highlightsFolder = folder,
+      controller: _recordingGallery,
       onPickVideo: showGrid ? _pickVideo : null,
       onOpen: (path) {
         if (_busy) return;
