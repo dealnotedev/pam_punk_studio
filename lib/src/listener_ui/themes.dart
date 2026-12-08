@@ -15,108 +15,122 @@ class DefaultInputDecoration extends InputDecoration {
 }
 
 class Themes {
-  static ThemeData light = ThemeData.light(useMaterial3: false).copyWith(
-    scaffoldBackgroundColor: const Color(0xFFF6F7FA),
-    dividerColor: const Color(0xFFE2E6EE),
-    splashColor: const Color(0xFF6441A5).withValues(alpha: 0.08),
-    highlightColor: const Color(0xFF6441A5).withValues(alpha: 0.05),
-    textSelectionTheme: const TextSelectionThemeData(
-      cursorColor: Color(0xFF6441A5),
-      selectionColor: Color(0x336441A5),
-      selectionHandleColor: Color(0xFF6441A5),
-    ),
-    colorScheme:
-        ColorScheme.fromSwatch(
-          primarySwatch: Colors.deepPurple,
-          brightness: Brightness.light,
-          backgroundColor: const Color(0xFFF6F7FA),
-        ).copyWith(
-          primary: const Color(0xFF6441A5),
-          secondary: const Color(0xFF0F8B8D),
-          surface: const Color(0xFFF6F7FA),
-        ),
+  static final light = _theme(
+    brightness: Brightness.light,
+    surface: const Color(0xFFF2F0FB),
+    divider: const Color(0xFFDDD7EE),
+    violet: const Color(0xFF5834BF),
+    cyan: const Color(0xFF007487),
+    onAccent: Colors.white,
   );
 
-  static ThemeData dark = ThemeData.dark(useMaterial3: false).copyWith(
-    scaffoldBackgroundColor: const Color(0xFF101216),
-    dividerColor: const Color(0xFF2A3038),
-    splashColor: const Color(0xFFA98EFF).withValues(alpha: 0.12),
-    highlightColor: const Color(0xFFA98EFF).withValues(alpha: 0.07),
-    textSelectionTheme: const TextSelectionThemeData(
-      cursorColor: Color(0xFFA98EFF),
-      selectionColor: Color(0x44A98EFF),
-      selectionHandleColor: Color(0xFFA98EFF),
-    ),
-    colorScheme:
+  static final dark = _theme(
+    brightness: Brightness.dark,
+    surface: const Color(0xFF101126),
+    divider: const Color(0xFF353759),
+    violet: const Color(0xFFA58AFF),
+    cyan: const Color(0xFF56E6FF),
+    onAccent: const Color(0xFF101126),
+  );
+
+  static const _lime = Color(0xFFD6FA58);
+
+  static ThemeData _theme({
+    required Brightness brightness,
+    required Color surface,
+    required Color divider,
+    required Color violet,
+    required Color cyan,
+    required Color onAccent,
+  }) {
+    final scheme =
         ColorScheme.fromSwatch(
           primarySwatch: Colors.deepPurple,
-          brightness: Brightness.dark,
-          backgroundColor: const Color(0xFF101216),
+          brightness: brightness,
+          backgroundColor: surface,
         ).copyWith(
-          primary: const Color(0xFFA98EFF),
-          secondary: const Color(0xFF57C7C9),
-          surface: const Color(0xFF101216),
-        ),
-  );
+          primary: violet,
+          onPrimary: onAccent,
+          secondary: cyan,
+          onSecondary: onAccent,
+          surface: surface,
+          onSurface: brightness == Brightness.dark
+              ? const Color(0xFFF7F4FF)
+              : const Color(0xFF201A36),
+        );
+    return ThemeData(
+      useMaterial3: false,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: surface,
+      dividerColor: divider,
+      splashColor: violet.withValues(alpha: 0.14),
+      highlightColor: violet.withValues(alpha: 0.08),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: violet,
+        selectionColor: violet.withValues(alpha: 0.24),
+        selectionHandleColor: violet,
+      ),
+    );
+  }
 }
 
 extension ThemeExt on ThemeData {
   Color get textColorPrimary =>
-      dark ? const Color(0xFFF3F5F7) : const Color(0xFF171A1F);
+      dark ? const Color(0xFFF7F4FF) : const Color(0xFF201A36);
 
   bool get dark => brightness == Brightness.dark;
 
   Color get textColorSecondary =>
-      dark ? const Color(0xFFA2A9B4) : const Color(0xFF68707D);
+      dark ? const Color(0xFFB2B4D4) : const Color(0xFF5C5570);
 
   Color get textColorDisabled =>
-      dark ? const Color(0xFF5D6570) : const Color(0xFFB0B7C3);
+      dark ? const Color(0xFF777694) : const Color(0xFFA099B1);
 
   Color get surfacePrimary => colorScheme.surface;
 
-  Color get surfaceSecondary =>
-      dark ? const Color(0xFF171A1F) : const Color(0xFFFFFFFF);
+  Color get surfaceSecondary => dark ? const Color(0xFF181A35) : Colors.white;
 
   Color get surfaceTertiary =>
-      dark ? const Color(0xFF1D2229) : const Color(0xFFF0F3F8);
+      dark ? const Color(0xFF222443) : const Color(0xFFF7F5FE);
+
+  Color get gallerySurface => dark ? const Color(0xFF15172E) : surfaceSecondary;
+
+  Color get galleryCardSurface =>
+      dark ? const Color(0xFF1F213E) : surfaceTertiary;
 
   Color get inputBackground =>
-      dark ? const Color(0xFF111419) : const Color(0xFFF7F8FB);
+      dark ? const Color(0xFF12132C) : const Color(0xFFF2EFFA);
 
-  Color get border => dark ? const Color(0xFF2A3038) : const Color(0xFFDDE3EC);
+  Color get border => dividerColor;
 
-  Color get borderActive =>
-      dark ? const Color(0xFFA98EFF) : const Color(0xFF6441A5);
+  Color get borderActive => accentColor;
 
-  Color get accentColor =>
-      dark ? const Color(0xFFA98EFF) : const Color(0xFF6441A5);
+  Color get accentColor => colorScheme.primary;
 
   Color get accentSubtle =>
-      dark ? const Color(0x332A1E4A) : const Color(0xFFF0ECFF);
+      dark ? const Color(0xFF2B2550) : const Color(0xFFF0EAFF);
 
-  Color get positiveColor =>
-      dark ? const Color(0xFF70D69A) : const Color(0xFF147E42);
+  Color get positiveColor => dark ? Themes._lime : const Color(0xFF466309);
 
   Color get positiveSubtle =>
-      dark ? const Color(0x33235C3A) : const Color(0xFFEAF8EF);
+      dark ? const Color(0xFF353E2B) : const Color(0xFFEFF7DA);
 
-  Color get buttonColorPrimary =>
-      dark ? const Color(0xFFA98EFF) : const Color(0xFF6441A5);
+  Color get buttonColorPrimary => Themes._lime;
 
-  Color get buttonColorSecondary =>
-      dark ? const Color(0xFF1D2229) : const Color(0xFFFFFFFF);
+  Color get buttonTextColorPrimary => const Color(0xFF1B2307);
+
+  Color get buttonColorSecondary => dark ? surfaceTertiary : Colors.white;
 
   Color get buttonColorAlternative =>
-      dark ? const Color(0xFF262C35) : const Color(0xFFEFF2F7);
+      dark ? const Color(0xFF2B2D51) : const Color(0xFFEDE9F9);
 
-  Color get textColorPrimaryInverted =>
-      dark ? const Color(0xFF111419) : const Color(0xFFFFFFFF);
+  Color get textColorPrimaryInverted => colorScheme.onPrimary;
 
   List<BoxShadow> get cardShadow => [
     BoxShadow(
       color: dark
-          ? Colors.black.withValues(alpha: 0.18)
-          : const Color(0xFF1A2433).withValues(alpha: 0.06),
+          ? Colors.black.withValues(alpha: 0.24)
+          : const Color(0xFF2D185C).withValues(alpha: 0.08),
       offset: const Offset(0, 8),
       blurRadius: 20,
     ),

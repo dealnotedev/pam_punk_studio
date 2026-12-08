@@ -73,8 +73,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
   static const _refreshInterval = Duration(seconds: 5);
   static const _recordingCooldown = Duration(seconds: 4);
   static const _coverCacheSize = 64;
-  static const _compactCoverWidth = 48.0;
-  static const _compactDecodeWidth = 96;
+  static const _sidebarDecodeWidth = 560;
+  static const _coverAspectRatio = 16 / 9;
+  static const _captionPadding = EdgeInsets.fromLTRB(10, 7, 10, 9);
+  static const _captionGap = 2.0;
+  static const _clipNameSize = 14.0;
+  static const _clipMetadataSize = 12.0;
+  static const _captionTextHeight = 1.35;
 
   final _covers = <_HighlightClip, Future<File?>>{};
   Future<void> _coverQueue = Future<void>.value();
@@ -130,6 +135,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     final folders = customFolder == null ? _defaultFolders() : [customFolder];
     final cutoff = DateTime.now().subtract(_recordingCooldown);
     final clips = <_HighlightClip>[];
+    final scannedFolders = <String>[];
     String? visibleFolder;
     var hasUnreadableFolders = false;
 
@@ -138,6 +144,16 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
         final root = Directory(folder).absolute;
         try {
           if (!await root.exists()) continue;
+          var resolvedPath = root.path;
+          try {
+            resolvedPath = await root.resolveSymbolicLinks();
+          } on FileSystemException {
+            // The directory may still be readable through its original path.
+          }
+          if (scannedFolders.any((path) => _samePath(path, resolvedPath))) {
+            continue;
+          }
+          scannedFolders.add(resolvedPath);
           visibleFolder ??= root.path;
           await for (final entry in root.list(
             recursive: true,
@@ -248,7 +264,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     final placeholder = Center(
       child: Icon(
         Icons.movie_outlined,
-        size: widget.showGrid ? 34 : 16,
+        size: 28,
         color: theme.textColorSecondary,
       ),
     );
@@ -262,9 +278,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
           if (cover == null) return placeholder;
           return Image.file(
             cover,
-            fit: BoxFit.contain,
+            fit: BoxFit.cover,
             // Keep the decoded image key independent of the window size.
-            cacheWidth: widget.showGrid ? null : _compactDecodeWidth,
+            cacheWidth: widget.showGrid ? null : _sidebarDecodeWidth,
             gaplessPlayback: true,
             excludeFromSemantics: true,
             errorBuilder: (context, error, stackTrace) => placeholder,
@@ -279,6 +295,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final folder = _visibleFolder ?? _customFolder;
+    final title = Semantics(
+      header: true,
+      child: Text(
+        l10n.highlightsTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: widget.showGrid ? 20 : 17,
+          fontWeight: FontWeight.w800,
+          color: theme.textColorPrimary,
+        ),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -292,68 +321,97 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
             padding: widget.showGrid
                 ? const EdgeInsets.fromLTRB(16, 12, 12, 12)
                 : const EdgeInsets.fromLTRB(12, 9, 8, 9),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          l10n.highlightsTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: widget.showGrid ? 17 : 14,
-                            fontWeight: FontWeight.w600,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final pickVideo = widget.showGrid ? widget.onPickVideo : null;
+                final labeledOpen =
+                    constraints.maxWidth >= 440 &&
+                    MediaQuery.textScalerOf(context).scale(12) <= 18;
+                return Row(
+                  children: [
+                    Icon(
+                      Icons.video_library_outlined,
+                      size: 18,
+                      color: theme.colorScheme.secondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (folder == null || _customFolder != null)
+                            title
+                          else
+                            Tooltip(message: folder, child: title),
+                          if (folder != null && _customFolder != null)
+                            Tooltip(
+                              message: folder,
+                              child: Text(
+                                _fileName(folder),
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: theme.textColorSecondary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (pickVideo != null) ...[
+                      if (labeledOpen)
+                        CustomButton(
+                          text: l10n.openVideo,
+                          tooltip: l10n.openVideoTooltip,
+                          style: CustomButtonStyle.secondary,
+                          prefixIcon: Icons.video_file_outlined,
+                          onTap: widget.enabled ? pickVideo : null,
+                        )
+                      else
+                        RippleIcon(
+                          tooltip: l10n.openVideoTooltip,
+                          size: 16,
+                          padding: 6,
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: widget.enabled ? pickVideo : null,
+                          iconWidget: Icon(
+                            Icons.video_file_outlined,
+                            size: 16,
                             color: theme.textColorPrimary,
                           ),
                         ),
-                      ),
-                      if (folder != null)
-                        Tooltip(
-                          message: folder,
-                          child: Text(
-                            _fileName(folder),
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: theme.textColorSecondary,
-                            ),
-                          ),
-                        ),
+                      const SizedBox(width: 5),
                     ],
-                  ),
-                ),
-                RippleIcon(
-                  tooltip: l10n.highlightsChooseFolder,
-                  size: 16,
-                  padding: 6,
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: widget.enabled && !_choosingFolder
-                      ? _chooseFolder
-                      : null,
-                  iconWidget: Icon(
-                    Icons.folder_open_outlined,
-                    size: 16,
-                    color: theme.textColorPrimary,
-                  ),
-                ),
-                RippleIcon(
-                  tooltip: l10n.highlightsRefresh,
-                  size: 16,
-                  padding: 6,
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => unawaited(_scan()),
-                  iconWidget: Icon(
-                    Icons.refresh,
-                    size: 16,
-                    color: theme.textColorPrimary,
-                  ),
-                ),
-              ],
+                    RippleIcon(
+                      tooltip: l10n.highlightsChooseFolder,
+                      size: 16,
+                      padding: 6,
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: widget.enabled && !_choosingFolder
+                          ? _chooseFolder
+                          : null,
+                      iconWidget: Icon(
+                        Icons.folder_open_outlined,
+                        size: 16,
+                        color: theme.textColorPrimary,
+                      ),
+                    ),
+                    RippleIcon(
+                      tooltip: l10n.highlightsRefresh,
+                      size: 16,
+                      padding: 6,
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => unawaited(_scan()),
+                      iconWidget: Icon(
+                        Icons.refresh,
+                        size: 16,
+                        color: theme.textColorPrimary,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -372,40 +430,51 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
 
   Widget _buildClips(BuildContext context) {
     if (_clips.isEmpty) return _buildEmpty(context);
-    if (widget.showGrid) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          const padding = EdgeInsets.all(14);
-          const gap = 12.0;
-          final available = (constraints.maxWidth - padding.horizontal).clamp(
-            1.0,
-            double.infinity,
-          );
-          final columns = (available / 275).floor().clamp(1, 7);
-          final width = (available - (columns - 1) * gap) / columns;
-          final textScaler = MediaQuery.textScalerOf(context);
-          final captionHeight =
-              22 + 1.5 * (textScaler.scale(14) + textScaler.scale(12));
-          return GridView.builder(
-            padding: padding,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
-              crossAxisSpacing: gap,
-              mainAxisSpacing: gap,
-              mainAxisExtent: width * 9 / 16 + captionHeight,
-            ),
-            itemCount: _clips.length,
-            itemBuilder: (context, index) => _buildClip(context, _clips[index]),
-          );
-        },
-      );
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.all(8),
-      itemCount: _clips.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 6),
-      itemBuilder: (context, index) => _buildClip(context, _clips[index]),
+    final textScaler = MediaQuery.textScalerOf(context);
+    final titleHeight = (textScaler.scale(_clipNameSize) * _captionTextHeight)
+        .ceilToDouble();
+    final metadataHeight =
+        (textScaler.scale(_clipMetadataSize) * _captionTextHeight)
+            .ceilToDouble();
+    final captionHeight =
+        titleHeight + metadataHeight + _captionGap + _captionPadding.vertical;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final padding = EdgeInsets.all(widget.showGrid ? 14 : 10);
+        final gap = widget.showGrid ? 12.0 : 9.0;
+        final available = (constraints.maxWidth - padding.horizontal).clamp(
+          1.0,
+          double.infinity,
+        );
+        final columns = widget.showGrid
+            ? (available / 275).floor().clamp(1, 7)
+            : 1;
+        final width = (available - (columns - 1) * gap) / columns;
+        return GridView.builder(
+          padding: padding,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            crossAxisSpacing: gap,
+            mainAxisSpacing: gap,
+            mainAxisExtent: width / _coverAspectRatio + captionHeight,
+          ),
+          itemCount: _clips.length,
+          findChildIndexCallback: _clipIndex,
+          itemBuilder: (context, index) => _buildClip(
+            context,
+            _clips[index],
+            titleHeight: titleHeight,
+            metadataHeight: metadataHeight,
+          ),
+        );
+      },
     );
+  }
+
+  int? _clipIndex(Key key) {
+    if (key is! ValueKey<String>) return null;
+    final index = _clips.indexWhere((clip) => clip.path == key.value);
+    return index < 0 ? null : index;
   }
 
   Widget _buildEmpty(BuildContext context) {
@@ -442,15 +511,18 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 40, color: color),
+              _GalleryEmblem(
+                icon: icon,
+                tint: _hasUnreadableFolders ? color : theme.accentColor,
+              ),
               const SizedBox(height: 12),
               Text(
                 l10n.highlightsEmpty,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: theme.textColorPrimary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(height: 6),
@@ -463,30 +535,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
                   style: style,
                 ),
               ],
-              const SizedBox(height: 14),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (missingFolder)
-                    CustomButton(
-                      text: l10n.highlightsChooseFolder,
-                      style: CustomButtonStyle.secondary,
-                      prefixIcon: Icons.folder_open_outlined,
-                      onTap: widget.enabled && !_choosingFolder
-                          ? _chooseFolder
-                          : null,
-                    ),
-                  if (widget.onPickVideo != null)
-                    CustomButton(
-                      text: l10n.openVideo,
-                      style: CustomButtonStyle.primary,
-                      prefixIcon: Icons.video_file_outlined,
-                      onTap: widget.enabled ? widget.onPickVideo : null,
-                    ),
-                ],
-              ),
+              if (missingFolder) ...[
+                const SizedBox(height: 14),
+                CustomButton(
+                  text: l10n.highlightsChooseFolder,
+                  style: CustomButtonStyle.secondary,
+                  prefixIcon: Icons.folder_open_outlined,
+                  onTap: widget.enabled && !_choosingFolder
+                      ? _chooseFolder
+                      : null,
+                ),
+              ],
             ],
           ),
         ),
@@ -505,7 +564,12 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     );
   }
 
-  Widget _buildClip(BuildContext context, _HighlightClip clip) {
+  Widget _buildClip(
+    BuildContext context,
+    _HighlightClip clip, {
+    required double titleHeight,
+    required double metadataHeight,
+  }) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final localizations = MaterialLocalizations.of(context);
@@ -517,88 +581,96 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
     final subtitle = clip.game.isEmpty
         ? recordedAt
         : l10n.highlightsClipMetadata(clip.game, recordedAt);
-    final radius = BorderRadius.circular(8);
-    final grid = widget.showGrid;
-    final cover = _buildCover(context, clip);
+    const radius = BorderRadius.all(Radius.circular(8));
     final caption = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          clip.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: grid ? 14 : 13,
-            fontWeight: FontWeight.w600,
-            color: theme.textColorPrimary,
+        SizedBox(
+          height: titleHeight,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              clip.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: _clipNameSize,
+                fontWeight: FontWeight.w700,
+                color: theme.textColorPrimary,
+              ),
+            ),
           ),
         ),
-        if (grid) const SizedBox(height: 2),
-        Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: grid ? 12 : 11,
-            color: theme.textColorSecondary,
+        const SizedBox(height: _captionGap),
+        SizedBox(
+          height: metadataHeight,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: _clipMetadataSize,
+                color: theme.textColorSecondary,
+              ),
+            ),
           ),
         ),
       ],
     );
-    final content = InkWell(
-      borderRadius: radius,
-      onTap: widget.enabled ? () => widget.onOpen(clip.path) : null,
-      canRequestFocus: widget.enabled,
-      child: grid
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: cover),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 9,
-                  ),
-                  child: caption,
-                ),
-              ],
-            )
-          : Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: _compactCoverWidth,
-                    height: 30,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: cover,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: caption),
-                ],
-              ),
-            ),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: _buildCover(context, clip)),
+        Padding(padding: _captionPadding, child: caption),
+      ],
     );
+    final VoidCallback? open = widget.enabled
+        ? () => widget.onOpen(clip.path)
+        : null;
     Widget decorate(String? path, Widget child) {
       final selected = _samePath(clip.path, path);
       return Semantics(
         button: true,
         enabled: widget.enabled,
         selected: selected,
+        onTap: open,
         child: Material(
-          color: selected ? theme.accentSubtle : theme.surfaceTertiary,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(
-              color: selected ? theme.accentColor : theme.border,
-              width: selected ? 1 : 0.5,
-            ),
-          ),
+          color: theme.galleryCardSurface,
+          shape: const RoundedRectangleBorder(borderRadius: radius),
           clipBehavior: Clip.antiAlias,
-          child: child,
+          child: Stack(
+            children: [
+              child,
+              Positioned.fill(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: radius,
+                    onTap: open,
+                    canRequestFocus: widget.enabled,
+                    excludeFromSemantics: true,
+                    focusColor: theme.colorScheme.secondary.withValues(
+                      alpha: 0.23,
+                    ),
+                    hoverColor: theme.accentColor.withValues(alpha: 0.11),
+                  ),
+                ),
+              ),
+              if (selected)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 3,
+                  child: IgnorePointer(
+                    child: ColoredBox(color: theme.accentColor),
+                  ),
+                ),
+            ],
+          ),
         ),
       );
     }
@@ -613,6 +685,66 @@ class _HighlightsGalleryState extends State<HighlightsGallery> {
               child: content,
               builder: (context, path, child) => decorate(path, child!),
             ),
+    );
+  }
+}
+
+class _GalleryEmblem extends StatelessWidget {
+  const _GalleryEmblem({required this.icon, required this.tint});
+
+  final IconData icon;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const corners = BorderRadius.only(
+      topRight: Radius.circular(16),
+      bottomLeft: Radius.circular(16),
+    );
+    final secondary = theme.colorScheme.secondary;
+    return SizedBox(
+      width: 124,
+      height: 84,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.rotate(
+            angle: -0.20,
+            child: SizedBox(
+              width: 92,
+              height: 57,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: secondary.withValues(alpha: 0.10),
+                  shape: BeveledRectangleBorder(
+                    borderRadius: corners,
+                    side: BorderSide(color: secondary.withValues(alpha: 0.62)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 82,
+            height: 56,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [theme.accentSubtle, theme.inputBackground],
+                ),
+                shape: BeveledRectangleBorder(
+                  borderRadius: corners,
+                  side: BorderSide(color: tint.withValues(alpha: 0.78)),
+                ),
+              ),
+              child: Icon(icon, size: 28, color: tint),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

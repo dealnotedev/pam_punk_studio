@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'l10n/app_localizations.dart';
+import 'src/desktop_header.dart';
 import 'src/editor.dart';
 import 'src/listener_ui/themes.dart';
 
@@ -49,9 +50,12 @@ class PamPunkStudioApp extends StatelessWidget {
         ...GlobalMaterialLocalizations.delegates,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
+      themeMode: ThemeMode.dark,
       theme: Themes.light,
       darkTheme: Themes.dark,
-      home: ClipEditor(initialSource: source, customFrame: customFrame),
+      builder: (context, child) =>
+          DesktopFrame(customFrame: customFrame, child: child!),
+      home: ClipEditor(initialSource: source),
     );
   }
 }

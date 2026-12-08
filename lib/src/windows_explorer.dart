@@ -30,8 +30,45 @@ class WindowsExplorer {
     // Pass the file path through the environment to preserve special characters.
     const command = r'''
 $ErrorActionPreference = 'Stop'
-$explorer = Join-Path $env:SystemRoot 'explorer.exe'
-Start-Process -FilePath $explorer -ArgumentList ('/select,"' + $env:PAM_PUNK_STUDIO_EXPORT_FILE + '"')
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ExportFileExplorer
+{
+    [DllImport("ole32.dll")]
+    private static extern int CoInitialize(IntPtr reserved);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoUninitialize();
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHParseDisplayName(
+        string path, IntPtr bindContext, out IntPtr item, uint attributes, IntPtr resultAttributes);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHOpenFolderAndSelectItems(
+        IntPtr folder, uint count, IntPtr items, uint flags);
+
+    public static void Reveal(string path)
+    {
+        Marshal.ThrowExceptionForHR(CoInitialize(IntPtr.Zero));
+        IntPtr item = IntPtr.Zero;
+        try
+        {
+            Marshal.ThrowExceptionForHR(SHParseDisplayName(path, IntPtr.Zero, out item, 0, IntPtr.Zero));
+            // With zero child items, Shell opens this item's parent and selects it.
+            Marshal.ThrowExceptionForHR(SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0));
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(item);
+            CoUninitialize();
+        }
+    }
+}
+'@
+[ExportFileExplorer]::Reveal($env:PAM_PUNK_STUDIO_EXPORT_FILE)
 ''';
     final bytes = <int>[
       for (final unit in command.codeUnits) ...[unit & 255, unit >> 8],
@@ -42,6 +79,7 @@ Start-Process -FilePath $explorer -ArgumentList ('/select,"' + $env:PAM_PUNK_STU
         '-NoLogo',
         '-NoProfile',
         '-NonInteractive',
+        '-Sta',
         '-EncodedCommand',
         base64Encode(bytes),
       ],

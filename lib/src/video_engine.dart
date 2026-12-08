@@ -13,11 +13,15 @@ final class VideoInfo {
     required this.path,
     required this.duration,
     required this.hasAudio,
+    this.frameSize,
+    this.averageFrameRate,
   });
 
   final String path;
   final Duration duration;
   final bool hasAudio;
+  final ({int width, int height})? frameSize;
+  final double? averageFrameRate;
 }
 
 final class EncodeProgress {
@@ -94,6 +98,8 @@ final class VideoEngine {
   VideoEngine._(this._ffmpeg, this._ffprobe);
 
   static const maxOutputBytes = 10000000;
+  static const outputWidth = 1280;
+  static const outputHeight = 720;
   static const maxAttempts = 4;
   static const _initialTargetBytes = 9800000;
   static const _retryTargetBytes = 9700000;
@@ -141,7 +147,7 @@ final class VideoEngine {
         '-v',
         'error',
         '-show_entries',
-        'format=duration:stream=codec_type,duration:'
+        'format=duration:stream=codec_type,duration,width,height,avg_frame_rate:'
             'stream_disposition=attached_pic',
         '-of',
         'json',
@@ -166,17 +172,24 @@ final class VideoEngine {
     });
     if (videoStreams.isEmpty) throw VideoFailure.videoTrackMissing;
 
+    final primaryVideo = videoStreams.first;
     final format = metadata['format'] as Map?;
     final duration =
-        _parseDuration(videoStreams.first['duration']) ??
+        _parseDuration(primaryVideo['duration']) ??
         _parseDuration(format?['duration']);
     if (duration == null) {
       throw VideoFailure.durationUnknown;
     }
+    final width = primaryVideo['width'];
+    final height = primaryVideo['height'];
     return VideoInfo(
       path: input.path,
       duration: duration,
       hasAudio: streams.any((stream) => stream['codec_type'] == 'audio'),
+      frameSize: width is int && width > 0 && height is int && height > 0
+          ? (width: width, height: height)
+          : null,
+      averageFrameRate: _parseFrameRate(primaryVideo['avg_frame_rate']),
     );
   }
 
@@ -473,7 +486,7 @@ final class VideoEngine {
       '-map',
       '0:V:0',
       '-vf',
-      '${_fitAndPad(1280, 720)},fps=60',
+      '${_fitAndPad(outputWidth, outputHeight)},fps=60',
       '-c:v',
       codec == VideoCodec.hevc ? 'libx265' : 'libx264',
       '-preset',
@@ -636,6 +649,21 @@ final class VideoEngine {
     if (seconds == null || !seconds.isFinite || seconds <= 0) return null;
     final microseconds = (seconds * Duration.microsecondsPerSecond).round();
     return microseconds > 0 ? Duration(microseconds: microseconds) : null;
+  }
+
+  static double? _parseFrameRate(Object? value) {
+    if (value is! String) return null;
+    final fraction = value.split('/');
+    if (fraction.length != 2) return null;
+    final numerator = int.tryParse(fraction.first);
+    final denominator = int.tryParse(fraction.last);
+    if (numerator == null ||
+        numerator <= 0 ||
+        denominator == null ||
+        denominator <= 0) {
+      return null;
+    }
+    return numerator / denominator;
   }
 
   static String _timestamp(Duration duration) {

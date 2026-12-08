@@ -1,10 +1,10 @@
 # Pam Punk Studio
 
-A clip editor for Windows. Drag a video into the window, set the trim points on the timeline, and click **Convert**. Press Space to play or pause the selection and Ctrl+O to open a file.
+A clip editor for Windows. Drag a video into the window, set the trim points on the timeline, and click **Export clip**. Press Space to play or pause the selection and Ctrl+O to open a file.
 
-The interface uses the Twitch Listener theme and components. The light and dark themes follow Windows settings. UI text is stored in `lib/l10n/app_en.arb`.
+Pam Punk Studio uses a dark theme with violet, cyan, and lime accents. Use **Open video** in the gallery or press Ctrl+O from the editor. The arrow beside the clip title returns to the gallery. UI text is stored in `lib/l10n/app_en.arb`.
 
-H.265 is the default export codec. H.264 is also available. Both profiles save an MP4 in `%USERPROFILE%\Videos\Pam Punk Studio`, fit the image into 1280×720 while preserving its aspect ratio, and export at 60 fps. The file must be smaller than 10,000,000 bytes. Progress shows the current FFmpeg pass, an approximate percentage, and retries if the output exceeds the limit. After exporting, click **Open folder** to find the MP4.
+H.265 is the default export codec. H.264 is also available. Both profiles save an MP4 in `%USERPROFILE%\Videos\Pam Punk Studio`, fit the image into 1280×720 while preserving its aspect ratio, and export at 60 fps. The file must be smaller than 10,000,000 bytes. In the export sheet, the crystal and progress meter respond to FFmpeg, with the current pass, estimated percentage, speed, and any retries shown alongside them. Reduced motion keeps the effect still between progress updates. Click **Cancel** during encoding. When encoding finishes, the same sheet shows the video player and **Show in File Explorer**.
 
 ## Build
 

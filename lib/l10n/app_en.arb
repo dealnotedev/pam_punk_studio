@@ -10,8 +10,8 @@
     }
   },
   "conversionCanceled": "Conversion canceled.",
-  "outputFolderOpenFailed": "Could not open the folder. {details}",
-  "@outputFolderOpenFailed": {
+  "showInExplorerFailed": "Could not show the file in File Explorer. {details}",
+  "@showInExplorerFailed": {
     "placeholders": {
       "details": {
         "type": "String"
@@ -20,11 +20,9 @@
   },
   "dropSupportedVideo": "Drop a video file such as MP4, MKV, or MOV.",
   "backToGallery": "Back to the gallery",
-  "backToHighlights": "Back to highlights",
   "highlightsTitle": "NVIDIA Highlights",
   "openVideo": "Open video",
   "openVideoTooltip": "Open video (Ctrl+O)",
-  "openVideoShortcut": "Ctrl+O",
   "openingVideo": "Opening {fileName}…",
   "@openingVideo": {
     "placeholders": {
@@ -34,6 +32,30 @@
     }
   },
   "previewUnavailable": "Preview unavailable. You can still trim and export the video.",
+  "clipEditor": "Clip editor",
+  "clipPreview": "Preview",
+  "clipTimeline": "Timeline",
+  "sourceVideoFormat": "Source · {format}",
+  "@sourceVideoFormat": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceFrameSize": "{width} × {height}",
+  "@sourceFrameSize": {
+    "placeholders": {
+      "width": { "type": "int" },
+      "height": { "type": "int" }
+    }
+  },
+  "sourceFrameRate": "{rate} fps",
+  "@sourceFrameRate": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
   "pausePlaybackShortcut": "Pause (Space)",
   "playSegmentShortcut": "Play selection (Space)",
   "playbackPosition": "{position} / {duration}",
@@ -72,19 +94,24 @@
   "videoCodec": "Video codec",
   "hevcCodec": "H.265",
   "avcCodec": "H.264",
-  "exportFileProfile": "MP4 · 720p60 · < 10 MB",
-  "cancel": "Cancel",
-  "convert": "Convert",
+  "exportFileProfile": "MP4 · 720p / 60 fps · < 10 MB",
+  "exportClip": "Export clip",
+  "encodingVideo": "Encoding video",
   "conversionProgress": "Conversion progress",
   "stoppingFfmpeg": "Stopping FFmpeg…",
   "startingFfmpeg": "Starting FFmpeg…",
-  "encodingProgress": "Pass {pass} of 2 · ~{percentage}%{retries, plural, =0{} other{ · Retry {retries}}}",
+  "estimatedExportPercentage": "~{percentage}%",
+  "@estimatedExportPercentage": {
+    "placeholders": {
+      "percentage": {
+        "type": "int"
+      }
+    }
+  },
+  "encodingProgress": "Pass {pass} of 2{retries, plural, =0{} other{ · Retry {retries}}}",
   "@encodingProgress": {
     "placeholders": {
       "pass": {
-        "type": "int"
-      },
-      "percentage": {
         "type": "int"
       },
       "retries": {
@@ -103,7 +130,13 @@
       }
     }
   },
-  "openFolder": "Open folder",
+  "exportComplete": "Export complete",
+  "exportFailed": "Export failed",
+  "cancelExport": "Cancel export",
+  "exportPreviewUnavailable": "The exported video could not be played here.",
+  "playExportedVideo": "Play exported video",
+  "pauseExportedVideo": "Pause exported video",
+  "showInExplorer": "Show in File Explorer",
   "dropVideoHere": "Drop the video here",
   "appTitle": "Pam Punk Studio",
   "highlightsChooseFolder": "Choose clips folder",
@@ -187,5 +220,5 @@
       }
     }
   },
-  "errorWindowsExplorerUnavailable": "Opening the export folder is available on Windows only."
+  "errorWindowsExplorerUnavailable": "File Explorer is available on Windows only."
 }

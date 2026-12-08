@@ -1,0 +1,486 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../l10n/app_localizations.dart';
+import 'encoding_effect.dart';
+import 'listener_ui/buttons.dart';
+import 'listener_ui/ripple_icon.dart';
+import 'listener_ui/themes.dart';
+import 'localized_failure.dart';
+import 'video_engine.dart';
+import 'windows_explorer.dart';
+
+typedef StartEncoding = Future<EncodeTask> Function(
+  ValueChanged<EncodeProgress> onProgress,
+);
+
+Future<bool?> showExportSheet(
+  BuildContext context, {
+  required String sourceName,
+  required VideoCodec codec,
+  required StartEncoding startEncoding,
+}) {
+  return showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    useRootNavigator: false,
+    animationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : null,
+    builder: (context) => _ExportSheet(
+      sourceName: sourceName,
+      codec: codec,
+      startEncoding: startEncoding,
+    ),
+  );
+}
+
+class _ExportSheet extends StatefulWidget {
+  const _ExportSheet({
+    required this.sourceName,
+    required this.codec,
+    required this.startEncoding,
+  });
+
+  final String sourceName;
+  final VideoCodec codec;
+  final StartEncoding startEncoding;
+
+  @override
+  State<_ExportSheet> createState() => _ExportSheetState();
+}
+
+class _ExportSheetState extends State<_ExportSheet> {
+  EncodeTask? _task;
+  EncodeProgress? _progress;
+  File? _output;
+  Object? _encodeError;
+  bool _cancelling = false;
+  bool _revealing = false;
+  Object? _revealError;
+
+  bool get _encoding => _output == null && _encodeError == null;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_encode());
+  }
+
+  @override
+  void dispose() {
+    _task?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _encode() async {
+    try {
+      final task = await widget.startEncoding((progress) {
+        if (mounted && !_cancelling) setState(() => _progress = progress);
+      });
+      if (!mounted || _cancelling) task.cancel();
+      _task = task;
+      final output = await task.result;
+      if (mounted) setState(() => _output = output);
+    } on EncodeCancelled {
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _encodeError = error);
+    } finally {
+      _task = null;
+    }
+  }
+
+  void _close() {
+    if (!_encoding) {
+      Navigator.of(context).pop();
+      return;
+    }
+    if (_cancelling) return;
+    setState(() => _cancelling = true);
+    _task?.cancel();
+  }
+
+  Future<void> _reveal(File output) async {
+    setState(() {
+      _revealing = true;
+      _revealError = null;
+    });
+    try {
+      await WindowsExplorer.revealFile(output.path);
+    } catch (error) {
+      if (mounted) setState(() => _revealError = error);
+    } finally {
+      if (mounted) setState(() => _revealing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final output = _output;
+    final error = _encodeError;
+    final frameColor = output != null
+        ? theme.positiveColor
+        : error != null
+        ? theme.colorScheme.error
+        : theme.accentColor;
+    final Widget media;
+    if (output != null) {
+      media = Center(
+        key: const ValueKey('preview'),
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+          ),
+          child: AspectRatio(
+            aspectRatio: VideoEngine.outputWidth / VideoEngine.outputHeight,
+            child: ClipPath(
+              clipper: const ShapeBorderClipper(
+                shape: BeveledRectangleBorder(
+                  borderRadius: BorderRadius.only(
+                    topLeft: Radius.circular(8),
+                    bottomRight: Radius.circular(12),
+                  ),
+                ),
+              ),
+              child: _ExportPreview(output: output),
+            ),
+          ),
+        ),
+      );
+    } else if (error != null) {
+      media = Center(
+        key: const ValueKey('error'),
+        heightFactor: 1,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: SelectableText(
+            localizedFailure(error, l10n),
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ),
+      );
+    } else {
+      media = _encodingProgress(l10n);
+    }
+
+    return PopScope<bool>(
+      canPop: !_encoding,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _encoding) _close();
+      },
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+        child: Focus(
+          autofocus: true,
+          skipTraversal: true,
+          child: Dialog(
+            backgroundColor: theme.surfaceSecondary,
+            surfaceTintColor: Colors.transparent,
+            insetPadding: const EdgeInsets.all(16),
+            constraints: const BoxConstraints(maxWidth: 620),
+            shape: BeveledRectangleBorder(
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(18),
+                topRight: Radius.circular(6),
+                bottomRight: Radius.circular(18),
+                bottomLeft: Radius.circular(6),
+              ),
+              side: BorderSide(color: frameColor.withValues(alpha: 0.7)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _header(l10n, output),
+                  const SizedBox(height: 12),
+                  AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    child: media,
+                  ),
+                  const SizedBox(height: 12),
+                  _footer(l10n, output),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(AppLocalizations l10n, File? output) {
+    final theme = Theme.of(context);
+    final filename = output?.uri.pathSegments.last ?? widget.sourceName;
+    final (title, icon, color) = _encoding
+        ? (l10n.encodingVideo, Icons.bolt_rounded, theme.accentColor)
+        : output != null
+        ? (l10n.exportComplete, Icons.check_circle_outline, theme.positiveColor)
+        : (l10n.exportFailed, Icons.error_outline, theme.colorScheme.error);
+    return Row(
+      children: [
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: color.withValues(alpha: 0.14),
+            shape: const BeveledRectangleBorder(
+              borderRadius: BorderRadius.only(
+                topRight: Radius.circular(8),
+                bottomLeft: Radius.circular(8),
+              ),
+            ),
+          ),
+          child: SizedBox.square(
+            dimension: 38,
+            child: Icon(icon, color: color),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                liveRegion: true,
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: theme.textColorPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                filename,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: theme.textColorSecondary),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        RippleIcon(
+          size: 18,
+          padding: 11,
+          background: theme.surfaceTertiary,
+          borderRadius: BorderRadius.circular(6),
+          iconWidget: Icon(
+            Icons.close,
+            size: 18,
+            color: theme.textColorPrimary,
+          ),
+          tooltip: _encoding
+              ? l10n.cancelExport
+              : MaterialLocalizations.of(context).closeButtonLabel,
+          onTap: _encoding && _cancelling ? null : _close,
+        ),
+      ],
+    );
+  }
+
+  Widget _encodingProgress(AppLocalizations l10n) {
+    final progress = _progress;
+    String status;
+    if (_cancelling) {
+      status = l10n.stoppingFfmpeg;
+    } else if (progress == null) {
+      status = l10n.startingFfmpeg;
+    } else {
+      status = l10n.encodingProgress(progress.pass, progress.attempt - 1);
+      if (progress.speed case final speed?) {
+        status = l10n.encodingProgressWithSpeed(status, speed);
+      }
+    }
+    return EncodingEffect(
+      key: const ValueKey('progress'),
+      progress: progress?.overallFraction,
+      percentage: progress == null
+          ? null
+          : l10n.estimatedExportPercentage(
+              (progress.overallFraction * 100).floor(),
+            ),
+      status: status,
+      semanticsLabel: l10n.conversionProgress,
+      stopping: _cancelling,
+    );
+  }
+
+  Widget _footer(AppLocalizations l10n, File? output) {
+    final theme = Theme.of(context);
+    final codec = widget.codec == VideoCodec.hevc
+        ? l10n.hevcCodec
+        : l10n.avcCodec;
+    final revealError = _revealError;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (revealError != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                l10n.showInExplorerFailed(localizedFailure(revealError, l10n)),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+          ),
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          overflowAlignment: OverflowBarAlignment.end,
+          spacing: 12,
+          overflowSpacing: 8,
+          children: [
+            Text(
+              '$codec · ${l10n.exportFileProfile}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.textColorSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (_encoding)
+              CustomButton(
+                style: CustomButtonStyle.secondary,
+                text: MaterialLocalizations.of(context).cancelButtonLabel,
+                onTap: _cancelling ? null : _close,
+              ),
+            if (output != null)
+              CustomButton(
+                style: CustomButtonStyle.primary,
+                prefixIcon: Icons.folder_open_outlined,
+                text: l10n.showInExplorer,
+                loading: _revealing,
+                onTap: _revealing ? null : () => _reveal(output),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _ExportPreview extends StatefulWidget {
+  const _ExportPreview({required this.output});
+
+  final File output;
+
+  @override
+  State<_ExportPreview> createState() => _ExportPreviewState();
+}
+
+class _ExportPreviewState extends State<_ExportPreview> {
+  late final Player _player;
+  late final VideoController _controller;
+  late final StreamSubscription<String> _playerErrors;
+  bool _previewFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _player = Player();
+    _controller = VideoController(_player);
+    _playerErrors = _player.stream.error.listen((_) => _previewUnavailable());
+    unawaited(_openPreview());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_playerErrors.cancel());
+    unawaited(_player.dispose());
+    super.dispose();
+  }
+
+  Future<void> _openPreview() async {
+    try {
+      await _player.open(Media(widget.output.path), play: false);
+    } catch (_) {
+      _previewUnavailable();
+    }
+  }
+
+  void _previewUnavailable() {
+    if (mounted) setState(() => _previewFailed = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    if (_previewFailed) {
+      return Center(child: Text(l10n.exportPreviewUnavailable));
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // media_kit_video's controls use Flutter's legacy Material types.
+        // ignore: deprecated_member_use
+        MaterialUiCompatibilityBridge(
+          child: MaterialDesktopVideoControlsTheme(
+            normal: MaterialDesktopVideoControlsThemeData(
+              playAndPauseOnTap: true,
+              toggleFullscreenOnDoublePress: false,
+              keyboardShortcuts: {
+                const SingleActivator(LogicalKeyboardKey.space):
+                    _player.playOrPause,
+              },
+              bottomButtonBar: const [
+                MaterialDesktopVolumeButton(),
+                MaterialDesktopPositionIndicator(),
+              ],
+            ),
+            fullscreen: kDefaultMaterialDesktopVideoControlsThemeDataFullscreen,
+            child: Video(
+              controller: _controller,
+              controls: MaterialDesktopVideoControls,
+            ),
+          ),
+        ),
+        StreamBuilder<bool>(
+          stream: _player.stream.playing,
+          initialData: _player.state.playing,
+          builder: (context, snapshot) {
+            final playing = snapshot.data ?? false;
+            return Center(
+              child: RippleIcon(
+                size: 24,
+                padding: 10,
+                background: const Color(0xDC15132D),
+                borderRadius: BorderRadius.circular(12),
+                tooltip: playing
+                    ? l10n.pauseExportedVideo
+                    : l10n.playExportedVideo,
+                onTap: _player.playOrPause,
+                iconWidget: Icon(
+                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 24,
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}

@@ -7,15 +7,35 @@ import '../l10n/app_localizations.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
 
-class DesktopHeader extends StatefulWidget {
-  const DesktopHeader({
+class DesktopFrame extends StatelessWidget {
+  const DesktopFrame({
     super.key,
     required this.customFrame,
-    required this.actions,
+    required this.child,
   });
 
   final bool customFrame;
-  final List<Widget> actions;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // Navigator barriers cover only the workspace. This overlay hosts title-bar tooltips.
+    return Overlay.wrap(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DesktopHeader(customFrame: customFrame),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class DesktopHeader extends StatefulWidget {
+  const DesktopHeader({super.key, required this.customFrame});
+
+  final bool customFrame;
 
   @override
   State<DesktopHeader> createState() => _DesktopHeaderState();
@@ -50,12 +70,6 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
   @override
   void onWindowUnmaximize() => setState(() => _maximized = false);
 
-  Widget _captionIcon(String name, Color color) => ImageIcon(
-    AssetImage('assets/listener_ui/ic_${name}_white_16dp.png'),
-    size: 16,
-    color: color,
-  );
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -65,27 +79,55 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          Icon(Icons.content_cut, size: 19, color: theme.accentColor),
-          const SizedBox(width: 12),
+          DecoratedBox(
+            decoration: ShapeDecoration(
+              color: theme.colorScheme.secondary.withValues(alpha: 0.13),
+              shape: const BeveledRectangleBorder(
+                borderRadius: BorderRadius.only(
+                  topRight: Radius.circular(8),
+                  bottomLeft: Radius.circular(8),
+                ),
+              ),
+            ),
+            child: SizedBox.square(
+              dimension: 25,
+              child: Icon(
+                Icons.bolt_rounded,
+                size: 20,
+                color: theme.colorScheme.secondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
-              l10n.appTitle,
+              l10n.appTitle.toUpperCase(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: theme.textColorPrimary,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
+                fontSize: 16,
+                letterSpacing: 0.45,
+                fontWeight: FontWeight.w800,
+                fontStyle: FontStyle.italic,
               ),
             ),
           ),
         ],
       ),
     );
-    return Container(
+    final toolbar = Container(
       height: 42,
       decoration: BoxDecoration(
-        color: theme.surfaceSecondary,
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.centerStart,
+          end: AlignmentDirectional.centerEnd,
+          colors: [
+            theme.dark ? const Color(0xFF292050) : theme.accentSubtle,
+            theme.surfaceSecondary,
+          ],
+          stops: const [0, 0.34],
+        ),
         border: Border(bottom: BorderSide(color: theme.border, width: 0.5)),
         boxShadow: [
           BoxShadow(
@@ -95,48 +137,83 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
           ),
         ],
       ),
-      child: Row(
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Expanded(
-            child: widget.customFrame ? DragToMoveArea(child: title) : title,
+          Row(
+            children: [
+              Expanded(
+                child: widget.customFrame
+                    ? DragToMoveArea(child: title)
+                    : title,
+              ),
+              if (widget.customFrame) ...[
+                const SizedBox(width: 5),
+                RippleIcon(
+                  size: 16,
+                  iconWidget: Icon(
+                    Icons.remove,
+                    size: 16,
+                    color: theme.textColorPrimary,
+                  ),
+                  tooltip: l10n.windowMinimize,
+                  borderRadius: iconRadius,
+                  onTap: windowManager.minimize,
+                ),
+                RippleIcon(
+                  size: 16,
+                  iconWidget: Icon(
+                    _maximized ? Icons.filter_none : Icons.open_in_full,
+                    size: _maximized ? 15 : 16,
+                    color: theme.textColorPrimary,
+                  ),
+                  tooltip: _maximized
+                      ? l10n.windowRestore
+                      : l10n.windowMaximize,
+                  borderRadius: iconRadius,
+                  onTap: _maximized
+                      ? windowManager.unmaximize
+                      : windowManager.maximize,
+                ),
+                RippleIcon(
+                  size: 16,
+                  iconWidget: Icon(
+                    Icons.close,
+                    size: 16,
+                    color: theme.textColorPrimary,
+                  ),
+                  tooltip: l10n.windowClose,
+                  borderRadius: iconRadius,
+                  hoverColor: const Color(0xFFD4183D),
+                  onTap: windowManager.close,
+                ),
+              ],
+              const SizedBox(width: 8),
+            ],
           ),
-          ...widget.actions,
-          if (widget.customFrame) ...[
-            const SizedBox(width: 5),
-            RippleIcon(
-              size: 16,
-              iconWidget: _captionIcon('minimize', theme.textColorPrimary),
-              tooltip: l10n.windowMinimize,
-              borderRadius: iconRadius,
-              onTap: windowManager.minimize,
+          PositionedDirectional(
+            start: 0,
+            bottom: 0,
+            width: 210,
+            height: 1,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart,
+                    end: AlignmentDirectional.centerEnd,
+                    colors: [
+                      theme.accentColor,
+                      theme.accentColor.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
             ),
-            RippleIcon(
-              size: 16,
-              iconWidget: _maximized
-                  ? Icon(
-                      Icons.filter_none,
-                      size: 15,
-                      color: theme.textColorPrimary,
-                    )
-                  : _captionIcon('maximize', theme.textColorPrimary),
-              tooltip: _maximized ? l10n.windowRestore : l10n.windowMaximize,
-              borderRadius: iconRadius,
-              onTap: _maximized
-                  ? windowManager.unmaximize
-                  : windowManager.maximize,
-            ),
-            RippleIcon(
-              size: 16,
-              iconWidget: _captionIcon('close', theme.textColorPrimary),
-              tooltip: l10n.windowClose,
-              borderRadius: iconRadius,
-              hoverColor: const Color(0xFFD4183D),
-              onTap: windowManager.close,
-            ),
-          ],
-          const SizedBox(width: 8),
+          ),
         ],
       ),
     );
+    return Material(type: MaterialType.transparency, child: toolbar);
   }
 }

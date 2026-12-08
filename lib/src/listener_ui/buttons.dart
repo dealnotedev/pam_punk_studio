@@ -31,44 +31,62 @@ class CustomButton extends StatelessWidget {
     final theme = this.theme ?? Theme.of(context);
     final Color color;
     final Color textColor;
-    final BoxBorder? border;
+    final ShapeBorder shape;
     switch (style) {
       case CustomButtonStyle.primary:
         color = theme.buttonColorPrimary;
-        textColor = theme.textColorPrimaryInverted;
-        border = null;
+        textColor = theme.buttonTextColorPrimary;
+        shape = BeveledRectangleBorder(
+          borderRadius: const BorderRadius.only(
+            topRight: Radius.circular(9),
+            bottomLeft: Radius.circular(9),
+          ),
+          side: theme.dark
+              ? BorderSide.none
+              : BorderSide(color: theme.positiveColor.withValues(alpha: 0.56)),
+        );
       case CustomButtonStyle.secondary:
         color = theme.buttonColorSecondary;
         textColor = theme.textColorPrimary;
-        border = Border.all(
-          color: theme.border,
-          strokeAlign: BorderSide.strokeAlignOutside,
-          width: 0.5,
+        shape = RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(6),
+          side: BorderSide(color: theme.border, width: 0.5),
         );
     }
 
-    final radius = BorderRadius.circular(6);
+    final primary = style == CustomButtonStyle.primary;
+    final defaultPadding = primary
+        ? const EdgeInsets.symmetric(horizontal: 16, vertical: 11)
+        : const EdgeInsets.symmetric(horizontal: 12, vertical: 7);
     final foreground = textColor.withValues(alpha: onTap != null ? 1 : 0.75);
     final button = Material(
       color: color.withValues(alpha: onTap != null ? 1 : 0.56),
-      borderRadius: radius,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        borderRadius: radius,
+        customBorder: shape,
         onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(border: border, borderRadius: radius),
-          padding:
-              padding ??
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        hoverColor: primary ? textColor.withValues(alpha: 0.10) : null,
+        focusColor: primary ? textColor.withValues(alpha: 0.20) : null,
+        child: Padding(
+          padding: padding ?? defaultPadding,
           child: Row(
+            mainAxisAlignment: primary
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               if (loading)
                 SizedBox.square(
-                  dimension: 10,
-                  child: CircularProgressIndicator(
-                    color: foreground,
-                    strokeWidth: 1.5,
+                  dimension: prefixIcon == null ? 10 : 16,
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: 10,
+                      child: CircularProgressIndicator(
+                        color: foreground,
+                        strokeWidth: 1.5,
+                      ),
+                    ),
                   ),
                 )
               else if (prefixIcon != null)
@@ -81,7 +99,7 @@ class CustomButton extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
                       color: foreground,
                     ),
                   ),
@@ -97,13 +115,19 @@ class CustomButton extends StatelessWidget {
         ),
       ),
     );
+    final sizedButton = primary
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 188),
+            child: button,
+          )
+        : button;
     final tooltip = this.tooltip;
     return Semantics(
       button: true,
       enabled: onTap != null,
       child: tooltip == null
-          ? button
-          : Tooltip(message: tooltip, child: button),
+          ? sizedButton
+          : Tooltip(message: tooltip, child: sizedButton),
     );
   }
 }

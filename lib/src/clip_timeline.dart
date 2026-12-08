@@ -6,16 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import 'listener_ui/themes.dart';
 
-String timecode(Duration value) {
+String timecode(Duration value, {bool showMilliseconds = true}) {
   String two(int part) => part.toString().padLeft(2, '0');
   final hours = value.inHours;
   final minutes = two(value.inMinutes.remainder(60));
   final seconds = two(value.inSeconds.remainder(60));
+  final clock = '${hours > 0 ? '${two(hours)}:' : ''}$minutes:$seconds';
+  if (!showMilliseconds) return clock;
   final milliseconds = value.inMilliseconds
       .remainder(1000)
       .toString()
       .padLeft(3, '0');
-  return '${hours > 0 ? '${two(hours)}:' : ''}$minutes:$seconds.$milliseconds';
+  return '$clock.$milliseconds';
 }
 
 enum _TimelineTarget { start, end, playhead }
@@ -161,9 +163,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+    final cyan = theme.colorScheme.secondary;
     final accent = widget.enabled
-        ? theme.accentColor
-        : Color.lerp(theme.accentColor, theme.textColorDisabled, 0.55)!;
+        ? cyan
+        : Color.lerp(cyan, theme.textColorDisabled, 0.55)!;
+    const playheadColor = Color(0xFFF5F4FF);
     return LayoutBuilder(
       builder: (context, constraints) {
         final trackWidth = (constraints.maxWidth - _edge * 2).clamp(
@@ -245,11 +249,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
                         width: 3,
                         top: 5,
                         bottom: _trackBottom,
-                        child: const IgnorePointer(
+                        child: IgnorePointer(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: Colors.white,
-                              border: Border.symmetric(
+                              color: playheadColor,
+                              border: const Border.symmetric(
                                 vertical: BorderSide(
                                   color: Colors.black54,
                                   width: 0.75,
@@ -266,8 +270,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
                         child: IgnorePointer(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: theme.surfaceSecondary,
-                              border: Border.all(color: theme.textColorPrimary),
+                              color: playheadColor,
+                              border: Border.all(color: theme.inputBackground),
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
