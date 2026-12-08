@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../l10n/app_localizations.dart';
-import 'listener_ui/ripple_icon.dart';
+import '../../l10n/app_localizations.dart';
+import '../app/ui/ripple_icon.dart';
 
 class PreviewVolumeControl extends StatelessWidget {
   const PreviewVolumeControl({

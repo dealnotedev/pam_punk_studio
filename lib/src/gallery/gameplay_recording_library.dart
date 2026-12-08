@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'gameplay_recording_sources.dart';
+import '../platform/windows/gameplay_recording_sources.dart';
 
 const gameplayRecordingVideoExtensions = [
   'mp4',
@@ -58,19 +58,151 @@ class GameplayRecordingScan {
   final bool hasUnreadableFolders;
 }
 
+/// Discovers and scans recording folders and stores manually added folders.
+class RecordingLibrary {
+  RecordingLibrary({
+    String? initialFolder,
+    Future<List<GameplayRecordingSource>> Function()? discoverSources,
+    this._exportDirectory,
+    bool persistFolders = false,
+    File? foldersFile,
+    DateTime Function()? now,
+  }) : _initialFolder = initialFolder,
+       _discoverSources =
+           discoverSources ??
+           (initialFolder == null
+               ? discoverGameplayRecordingSources
+               : _noSources),
+       _persistFolders = persistFolders || foldersFile != null,
+       _foldersFile =
+           foldersFile ?? (persistFolders ? _savedFoldersFile() : null),
+       _now = now ?? DateTime.now;
+
+  static const _recordingCooldown = Duration(seconds: 4);
+  static const _emptyScan = GameplayRecordingScan(
+    folders: [],
+    hasUnreadableFolders: false,
+  );
+
+  final String? _initialFolder;
+  final Future<List<GameplayRecordingSource>> Function() _discoverSources;
+  final Directory? _exportDirectory;
+  final bool _persistFolders;
+  final File? _foldersFile;
+  final DateTime Function() _now;
+
+  Future<List<String>>? _manualFolders;
+  Future<void> _pendingAddition = Future<void>.value();
+  List<GameplayRecordingSource>? _sources;
+  Future<void>? _discovery;
+  bool _discoveryFailed = false;
+
+  /// Reuses the discovered locations unless discovery is explicitly requested.
+  /// Callers can discard the result when [isCancelled] has become true.
+  Future<GameplayRecordingScan> scan({
+    bool discover = false,
+    bool Function()? isCancelled,
+  }) async {
+    if (isCancelled?.call() ?? false) return _emptyScan;
+    final manualFolders = await _getManualFolders();
+    if (isCancelled?.call() ?? false) return _emptyScan;
+    await _ensureSources(discover: discover);
+    if (isCancelled?.call() ?? false) return _emptyScan;
+
+    final discoveryFailed = _discoveryFailed;
+    final scan = await _scanRecordingFolders(
+      [
+        ..._sources!,
+        for (final path in manualFolders)
+          GameplayRecordingSource(
+            path: path,
+            kind: GameplayRecordingSourceKind.custom,
+          ),
+      ],
+      cutoff: _now().subtract(_recordingCooldown),
+      excludedDirectory: _exportDirectory,
+      isCancelled: isCancelled,
+    );
+    return discoveryFailed && !scan.hasUnreadableFolders
+        ? GameplayRecordingScan(
+            folders: scan.folders,
+            hasUnreadableFolders: true,
+          )
+        : scan;
+  }
+
+  /// Adds and saves a manual folder. Duplicate paths are ignored.
+  Future<bool> addFolder(String path) {
+    final addition = _pendingAddition.then((_) => _addFolder(path));
+    _pendingAddition = addition.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return addition;
+  }
+
+  Future<List<String>> _getManualFolders() =>
+      _manualFolders ??= _loadManualFolders();
+
+  Future<List<String>> _loadManualFolders() async => [
+    if (_foldersFile case final file?) ...await _readSavedFolders(file),
+    ?_initialFolder,
+  ];
+
+  Future<bool> _addFolder(String path) async {
+    if (path.isEmpty) return false;
+    final folders = await _getManualFolders();
+    final key = _directoryKey(Directory(path).absolute.path);
+    if (folders.any(
+      (folder) => _directoryKey(Directory(folder).absolute.path) == key,
+    )) {
+      return false;
+    }
+    final updated = [...folders, path];
+    if (_persistFolders) await _writeSavedFolders(_foldersFile, updated);
+    _manualFolders = Future.value(updated);
+    return true;
+  }
+
+  Future<void> _ensureSources({required bool discover}) async {
+    if (_discovery case final pending?) {
+      await pending;
+      return;
+    }
+    if (!discover && _sources != null) return;
+    final pending = _discovery = _refreshSources();
+    try {
+      await pending;
+    } finally {
+      _discovery = null;
+    }
+  }
+
+  Future<void> _refreshSources() async {
+    try {
+      _sources = List.unmodifiable(await _discoverSources());
+      _discoveryFailed = false;
+    } catch (_) {
+      _sources ??= const [];
+      _discoveryFailed = true;
+    }
+  }
+
+  static Future<List<GameplayRecordingSource>> _noSources() async => [];
+}
+
 typedef _RecordingRoot = ({
   Directory directory,
   String canonicalKey,
   Set<GameplayRecordingSourceKind> kinds,
 });
 
-Future<GameplayRecordingScan> scanGameplayRecordingFolders(
+Future<GameplayRecordingScan> _scanRecordingFolders(
   List<GameplayRecordingSource> sources, {
-  DateTime? cutoff,
+  required DateTime cutoff,
   Directory? excludedDirectory,
   bool Function()? isCancelled,
 }) async {
-  final latestAllowed = cutoff ?? DateTime.now();
   final excludedKey = excludedDirectory == null
       ? null
       : await _canonicalDirectoryKey(excludedDirectory.absolute);
@@ -104,8 +236,7 @@ Future<GameplayRecordingScan> scanGameplayRecordingFolders(
   final skippedDirectories = {...roots.keys, ?excludedKey};
   final results = await Future.wait(
     roots.values.map(
-      (root) =>
-          _scanFolder(root, skippedDirectories, latestAllowed, isCancelled),
+      (root) => _scanFolder(root, skippedDirectories, cutoff, isCancelled),
     ),
   );
   final folders = [
@@ -224,9 +355,7 @@ File? _savedFoldersFile() {
   );
 }
 
-Future<List<String>> loadGameplayRecordingFolders() async {
-  final file = _savedFoldersFile();
-  if (file == null) return const [];
+Future<List<String>> _readSavedFolders(File file) async {
   try {
     final value = jsonDecode(await file.readAsString());
     if (value is List) {
@@ -243,8 +372,7 @@ Future<List<String>> loadGameplayRecordingFolders() async {
   return const [];
 }
 
-Future<void> saveGameplayRecordingFolders(List<String> paths) async {
-  final file = _savedFoldersFile();
+Future<void> _writeSavedFolders(File? file, List<String> paths) async {
   if (file == null) {
     throw const FileSystemException('Application data folder unavailable');
   }

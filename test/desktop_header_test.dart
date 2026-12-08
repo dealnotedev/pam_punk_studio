@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
-import 'package:pam_punk_studio/src/desktop_header.dart';
+import 'package:pam_punk_studio/src/app/desktop_header.dart';
 
 void main() {
   testWidgets('window controls use Material Icons and follow native events', (

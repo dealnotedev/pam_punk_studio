@@ -6,16 +6,17 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../l10n/app_localizations.dart';
-import 'clip_timeline.dart' show timecode;
+import '../../l10n/app_localizations.dart';
+import '../app/ui/buttons.dart';
+import '../app/ui/ripple_icon.dart';
+import '../app/ui/themes.dart';
+import '../app/ui/timecode.dart';
+import '../media/video_engine.dart';
+import '../platform/windows/gameplay_recording_sources.dart';
+import '../platform/windows/windows_explorer.dart';
 import 'gallery_hover_playback.dart';
 import 'gameplay_recording_library.dart';
-import 'gameplay_recording_sources.dart';
 import 'highlights_gallery_controller.dart';
-import 'listener_ui/buttons.dart';
-import 'listener_ui/ripple_icon.dart';
-import 'listener_ui/themes.dart';
-import 'windows_explorer.dart';
 
 class HighlightsGallery extends StatefulWidget {
   const HighlightsGallery({
@@ -156,8 +157,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     _controller =
         widget.controller ??
         HighlightsGalleryController(
-          initialFolder: widget.initialFolder,
-          discoverSources: widget.discoverSources,
+          library: RecordingLibrary(
+            initialFolder: widget.initialFolder,
+            discoverSources: widget.discoverSources,
+            exportDirectory: VideoEngine.exportDirectory,
+          ),
         );
     _visibleScan = _controller.value;
     _controller.addListener(_showLatestScan);

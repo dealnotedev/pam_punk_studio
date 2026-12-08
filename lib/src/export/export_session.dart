@@ -1,0 +1,171 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
+
+import '../media/video_engine.dart';
+import 'encoding_plan.dart';
+
+enum ExportStatus { ready, running, cancelling, cancelled, succeeded, failed }
+
+typedef _StartEncoding = EncodeTask Function(void Function(EncodeProgress));
+
+/// Owns one export from preparation through publication or cancellation.
+final class ExportSession extends ChangeNotifier {
+  ExportSession({
+    required String sourceName,
+    required ExportPlan plan,
+    required EncodeTask Function(void Function(EncodeProgress)) startEncoding,
+    Future<void> Function()? prepare,
+  }) : this._(
+         sourceName: sourceName,
+         plan: plan,
+         resolveEncoding: () => startEncoding,
+         prepare: prepare,
+       );
+
+  ExportSession._({
+    required this.sourceName,
+    required this.plan,
+    required this._resolveEncoding,
+    required this._prepare,
+  });
+
+  factory ExportSession.forClip({
+    required VideoEngine engine,
+    required VideoInfo video,
+    required Duration start,
+    required Duration end,
+    required ExportPlan plan,
+    required Directory outputDirectory,
+    Future<void> Function()? prepare,
+  }) {
+    final sourceName = File(video.path).uri.pathSegments.last;
+    return ExportSession._(
+      sourceName: sourceName,
+      plan: plan,
+      prepare: prepare,
+      resolveEncoding: () async {
+        final path = await _nextOutputPath(
+          outputDirectory,
+          sourceName,
+          start,
+          end,
+        );
+        return (report) => engine.encode(
+          video: video,
+          start: start,
+          end: end,
+          outputPath: path,
+          plan: plan,
+          onProgress: report,
+        );
+      },
+    );
+  }
+
+  final String sourceName;
+  final ExportPlan plan;
+  final FutureOr<_StartEncoding> Function() _resolveEncoding;
+  final Future<void> Function()? _prepare;
+  final _completed = Completer<void>();
+
+  EncodeTask? _task;
+  ExportStatus _status = ExportStatus.ready;
+  ExportStatus get status => _status;
+  EncodeProgress? _progress;
+  EncodeProgress? get progress => _progress;
+  File? _output;
+  File? get output => _output;
+  Object? _error;
+  Object? get error => _error;
+
+  /// Completes after the result is available and the encoder has cleaned up.
+  Future<void> start() {
+    if (_status == ExportStatus.ready) {
+      _status = ExportStatus.running;
+      notifyListeners();
+      unawaited(_run());
+    }
+    return _completed.future;
+  }
+
+  /// Requests cancellation and waits for any active encoder to finish cleanup.
+  Future<void> cancel() {
+    if (_status == ExportStatus.ready) {
+      _finish(ExportStatus.cancelled);
+    } else if (_status == ExportStatus.running) {
+      _status = ExportStatus.cancelling;
+      _task?.cancel();
+      notifyListeners();
+    }
+    return _completed.future;
+  }
+
+  Future<void> _run() async {
+    ExportStatus outcome;
+    try {
+      _checkCancelled();
+      await _prepare?.call();
+      _checkCancelled();
+      final startEncoding = await _resolveEncoding();
+      _checkCancelled();
+      final task = _task = startEncoding(_report);
+      if (_status == ExportStatus.cancelling) task.cancel();
+      _output = await task.result;
+      outcome = ExportStatus.succeeded;
+    } on EncodeCancelled {
+      outcome = ExportStatus.cancelled;
+    } catch (error) {
+      if (_status == ExportStatus.cancelling) {
+        outcome = ExportStatus.cancelled;
+      } else {
+        _error = error;
+        outcome = ExportStatus.failed;
+      }
+    }
+    _task = null;
+    _finish(outcome);
+  }
+
+  void _checkCancelled() {
+    if (_status == ExportStatus.cancelling) throw const EncodeCancelled();
+  }
+
+  void _report(EncodeProgress progress) {
+    if (_status != ExportStatus.running) return;
+    _progress = progress;
+    notifyListeners();
+  }
+
+  void _finish(ExportStatus status) {
+    _status = status;
+    _completed.complete();
+    notifyListeners();
+  }
+
+  static Future<String> _nextOutputPath(
+    Directory directory,
+    String filename,
+    Duration start,
+    Duration end,
+  ) async {
+    final dot = filename.lastIndexOf('.');
+    final stem = (dot > 0 ? filename.substring(0, dot) : filename).replaceAll(
+      RegExp(r'[. ]+$'),
+      '',
+    );
+    final prefix = stem.characters.take(90).toString();
+    final base =
+        '${prefix.isEmpty ? 'clip' : prefix} - ${start.inMilliseconds}-${end.inMilliseconds}';
+    final separator = Platform.pathSeparator;
+    var output = '${directory.path}$separator$base.mp4';
+    var suffix = 2;
+    while (await FileSystemEntity.type(output, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      output = '${directory.path}$separator$base (${suffix++}).mp4';
+    }
+    return output;
+  }
+}

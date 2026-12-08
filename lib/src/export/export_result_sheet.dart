@@ -6,26 +6,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../l10n/app_localizations.dart';
+import '../../l10n/app_localizations.dart';
+import '../app/ui/buttons.dart';
+import '../app/ui/localized_failure.dart';
+import '../app/ui/ripple_icon.dart';
+import '../app/ui/themes.dart';
+import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
 import 'export_plan_summary.dart';
-import 'listener_ui/buttons.dart';
-import 'listener_ui/ripple_icon.dart';
-import 'listener_ui/themes.dart';
-import 'localized_failure.dart';
-import 'video_engine.dart';
-import 'windows_explorer.dart';
-
-typedef StartEncoding = Future<EncodeTask> Function(
-  ValueChanged<EncodeProgress> onProgress,
-);
+import 'export_session.dart';
 
 Future<bool?> showExportSheet(
   BuildContext context, {
-  required String sourceName,
-  required ExportPlan plan,
-  required StartEncoding startEncoding,
+  required ExportSession session,
 }) {
   return showDialog<bool>(
     context: context,
@@ -34,71 +28,75 @@ Future<bool?> showExportSheet(
     animationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : null,
-    builder: (context) => _ExportSheet(
-      sourceName: sourceName,
-      plan: plan,
-      startEncoding: startEncoding,
-    ),
+    builder: (context) => _ExportSheet(session: session),
   );
 }
 
 class _ExportSheet extends StatefulWidget {
-  const _ExportSheet({
-    required this.sourceName,
-    required this.plan,
-    required this.startEncoding,
-  });
+  const _ExportSheet({required this.session});
 
-  final String sourceName;
-  final ExportPlan plan;
-  final StartEncoding startEncoding;
+  final ExportSession session;
 
   @override
   State<_ExportSheet> createState() => _ExportSheetState();
 }
 
 class _ExportSheetState extends State<_ExportSheet> {
-  EncodeTask? _task;
-  EncodeProgress? _progress;
-  File? _output;
-  Object? _encodeError;
-  bool _cancelling = false;
   bool _revealing = false;
   Object? _revealError;
 
-  bool get _encoding => _output == null && _encodeError == null;
-  ExportPlan get _plan => _progress?.plan ?? widget.plan;
+  ExportSession get _session => widget.session;
+  bool get _encoding => switch (_session.status) {
+    ExportStatus.succeeded || ExportStatus.failed => false,
+    _ => true,
+  };
+  bool get _cancelling => switch (_session.status) {
+    ExportStatus.cancelling || ExportStatus.cancelled => true,
+    _ => false,
+  };
+  ExportPlan get _plan => _session.progress?.plan ?? _session.plan;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_encode());
+    _session.addListener(_onSessionChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == true) _dismissIfCancelled();
+  }
+
+  @override
+  void didUpdateWidget(_ExportSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session == _session) return;
+    oldWidget.session.removeListener(_onSessionChanged);
+    _session.addListener(_onSessionChanged);
+    _dismissIfCancelled();
   }
 
   @override
   void dispose() {
-    _task?.cancel();
+    _session.removeListener(_onSessionChanged);
     super.dispose();
   }
 
-  Future<void> _encode() async {
-    try {
-      final task = await widget.startEncoding((progress) {
-        if (mounted && !_cancelling) setState(() => _progress = progress);
-      });
-      if (!mounted || _cancelling) task.cancel();
-      _task = task;
-      final output = await task.result;
-      if (mounted) setState(() => _output = output);
-    } on EncodeCancelled {
-      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+  void _onSessionChanged() {
+    setState(() {});
+    _dismissIfCancelled();
+  }
+
+  void _dismissIfCancelled() {
+    if (_session.status != ExportStatus.cancelled) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _session.status == ExportStatus.cancelled &&
+          ModalRoute.isCurrentOf(context) == true) {
         Navigator.of(context).pop(true);
       }
-    } catch (error) {
-      if (mounted) setState(() => _encodeError = error);
-    } finally {
-      _task = null;
-    }
+    });
   }
 
   void _close() {
@@ -107,8 +105,7 @@ class _ExportSheetState extends State<_ExportSheet> {
       return;
     }
     if (_cancelling) return;
-    setState(() => _cancelling = true);
-    _task?.cancel();
+    unawaited(_session.cancel());
   }
 
   Future<void> _reveal(File output) async {
@@ -129,8 +126,8 @@ class _ExportSheetState extends State<_ExportSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final output = _output;
-    final error = _encodeError;
+    final output = _session.output;
+    final error = _session.error;
     final frameColor = output != null
         ? theme.positiveColor
         : error != null
@@ -230,7 +227,7 @@ class _ExportSheetState extends State<_ExportSheet> {
 
   Widget _header(AppLocalizations l10n, File? output) {
     final theme = Theme.of(context);
-    final filename = output?.uri.pathSegments.last ?? widget.sourceName;
+    final filename = output?.uri.pathSegments.last ?? _session.sourceName;
     final (title, icon, color) = _encoding
         ? (l10n.encodingVideo, Icons.bolt_rounded, theme.accentColor)
         : output != null
@@ -301,7 +298,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   Widget _encodingProgress(AppLocalizations l10n) {
-    final progress = _progress;
+    final progress = _session.progress;
     String status;
     if (_cancelling) {
       status = l10n.stoppingFfmpeg;

@@ -1,0 +1,363 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import '../media/video_engine.dart';
+import 'observable_value.dart';
+
+abstract interface class EditorPlayback {
+  Duration get position;
+  Stream<Duration> get positions;
+  Stream<String> get errors;
+  bool get isPlaying;
+  double get volume;
+
+  /// Opens the source and starts playback.
+  Future<void> open(String path);
+  Future<void> stop();
+  Future<void> pause();
+  Future<void> play();
+  Future<void> seek(Duration position);
+  Future<void> setVolume(double volume);
+}
+
+final class EditorState {
+  const EditorState({
+    this.video,
+    this.openingPath,
+    this.selectedPath,
+    this.loading = false,
+    this.error,
+    this.previewError,
+    this.frames = const [],
+    this.start = Duration.zero,
+    this.end = Duration.zero,
+  });
+
+  final VideoInfo? video;
+  final String? openingPath;
+  final String? selectedPath;
+  final bool loading;
+  final Object? error;
+  final Object? previewError;
+  final List<Uint8List?> frames;
+  final Duration start;
+  final Duration end;
+
+  Duration get minimumClip {
+    const minimum = Duration(milliseconds: 100);
+    final duration = video?.duration ?? const Duration(milliseconds: 1);
+    return duration < minimum ? duration : minimum;
+  }
+}
+
+enum _SeekPlayback { pause, preserve, play }
+
+final class EditorViewModel {
+  EditorViewModel({
+    required this._playback,
+    required this._probe,
+    required this._loadThumbnails,
+    this._isBlocked,
+  }) {
+    _positions = _playback.positions.listen(_stopAtOutPoint);
+    _playerErrors = _playback.errors.listen((error) {
+      if (!_disposed && _video != null && !_loading) _setPreviewError(error);
+    });
+  }
+
+  final EditorPlayback _playback;
+  final Future<VideoInfo> Function(String path) _probe;
+  final Future<List<Uint8List?>> Function(
+    VideoInfo video, {
+    required bool Function() isCancelled,
+  })
+  _loadThumbnails;
+  final bool Function()? _isBlocked;
+  final _state = ObservableValue(current: const EditorState());
+  late final StreamSubscription<Duration> _positions;
+  late final StreamSubscription<String> _playerErrors;
+
+  VideoInfo? _video;
+  String? _openingPath;
+  String? _selectedPath;
+  Object? _error;
+  Object? _previewError;
+  List<Uint8List?> _frames = const [];
+  Duration _start = Duration.zero;
+  Duration _end = Duration.zero;
+  double _lastAudibleVolume = 100;
+  int _clipRevision = 0;
+  bool _loading = false;
+  bool _disposed = false;
+  bool _playPastOutPoint = false;
+  ({Duration position, _SeekPlayback playback})? _requestedSeek;
+  Future<void>? _seekWork;
+
+  StreamWithInitial<EditorState> get state => _state;
+
+  bool get _busy => _disposed || _loading || (_isBlocked?.call() ?? false);
+  bool get _canEdit => !_busy && _video != null;
+  bool get _canPreview => _canEdit && _previewError == null;
+
+  Future<void> loadClip(String path) async {
+    if (_busy) return;
+    _loading = true;
+    _openingPath = path;
+    _selectedPath = File(path).absolute.path;
+    _error = null;
+    _requestedSeek = null;
+    _publish();
+
+    try {
+      await _seekWork;
+      if (_disposed) return;
+      if (_playback.isPlaying) await _playback.pause();
+      if (_disposed) return;
+      final video = await _probe(path);
+      if (_disposed) return;
+      _replaceClip(video);
+      unawaited(_loadFrames(video, _clipRevision));
+      try {
+        await _playback.open(video.path);
+      } catch (error) {
+        if (!_disposed) _setPreviewError(error);
+      }
+    } catch (error) {
+      if (!_disposed) {
+        _selectedPath = _video?.path;
+        _error = error;
+      }
+    } finally {
+      if (!_disposed) {
+        _loading = false;
+        _openingPath = null;
+        _publish();
+      }
+    }
+  }
+
+  Future<Object?> returnToGallery() async {
+    if (!_canEdit) return null;
+    _loading = true;
+    _requestedSeek = null;
+    _replaceClip(null);
+    try {
+      await _seekWork;
+      if (!_disposed) await _playback.stop();
+      return null;
+    } catch (error) {
+      return error;
+    } finally {
+      if (!_disposed) {
+        _loading = false;
+        _publish();
+      }
+    }
+  }
+
+  void _replaceClip(VideoInfo? video) {
+    _clipRevision++;
+    _video = video;
+    _selectedPath = video?.path;
+    _error = null;
+    _previewError = null;
+    _frames = const [];
+    _start = Duration.zero;
+    _end = video?.duration ?? Duration.zero;
+    _playPastOutPoint = false;
+    _publish();
+  }
+
+  Future<void> _loadFrames(VideoInfo video, int revision) async {
+    bool isCancelled() => _disposed || revision != _clipRevision;
+    try {
+      final frames = await _loadThumbnails(video, isCancelled: isCancelled);
+      if (!isCancelled()) {
+        _frames = List.unmodifiable(frames);
+        _publish();
+      }
+    } catch (_) {
+      // The timeline remains usable without thumbnails.
+    }
+  }
+
+  void setStart(Duration value) {
+    if (!_canEdit) return;
+    _start = _bound(value, Duration.zero, _end - state.current.minimumClip);
+    _publish();
+    _requestSeek(_start);
+  }
+
+  void setEnd(Duration value) {
+    if (!_canEdit) return;
+    _end = _bound(value, _start + state.current.minimumClip, _video!.duration);
+    _publish();
+    _requestSeek(_end);
+  }
+
+  void resetRange() {
+    if (!_canEdit) return;
+    _start = Duration.zero;
+    _end = _video!.duration;
+    _publish();
+    _requestSeek(Duration.zero);
+  }
+
+  void previewStart() => _previewTrimBoundary(_start);
+
+  void previewEnd() => _previewTrimBoundary(
+    _bound(_end - const Duration(seconds: 2), _start, _end),
+  );
+
+  void _previewTrimBoundary(Duration position) {
+    if (_canPreview) _requestSeek(position, playback: _SeekPlayback.play);
+  }
+
+  void seekOnTimeline(Duration position) {
+    if (!_canEdit) return;
+    final target = _bound(position, Duration.zero, _video!.duration);
+    // Seeking beyond the selection previews the rest of the source.
+    _playPastOutPoint = target >= _end;
+    _requestSeek(target, playback: _SeekPlayback.preserve);
+  }
+
+  void _stopAtOutPoint(Duration position) {
+    if (_canEdit &&
+        !_playPastOutPoint &&
+        _seekWork == null &&
+        _playback.isPlaying &&
+        position >= _end) {
+      _requestSeek(_end);
+    }
+  }
+
+  void _requestSeek(
+    Duration position, {
+    _SeekPlayback playback = _SeekPlayback.pause,
+  }) {
+    if (playback != _SeekPlayback.preserve) _playPastOutPoint = false;
+    _requestedSeek = (
+      position: position,
+      playback:
+          playback == _SeekPlayback.preserve &&
+              _requestedSeek?.playback == _SeekPlayback.pause
+          ? _SeekPlayback.pause
+          : playback,
+    );
+    if (_seekWork != null) return;
+    // Mark the seek active before the player can emit a position update.
+    final finished = Completer<void>();
+    _seekWork = finished.future;
+    unawaited(_drainSeeks(finished));
+  }
+
+  Future<void> _drainSeeks(Completer<void> finished) async {
+    try {
+      while (!_disposed && _requestedSeek != null) {
+        final target = _requestedSeek!;
+        _requestedSeek = null;
+        if (target.playback == _SeekPlayback.pause && _playback.isPlaying) {
+          await _playback.pause();
+        }
+        if (_disposed) return;
+        await _playback.seek(target.position);
+        if (target.playback == _SeekPlayback.play &&
+            _requestedSeek == null &&
+            _canPreview &&
+            !_playback.isPlaying) {
+          await _playback.play();
+        }
+      }
+    } catch (error) {
+      _requestedSeek = null;
+      if (!_disposed) _setPreviewError(error);
+    } finally {
+      _seekWork = null;
+      finished.complete();
+    }
+  }
+
+  Future<void> togglePlayback() async {
+    if (!_canPreview) return;
+    try {
+      await _seekWork;
+      if (!_canPreview) return;
+      if (_playback.isPlaying) {
+        await _playback.pause();
+        return;
+      }
+      _playPastOutPoint = false;
+      final position = _playback.position;
+      if (position < _start || position >= _end) {
+        _requestSeek(_start, playback: _SeekPlayback.play);
+        await _seekWork;
+      } else {
+        await _playback.play();
+      }
+    } catch (error) {
+      if (!_disposed) _setPreviewError(error);
+    }
+  }
+
+  Future<Object?> setVolume(double volume) async {
+    if (!_canPreview) return null;
+    try {
+      await _playback.setVolume(volume);
+      if (volume > 0) _lastAudibleVolume = volume;
+      return null;
+    } catch (error) {
+      return error;
+    }
+  }
+
+  Future<Object?> toggleMute() =>
+      setVolume(_playback.volume <= 0 ? _lastAudibleVolume : 0);
+
+  Future<void> prepareForExport() async {
+    await _seekWork;
+    if (!_disposed && _playback.isPlaying) await _playback.pause();
+  }
+
+  void clearError() {
+    if (_disposed || _error == null) return;
+    _error = null;
+    _publish();
+  }
+
+  void _setPreviewError(Object error) {
+    _previewError = error;
+    _publish();
+  }
+
+  void _publish() {
+    _state.set(
+      EditorState(
+        video: _video,
+        openingPath: _openingPath,
+        selectedPath: _selectedPath,
+        loading: _loading,
+        error: _error,
+        previewError: _previewError,
+        frames: _frames,
+        start: _start,
+        end: _end,
+      ),
+    );
+  }
+
+  static Duration _bound(Duration position, Duration min, Duration max) {
+    if (position < min) return min;
+    if (position > max) return max;
+    return position;
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _requestedSeek = null;
+    unawaited(_positions.cancel());
+    unawaited(_playerErrors.cancel());
+    _state.dispose();
+  }
+}

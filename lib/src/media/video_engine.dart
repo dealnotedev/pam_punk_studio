@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-import 'encoding_plan.dart';
+import '../export/encoding_plan.dart';
 
 final class VideoInfo {
   const VideoInfo({
@@ -87,14 +87,22 @@ final class VideoEncodingFailure implements Exception {
   final String diagnostics;
 }
 
-final class EncodeTask {
-  EncodeTask._();
+abstract interface class EncodeTask {
+  /// Completes after process exit and temporary workspace cleanup.
+  Future<File> get result;
 
+  void cancel();
+}
+
+final class _EncodeTask implements EncodeTask {
+  @override
   late final Future<File> result;
   Process? _process;
   bool _cancelled = false;
 
+  @override
   void cancel() {
+    if (_cancelled) return;
     _cancelled = true;
     _process?.kill();
   }
@@ -104,8 +112,18 @@ final class EncodeTask {
   }
 }
 
+typedef EncodeProcessStarter = Future<Process> Function(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+});
+
 final class VideoEngine {
-  VideoEngine._(this._ffmpeg, this._ffprobe);
+  VideoEngine.withTools({
+    required this._ffmpeg,
+    required this._ffprobe,
+    this._startEncodeProcess = Process.start,
+  });
 
   static const maxAttempts = 4;
   static const _utf8 = Utf8Codec(allowMalformed: true);
@@ -119,6 +137,7 @@ final class VideoEngine {
 
   final String _ffmpeg;
   final String _ffprobe;
+  final EncodeProcessStarter _startEncodeProcess;
   final _pendingCovers = <String, Future<File?>>{};
 
   static Directory get exportDirectory {
@@ -151,7 +170,10 @@ final class VideoEngine {
       final ffmpeg = File.fromUri(directory.resolve('ffmpeg$extension'));
       final ffprobe = File.fromUri(directory.resolve('ffprobe$extension'));
       if (await ffmpeg.exists() && await ffprobe.exists()) {
-        return VideoEngine._(ffmpeg.path, ffprobe.path);
+        return VideoEngine.withTools(
+          ffmpeg: ffmpeg.path,
+          ffprobe: ffprobe.path,
+        );
       }
     }
 
@@ -378,7 +400,7 @@ final class VideoEngine {
     required ExportPlan plan,
     void Function(EncodeProgress progress)? onProgress,
   }) {
-    final task = EncodeTask._();
+    final task = _EncodeTask();
     task.result = _encode(
       task: task,
       video: video,
@@ -392,7 +414,7 @@ final class VideoEngine {
   }
 
   Future<File> _encode({
-    required EncodeTask task,
+    required _EncodeTask task,
     required VideoInfo video,
     required Duration start,
     required Duration end,
@@ -403,14 +425,18 @@ final class VideoEngine {
     if (start.isNegative || end <= start || end > video.duration) {
       throw VideoFailure.invalidTrimRange;
     }
-    if (await FileSystemEntity.type(output.path, followLinks: false) !=
-        FileSystemEntityType.notFound) {
+    final outputType = await FileSystemEntity.type(
+      output.path,
+      followLinks: false,
+    );
+    task._checkCancelled();
+    if (outputType != FileSystemEntityType.notFound) {
       throw VideoFailure.outputAlreadyExists;
     }
 
     final interval = end - start;
-    task._checkCancelled();
     await output.parent.create(recursive: true);
+    task._checkCancelled();
     final work = await output.parent.createTemp('.pam-punk-studio-encode-');
     final candidate = File.fromUri(work.uri.resolve('candidate.mp4'));
 
@@ -439,6 +465,7 @@ final class VideoEngine {
           );
         }
 
+        task._checkCancelled();
         final actualBytes = await candidate.length();
         task._checkCancelled();
         if (actualBytes <= 0) throw VideoFailure.emptyOutput;
@@ -551,7 +578,7 @@ final class VideoEngine {
   }
 
   Future<void> _encodePass({
-    required EncodeTask task,
+    required _EncodeTask task,
     required List<String> arguments,
     required Directory work,
     required Duration interval,
@@ -575,16 +602,24 @@ final class VideoEngine {
     );
 
     report(0);
-    final process = await Process.start(
-      _ffmpeg,
-      arguments,
-      workingDirectory: work.path,
-    );
+    task._checkCancelled();
+    final Process process;
+    try {
+      process = await _startEncodeProcess(
+        _ffmpeg,
+        arguments,
+        workingDirectory: work.path,
+      );
+    } catch (_) {
+      task._checkCancelled();
+      rethrow;
+    }
     task._process = process;
     if (task._cancelled) process.kill();
     final diagnostics = Queue<String>();
     var fraction = 0.0;
     var blockTime = 0;
+    final int exitCode;
 
     try {
       final stderr = process.stderr
@@ -615,19 +650,20 @@ final class VideoEngine {
           }
         }),
       ], eagerError: true);
-      final exitCode = await process.exitCode;
-      task._checkCancelled();
-      if (exitCode != 0) {
-        throw VideoEncodingFailure(exitCode, diagnostics.join('\n'));
-      }
-      report(1);
+      exitCode = await process.exitCode;
     } catch (_) {
-      process.kill();
+      if (!task._cancelled) process.kill();
       await process.exitCode;
+      task._checkCancelled();
       rethrow;
     } finally {
       task._process = null;
     }
+    task._checkCancelled();
+    if (exitCode != 0) {
+      throw VideoEncodingFailure(exitCode, diagnostics.join('\n'));
+    }
+    report(1);
   }
 
   static File _publish(File candidate, File output) {

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pam_punk_studio/src/gallery_hover_playback.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 
 void main() {
   testWidgets('a quick hover does not create a player', (tester) async {

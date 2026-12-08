@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
-import 'package:pam_punk_studio/src/gallery_hover_playback.dart';
-import 'package:pam_punk_studio/src/highlights_gallery.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 
 void main() {
   testWidgets('empty home gallery keeps a single scroll surface', (

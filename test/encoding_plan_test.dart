@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pam_punk_studio/src/encoding_plan.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
   test('a short high-resolution selection uses quality mode first', () {

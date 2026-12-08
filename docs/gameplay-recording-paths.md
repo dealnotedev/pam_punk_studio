@@ -2,7 +2,7 @@
 
 ## Sources the gallery checks
 
-Pam Punk Studio reads NVIDIA and OBS settings, asks Windows for the current Xbox Game Bar capture folder, and checks the default folders for AMD ReLive, Outplayed, Medal, and GeForce NOW. It also checks `%LOCALAPPDATA%\Temp\Highlights` and `%TEMP%\Highlights` for NVIDIA Highlights. Manually added folders are saved between launches. [Source discovery](../lib/src/gameplay_recording_sources.dart) · [Folder scanning and persistence](../lib/src/gameplay_recording_library.dart)
+Pam Punk Studio reads NVIDIA and OBS settings, asks Windows for the current Xbox Game Bar capture folder, and checks the default folders for AMD ReLive, Outplayed, Medal, and GeForce NOW. It also checks `%LOCALAPPDATA%\Temp\Highlights` and `%TEMP%\Highlights` for NVIDIA Highlights. Manually added folders are saved between launches. [Source discovery](../lib/src/platform/windows/gameplay_recording_sources.dart) · [Folder scanning and persistence](../lib/src/gallery/gameplay_recording_library.dart)
 
 ## Where to find custom recording paths
 
@@ -53,4 +53,4 @@ Set the background recording path under **Steam → Settings → Game Recording*
 
 ## How recordings appear in the gallery
 
-The gallery scans sources at launch and displays all sections after loading. For each unique folder that contains recordings, it shows the source names and a button to open the folder in File Explorer. When source folders are nested, the gallery assigns each recording to the nearest source folder. The scan excludes the Pam Punk Studio export folder and its subfolders. The gallery sorts recordings within sections and orders the sections from newest to oldest by file modification time. [Scanning and sorting](../lib/src/gameplay_recording_library.dart) · [Gallery](../lib/src/highlights_gallery.dart)
+The gallery scans sources at launch and displays all sections after loading. For each unique folder that contains recordings, it shows the source names and a button to open the folder in File Explorer. When source folders are nested, the gallery assigns each recording to the nearest source folder. The scan excludes the Pam Punk Studio export folder and its subfolders. The gallery sorts recordings within sections and orders the sections from newest to oldest by file modification time. [Scanning and sorting](../lib/src/gallery/gameplay_recording_library.dart) · [Gallery](../lib/src/gallery/highlights_gallery.dart)

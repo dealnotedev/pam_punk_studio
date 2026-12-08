@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
-import 'package:pam_punk_studio/src/clip_timeline.dart';
+import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 
 void main() {
   testWidgets('clicking a trim handle only seeks to its marker', (

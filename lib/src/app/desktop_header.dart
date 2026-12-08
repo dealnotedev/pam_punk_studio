@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../l10n/app_localizations.dart';
-import 'listener_ui/ripple_icon.dart';
-import 'listener_ui/themes.dart';
+import '../../l10n/app_localizations.dart';
+import 'ui/ripple_icon.dart';
+import 'ui/themes.dart';
 
 class DesktopFrame extends StatelessWidget {
   const DesktopFrame({

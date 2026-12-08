@@ -1,6 +1,6 @@
-import '../l10n/app_localizations.dart';
-import 'video_engine.dart';
-import 'windows_explorer.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../media/video_engine.dart';
+import '../../platform/windows/windows_explorer.dart';
 
 String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
   EncodeCancelled() => l10n.conversionCanceled,

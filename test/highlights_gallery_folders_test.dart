@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
-import 'package:pam_punk_studio/src/gameplay_recording_library.dart';
-import 'package:pam_punk_studio/src/gameplay_recording_sources.dart';
-import 'package:pam_punk_studio/src/highlights_gallery.dart';
-import 'package:pam_punk_studio/src/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 void main() {
   testWidgets('masks the Windows profile name and omits wide folder tooltips', (
@@ -143,9 +143,11 @@ void main() {
         final discovery = Completer<List<GameplayRecordingSource>>();
         refresh = Completer<List<GameplayRecordingSource>>();
         controller = HighlightsGalleryController(
-          exportDirectory: exports,
-          discoverSources: () =>
-              discoveryCount++ == 0 ? discovery.future : refresh.future,
+          library: RecordingLibrary(
+            exportDirectory: exports,
+            discoverSources: () =>
+                discoveryCount++ == 0 ? discovery.future : refresh.future,
+          ),
         );
         addTearDown(controller.dispose);
         await tester.pumpWidget(
@@ -277,6 +279,8 @@ void main() {
 }
 
 class _StaticGalleryController extends HighlightsGalleryController {
+  _StaticGalleryController() : super(library: RecordingLibrary());
+
   @override
   void start() {}
 }

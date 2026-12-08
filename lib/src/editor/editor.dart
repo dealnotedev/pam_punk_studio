@@ -10,22 +10,30 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../l10n/app_localizations.dart';
+import '../../l10n/app_localizations.dart';
+import '../app/ui/buttons.dart';
+import '../app/ui/localized_failure.dart';
+import '../app/ui/ripple_icon.dart';
+import '../app/ui/themes.dart';
+import '../app/ui/timecode.dart';
+import '../export/export_plan_summary.dart';
+import '../export/export_result_sheet.dart';
+import '../export/export_session.dart';
+import '../gallery/gameplay_recording_library.dart';
+import '../gallery/highlights_gallery.dart';
+import '../gallery/highlights_gallery_controller.dart';
+import '../media/video_engine.dart';
 import 'clip_timeline.dart';
-import 'export_plan_summary.dart';
-import 'export_result_sheet.dart';
-import 'highlights_gallery.dart';
-import 'highlights_gallery_controller.dart';
-import 'listener_ui/buttons.dart';
-import 'listener_ui/ripple_icon.dart';
-import 'listener_ui/themes.dart';
-import 'localized_failure.dart';
+import 'editor_view_model.dart';
 import 'preview_volume_control.dart';
-import 'video_engine.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
-enum _SeekPlayback { pause, preserve, play }
+Duration _displayPosition(Duration position, Duration duration) {
+  if (position.isNegative) return Duration.zero;
+  if (position > duration) return duration;
+  return position;
+}
 
 class ClipEditor extends StatefulWidget {
   const ClipEditor({super.key, this.initialSource});
@@ -39,34 +47,27 @@ class ClipEditor extends StatefulWidget {
 class _ClipEditorState extends State<ClipEditor> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _selectedClip = ValueNotifier<String?>(null);
-  final _recordingGallery = HighlightsGalleryController(persistFolders: true);
+  final _recordingGallery = HighlightsGalleryController(
+    library: RecordingLibrary(
+      exportDirectory: VideoEngine.exportDirectory,
+      persistFolders: true,
+    ),
+  );
   late final Player _player;
   late final VideoController _controller;
+  late final EditorViewModel _viewModel;
+  late final StreamSubscription<EditorState> _editorUpdates;
   late final AppLifecycleListener _lifecycle;
-  late final StreamSubscription<Duration> _positions;
-  late final StreamSubscription<String> _playerErrors;
 
   VideoEngine? _engine;
   HighlightsGallery? _sidebarGallery;
-  VideoInfo? _video;
-  EncodeTask? _job;
-  String? _lastSource;
-  Object? _error;
-  Object? _previewError;
-  List<Uint8List?> _frames = const [];
-  Duration _start = Duration.zero;
-  Duration _end = Duration.zero;
-  double _lastAudibleVolume = 100;
-  ({Duration position, _SeekPlayback playback})? _requestedSeek;
-  Future<void>? _seekWork;
-  bool _loading = false;
-  bool _exporting = false;
+  ExportSession? _exportSession;
   bool _exiting = false;
   bool _dragging = false;
-  bool _playPastOutPoint = false;
 
-  bool get _busy => _loading || _exporting || _exiting;
-  bool get _canEdit => _video != null && !_busy;
+  bool get _exporting => _exportSession != null;
+  bool get _busy => _viewModel.state.current.loading || _exporting || _exiting;
+  bool get _canEdit => _viewModel.state.current.video != null && !_busy;
   AppLocalizations get _l10n => AppLocalizations.of(context)!;
 
   @override
@@ -74,24 +75,28 @@ class _ClipEditorState extends State<ClipEditor> {
     super.initState();
     _player = Player();
     _controller = VideoController(_player);
-    _positions = _player.stream.position.listen(_stopAtOutPoint);
-    _playerErrors = _player.stream.error.listen((error) {
-      if (mounted && _video != null && !_loading) {
-        setState(() => _previewError = error);
-      }
+    _viewModel = EditorViewModel(
+      playback: _MediaKitEditorPlayback(_player),
+      probe: (path) async {
+        final engine = await _loadEngine();
+        if (!mounted) throw StateError('The editor is closed.');
+        return engine.probe(path);
+      },
+      loadThumbnails: (video, {required isCancelled}) async {
+        final engine = await _loadEngine();
+        return engine.thumbnails(video, isCancelled: isCancelled);
+      },
+      isBlocked: () => _exporting || _exiting,
+    );
+    _editorUpdates = _viewModel.state.changes.listen((_) {
+      if (!mounted) return;
+      _selectedClip.value = _viewModel.state.current.selectedPath;
+      setState(() {});
     });
     _lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         _exiting = true;
-        final running = _job;
-        if (running != null) {
-          running.cancel();
-          try {
-            await running.result;
-          } catch (_) {
-            // Let FFmpeg exit and release the temporary files before closing.
-          }
-        }
+        await _exportSession?.cancel();
         return AppExitResponse.exit;
       },
     );
@@ -100,30 +105,37 @@ class _ClipEditorState extends State<ClipEditor> {
       if (mounted && source != null) {
         unawaited(_load(source));
       } else if (mounted) {
-        unawaited(_findTools());
+        unawaited(_warmUpGallery());
       }
     });
   }
 
   @override
   void dispose() {
-    _job?.cancel();
+    final session = _exportSession;
+    if (session != null) {
+      // Notify the dialog outside the widget tree's disposal phase.
+      scheduleMicrotask(() => unawaited(session.cancel()));
+    }
     _selectedClip.dispose();
     _recordingGallery.dispose();
     _lifecycle.dispose();
-    unawaited(_positions.cancel());
-    unawaited(_playerErrors.cancel());
+    unawaited(_editorUpdates.cancel());
+    _viewModel.dispose();
     unawaited(_player.dispose());
     super.dispose();
   }
 
-  Future<void> _findTools() async {
-    final previous = _engine;
+  Future<VideoEngine> _loadEngine() async {
+    if (_engine case final engine?) return engine;
+    final engine = await VideoEngine.discover();
+    if (mounted && _engine == null) setState(() => _engine = engine);
+    return _engine ?? engine;
+  }
+
+  Future<void> _warmUpGallery() async {
     try {
-      final engine = await VideoEngine.discover();
-      if (mounted && _engine == previous && previous == null) {
-        setState(() => _engine = engine);
-      }
+      await _loadEngine();
     } catch (_) {
       // A missing FFmpeg is reported when a video is opened.
     }
@@ -144,86 +156,17 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _load(String path) async {
     if (_busy) return;
-    setState(() {
-      _loading = true;
-      _lastSource = path;
-      _error = null;
-      _dragging = false;
-    });
-    _selectedClip.value = File(path).absolute.path;
-    _requestedSeek = null;
-    try {
-      await _seekWork;
-      if (_player.state.playing) await _player.pause();
-      final engine = _engine ?? await VideoEngine.discover();
-      if (!mounted) return;
-      final currentVideo = await engine.probe(path);
-      if (!mounted) return;
-      setState(() {
-        _clearClip();
-        _engine = engine;
-        _video = currentVideo;
-        _end = currentVideo.duration;
-      });
-      _selectedClip.value = currentVideo.path;
-      unawaited(_loadFrames(engine, currentVideo));
-      try {
-        await _player.open(Media(currentVideo.path), play: true);
-      } catch (error) {
-        if (mounted) setState(() => _previewError = error);
-      }
-    } catch (error) {
-      if (mounted) {
-        _selectedClip.value = _video?.path;
-        setState(() => _error = error);
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  void _clearClip() {
-    _video = null;
-    _frames = const [];
-    _error = null;
-    _previewError = null;
     _dragging = false;
-    _start = Duration.zero;
-    _end = Duration.zero;
-    _playPastOutPoint = false;
+    await _viewModel.loadClip(path);
   }
 
   Future<void> _returnToGallery() async {
     if (!_canEdit) return;
-    setState(() {
-      _clearClip();
-      _loading = true;
-      _lastSource = null;
-    });
-    _selectedClip.value = null;
-    _requestedSeek = null;
-    try {
-      await _seekWork;
-      await _player.stop();
-    } catch (error) {
-      if (mounted) {
-        final l10n = _l10n;
-        _notify(l10n.previewStopFailed(localizedFailure(error, l10n)));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _loadFrames(VideoEngine engine, VideoInfo video) async {
-    try {
-      final frames = await engine.thumbnails(
-        video,
-        isCancelled: () => !mounted || _video != video,
-      );
-      if (mounted && _video == video) setState(() => _frames = frames);
-    } catch (_) {
-      // The timeline remains usable when thumbnails cannot be generated.
+    _dragging = false;
+    final error = await _viewModel.returnToGallery();
+    if (mounted && error != null) {
+      final l10n = _l10n;
+      _notify(l10n.previewStopFailed(localizedFailure(error, l10n)));
     }
   }
 
@@ -233,192 +176,45 @@ class _ClipEditorState extends State<ClipEditor> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _stopAtOutPoint(Duration position) {
-    if (!_loading &&
-        !_playPastOutPoint &&
-        _seekWork == null &&
-        _player.state.playing &&
-        position >= _end) {
-      _seekTo(_end);
+  Future<void> _changePreviewVolume([double? volume]) async {
+    final error = await (volume == null
+        ? _viewModel.toggleMute()
+        : _viewModel.setVolume(volume));
+    if (mounted && error != null) {
+      final l10n = _l10n;
+      _notify(l10n.previewVolumeChangeFailed(localizedFailure(error, l10n)));
     }
-  }
-
-  void _seekOnTimeline(Duration position) {
-    // Seeking beyond the selected end previews the rest of the source.
-    _playPastOutPoint = position >= _end;
-    _seekTo(position, playback: _SeekPlayback.preserve);
-  }
-
-  void _seekTo(
-    Duration position, {
-    _SeekPlayback playback = _SeekPlayback.pause,
-  }) {
-    if (playback != _SeekPlayback.preserve) _playPastOutPoint = false;
-    _requestedSeek = (
-      position: position,
-      playback:
-          playback == _SeekPlayback.preserve &&
-              _requestedSeek?.playback == _SeekPlayback.pause
-          ? _SeekPlayback.pause
-          : playback,
-    );
-    _seekWork ??= _drainSeeks();
-  }
-
-  Future<void> _drainSeeks() async {
-    try {
-      while (mounted && _requestedSeek != null) {
-        final target = _requestedSeek!;
-        _requestedSeek = null;
-        if (target.playback == _SeekPlayback.pause && _player.state.playing) {
-          await _player.pause();
-        }
-        if (!mounted) return;
-        await _player.seek(target.position);
-        if (target.playback == _SeekPlayback.play &&
-            _requestedSeek == null &&
-            mounted &&
-            _canEdit &&
-            _previewError == null &&
-            !_player.state.playing) {
-          await _player.play();
-        }
-      }
-    } catch (error) {
-      if (mounted) setState(() => _previewError = error);
-    } finally {
-      _seekWork = null;
-    }
-  }
-
-  Future<void> _togglePlayback() async {
-    if (!_canEdit || _previewError != null) return;
-    try {
-      await _seekWork;
-      if (!mounted || !_canEdit || _previewError != null) return;
-      if (_player.state.playing) {
-        await _player.pause();
-        return;
-      }
-      _playPastOutPoint = false;
-      final position = _player.state.position;
-      if (position < _start || position >= _end) await _player.seek(_start);
-      await _player.play();
-    } catch (error) {
-      if (mounted) setState(() => _previewError = error);
-    }
-  }
-
-  Future<void> _setPreviewVolume(double volume) async {
-    if (!_canEdit || _previewError != null) return;
-    try {
-      await _player.setVolume(volume);
-      if (volume > 0) _lastAudibleVolume = volume;
-    } catch (error) {
-      if (mounted) {
-        final l10n = _l10n;
-        _notify(l10n.previewVolumeChangeFailed(localizedFailure(error, l10n)));
-      }
-    }
-  }
-
-  Duration get _minimumClip => Duration(
-    milliseconds: (_video?.duration.inMilliseconds ?? 1).clamp(1, 100),
-  );
-
-  Duration _bounded(Duration position, Duration min, Duration max) {
-    if (position < min) return min;
-    if (position > max) return max;
-    return position;
-  }
-
-  void _setStart(Duration value) {
-    final start = _bounded(value, Duration.zero, _end - _minimumClip);
-    setState(() => _start = start);
-    _seekTo(start);
-  }
-
-  void _setEnd(Duration value) {
-    final end = _bounded(value, _start + _minimumClip, _video!.duration);
-    setState(() => _end = end);
-    _seekTo(end);
-  }
-
-  void _previewTrimBoundary(Duration position) {
-    if (!_canEdit || _previewError != null) return;
-    _seekTo(position, playback: _SeekPlayback.play);
-  }
-
-  void _resetRange() {
-    setState(() {
-      _start = Duration.zero;
-      _end = _video!.duration;
-    });
-    _seekTo(Duration.zero);
-  }
-
-  Future<String> _nextOutputPath(
-    VideoInfo video,
-    Duration start,
-    Duration end,
-  ) async {
-    final directory = VideoEngine.exportDirectory;
-    await directory.create(recursive: true);
-    final filename = File(video.path).uri.pathSegments.last;
-    final dot = filename.lastIndexOf('.');
-    final stem = (dot > 0 ? filename.substring(0, dot) : filename).replaceAll(
-      RegExp(r'[. ]+$'),
-      '',
-    );
-    final prefix = stem.characters.take(90).toString();
-    final base =
-        '${prefix.isEmpty ? 'clip' : prefix} - ${start.inMilliseconds}-${end.inMilliseconds}';
-    var output = '${directory.path}\\$base.mp4';
-    var suffix = 2;
-    while (await FileSystemEntity.type(output, followLinks: false) !=
-        FileSystemEntityType.notFound) {
-      output = '${directory.path}\\$base (${suffix++}).mp4';
-    }
-    return output;
   }
 
   Future<void> _export() async {
-    final video = _video;
+    final state = _viewModel.state.current;
+    final video = state.video;
     final engine = _engine;
     if (_busy || video == null || engine == null) return;
-    final start = _start;
-    final end = _end;
+    final start = state.start;
+    final end = state.end;
     final plan = VideoEngine.planExport(video, end - start);
     if (plan == null) return;
-    setState(() {
-      _exporting = true;
-      _error = null;
-    });
+    final session = ExportSession.forClip(
+      engine: engine,
+      video: video,
+      start: start,
+      end: end,
+      plan: plan,
+      outputDirectory: VideoEngine.exportDirectory,
+      prepare: _viewModel.prepareForExport,
+    );
+    _viewModel.clearError();
+    setState(() => _exportSession = session);
     try {
-      final cancelled = await showExportSheet(
-        context,
-        sourceName: File(video.path).uri.pathSegments.last,
-        plan: plan,
-        startEncoding: (onProgress) async {
-          await _seekWork;
-          if (!mounted || _exiting) throw const EncodeCancelled();
-          if (_player.state.playing) await _player.pause();
-          final path = await _nextOutputPath(video, start, end);
-          if (!mounted || _exiting) throw const EncodeCancelled();
-          return _job = engine.encode(
-            video: video,
-            start: start,
-            end: end,
-            outputPath: path,
-            plan: plan,
-            onProgress: onProgress,
-          );
-        },
-      );
+      final dialog = showExportSheet(context, session: session);
+      unawaited(session.start());
+      final cancelled = await dialog;
       if (mounted && cancelled == true) _notify(_l10n.conversionCanceled);
     } finally {
-      _job = null;
-      if (mounted) setState(() => _exporting = false);
+      await session.cancel();
+      if (mounted) setState(() => _exportSession = null);
+      session.dispose();
     }
   }
 
@@ -431,14 +227,15 @@ class _ClipEditorState extends State<ClipEditor> {
           const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
               unawaited(_pickVideo()),
           const SingleActivator(LogicalKeyboardKey.space): () =>
-              unawaited(_togglePlayback()),
+              unawaited(_viewModel.togglePlayback()),
         },
         child: LayoutBuilder(
           builder: (context, layout) {
             final theme = Theme.of(context);
             final wide = layout.maxWidth >= 860;
-            final video = _video;
-            final openingPath = _loading ? _lastSource : null;
+            final state = _viewModel.state.current;
+            final video = state.video;
+            final openingPath = state.openingPath;
             final showEditor = video != null || openingPath != null;
             final showDrawer = !wide && showEditor;
             return Scaffold(
@@ -516,6 +313,7 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _gallery({bool showGrid = false}) {
     final enabled = showGrid ? !_busy : !_exporting;
     final loadCover = _engine?.highlightCover;
+    final error = _viewModel.state.current.error;
     final sidebar = _sidebarGallery;
     if (!showGrid &&
         sidebar != null &&
@@ -527,7 +325,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final gallery = HighlightsGallery(
       enabled: enabled,
       showGrid: showGrid,
-      homeNotice: showGrid && _error != null ? _errorPanel() : null,
+      homeNotice: showGrid && error != null ? _errorPanel(error) : null,
       selection: _selectedClip,
       loadCover: loadCover,
       controller: _recordingGallery,
@@ -642,6 +440,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _playerPane(VideoInfo video) {
     final theme = Theme.of(context);
+    final state = _viewModel.state.current;
     const frame = BeveledRectangleBorder(
       borderRadius: BorderRadius.only(bottomRight: Radius.circular(12)),
     );
@@ -660,7 +459,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
               ),
               child: ColoredBox(
-                color: _previewError != null
+                color: state.previewError != null
                     ? theme.inputBackground
                     : const Color(0xFF0D0D23),
                 child: _preview(video),
@@ -668,13 +467,13 @@ class _ClipEditorState extends State<ClipEditor> {
             ),
           ),
         ),
-        if (_error != null)
+        if (state.error case final error?)
           Flexible(
             child: Padding(
               padding: const EdgeInsets.only(top: 8),
               child: SingleChildScrollView(
                 primary: false,
-                child: _errorPanel(),
+                child: _errorPanel(error),
               ),
             ),
           ),
@@ -772,9 +571,8 @@ class _ClipEditorState extends State<ClipEditor> {
           stream: _player.stream.position,
           initialData: _player.state.position,
           builder: (context, snapshot) {
-            final position = _bounded(
+            final position = _displayPosition(
               snapshot.data ?? Duration.zero,
-              Duration.zero,
               video.duration,
             );
             return _timeline(video, position);
@@ -798,7 +596,7 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
     ].join(' · ');
     final sourceFormat = format.isEmpty ? null : format;
-    final error = _previewError;
+    final error = _viewModel.state.current.previewError;
     if (error == null) {
       return _previewWithControls(video, sourceFormat: sourceFormat);
     }
@@ -893,7 +691,7 @@ class _ClipEditorState extends State<ClipEditor> {
             GestureDetector(
               excludeFromSemantics: true,
               behavior: HitTestBehavior.opaque,
-              onTap: _canEdit ? _togglePlayback : null,
+              onTap: _canEdit ? _viewModel.togglePlayback : null,
               child: Video(controller: _controller, controls: NoVideoControls),
             ),
             if (showPreviewLabel || sourceFormat != null)
@@ -945,9 +743,8 @@ class _ClipEditorState extends State<ClipEditor> {
                     builder: (context, snapshot) => Text(
                       l10n.playbackPosition(
                         timecode(
-                          _bounded(
+                          _displayPosition(
                             snapshot.data ?? Duration.zero,
-                            Duration.zero,
                             video.duration,
                           ),
                         ),
@@ -971,12 +768,8 @@ class _ClipEditorState extends State<ClipEditor> {
                   );
                   return PreviewVolumeControl(
                     value: volume,
-                    onChanged: _canEdit ? _setPreviewVolume : null,
-                    onToggleMute: _canEdit
-                        ? () => _setPreviewVolume(
-                            volume == 0 ? _lastAudibleVolume : 0,
-                          )
-                        : null,
+                    onChanged: _canEdit ? _changePreviewVolume : null,
+                    onToggleMute: _canEdit ? _changePreviewVolume : null,
                     background: overlay,
                     foreground: foreground,
                   );
@@ -998,7 +791,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     tooltip: playing
                         ? l10n.pausePlaybackShortcut
                         : l10n.playSegmentShortcut,
-                    onTap: _canEdit ? _togglePlayback : null,
+                    onTap: _canEdit ? _viewModel.togglePlayback : null,
                     iconWidget: Icon(
                       playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                       color: foreground,
@@ -1017,6 +810,7 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _timeline(VideoInfo video, Duration position) {
     final theme = Theme.of(context);
     final l10n = _l10n;
+    final state = _viewModel.state.current;
     final buttonRadius = BorderRadius.circular(8);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1034,7 +828,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 fontWeight: FontWeight.w800,
               ),
             ),
-            if (_previewError != null)
+            if (state.previewError != null)
               Text(
                 l10n.playbackPosition(
                   timecode(position),
@@ -1047,13 +841,13 @@ class _ClipEditorState extends State<ClipEditor> {
               children: [
                 CustomButton(
                   style: CustomButtonStyle.secondary,
-                  onTap: _canEdit ? () => _setStart(position) : null,
+                  onTap: _canEdit ? () => _viewModel.setStart(position) : null,
                   prefixIcon: Icons.first_page,
                   text: l10n.setStartHere,
                 ),
                 CustomButton(
                   style: CustomButtonStyle.secondary,
-                  onTap: _canEdit ? () => _setEnd(position) : null,
+                  onTap: _canEdit ? () => _viewModel.setEnd(position) : null,
                   prefixIcon: Icons.last_page,
                   text: l10n.setEndHere,
                 ),
@@ -1061,7 +855,7 @@ class _ClipEditorState extends State<ClipEditor> {
                   size: 16,
                   borderRadius: buttonRadius,
                   tooltip: l10n.wholeClip,
-                  onTap: _canEdit ? _resetRange : null,
+                  onTap: _canEdit ? _viewModel.resetRange : null,
                   iconWidget: Icon(
                     Icons.refresh,
                     size: 17,
@@ -1104,19 +898,17 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
         ClipTimeline(
           duration: video.duration,
-          minimumRange: _minimumClip,
-          start: _start,
-          end: _end,
+          minimumRange: state.minimumClip,
+          start: state.start,
+          end: state.end,
           position: position,
-          thumbnails: _frames,
+          thumbnails: state.frames,
           enabled: _canEdit,
-          onStart: _setStart,
-          onEnd: _setEnd,
-          onSeek: _seekOnTimeline,
-          onPreviewStart: () => _previewTrimBoundary(_start),
-          onPreviewEnd: () => _previewTrimBoundary(
-            _bounded(_end - const Duration(seconds: 2), _start, _end),
-          ),
+          onStart: _viewModel.setStart,
+          onEnd: _viewModel.setEnd,
+          onSeek: _viewModel.seekOnTimeline,
+          onPreviewStart: _viewModel.previewStart,
+          onPreviewEnd: _viewModel.previewEnd,
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 9),
@@ -1125,11 +917,11 @@ class _ClipEditorState extends State<ClipEditor> {
             spacing: 12,
             children: [
               Text(
-                l10n.selectionRange(timecode(_start), timecode(_end)),
+                l10n.selectionRange(timecode(state.start), timecode(state.end)),
                 style: _timeStyle.copyWith(color: theme.colorScheme.secondary),
               ),
               Text(
-                l10n.segmentDuration(timecode(_end - _start)),
+                l10n.segmentDuration(timecode(state.end - state.start)),
                 style: _timeStyle.copyWith(color: theme.textColorSecondary),
               ),
             ],
@@ -1142,7 +934,8 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _exportPanel(VideoInfo video) {
     final theme = Theme.of(context);
     final l10n = _l10n;
-    final plan = VideoEngine.planExport(video, _end - _start);
+    final state = _viewModel.state.current;
+    final plan = VideoEngine.planExport(video, state.end - state.start);
     return DecoratedBox(
       decoration: theme.cardDecoration,
       child: Padding(
@@ -1176,7 +969,7 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  Widget _errorPanel() {
+  Widget _errorPanel(Object error) {
     final theme = Theme.of(context);
     final errorColor = theme.colorScheme.error;
     return DecoratedBox(
@@ -1186,7 +979,7 @@ class _ClipEditorState extends State<ClipEditor> {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: SelectableText(
-          localizedFailure(_error!, _l10n),
+          localizedFailure(error, _l10n),
           style: TextStyle(color: errorColor),
         ),
       ),
@@ -1224,4 +1017,43 @@ class _ClipEditorState extends State<ClipEditor> {
       ),
     );
   }
+}
+
+final class _MediaKitEditorPlayback implements EditorPlayback {
+  const _MediaKitEditorPlayback(this._player);
+
+  final Player _player;
+
+  @override
+  Duration get position => _player.state.position;
+
+  @override
+  Stream<Duration> get positions => _player.stream.position;
+
+  @override
+  Stream<String> get errors => _player.stream.error;
+
+  @override
+  bool get isPlaying => _player.state.playing;
+
+  @override
+  double get volume => _player.state.volume;
+
+  @override
+  Future<void> open(String path) => _player.open(Media(path), play: true);
+
+  @override
+  Future<void> stop() => _player.stop();
+
+  @override
+  Future<void> pause() => _player.pause();
+
+  @override
+  Future<void> play() => _player.play();
+
+  @override
+  Future<void> seek(Duration position) => _player.seek(position);
+
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
 }

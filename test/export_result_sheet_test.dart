@@ -1,14 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
-import 'package:pam_punk_studio/src/desktop_header.dart';
-import 'package:pam_punk_studio/src/encoding_plan.dart';
-import 'package:pam_punk_studio/src/export_result_sheet.dart';
-import 'package:pam_punk_studio/src/video_engine.dart';
+import 'package:pam_punk_studio/src/app/desktop_header.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/export/export_result_sheet.dart';
+import 'package:pam_punk_studio/src/export/export_session.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
   testWidgets('export blocks the workspace and leaves window controls active', (
@@ -30,7 +32,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final task = Completer<EncodeTask>();
+    final task = _TestEncodeTask();
     const initialPlan = ExportPlan(
       width: 1920,
       height: 1080,
@@ -47,6 +49,19 @@ void main() {
       audioBitRate: 128000,
     );
     late ValueChanged<EncodeProgress> reportProgress;
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: initialPlan,
+      startEncoding: (onProgress) {
+        reportProgress = onProgress;
+        return task;
+      },
+    );
+    var disposed = false;
+    addTearDown(() {
+      if (!disposed) session.dispose();
+    });
+    bool? cancelled;
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: const [
@@ -64,15 +79,17 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showExportSheet(
-                context,
-                sourceName: 'clip.mp4',
-                plan: initialPlan,
-                startEncoding: (onProgress) {
-                  reportProgress = onProgress;
-                  return task.future;
-                },
-              ),
+              onPressed: () async {
+                final dialog = showExportSheet(context, session: session);
+                unawaited(session.start());
+                try {
+                  cancelled = await dialog;
+                } finally {
+                  await session.cancel();
+                  session.dispose();
+                  disposed = true;
+                }
+              },
               child: const Text('Open export'),
             ),
           ),
@@ -160,12 +177,28 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('Stopping FFmpeg…'), findsOneWidget);
+    expect(task.cancelCount, 1);
+    expect(cancelled, isNull);
     reportProgress(const EncodeProgress(attempt: 2, pass: 2, fraction: 1));
     await tester.pumpAndSettle();
     expect(tester.getSemantics(progress).getSemanticsData().value, percentage);
 
-    task.completeError(const EncodeCancelled());
+    task.completion.completeError(const EncodeCancelled());
     await tester.pumpAndSettle();
     expect(find.text('Encoding video'), findsNothing);
+    expect(cancelled, isTrue);
+    expect(disposed, isTrue);
+    expect(tester.takeException(), isNull);
   });
+}
+
+final class _TestEncodeTask implements EncodeTask {
+  final completion = Completer<File>();
+  int cancelCount = 0;
+
+  @override
+  Future<File> get result => completion.future;
+
+  @override
+  void cancel() => cancelCount++;
 }
