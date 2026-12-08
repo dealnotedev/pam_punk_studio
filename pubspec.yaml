@@ -1,0 +1,41 @@
+name: pam_punk_studio
+description: "Windows clip editor and video compressor."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  crypto: ^3.0.7
+  desktop_drop: ^0.7.1
+  ffi: ^2.2.0
+  file_selector: ^1.1.0
+  intl: ^0.20.3
+  material_ui: ^1.13.0
+  media_kit: ^1.2.6
+  media_kit_libs_windows_video: ^1.0.11
+  media_kit_video: ^2.0.1
+  win32: ^6.4.0
+  window_manager: ^0.5.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+dependency_overrides:
+  # Use the upstream hot-restart fixes (#1416 and #1352) until they reach pub.dev.
+  media_kit:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      ref: 7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f
+      path: media_kit
+
+flutter:
+  generate: true
+  uses-material-design: true

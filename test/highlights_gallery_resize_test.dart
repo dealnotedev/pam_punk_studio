@@ -1,0 +1,532 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/gallery_hover_playback.dart';
+import 'package:pam_punk_studio/src/highlights_gallery.dart';
+
+void main() {
+  testWidgets('empty home gallery keeps a single scroll surface', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 260);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final folder = Directory.systemTemp.createTempSync('pam-punk-empty-home-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final empty = find.text('No clips yet');
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: HighlightsGallery(
+              showGrid: true,
+              initialFolder: folder.path,
+              onOpen: (_) {},
+              onPickVideo: () {},
+            ),
+          ),
+        ),
+      );
+      for (
+        var attempt = 0;
+        attempt < 100 && empty.evaluate().isEmpty;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(find.byType(Scrollable), findsOneWidget);
+    expect(find.text('Gameplay recordings'), findsOneWidget);
+    expect(empty, findsOneWidget);
+    expect(find.text(folder.path), findsNothing);
+    expect(find.text('Open in File Explorer'), findsNothing);
+    expect(find.byTooltip('Open in File Explorer'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'home gallery restores its scroll position after opening a clip',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 420);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final folder = Directory.systemTemp.createTempSync(
+        'pam-punk-scroll-home-',
+      );
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final modified = DateTime.now().subtract(const Duration(minutes: 1));
+      for (var index = 0; index < 12; index++) {
+        final number = index.toString().padLeft(2, '0');
+        File.fromUri(folder.uri.resolve('Clip $number.mp4'))
+          ..writeAsBytesSync([1])
+          ..setLastModifiedSync(modified);
+      }
+
+      final grid = find.byType(SliverGrid);
+      Future<void> waitForGrid() async {
+        await tester.runAsync(() async {
+          for (
+            var attempt = 0;
+            attempt < 100 && grid.evaluate().isEmpty;
+            attempt++
+          ) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump();
+          }
+        });
+        expect(grid, findsOneWidget);
+      }
+
+      var editing = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => editing
+                  ? Center(
+                      child: TextButton(
+                        onPressed: () => setState(() => editing = false),
+                        child: const Text('Back to gallery'),
+                      ),
+                    )
+                  : HighlightsGallery(
+                      showGrid: true,
+                      initialFolder: folder.path,
+                      onOpen: (_) => setState(() => editing = true),
+                    ),
+            ),
+          ),
+        ),
+      );
+      await waitForGrid();
+
+      final scrollable = find.byType(Scrollable);
+      ScrollPosition position() =>
+          tester.state<ScrollableState>(scrollable).position;
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(scrollable),
+          scrollDelta: const Offset(0, 740),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final offset = position().pixels;
+      expect(offset, greaterThan(0));
+      final clip = find.text('Clip 06.mp4');
+      final clipTop = tester.getTopLeft(clip).dy;
+      final card = find.byKey(
+        ValueKey(File.fromUri(folder.uri.resolve('Clip 06.mp4')).path),
+      );
+      await tester.tap(
+        find.descendant(of: card, matching: find.byType(InkWell)),
+      );
+      await tester.pumpAndSettle();
+      expect(grid, findsNothing);
+
+      await tester.tap(find.text('Back to gallery'));
+      await tester.pump();
+      await waitForGrid();
+
+      expect(position().pixels, closeTo(offset, 0.01));
+      expect(tester.getTopLeft(clip).dy, closeTo(clipTop, 0.01));
+    },
+  );
+
+  testWidgets('Hunt event stickers remain over hover video and allow clicks', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 620);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final root = Directory.systemTemp.createTempSync('pam-punk-hunt-stickers-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final folder = Directory.fromUri(root.uri.resolve('Hunt Showdown/'))
+      ..createSync();
+    final modified = DateTime.now().subtract(const Duration(minutes: 1));
+    File clip(String timestamp, String event) =>
+        File.fromUri(
+            folder.uri.resolve(
+              'Hunt  Showdown 2026.12.04 - $timestamp.$event.DVR.mp4',
+            ),
+          )
+          ..writeAsBytesSync([1])
+          ..setLastModifiedSync(modified);
+
+    final hunter = clip('16.41.11.01', 'Hunter killed');
+    final player = clip('16.41.22.02', 'Player downed');
+    final unknown = clip('16.41.33.03', 'Unknown event');
+    Finder card(File source) => find.byKey(ValueKey(source.path));
+    Finder sticker(File source) => find.descendant(
+      of: card(source),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Text && (widget.data == 'KILL' || widget.data == 'DEATH'),
+      ),
+    );
+    final preview = _FakeGalleryHoverPlayback();
+    String? openedPath;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: HighlightsGallery(
+              showGrid: true,
+              initialFolder: root.path,
+              onOpen: (path) => openedPath = path,
+              createHoverPlayback: () => preview,
+            ),
+          ),
+        ),
+      );
+      for (
+        var attempt = 0;
+        attempt < 100 && card(unknown).evaluate().isEmpty;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(find.text('KILL'), findsOneWidget);
+    expect(find.text('DEATH'), findsOneWidget);
+    expect(
+      find.descendant(of: card(hunter), matching: find.text('KILL')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card(player), matching: find.text('DEATH')),
+      findsOneWidget,
+    );
+    expect(card(unknown), findsOneWidget);
+    expect(sticker(unknown), findsNothing);
+
+    final badge = sticker(hunter);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(badge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    final frame = find.descendant(
+      of: card(hunter),
+      matching: find.byKey(_FakeGalleryHoverPlayback.frameKey),
+    );
+    expect(frame, findsOneWidget);
+    expect(badge, findsOneWidget);
+    final previewRect = tester.getRect(frame);
+    final badgeRect = tester.getRect(badge);
+    expect(previewRect.contains(badgeRect.center), isTrue);
+    expect(
+      badgeRect.center.dy,
+      lessThan(previewRect.top + previewRect.height / 4),
+    );
+    expect(
+      badgeRect.center.dx,
+      greaterThan(previewRect.left + previewRect.width * 0.7),
+    );
+
+    await mouse.moveTo(badgeRect.center);
+    await mouse.down(badgeRect.center);
+    await mouse.up();
+    await tester.pump();
+    expect(openedPath, hunter.path);
+    expect(frame, findsNothing);
+    expect(badge, findsOneWidget);
+    await mouse.removePointer();
+  });
+
+  for (final showGrid in [true, false]) {
+    final layout = showGrid ? 'grid' : 'sidebar';
+    testWidgets(
+      '$layout resizing keeps the decoded highlight cover on screen',
+      (tester) => _testGalleryResize(tester, showGrid: showGrid),
+    );
+  }
+}
+
+Future<void> _testGalleryResize(
+  WidgetTester tester, {
+  required bool showGrid,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(800, 600);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+
+  final folder = Directory.systemTemp.createTempSync(
+    'pam-punk-studio-gallery-',
+  );
+  addTearDown(() => folder.deleteSync(recursive: true));
+  final video = File.fromUri(folder.uri.resolve('Clíp.mp4'));
+  video.writeAsBytesSync([1]);
+  video.setLastModifiedSync(
+    DateTime.now().subtract(const Duration(minutes: 1)),
+  );
+  final cover = File.fromUri(folder.uri.resolve('cover.png'));
+  cover.writeAsBytesSync(
+    base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAAXNSR0IArs4c6QAAAARnQU1BAACx'
+      'jwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAUSURBVBhXY2hgaPjPAAP/lzL8BwAk7gSjjjGe'
+      'ywAAAABJRU5ErkJggg==',
+    ),
+  );
+  var coverRequests = 0;
+  var videoPickerRequests = 0;
+  String? openedPath;
+  final selection = ValueNotifier<String?>(video.path);
+  final preview = showGrid ? _FakeGalleryHoverPlayback() : null;
+  addTearDown(selection.dispose);
+
+  final image = find.byType(Image);
+  final rawImage = find.descendant(of: image, matching: find.byType(RawImage));
+  await tester.runAsync(() async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.centerRight,
+            child: FractionallySizedBox(
+              widthFactor: showGrid ? 1 : 0.35,
+              child: HighlightsGallery(
+                initialFolder: folder.path,
+                selection: selection,
+                showGrid: showGrid,
+                loadCover: (_) async {
+                  coverRequests++;
+                  return cover;
+                },
+                onOpen: (path) => openedPath = path,
+                openFolder: (_) async {},
+                onPickVideo: () => videoPickerRequests++,
+                createHoverPlayback: preview == null ? null : () => preview,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var attempt = 0; attempt < 100; attempt++) {
+      if (rawImage.evaluate().isNotEmpty &&
+          tester.widget<RawImage>(rawImage).image != null) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await tester.pump();
+    }
+  });
+
+  final provider = tester.widget<Image>(image).image;
+  final decoded = tester.widget<RawImage>(rawImage).image;
+  expect(decoded, isNotNull);
+  expect(coverRequests, 1);
+  final openVideo = find.byTooltip('Open video (Ctrl+O)');
+  expect(openVideo, showGrid ? findsOneWidget : findsNothing);
+  final card = find.byKey(ValueKey(video.path));
+  final cardShell = find.descendant(
+    of: card,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Material && widget.shape is RoundedRectangleBorder,
+    ),
+  );
+  final selectionStripe = find.descendant(
+    of: card,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Positioned &&
+          widget.left == 0 &&
+          widget.top == 0 &&
+          widget.bottom == 0 &&
+          widget.width != null &&
+          widget.child is IgnorePointer,
+    ),
+  );
+  expect(selectionStripe, findsOneWidget);
+  final selectedShell = tester.widget<Material>(cardShell);
+  expect((selectedShell.shape as RoundedRectangleBorder).side, BorderSide.none);
+  selection.value = null;
+  await tester.pump();
+  expect(selectionStripe, findsNothing);
+  final restingShell = tester.widget<Material>(cardShell);
+  expect(restingShell.shape, selectedShell.shape);
+  expect(restingShell.color, selectedShell.color);
+
+  for (final width in [801.0, 802.0, 855.0, 480.0, 1280.0, 1920.0, 800.0]) {
+    tester.view.physicalSize = Size(width, 600);
+    await tester.pump();
+    expect(
+      tester.widget<RawImage>(rawImage).image,
+      decoded,
+      reason: 'the visible cover changed during resize to width $width',
+    );
+    final thumbnail = tester.widget<Image>(image);
+    expect(thumbnail.image, provider);
+    expect(thumbnail.fit, BoxFit.cover);
+    final imageBounds = tester.getRect(image);
+    final cardBounds = tester.getRect(cardShell);
+    if (showGrid && width == 1280) {
+      expect(cardBounds.width, closeTo(296 * 1.15, 0.01));
+    }
+    if (showGrid && width == 1920) {
+      expect(cardBounds.width, closeTo(300 * 1.15, 0.01));
+    }
+    expect(imageBounds.size.aspectRatio, closeTo(16 / 9, 0.001));
+    expect(imageBounds.topLeft, cardBounds.topLeft);
+    expect(imageBounds.right, cardBounds.right);
+    expect(coverRequests, 1);
+  }
+
+  final explorerButtons = showGrid
+      ? find.text('Open in File Explorer')
+      : find.byTooltip('Open in File Explorer');
+  final tabsToClip = (showGrid ? 4 : 3) + explorerButtons.evaluate().length;
+  for (var step = 0; step < tabsToClip; step++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  expect(openedPath, video.path);
+  if (showGrid) {
+    final testPlayback = preview!;
+    await tester.tap(openVideo);
+    expect(videoPickerRequests, 1);
+
+    openedPath = null;
+    final cardSize = tester.getSize(cardShell);
+    final idleTrack = find.descendant(
+      of: card,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is SizedBox &&
+            widget.height == 2 &&
+            widget.child is ColoredBox,
+      ),
+    );
+    expect(idleTrack, findsNothing);
+    expect(find.byType(Slider), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(image));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    final slider = find.byType(Slider);
+    expect(slider, findsOneWidget);
+    expect(tester.getSize(cardShell), cardSize);
+    final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
+    expect(scale.scale, closeTo(1.02, 0.002));
+    final track = tester.getRect(slider);
+    expect(track.center.dy, closeTo(tester.getBottomLeft(image).dy, 0.01));
+    final start = Offset(track.left + track.width * 0.25, track.center.dy);
+    final outside = Offset(track.left + track.width * 0.75, track.bottom + 85);
+    await mouse.moveTo(start);
+    await mouse.down(start);
+    await mouse.moveTo(Offset(outside.dx, start.dy));
+    await mouse.moveTo(outside);
+    await tester.pump();
+    expect(slider, findsOneWidget, reason: 'A held drag keeps its preview.');
+    expect(testPlayback.seeks, isEmpty);
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(testPlayback.seeks.single.inMilliseconds, closeTo(7500, 300));
+    expect(openedPath, isNull, reason: 'Scrubbing must not open the editor.');
+    expect(slider, findsNothing);
+    expect(idleTrack, findsNothing);
+    expect(tester.getSize(cardShell), cardSize);
+    await mouse.removePointer();
+
+    tester.view.physicalSize = const Size(800, 230);
+    await tester.pump();
+    final title = find.text('Gameplay recordings');
+    final header = find.ancestor(
+      of: title,
+      matching: find.byType(DecoratedBox),
+    );
+    final grid = find.byType(SliverGrid);
+    final scroll = find.byType(CustomScrollView);
+    expect(scroll, findsOneWidget);
+    expect(find.ancestor(of: title, matching: scroll), findsNothing);
+    expect(
+      tester.getRect(header),
+      Rect.fromLTRB(0, 0, 800, tester.getTopLeft(scroll).dy),
+    );
+    final titleBefore = tester.getRect(title);
+    final openVideoBefore = tester.getRect(openVideo);
+    final gridBefore = tester.getTopLeft(image).dy;
+    await tester.drag(scroll, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(grid, findsOneWidget);
+    expect(tester.getRect(title), titleBefore);
+    expect(tester.getRect(openVideo), openVideoBefore);
+    expect(tester.getTopLeft(image).dy, lessThan(gridBefore));
+  }
+}
+
+class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
+  static const frameKey = ValueKey('gallery-test-preview-frame');
+
+  @override
+  final ValueNotifier<String?> visiblePath = ValueNotifier(null);
+
+  @override
+  final ValueNotifier<({Duration position, Duration duration})> progress =
+      ValueNotifier((
+        position: const Duration(seconds: 2),
+        duration: const Duration(seconds: 10),
+      ));
+
+  final seeks = <Duration>[];
+
+  @override
+  void enter(String path) => visiblePath.value = path;
+
+  @override
+  void leave(String path) {
+    if (visiblePath.value == path) clear();
+  }
+
+  @override
+  void clear() => visiblePath.value = null;
+
+  @override
+  void seek(String path, Duration position) {
+    if (visiblePath.value == path) seeks.add(position);
+  }
+
+  @override
+  Widget buildVideo() => const SizedBox.expand(key: frameKey);
+
+  @override
+  void dispose() {
+    visiblePath.dispose();
+    progress.dispose();
+  }
+}

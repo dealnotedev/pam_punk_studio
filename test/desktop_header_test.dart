@@ -1,0 +1,183 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/desktop_header.dart';
+
+void main() {
+  testWidgets('window controls use Material Icons and follow native events', (
+    tester,
+  ) async {
+    const channel = MethodChannel('window_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final methods = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      methods.add(call.method);
+      return call.method == 'isMaximized' ? false : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) =>
+            DesktopFrame(customFrame: true, child: child!),
+        home: const SizedBox.expand(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final minimize = find.byTooltip('Minimize');
+    final maximize = find.byTooltip('Maximize');
+    final restore = find.byTooltip('Restore down');
+    final close = find.byTooltip('Close');
+    final title = find.text('PAM PUNK STUDIO');
+    expect(
+      find.ancestor(of: title, matching: find.byType(Material)),
+      findsOneWidget,
+    );
+    expect(
+      DefaultTextStyle.of(tester.element(title)).style.decoration,
+      isNot(TextDecoration.underline),
+    );
+
+    void expectIcon(Finder control, IconData icon) {
+      expect(
+        find.descendant(of: control, matching: find.byIcon(icon)),
+        findsOneWidget,
+      );
+    }
+
+    Future<void> sendWindowEvent(String event) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('onEvent', {'eventName': event}),
+        ),
+        null,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    expectIcon(minimize, Icons.remove);
+    expectIcon(maximize, Icons.open_in_full);
+    expectIcon(close, Icons.close);
+    expect(restore, findsNothing);
+    expect(
+      tester.semantics.simulatedAccessibilityTraversal(),
+      containsAll([
+        isSemantics(tooltip: 'Minimize', isButton: true, hasTapAction: true),
+        isSemantics(tooltip: 'Maximize', isButton: true, hasTapAction: true),
+        isSemantics(tooltip: 'Close', isButton: true, hasTapAction: true),
+      ]),
+    );
+
+    await tester.tap(minimize);
+    await tester.tap(maximize);
+    await sendWindowEvent('maximize');
+    expectIcon(restore, Icons.filter_none);
+    expect(maximize, findsNothing);
+
+    await tester.tap(restore);
+    await sendWindowEvent('unmaximize');
+    expectIcon(maximize, Icons.open_in_full);
+    expect(restore, findsNothing);
+
+    await tester.tap(close);
+    expect(methods, [
+      'isMaximized',
+      'minimize',
+      'maximize',
+      'unmaximize',
+      'close',
+    ]);
+  });
+
+  testWidgets('the export folder action stays available above a dialog', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    var openRequests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => DesktopFrame(
+          customFrame: false,
+          onOpenExports: () => openRequests++,
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const AlertDialog(title: Text('Exporting')),
+              ),
+              child: const Text('Open dialog'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final exportFolder = find.byWidgetPredicate(
+      (widget) =>
+          widget is Tooltip &&
+          widget.message == 'Open export folder in File Explorer',
+    );
+    final exportLabel = find.text('Exported videos');
+    final title = find.text('PAM PUNK STUDIO');
+
+    void expectExportFolderBesideTitle() {
+      expect(
+        tester.getTopLeft(exportFolder).dx - tester.getTopRight(title).dx,
+        closeTo(16, 1),
+      );
+      expect(tester.getCenter(exportFolder).dy, tester.getCenter(title).dy);
+    }
+
+    expectExportFolderBesideTitle();
+    expect(exportLabel, findsOneWidget);
+    expect(
+      tester.semantics.simulatedAccessibilityTraversal(),
+      contains(
+        isSemantics(
+          label: 'Exported videos',
+          isButton: true,
+          hasTapAction: true,
+        ),
+      ),
+    );
+    await tester.tap(exportLabel);
+    expect(openRequests, 1);
+
+    await tester.tap(find.text('Open dialog'));
+    await tester.pumpAndSettle();
+    expect(find.text('Exporting'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(480, 420);
+    await tester.pumpAndSettle();
+    expectExportFolderBesideTitle();
+    expect(exportLabel, findsNothing);
+    expect(
+      tester.semantics.simulatedAccessibilityTraversal(),
+      contains(
+        isSemantics(
+          tooltip: 'Open export folder in File Explorer',
+          isButton: true,
+          hasTapAction: true,
+        ),
+      ),
+    );
+    await tester.tap(exportFolder);
+    expect(openRequests, 2);
+    expect(find.text('Exporting'), findsOneWidget);
+  });
+}

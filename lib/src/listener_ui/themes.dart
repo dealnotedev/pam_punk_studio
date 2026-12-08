@@ -1,0 +1,149 @@
+import 'package:material_ui/material_ui.dart';
+
+class DefaultInputDecoration extends InputDecoration {
+  const DefaultInputDecoration({super.hintText})
+    : super(
+        hintStyle: const TextStyle(fontSize: 14),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
+        fillColor: const Color(0xFF272E37),
+        filled: true,
+        isDense: true,
+      );
+}
+
+class Themes {
+  static final light = _theme(
+    brightness: Brightness.light,
+    surface: const Color(0xFFF2F0FB),
+    divider: const Color(0xFFDDD7EE),
+    violet: const Color(0xFF5834BF),
+    cyan: const Color(0xFF007487),
+    onAccent: Colors.white,
+  );
+
+  static final dark = _theme(
+    brightness: Brightness.dark,
+    surface: const Color(0xFF101126),
+    divider: const Color(0xFF353759),
+    violet: const Color(0xFFA58AFF),
+    cyan: const Color(0xFF56E6FF),
+    onAccent: const Color(0xFF101126),
+  );
+
+  static const _lime = Color(0xFFD6FA58);
+
+  static ThemeData _theme({
+    required Brightness brightness,
+    required Color surface,
+    required Color divider,
+    required Color violet,
+    required Color cyan,
+    required Color onAccent,
+  }) {
+    final scheme =
+        ColorScheme.fromSwatch(
+          primarySwatch: Colors.deepPurple,
+          brightness: brightness,
+          backgroundColor: surface,
+        ).copyWith(
+          primary: violet,
+          onPrimary: onAccent,
+          secondary: cyan,
+          onSecondary: onAccent,
+          surface: surface,
+          onSurface: brightness == Brightness.dark
+              ? const Color(0xFFF7F4FF)
+              : const Color(0xFF201A36),
+        );
+    return ThemeData(
+      useMaterial3: false,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: surface,
+      dividerColor: divider,
+      splashColor: violet.withValues(alpha: 0.14),
+      highlightColor: violet.withValues(alpha: 0.08),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: violet,
+        selectionColor: violet.withValues(alpha: 0.24),
+        selectionHandleColor: violet,
+      ),
+    );
+  }
+}
+
+extension ThemeExt on ThemeData {
+  Color get textColorPrimary =>
+      dark ? const Color(0xFFF7F4FF) : const Color(0xFF201A36);
+
+  bool get dark => brightness == Brightness.dark;
+
+  Color get textColorSecondary =>
+      dark ? const Color(0xFFB2B4D4) : const Color(0xFF5C5570);
+
+  Color get textColorDisabled =>
+      dark ? const Color(0xFF777694) : const Color(0xFFA099B1);
+
+  Color get surfacePrimary => colorScheme.surface;
+
+  Color get surfaceSecondary => dark ? const Color(0xFF181A35) : Colors.white;
+
+  Color get surfaceTertiary =>
+      dark ? const Color(0xFF222443) : const Color(0xFFF7F5FE);
+
+  Color get gallerySurface => dark ? const Color(0xFF15172E) : surfaceSecondary;
+
+  Color get galleryCardSurface =>
+      dark ? const Color(0xFF1F213E) : surfaceTertiary;
+
+  Color get inputBackground =>
+      dark ? const Color(0xFF12132C) : const Color(0xFFF2EFFA);
+
+  Color get border => dividerColor;
+
+  Color get borderActive => accentColor;
+
+  Color get accentColor => colorScheme.primary;
+
+  Color get accentSubtle =>
+      dark ? const Color(0xFF2B2550) : const Color(0xFFF0EAFF);
+
+  Color get positiveColor => dark ? Themes._lime : const Color(0xFF466309);
+
+  Color get positiveSubtle =>
+      dark ? const Color(0xFF353E2B) : const Color(0xFFEFF7DA);
+
+  Color get buttonColorPrimary => Themes._lime;
+
+  Color get buttonTextColorPrimary => const Color(0xFF1B2307);
+
+  Color get buttonColorSecondary => dark ? surfaceTertiary : Colors.white;
+
+  Color get buttonColorAlternative =>
+      dark ? const Color(0xFF2B2D51) : const Color(0xFFEDE9F9);
+
+  Color get textColorPrimaryInverted => colorScheme.onPrimary;
+
+  List<BoxShadow> get cardShadow => [
+    BoxShadow(
+      color: dark
+          ? Colors.black.withValues(alpha: 0.24)
+          : const Color(0xFF2D185C).withValues(alpha: 0.08),
+      offset: const Offset(0, 8),
+      blurRadius: 20,
+    ),
+  ];
+
+  BoxDecoration get cardDecoration => BoxDecoration(
+    color: surfaceSecondary,
+    border: Border.all(
+      color: border,
+      width: 0.5,
+      strokeAlign: BorderSide.strokeAlignOutside,
+    ),
+    borderRadius: BorderRadius.circular(8),
+    boxShadow: cardShadow,
+  );
+}

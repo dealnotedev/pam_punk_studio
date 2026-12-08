@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>Pam Punk Studio</title>
+  <rect x="1" y="1" width="22" height="22" rx="5.5" fill="#6441a5" stroke="#a98eff" stroke-width="0.9"/>
+  <g fill="none" stroke="#f6f1ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="6.5" cy="6.8" r="2.75"/>
+    <circle cx="6.5" cy="17.2" r="2.75"/>
+    <path d="M8.6 8.6 20 19.3M8.6 15.4 20 4.7"/>
+  </g>
+</svg>

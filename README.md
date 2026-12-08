@@ -1,0 +1,28 @@
+# Pam Punk Studio
+
+A clip editor for Windows. Drag a video into the window, set the trim points on the timeline, and click **Export clip**. Press Space to play or pause the selection and Ctrl+O to open a file.
+
+Pam Punk Studio uses a dark theme with violet, cyan, and lime accents. Use **Open video** in the gallery or press Ctrl+O from the editor. The arrow beside the clip title returns to the gallery. UI text is stored in `lib/l10n/app_en.arb`.
+
+Exports use H.265 in MP4 and stay below 20,000,000 bytes. The editor updates the planned resolution, frame rate, and encoding mode as you adjust the trim. It picks a 720p or 1080p resolution cap to match the source and the available bitrate, preserves the aspect ratio, and keeps the original frame rate up to 60 fps. Clips with room in the size budget use quality-based encoding. Tighter budgets use two-pass encoding with a target bitrate, and an oversized quality-based export automatically retries in two-pass mode.
+
+Use **Exported videos** in the title bar to open `%USERPROFILE%\Videos\Pam Punk Studio`. During export, the crystal and progress meter respond to FFmpeg, and the dialog shows the current settings, pass, estimated percentage, speed, and retries. Reduced motion keeps the effect still between progress updates. Click **Cancel** to stop encoding. The finished export can be played in the dialog or shown in File Explorer.
+
+## Build
+
+You need Flutter with Windows support and Visual Studio with the Desktop development with C++ workload. The first build downloads the native video player libraries and the [FFmpeg 9.1 Essentials distribution for Windows x64](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
+
+```powershell
+flutter pub get
+flutter run -d windows
+flutter build windows --release
+```
+
+Run the executable from `build\windows\x64\runner\Release`. Keep the accompanying DLLs and the `data` and `ffmpeg` folders beside it when moving or sharing the build. The app automatically uses the bundled `ffmpeg.exe` and `ffprobe.exe` from `ffmpeg\bin`.
+
+## Gameplay recordings
+
+- The gallery finds recording folders at startup and shows them together after scanning. It reads the configured NVIDIA and OBS Studio folders, the Windows Xbox Game Bar folder, and supported default locations. Each section shows its folder path and an **Open in File Explorer** button.
+- The gallery skips the app's export folder and shows only folders with recordings. The newest recordings appear first within each section, and the newest recording in each section determines its position. Use **Add clips folder** to save another folder in the gallery across launches.
+- Hover over a clip in the main gallery to preview it without sound. Use the seek bar just below the preview to jump ahead or back.
+- Covers use the frame at 20 seconds or a frame near the end of a shorter clip. Pam Punk Studio preserves the frame's aspect ratio and stores JPGs up to 480 pixels tall in the `highlights-thumbnails` folder beside the executable.

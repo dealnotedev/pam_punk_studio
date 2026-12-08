@@ -1,0 +1,288 @@
+{
+  "@@locale": "en",
+  "videoFileType": "Videos",
+  "previewStopFailed": "Could not stop the preview. {details}",
+  "@previewStopFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "conversionCanceled": "Conversion canceled.",
+  "showInExplorerFailed": "Could not show the file in File Explorer. {details}",
+  "@showInExplorerFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "dropSupportedVideo": "Drop a video file such as MP4, MKV, or MOV.",
+  "backToGallery": "Back to the gallery",
+  "highlightsTitle": "Gameplay recordings",
+  "highlightsKillBadge": "KILL",
+  "highlightsDeathBadge": "DEATH",
+  "highlightsPreviewPosition": "Preview position",
+  "openVideo": "Open video",
+  "openVideoTooltip": "Open video (Ctrl+O)",
+  "openingVideo": "Opening {fileName}…",
+  "@openingVideo": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "previewUnavailable": "Preview unavailable. You can still trim and export the video.",
+  "clipEditor": "Clip editor",
+  "clipPreview": "Preview",
+  "clipTimeline": "Timeline",
+  "sourceVideoFormat": "Source · {format}",
+  "@sourceVideoFormat": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceFrameSize": "{width} × {height}",
+  "@sourceFrameSize": {
+    "placeholders": {
+      "width": { "type": "int" },
+      "height": { "type": "int" }
+    }
+  },
+  "sourceFrameRate": "{rate} fps",
+  "@sourceFrameRate": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
+  "pausePlaybackShortcut": "Pause (Space)",
+  "playSegmentShortcut": "Play selection (Space)",
+  "previewVolume": "Preview volume",
+  "mutePreview": "Mute preview",
+  "unmutePreview": "Unmute preview",
+  "previewVolumePercent": "{percentage}%",
+  "@previewVolumePercent": {
+    "placeholders": {
+      "percentage": { "type": "int" }
+    }
+  },
+  "previewVolumeChangeFailed": "Could not change the preview volume. {details}",
+  "@previewVolumeChangeFailed": {
+    "placeholders": {
+      "details": { "type": "String" }
+    }
+  },
+  "playbackPosition": "{position} / {duration}",
+  "@playbackPosition": {
+    "placeholders": {
+      "position": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "setStartHere": "Set start here",
+  "setEndHere": "Set end here",
+  "wholeClip": "Use the whole clip",
+  "selectionRange": "{start}  →  {end}",
+  "@selectionRange": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "segmentDuration": "Selection {duration}",
+  "@segmentDuration": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "exportFileProfile": "H.265 · MP4 · {width} × {height} · {frameRate} fps",
+  "@exportFileProfile": {
+    "placeholders": {
+      "width": { "type": "int" },
+      "height": { "type": "int" },
+      "frameRate": { "type": "String" }
+    }
+  },
+  "exportVideoQuality": "CRF {quality}",
+  "@exportVideoQuality": {
+    "placeholders": {
+      "quality": { "type": "int" }
+    }
+  },
+  "exportTargetVideoRate": "{rate} Mb/s target",
+  "@exportTargetVideoRate": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
+  "exportAudioRate": "AAC {rate} kb/s",
+  "@exportAudioRate": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
+  "exportNoAudio": "No audio",
+  "exportSizeLimit": "< {size} MB",
+  "@exportSizeLimit": {
+    "placeholders": {
+      "size": { "type": "String" }
+    }
+  },
+  "exportClip": "Export clip",
+  "encodingVideo": "Encoding video",
+  "conversionProgress": "Conversion progress",
+  "stoppingFfmpeg": "Stopping FFmpeg…",
+  "startingFfmpeg": "Starting FFmpeg…",
+  "estimatedExportPercentage": "~{percentage}%",
+  "@estimatedExportPercentage": {
+    "placeholders": {
+      "percentage": {
+        "type": "int"
+      }
+    }
+  },
+  "encodingProgress": "Pass {pass} of {totalPasses}{retries, plural, =0{} other{ · Retry {retries}}}",
+  "@encodingProgress": {
+    "placeholders": {
+      "pass": {
+        "type": "int"
+      },
+      "totalPasses": {
+        "type": "int"
+      },
+      "retries": {
+        "type": "int"
+      }
+    }
+  },
+  "encodingProgressWithSpeed": "{progress} · {speed}",
+  "@encodingProgressWithSpeed": {
+    "placeholders": {
+      "progress": {
+        "type": "String"
+      },
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "exportComplete": "Export complete",
+  "exportFailed": "Export failed",
+  "cancelExport": "Cancel export",
+  "exportPreviewUnavailable": "The exported video could not be played here.",
+  "playExportedVideo": "Play exported video",
+  "pauseExportedVideo": "Pause exported video",
+  "showInExplorer": "Show in File Explorer",
+  "exportedVideos": "Exported videos",
+  "openExportFolderTooltip": "Open export folder in File Explorer",
+  "openExportFolderFailed": "Could not open the export folder. {details}",
+  "@openExportFolderFailed": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "dropVideoHere": "Drop the video here",
+  "appTitle": "Pam Punk Studio",
+  "highlightsAddFolder": "Add clips folder",
+  "highlightsRefresh": "Refresh clips",
+  "highlightsAddFolderError": "Could not add the clips folder.",
+  "highlightsOpenFolder": "Open in File Explorer",
+  "highlightsOpenFolderError": "Could not open the folder in File Explorer.",
+  "highlightsPathUser": "User",
+  "highlightsUnreadableFolders": "Some folders could not be read.",
+  "highlightsAddFolderHint": "Add a folder with recordings.",
+  "highlightsFindingFolders": "Finding recording folders and clips",
+  "highlightsNvidiaGallery": "NVIDIA Gallery",
+  "highlightsEmpty": "No clips yet",
+  "highlightsDropVideoHint": "Or drag a video into this window.",
+  "highlightsRecordedAt": "{date}  {time}",
+  "@highlightsRecordedAt": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "highlightsClipMetadata": "{game} · {recordedAt}",
+  "@highlightsClipMetadata": {
+    "placeholders": {
+      "game": {
+        "type": "String"
+      },
+      "recordedAt": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineSelectionLabel": "Timeline selection from {start} to {end}",
+  "@timelineSelectionLabel": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "windowMinimize": "Minimize",
+  "windowRestore": "Restore down",
+  "windowMaximize": "Maximize",
+  "windowClose": "Close",
+  "errorVideoToolsMissing": "The bundled FFmpeg and FFprobe executables are missing. Restore the ffmpeg folder beside the application executable.",
+  "errorReadVideo": "Could not read the video.",
+  "errorMissingVideoTrack": "This file does not contain a video track.",
+  "errorUnknownVideoDuration": "Could not determine the video duration.",
+  "errorInvalidTrimRange": "Select a valid range on the timeline.",
+  "errorOutputAlreadyExists": "That file already exists. Choose a different name.",
+  "errorSegmentTooLong": "Shorten the selection to fit the 20 MB limit.",
+  "errorEmptyEncode": "FFmpeg created an empty file.",
+  "errorEncodeSizeLimit": "Could not create a file smaller than 20 MB.",
+  "errorFfmpegExitCode": "FFmpeg exited with code {exitCode}.",
+  "@errorFfmpegExitCode": {
+    "placeholders": {
+      "exitCode": {
+        "type": "int"
+      }
+    }
+  },
+  "errorWithDiagnostics": "{message}\n{diagnostics}",
+  "@errorWithDiagnostics": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      },
+      "diagnostics": {
+        "type": "String"
+      }
+    }
+  },
+  "errorExportedVideoMissing": "The exported video was not found at {path}.",
+  "@errorExportedVideoMissing": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "errorWindowsExplorerUnavailable": "File Explorer is available on Windows only."
+}
