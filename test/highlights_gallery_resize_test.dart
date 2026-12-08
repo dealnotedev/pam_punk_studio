@@ -55,6 +55,100 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'home gallery restores its scroll position after opening a clip',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(640, 420);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final folder = Directory.systemTemp.createTempSync(
+        'pam-punk-scroll-home-',
+      );
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final modified = DateTime.now().subtract(const Duration(minutes: 1));
+      for (var index = 0; index < 12; index++) {
+        final number = index.toString().padLeft(2, '0');
+        File.fromUri(folder.uri.resolve('Clip $number.mp4'))
+          ..writeAsBytesSync([1])
+          ..setLastModifiedSync(modified);
+      }
+
+      final grid = find.byType(SliverGrid);
+      Future<void> waitForGrid() async {
+        await tester.runAsync(() async {
+          for (
+            var attempt = 0;
+            attempt < 100 && grid.evaluate().isEmpty;
+            attempt++
+          ) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump();
+          }
+        });
+        expect(grid, findsOneWidget);
+      }
+
+      var editing = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => editing
+                  ? Center(
+                      child: TextButton(
+                        onPressed: () => setState(() => editing = false),
+                        child: const Text('Back to gallery'),
+                      ),
+                    )
+                  : HighlightsGallery(
+                      showGrid: true,
+                      initialFolder: folder.path,
+                      onOpen: (_) => setState(() => editing = true),
+                    ),
+            ),
+          ),
+        ),
+      );
+      await waitForGrid();
+
+      final scrollable = find.byType(Scrollable);
+      ScrollPosition position() =>
+          tester.state<ScrollableState>(scrollable).position;
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(scrollable),
+          scrollDelta: const Offset(0, 640),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final offset = position().pixels;
+      expect(offset, greaterThan(0));
+      final clip = find.text('Clip 06.mp4');
+      final clipTop = tester.getTopLeft(clip).dy;
+      final card = find.byKey(
+        ValueKey(File.fromUri(folder.uri.resolve('Clip 06.mp4')).path),
+      );
+      await tester.tap(
+        find.descendant(of: card, matching: find.byType(InkWell)),
+      );
+      await tester.pumpAndSettle();
+      expect(grid, findsNothing);
+
+      await tester.tap(find.text('Back to gallery'));
+      await tester.pump();
+      await waitForGrid();
+
+      expect(position().pixels, closeTo(offset, 0.01));
+      expect(tester.getTopLeft(clip).dy, closeTo(clipTop, 0.01));
+    },
+  );
+
   for (final showGrid in [true, false]) {
     final layout = showGrid ? 'grid' : 'sidebar';
     testWidgets(

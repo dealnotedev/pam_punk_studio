@@ -375,6 +375,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           return NotificationListener<ScrollNotification>(
             onNotification: _trackHomeScroll,
             child: CustomScrollView(
+              // Restore after scanning so the loading view cannot reset the offset.
+              key: _initialScan
+                  ? null
+                  : PageStorageKey(('highlights-home', _customFolder)),
               clipBehavior: Clip.hardEdge,
               semanticChildCount: _clips.length,
               slivers: [
