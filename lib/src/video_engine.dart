@@ -389,7 +389,7 @@ final class VideoEngine {
 
     task._checkCancelled();
     await output.parent.create(recursive: true);
-    final work = await output.parent.createTemp('.lina-encode-');
+    final work = await output.parent.createTemp('.pam-punk-studio-encode-');
     final candidate = File.fromUri(work.uri.resolve('candidate.mp4'));
 
     try {

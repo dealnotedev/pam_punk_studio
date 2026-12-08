@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:lina_video_converter/l10n/app_localizations.dart';
-import 'package:lina_video_converter/src/highlights_gallery.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/highlights_gallery.dart';
 
 void main() {
   testWidgets('resizing keeps the already decoded highlight cover on screen', (
@@ -14,7 +14,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
 
-    final folder = Directory.systemTemp.createTempSync('lina-gallery-resize-');
+    final folder = Directory.systemTemp.createTempSync(
+      'pam-punk-studio-gallery-',
+    );
     addTearDown(() => folder.deleteSync(recursive: true));
     final video = File.fromUri(folder.uri.resolve('Clíp.mp4'));
     video.writeAsBytesSync([1]);

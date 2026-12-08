@@ -89,12 +89,12 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "FileDescription", "Lina Video Converter" "\0"
+            VALUE "FileDescription", "Pam Punk Studio" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "lina_video_converter" "\0"
+            VALUE "InternalName", "pam_punk_studio" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "lina_video_converter.exe" "\0"
-            VALUE "ProductName", "Lina Video Converter" "\0"
+            VALUE "OriginalFilename", "pam_punk_studio.exe" "\0"
+            VALUE "ProductName", "Pam Punk Studio" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -30,11 +30,11 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  runApp(LinaApp(source: args.firstOrNull, customFrame: customFrame));
+  runApp(PamPunkStudioApp(source: args.firstOrNull, customFrame: customFrame));
 }
 
-class LinaApp extends StatelessWidget {
-  const LinaApp({super.key, this.source, this.customFrame = false});
+class PamPunkStudioApp extends StatelessWidget {
+  const PamPunkStudioApp({super.key, this.source, this.customFrame = false});
 
   final String? source;
   final bool customFrame;

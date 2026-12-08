@@ -347,7 +347,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<String> _nextOutputPath(VideoInfo video) async {
     final home = Platform.environment['USERPROFILE'] ?? Directory.current.path;
-    final directory = Directory('$home\\Videos\\Lina');
+    final directory = Directory('$home\\Videos\\Pam Punk Studio');
     await directory.create(recursive: true);
     final filename = File(video.path).uri.pathSegments.last;
     final dot = filename.lastIndexOf('.');
