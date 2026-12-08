@@ -8,6 +8,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../l10n/app_localizations.dart';
 import 'encoding_effect.dart';
+import 'encoding_plan.dart';
+import 'export_plan_summary.dart';
 import 'listener_ui/buttons.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
@@ -22,7 +24,7 @@ typedef StartEncoding = Future<EncodeTask> Function(
 Future<bool?> showExportSheet(
   BuildContext context, {
   required String sourceName,
-  required VideoCodec codec,
+  required ExportPlan plan,
   required StartEncoding startEncoding,
 }) {
   return showDialog<bool>(
@@ -34,7 +36,7 @@ Future<bool?> showExportSheet(
         : null,
     builder: (context) => _ExportSheet(
       sourceName: sourceName,
-      codec: codec,
+      plan: plan,
       startEncoding: startEncoding,
     ),
   );
@@ -43,12 +45,12 @@ Future<bool?> showExportSheet(
 class _ExportSheet extends StatefulWidget {
   const _ExportSheet({
     required this.sourceName,
-    required this.codec,
+    required this.plan,
     required this.startEncoding,
   });
 
   final String sourceName;
-  final VideoCodec codec;
+  final ExportPlan plan;
   final StartEncoding startEncoding;
 
   @override
@@ -65,6 +67,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   Object? _revealError;
 
   bool get _encoding => _output == null && _encodeError == null;
+  ExportPlan get _plan => _progress?.plan ?? widget.plan;
 
   @override
   void initState() {
@@ -143,7 +146,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             maxHeight: MediaQuery.sizeOf(context).height * 0.55,
           ),
           child: AspectRatio(
-            aspectRatio: VideoEngine.outputWidth / VideoEngine.outputHeight,
+            aspectRatio: _plan.width / _plan.height,
             child: ClipPath(
               clipper: const ShapeBorderClipper(
                 shape: BeveledRectangleBorder(
@@ -305,7 +308,11 @@ class _ExportSheetState extends State<_ExportSheet> {
     } else if (progress == null) {
       status = l10n.startingFfmpeg;
     } else {
-      status = l10n.encodingProgress(progress.pass, progress.attempt - 1);
+      status = l10n.encodingProgress(
+        progress.pass,
+        progress.passCount,
+        progress.attempt - 1,
+      );
       if (progress.speed case final speed?) {
         status = l10n.encodingProgressWithSpeed(status, speed);
       }
@@ -326,9 +333,6 @@ class _ExportSheetState extends State<_ExportSheet> {
 
   Widget _footer(AppLocalizations l10n, File? output) {
     final theme = Theme.of(context);
-    final codec = widget.codec == VideoCodec.hevc
-        ? l10n.hevcCodec
-        : l10n.avcCodec;
     final revealError = _revealError;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -353,13 +357,7 @@ class _ExportSheetState extends State<_ExportSheet> {
           spacing: 12,
           overflowSpacing: 8,
           children: [
-            Text(
-              '$codec · ${l10n.exportFileProfile}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.textColorSecondary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            ExportPlanSummary(plan: _plan),
             if (_encoding)
               CustomButton(
                 style: CustomButtonStyle.secondary,

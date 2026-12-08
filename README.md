@@ -4,7 +4,9 @@ A clip editor for Windows. Drag a video into the window, set the trim points on 
 
 Pam Punk Studio uses a dark theme with violet, cyan, and lime accents. Use **Open video** in the gallery or press Ctrl+O from the editor. The arrow beside the clip title returns to the gallery. UI text is stored in `lib/l10n/app_en.arb`.
 
-H.265 is the default export codec. H.264 is also available. Both profiles save an MP4 in `%USERPROFILE%\Videos\Pam Punk Studio`, fit the image into 1280×720 while preserving its aspect ratio, and export at 60 fps. Use **Exported videos** in the title bar to open that folder in File Explorer. The file must be smaller than 10,000,000 bytes. In the export sheet, the crystal and progress meter respond to FFmpeg, with the current pass, estimated percentage, speed, and any retries shown alongside them. Reduced motion keeps the effect still between progress updates. Click **Cancel** during encoding. When encoding finishes, the same sheet shows the video player and **Show in File Explorer**.
+Exports use H.265 in MP4 and stay below 20,000,000 bytes. The editor updates the planned resolution, frame rate, and encoding mode as you adjust the trim. It picks a 720p or 1080p resolution cap to match the source and the available bitrate, preserves the aspect ratio, and keeps the original frame rate up to 60 fps. Clips with room in the size budget use quality-based encoding. Tighter budgets use two-pass encoding with a target bitrate, and an oversized quality-based export automatically retries in two-pass mode.
+
+Use **Exported videos** in the title bar to open `%USERPROFILE%\Videos\Pam Punk Studio`. During export, the crystal and progress meter respond to FFmpeg, and the dialog shows the current settings, pass, estimated percentage, speed, and retries. Reduced motion keeps the effect still between progress updates. Click **Cancel** to stop encoding. The finished export can be played in the dialog or shown in File Explorer.
 
 ## Build
 

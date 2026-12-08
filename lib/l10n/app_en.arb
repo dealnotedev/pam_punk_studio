@@ -91,10 +91,39 @@
       }
     }
   },
-  "videoCodec": "Video codec",
-  "hevcCodec": "H.265",
-  "avcCodec": "H.264",
-  "exportFileProfile": "MP4 · 720p / 60 fps · < 10 MB",
+  "exportFileProfile": "H.265 · MP4 · {width} × {height} · {frameRate} fps",
+  "@exportFileProfile": {
+    "placeholders": {
+      "width": { "type": "int" },
+      "height": { "type": "int" },
+      "frameRate": { "type": "String" }
+    }
+  },
+  "exportVideoQuality": "CRF {quality}",
+  "@exportVideoQuality": {
+    "placeholders": {
+      "quality": { "type": "int" }
+    }
+  },
+  "exportTargetVideoRate": "{rate} Mb/s target",
+  "@exportTargetVideoRate": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
+  "exportAudioRate": "AAC {rate} kb/s",
+  "@exportAudioRate": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
+  "exportNoAudio": "No audio",
+  "exportSizeLimit": "< {size} MB",
+  "@exportSizeLimit": {
+    "placeholders": {
+      "size": { "type": "String" }
+    }
+  },
   "exportClip": "Export clip",
   "encodingVideo": "Encoding video",
   "conversionProgress": "Conversion progress",
@@ -108,10 +137,13 @@
       }
     }
   },
-  "encodingProgress": "Pass {pass} of 2{retries, plural, =0{} other{ · Retry {retries}}}",
+  "encodingProgress": "Pass {pass} of {totalPasses}{retries, plural, =0{} other{ · Retry {retries}}}",
   "@encodingProgress": {
     "placeholders": {
       "pass": {
+        "type": "int"
+      },
+      "totalPasses": {
         "type": "int"
       },
       "retries": {
@@ -200,9 +232,9 @@
   "errorUnknownVideoDuration": "Could not determine the video duration.",
   "errorInvalidTrimRange": "Select a valid range on the timeline.",
   "errorOutputAlreadyExists": "That file already exists. Choose a different name.",
-  "errorSegmentTooLong": "The selected range is too long for the 10 MB limit.",
+  "errorSegmentTooLong": "Shorten the selection to fit the 20 MB limit.",
   "errorEmptyEncode": "FFmpeg created an empty file.",
-  "errorEncodeSizeLimit": "Could not create a file smaller than 10 MB.",
+  "errorEncodeSizeLimit": "Could not create a file smaller than 20 MB.",
   "errorFfmpegExitCode": "FFmpeg exited with code {exitCode}.",
   "@errorFfmpegExitCode": {
     "placeholders": {

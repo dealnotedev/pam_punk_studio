@@ -12,10 +12,10 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../l10n/app_localizations.dart';
 import 'clip_timeline.dart';
+import 'export_plan_summary.dart';
 import 'export_result_sheet.dart';
 import 'highlights_gallery.dart';
 import 'listener_ui/buttons.dart';
-import 'listener_ui/menu.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
 import 'localized_failure.dart';
@@ -56,7 +56,6 @@ class _ClipEditorState extends State<ClipEditor> {
   Duration _end = Duration.zero;
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
-  VideoCodec _codec = VideoCodec.hevc;
   bool _loading = false;
   bool _exporting = false;
   bool _exiting = false;
@@ -341,7 +340,11 @@ class _ClipEditorState extends State<ClipEditor> {
     _seekTo(Duration.zero);
   }
 
-  Future<String> _nextOutputPath(VideoInfo video) async {
+  Future<String> _nextOutputPath(
+    VideoInfo video,
+    Duration start,
+    Duration end,
+  ) async {
     final directory = VideoEngine.exportDirectory;
     await directory.create(recursive: true);
     final filename = File(video.path).uri.pathSegments.last;
@@ -352,7 +355,7 @@ class _ClipEditorState extends State<ClipEditor> {
     );
     final prefix = stem.characters.take(90).toString();
     final base =
-        '${prefix.isEmpty ? 'clip' : prefix} - ${_start.inMilliseconds}-${_end.inMilliseconds}';
+        '${prefix.isEmpty ? 'clip' : prefix} - ${start.inMilliseconds}-${end.inMilliseconds}';
     var output = '${directory.path}\\$base.mp4';
     var suffix = 2;
     while (await FileSystemEntity.type(output, followLinks: false) !=
@@ -366,7 +369,10 @@ class _ClipEditorState extends State<ClipEditor> {
     final video = _video;
     final engine = _engine;
     if (_busy || video == null || engine == null) return;
-    final codec = _codec;
+    final start = _start;
+    final end = _end;
+    final plan = VideoEngine.planExport(video, end - start);
+    if (plan == null) return;
     setState(() {
       _exporting = true;
       _error = null;
@@ -375,19 +381,19 @@ class _ClipEditorState extends State<ClipEditor> {
       final cancelled = await showExportSheet(
         context,
         sourceName: File(video.path).uri.pathSegments.last,
-        codec: codec,
+        plan: plan,
         startEncoding: (onProgress) async {
           await _seekWork;
           if (!mounted || _exiting) throw const EncodeCancelled();
           if (_player.state.playing) await _player.pause();
-          final path = await _nextOutputPath(video);
+          final path = await _nextOutputPath(video, start, end);
           if (!mounted || _exiting) throw const EncodeCancelled();
           return _job = engine.encode(
             video: video,
-            start: _start,
-            end: _end,
+            start: start,
+            end: end,
             outputPath: path,
-            codec: codec,
+            plan: plan,
             onProgress: onProgress,
           );
         },
@@ -632,7 +638,7 @@ class _ClipEditorState extends State<ClipEditor> {
               ),
               child: SingleChildScrollView(
                 primary: false,
-                child: _exportPanel(),
+                child: _exportPanel(video),
               ),
             ),
           ],
@@ -1115,9 +1121,10 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  Widget _exportPanel() {
+  Widget _exportPanel(VideoInfo video) {
     final theme = Theme.of(context);
     final l10n = _l10n;
+    final plan = VideoEngine.planExport(video, _end - _start);
     return DecoratedBox(
       decoration: theme.cardDecoration,
       child: Padding(
@@ -1125,55 +1132,22 @@ class _ClipEditorState extends State<ClipEditor> {
         child: Row(
           children: [
             Expanded(
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                runSpacing: 4,
-                children: [
-                  Text(
-                    l10n.videoCodec,
-                    style: TextStyle(
-                      color: theme.textColorSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                  ListenerMenu<VideoCodec>(
-                    tooltip: l10n.videoCodec,
-                    onSelected: _canEdit
-                        ? (codec) => setState(() => _codec = codec)
-                        : null,
-                    items: [
-                      ListenerMenuItem(
-                        value: VideoCodec.hevc,
-                        checked: _codec == VideoCodec.hevc,
-                        label: l10n.hevcCodec,
+              child: plan != null
+                  ? ExportPlanSummary(plan: plan)
+                  : Text(
+                      l10n.errorSegmentTooLong,
+                      style: TextStyle(
+                        color: theme.colorScheme.error,
+                        fontSize: 12,
                       ),
-                      ListenerMenuItem(
-                        value: VideoCodec.avc,
-                        checked: _codec == VideoCodec.avc,
-                        label: l10n.avcCodec,
-                      ),
-                    ],
-                    label: _codec == VideoCodec.hevc
-                        ? l10n.hevcCodec
-                        : l10n.avcCodec,
-                  ),
-                  Text(
-                    l10n.exportFileProfile,
-                    style: TextStyle(
-                      color: theme.textColorSecondary,
-                      fontSize: 12,
                     ),
-                  ),
-                ],
-              ),
             ),
             const SizedBox(width: 12),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 190),
               child: CustomButton(
                 style: CustomButtonStyle.primary,
-                onTap: _canEdit ? _export : null,
+                onTap: _canEdit && plan != null ? _export : null,
                 prefixIcon: Icons.bolt_rounded,
                 text: l10n.exportClip,
               ),

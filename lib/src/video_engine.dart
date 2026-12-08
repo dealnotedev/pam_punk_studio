@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-enum VideoCodec { hevc, avc }
+import 'encoding_plan.dart';
 
 final class VideoInfo {
   const VideoInfo({
@@ -15,6 +15,7 @@ final class VideoInfo {
     required this.hasAudio,
     this.frameSize,
     this.averageFrameRate,
+    this.sourceVideoBitRate,
   });
 
   final String path;
@@ -22,6 +23,7 @@ final class VideoInfo {
   final bool hasAudio;
   final ({int width, int height})? frameSize;
   final double? averageFrameRate;
+  final int? sourceVideoBitRate;
 }
 
 final class EncodeProgress {
@@ -29,19 +31,27 @@ final class EncodeProgress {
     required this.attempt,
     required this.pass,
     required this.fraction,
+    this.passCount = 2,
+    this.plan,
     this.speed,
   });
 
   final int attempt;
   final int pass;
   final double fraction;
+  final int passCount;
+  final ExportPlan? plan;
   final String? speed;
 
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
     final lowerBound = 1 - math.pow(0.15, attempt - 1);
     final upperBound = 1 - math.pow(0.15, attempt);
-    final passWeight = pass == 1 ? 0.45 * fraction : 0.45 + 0.55 * fraction;
+    final passWeight = switch ((passCount, pass)) {
+      (1, _) => fraction,
+      (_, 1) => 0.45 * fraction,
+      _ => 0.45 + 0.55 * fraction,
+    };
     return (lowerBound + (upperBound - lowerBound) * passWeight).clamp(
       0.0,
       0.99,
@@ -97,14 +107,7 @@ final class EncodeTask {
 final class VideoEngine {
   VideoEngine._(this._ffmpeg, this._ffprobe);
 
-  static const maxOutputBytes = 10000000;
-  static const outputWidth = 1280;
-  static const outputHeight = 720;
   static const maxAttempts = 4;
-  static const _initialTargetBytes = 9800000;
-  static const _retryTargetBytes = 9700000;
-  static const _containerBitRate = 24000;
-  static const _minimumVideoBitRate = 16000;
   static const _utf8 = Utf8Codec(allowMalformed: true);
   static const _coverPosition = Duration(seconds: 20);
   static const _shortCoverOffset = Duration(milliseconds: 100);
@@ -130,6 +133,15 @@ final class VideoEngine {
         .resolve('highlights-thumbnails/'),
   );
 
+  static ExportPlan? planExport(VideoInfo video, Duration duration) =>
+      ExportPlan.forClip(
+        duration: duration,
+        frameSize: video.frameSize,
+        frameRate: video.averageFrameRate,
+        sourceBitRate: video.sourceVideoBitRate,
+        hasAudio: video.hasAudio,
+      );
+
   static Future<VideoEngine> discover() async {
     final extension = Platform.isWindows ? '.exe' : '';
     final distribution = File(Platform.resolvedExecutable).parent.uri
@@ -154,8 +166,9 @@ final class VideoEngine {
         '-v',
         'error',
         '-show_entries',
-        'format=duration:stream=codec_type,duration,width,height,avg_frame_rate:'
-            'stream_disposition=attached_pic',
+        'format=duration:stream=codec_type,duration,width,height,avg_frame_rate,'
+            'r_frame_rate,sample_aspect_ratio,bit_rate:stream_side_data=rotation:'
+            'stream_disposition=attached_pic,timed_thumbnails',
         '-of',
         'json',
         '-i',
@@ -175,7 +188,8 @@ final class VideoEngine {
     final videoStreams = streams.where((stream) {
       final disposition = stream['disposition'] as Map?;
       return stream['codec_type'] == 'video' &&
-          disposition?['attached_pic'] != 1;
+          disposition?['attached_pic'] != 1 &&
+          disposition?['timed_thumbnails'] != 1;
     });
     if (videoStreams.isEmpty) throw VideoFailure.videoTrackMissing;
 
@@ -187,16 +201,15 @@ final class VideoEngine {
     if (duration == null) {
       throw VideoFailure.durationUnknown;
     }
-    final width = primaryVideo['width'];
-    final height = primaryVideo['height'];
     return VideoInfo(
       path: input.path,
       duration: duration,
       hasAudio: streams.any((stream) => stream['codec_type'] == 'audio'),
-      frameSize: width is int && width > 0 && height is int && height > 0
-          ? (width: width, height: height)
-          : null,
-      averageFrameRate: _parseFrameRate(primaryVideo['avg_frame_rate']),
+      frameSize: _displayFrameSize(primaryVideo),
+      averageFrameRate:
+          _parseRatio(primaryVideo['avg_frame_rate'], '/') ??
+          _parseRatio(primaryVideo['r_frame_rate'], '/'),
+      sourceVideoBitRate: _parseBitRate(primaryVideo['bit_rate']),
     );
   }
 
@@ -362,7 +375,7 @@ final class VideoEngine {
     required Duration start,
     required Duration end,
     required String outputPath,
-    VideoCodec codec = VideoCodec.hevc,
+    required ExportPlan plan,
     void Function(EncodeProgress progress)? onProgress,
   }) {
     final task = EncodeTask._();
@@ -372,7 +385,7 @@ final class VideoEngine {
       start: start,
       end: end,
       output: File(outputPath).absolute,
-      codec: codec,
+      plan: plan,
       onProgress: onProgress,
     );
     return task;
@@ -384,7 +397,7 @@ final class VideoEngine {
     required Duration start,
     required Duration end,
     required File output,
-    required VideoCodec codec,
+    required ExportPlan plan,
     required void Function(EncodeProgress progress)? onProgress,
   }) async {
     if (start.isNegative || end <= start || end > video.duration) {
@@ -396,34 +409,23 @@ final class VideoEngine {
     }
 
     final interval = end - start;
-    final availableBitRate =
-        _initialTargetBytes * 8000000 ~/ interval.inMicroseconds -
-        _containerBitRate;
-    final audioBitRate = video.hasAudio
-        ? (availableBitRate ~/ 8).clamp(24000, 128000)
-        : 0;
-    var videoBitRate = availableBitRate - audioBitRate;
-    if (videoBitRate < _minimumVideoBitRate) {
-      throw VideoFailure.segmentTooLong;
-    }
-
     task._checkCancelled();
     await output.parent.create(recursive: true);
     final work = await output.parent.createTemp('.pam-punk-studio-encode-');
     final candidate = File.fromUri(work.uri.resolve('candidate.mp4'));
 
     try {
+      var activePlan = plan;
       for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-        for (var pass = 1; pass <= 2; pass++) {
+        final passCount = activePlan.crf == null ? 2 : 1;
+        for (var pass = 1; pass <= passCount; pass++) {
           await _encodePass(
             task: task,
             arguments: _encodeArguments(
               video: video,
               start: start,
               interval: interval,
-              codec: codec,
-              videoBitRate: videoBitRate,
-              audioBitRate: audioBitRate,
+              plan: activePlan,
               attempt: attempt,
               pass: pass,
             ),
@@ -431,6 +433,8 @@ final class VideoEngine {
             interval: interval,
             attempt: attempt,
             pass: pass,
+            passCount: passCount,
+            plan: activePlan,
             onProgress: onProgress,
           );
         }
@@ -438,15 +442,19 @@ final class VideoEngine {
         final actualBytes = await candidate.length();
         task._checkCancelled();
         if (actualBytes <= 0) throw VideoFailure.emptyOutput;
-        if (actualBytes < maxOutputBytes) {
+        if (actualBytes < ExportPlan.maxOutputBytes) {
           return _publish(candidate, output);
         }
         if (attempt < maxAttempts) {
-          videoBitRate = _reducedBitRate(
-            videoBitRate,
-            actualBytes,
-            interval,
-            audioBitRate,
+          activePlan = activePlan.withVideoBitRate(
+            activePlan.crf == null
+                ? _reducedBitRate(
+                    activePlan.videoBitRate,
+                    actualBytes,
+                    interval,
+                    activePlan.audioBitRate,
+                  )
+                : activePlan.videoBitRate,
           );
         }
       }
@@ -464,13 +472,13 @@ final class VideoEngine {
     required VideoInfo video,
     required Duration start,
     required Duration interval,
-    required VideoCodec codec,
-    required int videoBitRate,
-    required int audioBitRate,
+    required ExportPlan plan,
     required int attempt,
     required int pass,
   }) {
     final stats = 'pass-$attempt';
+    final crf = plan.crf;
+    final writesOutput = crf != null || pass == 2;
     return [
       '-y',
       '-hide_banner',
@@ -493,47 +501,46 @@ final class VideoEngine {
       '-map',
       '0:V:0',
       '-vf',
-      '${_fitAndPad(outputWidth, outputHeight)},fps=60',
+      '${_fitAndPad(plan.width, plan.height)},fps=${plan.frameRate}',
       '-c:v',
-      codec == VideoCodec.hevc ? 'libx265' : 'libx264',
+      'libx265',
       '-preset',
       'slow',
-      '-b:v',
-      '$videoBitRate',
+      if (crf != null) ...[
+        '-crf',
+        '$crf',
+      ] else ...[
+        '-b:v',
+        '${plan.videoBitRate}',
+        '-x265-params',
+        'pass=$pass:stats=$stats',
+      ],
       '-pix_fmt',
       'yuv420p',
       '-fps_mode',
       'cfr',
-      if (codec == VideoCodec.hevc) ...[
-        '-x265-params',
-        'pass=$pass:stats=$stats',
-      ] else ...[
-        '-pass',
-        '$pass',
-        '-passlogfile',
-        stats,
-      ],
-      if (pass == 2 && video.hasAudio) ...[
+      if (writesOutput && video.hasAudio && plan.audioBitRate > 0) ...[
         '-map',
         '0:a:0',
         '-c:a',
         'aac',
         '-b:a',
-        '$audioBitRate',
+        '${plan.audioBitRate}',
       ] else
         '-an',
       '-sn',
       '-dn',
       '-map_chapters',
       '-1',
-      if (pass == 1) ...[
+      if (!writesOutput) ...[
         '-f',
         'null',
         Platform.isWindows ? 'NUL' : '/dev/null',
       ] else ...[
         '-map_metadata',
         '-1',
-        if (codec == VideoCodec.hevc) ...['-tag:v', 'hvc1'],
+        '-tag:v',
+        'hvc1',
         '-movflags',
         '+faststart',
         '-f',
@@ -550,10 +557,24 @@ final class VideoEngine {
     required Duration interval,
     required int attempt,
     required int pass,
+    required int passCount,
+    required ExportPlan plan,
     required void Function(EncodeProgress progress)? onProgress,
   }) async {
     task._checkCancelled();
-    onProgress?.call(EncodeProgress(attempt: attempt, pass: pass, fraction: 0));
+    String? speed;
+    void report(double fraction) => onProgress?.call(
+      EncodeProgress(
+        attempt: attempt,
+        pass: pass,
+        fraction: fraction,
+        passCount: passCount,
+        plan: plan,
+        speed: speed,
+      ),
+    );
+
+    report(0);
     final process = await Process.start(
       _ffmpeg,
       arguments,
@@ -564,7 +585,6 @@ final class VideoEngine {
     final diagnostics = Queue<String>();
     var fraction = 0.0;
     var blockTime = 0;
-    String? speed;
 
     try {
       final stderr = process.stderr
@@ -591,14 +611,7 @@ final class VideoEngine {
               1.0,
             );
             fraction = math.max(fraction, processed);
-            onProgress?.call(
-              EncodeProgress(
-                attempt: attempt,
-                pass: pass,
-                fraction: fraction,
-                speed: speed,
-              ),
-            );
+            report(fraction);
           }
         }),
       ], eagerError: true);
@@ -607,9 +620,7 @@ final class VideoEngine {
       if (exitCode != 0) {
         throw VideoEncodingFailure(exitCode, diagnostics.join('\n'));
       }
-      onProgress?.call(
-        EncodeProgress(attempt: attempt, pass: pass, fraction: 1, speed: speed),
-      );
+      report(1);
     } catch (_) {
       process.kill();
       await process.exitCode;
@@ -641,14 +652,19 @@ final class VideoEngine {
     int audioBitRate,
   ) {
     final nonVideoBytes =
-        (audioBitRate + _containerBitRate) * interval.inMicroseconds ~/ 8000000;
-    final targetVideoBytes = _retryTargetBytes - nonVideoBytes;
+        (audioBitRate + ExportPlan.containerBitRate) *
+        interval.inMicroseconds ~/
+        8000000;
+    final targetVideoBytes = ExportPlan.retryTargetBytes - nonVideoBytes;
     final actualVideoBytes = math.max(1, actualBytes - nonVideoBytes);
-    final reduced = currentBitRate * targetVideoBytes ~/ actualVideoBytes;
-    if (reduced < _minimumVideoBitRate) {
+    final reduced = math.min(
+      currentBitRate - 1,
+      currentBitRate * targetVideoBytes ~/ actualVideoBytes,
+    );
+    if (reduced < ExportPlan.minimumVideoBitRate) {
       throw VideoFailure.segmentTooLong;
     }
-    return math.min(currentBitRate - 1, reduced);
+    return reduced;
   }
 
   static Duration? _parseDuration(Object? value) {
@@ -658,9 +674,39 @@ final class VideoEngine {
     return microseconds > 0 ? Duration(microseconds: microseconds) : null;
   }
 
-  static double? _parseFrameRate(Object? value) {
+  static ({int width, int height})? _displayFrameSize(Map stream) {
+    final width = stream['width'];
+    final height = stream['height'];
+    if (width is! int || width <= 0 || height is! int || height <= 0) {
+      return null;
+    }
+    final sampleAspectRatio = _parseRatio(stream['sample_aspect_ratio'], ':');
+    final displayWidth = math.max(
+      1,
+      (width * (sampleAspectRatio ?? 1)).round(),
+    );
+    final sideData = stream['side_data_list'];
+    final quarterTurn =
+        sideData is List &&
+        sideData.whereType<Map>().any((item) {
+          final rotation = item['rotation'];
+          return rotation is num &&
+              rotation.isFinite &&
+              rotation.round().abs() % 180 == 90;
+        });
+    return quarterTurn
+        ? (width: height, height: displayWidth)
+        : (width: displayWidth, height: height);
+  }
+
+  static int? _parseBitRate(Object? value) {
+    final bitRate = int.tryParse('$value');
+    return bitRate != null && bitRate > 0 ? bitRate : null;
+  }
+
+  static double? _parseRatio(Object? value, String separator) {
     if (value is! String) return null;
-    final fraction = value.split('/');
+    final fraction = value.split(separator);
     if (fraction.length != 2) return null;
     final numerator = int.tryParse(fraction.first);
     final denominator = int.tryParse(fraction.last);

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/desktop_header.dart';
+import 'package:pam_punk_studio/src/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export_result_sheet.dart';
 import 'package:pam_punk_studio/src/video_engine.dart';
 
@@ -30,6 +31,21 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final task = Completer<EncodeTask>();
+    const initialPlan = ExportPlan(
+      width: 1920,
+      height: 1080,
+      frameRate: 59.94,
+      videoBitRate: 5200000,
+      audioBitRate: 128000,
+      crf: 20,
+    );
+    const retryPlan = ExportPlan(
+      width: 1920,
+      height: 1080,
+      frameRate: 59.94,
+      videoBitRate: 3400000,
+      audioBitRate: 128000,
+    );
     late ValueChanged<EncodeProgress> reportProgress;
     await tester.pumpWidget(
       MaterialApp(
@@ -51,7 +67,7 @@ void main() {
               onPressed: () => showExportSheet(
                 context,
                 sourceName: 'clip.mp4',
-                codec: VideoCodec.avc,
+                plan: initialPlan,
                 startEncoding: (onProgress) {
                   reportProgress = onProgress;
                   return task.future;
@@ -66,7 +82,10 @@ void main() {
     await tester.tap(find.text('Open export'));
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsOneWidget);
-    expect(find.textContaining('H.264 · MP4'), findsOneWidget);
+    expect(find.textContaining('H.265 · MP4'), findsOneWidget);
+    expect(find.textContaining('1920 × 1080'), findsOneWidget);
+    expect(find.textContaining('59.94'), findsOneWidget);
+    expect(find.textContaining('CRF 20'), findsOneWidget);
     expect(find.text('Starting FFmpeg…'), findsOneWidget);
     expect(find.text('clip.mp4'), findsOneWidget);
     expect(find.byTooltip('clip.mp4'), findsNothing);
@@ -98,12 +117,34 @@ void main() {
     expect(find.byType(Dialog), findsOneWidget);
 
     reportProgress(
-      const EncodeProgress(attempt: 2, pass: 2, fraction: 0.5, speed: '1.6x'),
+      const EncodeProgress(
+        attempt: 1,
+        pass: 1,
+        passCount: 1,
+        fraction: 0.4,
+        plan: initialPlan,
+        speed: '1.6x',
+      ),
     );
     await tester.pumpAndSettle();
+    expect(find.textContaining('1.6x'), findsOneWidget);
+    expect(find.textContaining('Pass 1 of 2'), findsNothing);
+
+    const retry = EncodeProgress(
+      attempt: 2,
+      pass: 2,
+      fraction: 0.5,
+      plan: retryPlan,
+      speed: '1.6x',
+    );
+    reportProgress(retry);
+    await tester.pumpAndSettle();
     expect(find.text('Pass 2 of 2 · Retry 1 · 1.6x'), findsOneWidget);
+    expect(find.textContaining('CRF 20'), findsNothing);
+    expect(find.textContaining('3.4'), findsOneWidget);
     final progress = find.bySemanticsLabel('Conversion progress');
-    expect(tester.getSemantics(progress).getSemanticsData().value, '~94%');
+    final percentage = '~${(retry.overallFraction * 100).floor()}%';
+    expect(tester.getSemantics(progress).getSemanticsData().value, percentage);
     expect(tester.takeException(), isNull);
 
     expect(find.text('Cancel'), findsOneWidget);
@@ -112,7 +153,7 @@ void main() {
     expect(find.text('Stopping FFmpeg…'), findsOneWidget);
     reportProgress(const EncodeProgress(attempt: 2, pass: 2, fraction: 1));
     await tester.pumpAndSettle();
-    expect(tester.getSemantics(progress).getSemanticsData().value, '~94%');
+    expect(tester.getSemantics(progress).getSemanticsData().value, percentage);
 
     task.completeError(const EncodeCancelled());
     await tester.pumpAndSettle();
