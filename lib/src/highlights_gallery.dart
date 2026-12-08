@@ -75,7 +75,27 @@ typedef _HighlightClip = ({
   String game,
   DateTime modified,
   int size,
+  _HighlightEvent? event,
 });
+
+enum _HighlightEvent {
+  kill,
+  death;
+
+  static final _nvidiaHuntFilename = RegExp(
+    r'^hunt\s+showdown(?:\s+1896)?\s+.+\.(hunter killed|player downed)\.dvr\.[^.]+$',
+    caseSensitive: false,
+  );
+
+  static _HighlightEvent? fromFilename(String name) {
+    final label = _nvidiaHuntFilename.firstMatch(name)?.group(1);
+    return switch (label?.toLowerCase()) {
+      'hunter killed' => kill,
+      'player downed' => death,
+      _ => null,
+    };
+  }
+}
 
 class _HighlightsGalleryState extends State<HighlightsGallery>
     with WidgetsBindingObserver {
@@ -90,6 +110,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   static const _clipMetadataSize = 12.0;
   static const _captionTextHeight = 1.35;
   static const _homeCardGap = 12.0;
+  static const _homeGridPadding = EdgeInsets.fromLTRB(14, 4, 14, 14);
+  static const _homeCardReferenceWidth = 275.0;
+  static const _homeCardScale = 1.15;
+  static const _singleCardMaxWidth = 550.0;
   static const _seekHitHeight = 24.0;
 
   final _covers = <_HighlightClip, Future<File?>>{};
@@ -221,12 +245,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               continue;
             }
             final parent = entry.parent.path;
+            final name = _fileName(entry.path);
             clips.add((
               path: entry.path,
-              name: _fileName(entry.path),
+              name: name,
               game: _samePath(root.path, parent) ? '' : _fileName(parent),
               modified: stat.modified,
               size: stat.size,
+              event: _HighlightEvent.fromFilename(name),
             ));
           }
         } on FileSystemException {
@@ -372,6 +398,26 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       return LayoutBuilder(
         builder: (context, constraints) {
           final inset = constraints.maxWidth >= 860 ? 16.0 : 12.0;
+          final available = math.max(
+            1.0,
+            constraints.maxWidth - 2 * inset - _homeGridPadding.horizontal,
+          );
+          final referenceColumns = (available / _homeCardReferenceWidth)
+              .floor()
+              .clamp(1, 7);
+          final referenceWidth =
+              (available - (referenceColumns - 1) * _homeCardGap) /
+              referenceColumns;
+          final targetWidth = referenceWidth * _homeCardScale;
+          final columns = math.max(
+            1,
+            ((available + _homeCardGap) / (targetWidth + _homeCardGap)).floor(),
+          );
+          final cardWidth = columns == 1
+              ? math.min(available, _singleCardMaxWidth)
+              : targetWidth;
+          final gridWidth = columns * cardWidth + (columns - 1) * _homeCardGap;
+          final sideInset = inset + math.max(0.0, (available - gridWidth) / 2);
           return NotificationListener<ScrollNotification>(
             onNotification: _trackHomeScroll,
             child: CustomScrollView(
@@ -383,7 +429,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               semanticChildCount: _clips.length,
               slivers: [
                 SliverPadding(
-                  padding: EdgeInsets.all(inset),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: sideInset,
+                    vertical: inset,
+                  ),
                   sliver: SliverMainAxisGroup(
                     slivers: [
                       SliverToBoxAdapter(child: header),
@@ -401,7 +450,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                       else
                         _buildClipSliver(
                           context,
-                          constraints.maxWidth - 2 * inset,
+                          constraints.maxWidth - 2 * sideInset,
+                          columns: columns,
                           hover: _hover ??=
                               widget.createHoverPlayback?.call() ??
                               GalleryHoverPlayback(),
@@ -567,6 +617,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   Widget _buildClipSliver(
     BuildContext context,
     double maxWidth, {
+    int columns = 1,
     GalleryHoverPlayback? hover,
   }) {
     final textScaler = MediaQuery.textScalerOf(context);
@@ -578,14 +629,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final captionHeight =
         titleHeight + metadataHeight + _captionGap + _captionPadding.vertical;
     final padding = widget.showGrid
-        ? const EdgeInsets.fromLTRB(14, 4, 14, 14)
+        ? _homeGridPadding
         : const EdgeInsets.all(10);
     final gap = widget.showGrid ? _homeCardGap : 9.0;
     final available = (maxWidth - padding.horizontal).clamp(
       1.0,
       double.infinity,
     );
-    final columns = widget.showGrid ? (available / 275).floor().clamp(1, 7) : 1;
     final width = (available - (columns - 1) * gap) / columns;
     final height = width / _coverAspectRatio + captionHeight;
     // Adjacent cards can both be animating, so each uses less than half a gap.
@@ -770,21 +820,26 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ),
       ],
     );
-    final cover = _buildCover(context, clip);
-    final thumbnail = hover == null
-        ? cover
-        : ValueListenableBuilder<String?>(
+    final event = clip.event;
+    final thumbnail = Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildCover(context, clip),
+        if (hover != null && allowHover)
+          ValueListenableBuilder<String?>(
             valueListenable: hover.visiblePath,
-            child: cover,
-            builder: (context, playingPath, cover) => Stack(
-              fit: StackFit.expand,
-              children: [
-                cover!,
-                if (allowHover && playingPath == clip.path)
-                  IgnorePointer(child: ClipRect(child: hover.buildVideo())),
-              ],
-            ),
-          );
+            builder: (context, playingPath, _) => playingPath == clip.path
+                ? IgnorePointer(child: ClipRect(child: hover.buildVideo()))
+                : const SizedBox.shrink(),
+          ),
+        if (event != null)
+          PositionedDirectional(
+            top: 8,
+            end: 8,
+            child: IgnorePointer(child: _HighlightEventBadge(event: event)),
+          ),
+      ],
+    );
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -904,6 +959,90 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ),
     );
   }
+}
+
+class _HighlightEventBadge extends StatelessWidget {
+  const _HighlightEventBadge({required this.event});
+
+  final _HighlightEvent event;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    const ink = Color(0xFF171322);
+    final isKill = event == _HighlightEvent.kill;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: isKill ? const Color(0xFFD5FF61) : const Color(0xFFFF8C99),
+        shape: const BeveledRectangleBorder(
+          borderRadius: BorderRadius.only(
+            topRight: Radius.circular(6),
+            bottomLeft: Radius.circular(6),
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isKill)
+              const Icon(Icons.gps_fixed_rounded, size: 14, color: ink)
+            else
+              const CustomPaint(
+                size: Size.square(14),
+                painter: _SkullIcon(ink),
+              ),
+            const SizedBox(width: 5),
+            Text(
+              isKill ? l10n.highlightsKillBadge : l10n.highlightsDeathBadge,
+              style: const TextStyle(
+                color: ink,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+                height: 1,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SkullIcon extends CustomPainter {
+  const _SkullIcon(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 16, size.height / 16);
+    final skull = Path()
+      ..fillType = PathFillType.evenOdd
+      ..moveTo(8, 1)
+      ..cubicTo(4.2, 1, 1.5, 3.6, 1.5, 7)
+      ..cubicTo(1.5, 9.6, 3.2, 11.5, 5.2, 12)
+      ..lineTo(5.2, 15)
+      ..lineTo(10.8, 15)
+      ..lineTo(10.8, 12)
+      ..cubicTo(12.8, 11.5, 14.5, 9.6, 14.5, 7)
+      ..cubicTo(14.5, 3.6, 11.8, 1, 8, 1)
+      ..close()
+      ..addOval(Rect.fromCircle(center: const Offset(5.2, 7.4), radius: 1.5))
+      ..addOval(Rect.fromCircle(center: const Offset(10.8, 7.4), radius: 1.5))
+      ..addRRect(
+        RRect.fromRectXY(const Rect.fromLTWH(7.25, 10.25, 1.5, 2), 0.7, 0.7),
+      );
+    canvas.drawPath(skull, Paint()..color = color);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _SkullIcon oldDelegate) =>
+      color != oldDelegate.color;
 }
 
 class _HoverHighlightCard extends StatefulWidget {

@@ -59,7 +59,7 @@ void main() {
     'home gallery restores its scroll position after opening a clip',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(640, 420);
+      tester.view.physicalSize = const Size(1000, 420);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       final folder = Directory.systemTemp.createTempSync(
@@ -123,7 +123,7 @@ void main() {
       await tester.sendEventToBinding(
         PointerScrollEvent(
           position: tester.getCenter(scrollable),
-          scrollDelta: const Offset(0, 640),
+          scrollDelta: const Offset(0, 740),
         ),
       );
       await tester.pumpAndSettle();
@@ -148,6 +148,115 @@ void main() {
       expect(tester.getTopLeft(clip).dy, closeTo(clipTop, 0.01));
     },
   );
+
+  testWidgets('Hunt event stickers remain over hover video and allow clicks', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 620);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final root = Directory.systemTemp.createTempSync('pam-punk-hunt-stickers-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final folder = Directory.fromUri(root.uri.resolve('Hunt Showdown/'))
+      ..createSync();
+    final modified = DateTime.now().subtract(const Duration(minutes: 1));
+    File clip(String timestamp, String event) =>
+        File.fromUri(
+            folder.uri.resolve(
+              'Hunt  Showdown 2026.12.04 - $timestamp.$event.DVR.mp4',
+            ),
+          )
+          ..writeAsBytesSync([1])
+          ..setLastModifiedSync(modified);
+
+    final hunter = clip('16.41.11.01', 'Hunter killed');
+    final player = clip('16.41.22.02', 'Player downed');
+    final unknown = clip('16.41.33.03', 'Unknown event');
+    Finder card(File source) => find.byKey(ValueKey(source.path));
+    Finder sticker(File source) => find.descendant(
+      of: card(source),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Text && (widget.data == 'KILL' || widget.data == 'DEATH'),
+      ),
+    );
+    final preview = _FakeGalleryHoverPlayback();
+    String? openedPath;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: HighlightsGallery(
+              showGrid: true,
+              initialFolder: root.path,
+              onOpen: (path) => openedPath = path,
+              createHoverPlayback: () => preview,
+            ),
+          ),
+        ),
+      );
+      for (
+        var attempt = 0;
+        attempt < 100 && card(unknown).evaluate().isEmpty;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(find.text('KILL'), findsOneWidget);
+    expect(find.text('DEATH'), findsOneWidget);
+    expect(
+      find.descendant(of: card(hunter), matching: find.text('KILL')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card(player), matching: find.text('DEATH')),
+      findsOneWidget,
+    );
+    expect(card(unknown), findsOneWidget);
+    expect(sticker(unknown), findsNothing);
+
+    final badge = sticker(hunter);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(badge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    final frame = find.descendant(
+      of: card(hunter),
+      matching: find.byKey(_FakeGalleryHoverPlayback.frameKey),
+    );
+    expect(frame, findsOneWidget);
+    expect(badge, findsOneWidget);
+    final previewRect = tester.getRect(frame);
+    final badgeRect = tester.getRect(badge);
+    expect(previewRect.contains(badgeRect.center), isTrue);
+    expect(
+      badgeRect.center.dy,
+      lessThan(previewRect.top + previewRect.height / 4),
+    );
+    expect(
+      badgeRect.center.dx,
+      greaterThan(previewRect.left + previewRect.width * 0.7),
+    );
+
+    await mouse.moveTo(badgeRect.center);
+    await mouse.down(badgeRect.center);
+    await mouse.up();
+    await tester.pump();
+    expect(openedPath, hunter.path);
+    expect(frame, findsNothing);
+    expect(badge, findsOneWidget);
+    await mouse.removePointer();
+  });
 
   for (final showGrid in [true, false]) {
     final layout = showGrid ? 'grid' : 'sidebar';
@@ -268,7 +377,7 @@ Future<void> _testGalleryResize(
   expect(restingShell.shape, selectedShell.shape);
   expect(restingShell.color, selectedShell.color);
 
-  for (final width in [801.0, 802.0, 855.0, 480.0, 800.0]) {
+  for (final width in [801.0, 802.0, 855.0, 480.0, 1280.0, 1920.0, 800.0]) {
     tester.view.physicalSize = Size(width, 600);
     await tester.pump();
     expect(
@@ -281,6 +390,12 @@ Future<void> _testGalleryResize(
     expect(thumbnail.fit, BoxFit.cover);
     final imageBounds = tester.getRect(image);
     final cardBounds = tester.getRect(cardShell);
+    if (showGrid && width == 1280) {
+      expect(cardBounds.width, closeTo(296 * 1.15, 0.01));
+    }
+    if (showGrid && width == 1920) {
+      expect(cardBounds.width, closeTo(300 * 1.15, 0.01));
+    }
     expect(imageBounds.size.aspectRatio, closeTo(16 / 9, 0.001));
     expect(imageBounds.topLeft, cardBounds.topLeft);
     expect(imageBounds.right, cardBounds.right);
@@ -359,6 +474,8 @@ Future<void> _testGalleryResize(
 }
 
 class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
+  static const frameKey = ValueKey('gallery-test-preview-frame');
+
   @override
   final ValueNotifier<String?> visiblePath = ValueNotifier(null);
 
@@ -388,7 +505,7 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   }
 
   @override
-  Widget buildVideo() => const SizedBox.expand();
+  Widget buildVideo() => const SizedBox.expand(key: frameKey);
 
   @override
   void dispose() {
