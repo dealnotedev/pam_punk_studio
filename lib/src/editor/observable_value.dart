@@ -3,13 +3,13 @@ import 'dart:async';
 /// A stream that also exposes its current value for synchronous reads.
 ///
 /// Pair with `StreamBuilder(initialData: state.current, stream: state.changes)`.
-abstract interface class StreamWithInitial<T> {
+abstract interface class Observable<T> {
   T get current;
   Stream<T> get changes;
 }
 
 /// Adapted from the `ObservableValue` in `gi_mobile_app`.
-final class ObservableValue<T> implements StreamWithInitial<T> {
+final class ObservableValue<T> implements Observable<T> {
   ObservableValue({required this._current});
 
   T _current;

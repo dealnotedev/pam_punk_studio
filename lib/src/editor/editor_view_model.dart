@@ -94,7 +94,7 @@ final class EditorViewModel {
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
 
-  StreamWithInitial<EditorState> get state => _state;
+  Observable<EditorState> get state => _state;
 
   bool get _busy => _disposed || _loading || (_isBlocked?.call() ?? false);
   bool get _canEdit => !_busy && _video != null;
