@@ -61,6 +61,21 @@
   },
   "pausePlaybackShortcut": "Pause (Space)",
   "playSegmentShortcut": "Play selection (Space)",
+  "previewVolume": "Preview volume",
+  "mutePreview": "Mute preview",
+  "unmutePreview": "Unmute preview",
+  "previewVolumePercent": "{percentage}%",
+  "@previewVolumePercent": {
+    "placeholders": {
+      "percentage": { "type": "int" }
+    }
+  },
+  "previewVolumeChangeFailed": "Could not change the preview volume. {details}",
+  "@previewVolumeChangeFailed": {
+    "placeholders": {
+      "details": { "type": "String" }
+    }
+  },
   "playbackPosition": "{position} / {duration}",
   "@playbackPosition": {
     "placeholders": {

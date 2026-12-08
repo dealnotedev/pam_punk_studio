@@ -19,6 +19,7 @@ import 'listener_ui/buttons.dart';
 import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
 import 'localized_failure.dart';
+import 'preview_volume_control.dart';
 import 'video_engine.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
@@ -54,6 +55,7 @@ class _ClipEditorState extends State<ClipEditor> {
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
+  double _lastAudibleVolume = 100;
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
   bool _loading = false;
@@ -164,7 +166,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _selectedClip.value = currentVideo.path;
       unawaited(_loadFrames(engine, currentVideo));
       try {
-        await _player.open(Media(currentVideo.path), play: false);
+        await _player.open(Media(currentVideo.path), play: true);
       } catch (error) {
         if (mounted) setState(() => _previewError = error);
       }
@@ -302,6 +304,19 @@ class _ClipEditorState extends State<ClipEditor> {
       await _player.play();
     } catch (error) {
       if (mounted) setState(() => _previewError = error);
+    }
+  }
+
+  Future<void> _setPreviewVolume(double volume) async {
+    if (!_canEdit || _previewError != null) return;
+    try {
+      await _player.setVolume(volume);
+      if (volume > 0) _lastAudibleVolume = volume;
+    } catch (error) {
+      if (mounted) {
+        final l10n = _l10n;
+        _notify(l10n.previewVolumeChangeFailed(localizedFailure(error, l10n)));
+      }
     }
   }
 
@@ -943,6 +958,31 @@ class _ClipEditorState extends State<ClipEditor> {
                   ),
                 ),
               ),
+            PositionedDirectional(
+              start: 10,
+              bottom: compact ? 4 : 10,
+              child: StreamBuilder<double>(
+                stream: _player.stream.volume,
+                initialData: _player.state.volume,
+                builder: (context, snapshot) {
+                  final volume = (snapshot.data ?? _player.state.volume).clamp(
+                    0.0,
+                    100.0,
+                  );
+                  return PreviewVolumeControl(
+                    value: volume,
+                    onChanged: _canEdit ? _setPreviewVolume : null,
+                    onToggleMute: _canEdit
+                        ? () => _setPreviewVolume(
+                            volume == 0 ? _lastAudibleVolume : 0,
+                          )
+                        : null,
+                    background: overlay,
+                    foreground: foreground,
+                  );
+                },
+              ),
+            ),
             StreamBuilder<bool>(
               stream: _player.stream.playing,
               initialData: _player.state.playing,
