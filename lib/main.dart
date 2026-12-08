@@ -30,27 +30,13 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  final viaDiscord = args.isNotEmpty && args.first == '--send-via-discord';
-  final paths = viaDiscord ? args.skip(1) : args;
-  runApp(
-    LinaApp(
-      source: paths.firstOrNull,
-      viaDiscord: viaDiscord,
-      customFrame: customFrame,
-    ),
-  );
+  runApp(LinaApp(source: args.firstOrNull, customFrame: customFrame));
 }
 
 class LinaApp extends StatelessWidget {
-  const LinaApp({
-    super.key,
-    this.source,
-    this.viaDiscord = false,
-    this.customFrame = false,
-  });
+  const LinaApp({super.key, this.source, this.customFrame = false});
 
   final String? source;
-  final bool viaDiscord;
   final bool customFrame;
 
   @override
@@ -65,11 +51,7 @@ class LinaApp extends StatelessWidget {
       supportedLocales: AppLocalizations.supportedLocales,
       theme: Themes.light,
       darkTheme: Themes.dark,
-      home: ClipEditor(
-        initialSource: source,
-        initialDiscordMode: viaDiscord,
-        customFrame: customFrame,
-      ),
+      home: ClipEditor(initialSource: source, customFrame: customFrame),
     );
   }
 }

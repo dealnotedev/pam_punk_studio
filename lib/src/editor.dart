@@ -19,29 +19,16 @@ import 'listener_ui/ripple_icon.dart';
 import 'listener_ui/themes.dart';
 import 'localized_failure.dart';
 import 'video_engine.dart';
-import 'windows_sharing.dart';
+import 'windows_explorer.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
 enum _SeekPlayback { pause, preserve, play }
 
-enum _ShareStatus {
-  discordOpened,
-  fileCopied,
-  dragFromFolder,
-  attachFromFolder,
-}
-
 class ClipEditor extends StatefulWidget {
-  const ClipEditor({
-    super.key,
-    this.initialSource,
-    this.initialDiscordMode = false,
-    this.customFrame = false,
-  });
+  const ClipEditor({super.key, this.initialSource, this.customFrame = false});
 
   final String? initialSource;
-  final bool initialDiscordMode;
   final bool customFrame;
 
   @override
@@ -66,7 +53,6 @@ class _ClipEditorState extends State<ClipEditor> {
   String? _lastSource;
   Object? _error;
   Object? _previewError;
-  _ShareStatus? _shareStatus;
   String? _highlightsFolder;
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
@@ -76,16 +62,12 @@ class _ClipEditorState extends State<ClipEditor> {
   VideoCodec _codec = VideoCodec.hevc;
   bool _loading = false;
   bool _exporting = false;
-  bool _openingShare = false;
   bool _cancelling = false;
   bool _dragging = false;
-  bool _viaDiscord = false;
-  bool _lastSourceViaDiscord = false;
-  bool _menuEnabled = false;
   bool _changingSettings = false;
   bool _playPastOutPoint = false;
 
-  bool get _controlsLocked => _exporting || _openingShare || _changingSettings;
+  bool get _controlsLocked => _exporting || _changingSettings;
   bool get _busy => _loading || _controlsLocked;
   bool get _canEdit => _video != null && !_busy;
   AppLocalizations get _l10n => AppLocalizations.of(context)!;
@@ -115,11 +97,10 @@ class _ClipEditorState extends State<ClipEditor> {
         return AppExitResponse.exit;
       },
     );
-    unawaited(_readExplorerSetting());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
-        unawaited(_load(source, viaDiscord: widget.initialDiscordMode));
+        unawaited(_load(source));
       } else if (mounted) {
         unawaited(_findTools());
       }
@@ -149,15 +130,6 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  Future<void> _readExplorerSetting() async {
-    try {
-      final enabled = await WindowsSharing.contextMenuEnabled();
-      if (mounted && !_changingSettings) setState(() => _menuEnabled = enabled);
-    } catch (_) {
-      // The user can retry in Settings.
-    }
-  }
-
   Future<void> _pickVideo() async {
     if (_busy) return;
     final source = await openFile(
@@ -171,12 +143,11 @@ class _ClipEditorState extends State<ClipEditor> {
     if (source != null && mounted) await _load(source.path);
   }
 
-  Future<void> _load(String path, {bool viaDiscord = false}) async {
+  Future<void> _load(String path) async {
     if (_busy) return;
     setState(() {
       _loading = true;
       _lastSource = path;
-      _lastSourceViaDiscord = viaDiscord;
       _error = null;
       _dragging = false;
     });
@@ -194,7 +165,6 @@ class _ClipEditorState extends State<ClipEditor> {
         _engine = engine;
         _video = currentVideo;
         _end = currentVideo.duration;
-        _viaDiscord = viaDiscord;
       });
       _selectedClip.value = currentVideo.path;
       unawaited(_loadFrames(engine, currentVideo));
@@ -219,7 +189,6 @@ class _ClipEditorState extends State<ClipEditor> {
     _output = null;
     _error = null;
     _previewError = null;
-    _shareStatus = null;
     _progress = null;
     _dragging = false;
     _start = Duration.zero;
@@ -233,8 +202,6 @@ class _ClipEditorState extends State<ClipEditor> {
       _clearClip();
       _loading = true;
       _lastSource = null;
-      _lastSourceViaDiscord = false;
-      _viaDiscord = false;
     });
     _selectedClip.value = null;
     _requestedSeek = null;
@@ -282,29 +249,7 @@ class _ClipEditorState extends State<ClipEditor> {
       if (mounted) setState(() => _changingSettings = false);
     }
     if (mounted && retry) {
-      await _load(_lastSource!, viaDiscord: _lastSourceViaDiscord);
-    }
-  }
-
-  Future<void> _toggleExplorerMenu() async {
-    final choice = !_menuEnabled;
-    setState(() => _changingSettings = true);
-    try {
-      await WindowsSharing.setContextMenuEnabled(
-        choice,
-        label: _l10n.sendViaDiscord,
-      );
-      if (!mounted) return;
-      setState(() => _menuEnabled = choice);
-      final l10n = _l10n;
-      _notify(choice ? l10n.explorerMenuEnabled : l10n.explorerMenuDisabled);
-    } catch (error) {
-      if (mounted) {
-        final l10n = _l10n;
-        _notify(l10n.explorerMenuUpdateFailed(localizedFailure(error, l10n)));
-      }
-    } finally {
-      if (mounted) setState(() => _changingSettings = false);
+      await _load(_lastSource!);
     }
   }
 
@@ -457,9 +402,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _output = null;
       _progress = null;
       _error = null;
-      _shareStatus = null;
     });
-    File? output;
     try {
       await _seekWork;
       if (!mounted) return;
@@ -478,7 +421,7 @@ class _ClipEditorState extends State<ClipEditor> {
         },
       );
       _job = job;
-      output = await job.result;
+      final output = await job.result;
       if (mounted) setState(() => _output = output);
     } on EncodeCancelled {
       if (mounted) _notify(_l10n.conversionCanceled);
@@ -493,7 +436,6 @@ class _ClipEditorState extends State<ClipEditor> {
         });
       }
     }
-    if (mounted && output != null && _viaDiscord) await _share(output);
   }
 
   void _cancel() {
@@ -501,38 +443,9 @@ class _ClipEditorState extends State<ClipEditor> {
     _job?.cancel();
   }
 
-  Future<void> _share(File output) async {
-    if (_busy) return;
-    setState(() {
-      _openingShare = true;
-      _shareStatus = null;
-    });
-    try {
-      final handoff = await WindowsSharing.prepareDiscordShare(output.path);
-      if (!mounted) return;
-      final _ShareStatus status;
-      if (handoff.copiedFile) {
-        status = handoff.openedDiscord
-            ? _ShareStatus.discordOpened
-            : _ShareStatus.fileCopied;
-      } else {
-        status = _ShareStatus.dragFromFolder;
-      }
-      setState(() => _shareStatus = status);
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _shareStatus = _ShareStatus.attachFromFolder;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _openingShare = false);
-    }
-  }
-
   Future<void> _reveal(File output) async {
     try {
-      await WindowsSharing.revealFile(output.path);
+      await WindowsExplorer.revealFile(output.path);
     } catch (error) {
       if (mounted) {
         final l10n = _l10n;
@@ -758,23 +671,14 @@ class _ClipEditorState extends State<ClipEditor> {
           icon: Icons.settings_outlined,
           onSelected: _controlsLocked
               ? null
-              : (item) {
+              : (_) {
                   if (_busy) return;
-                  if (item == 'ffmpeg') {
-                    unawaited(_selectTools());
-                  } else if (item == 'explorer') {
-                    unawaited(_toggleExplorerMenu());
-                  }
+                  unawaited(_selectTools());
                 },
           items: [
             ListenerMenuItem(
               value: 'ffmpeg',
               label: l10n.chooseFfmpegFolderMenu,
-            ),
-            ListenerMenuItem(
-              checked: _menuEnabled,
-              value: 'explorer',
-              label: l10n.explorerSendViaDiscord,
             ),
           ],
         ),
@@ -1097,7 +1001,6 @@ class _ClipEditorState extends State<ClipEditor> {
     final l10n = _l10n;
     final output = _output;
     final progress = _progress;
-    final shareStatus = _shareStatus;
     return DecoratedBox(
       decoration: theme.cardDecoration,
       child: Padding(
@@ -1156,10 +1059,8 @@ class _ClipEditorState extends State<ClipEditor> {
                   CustomButton(
                     style: CustomButtonStyle.primary,
                     onTap: _canEdit ? _export : null,
-                    prefixIcon: _viaDiscord
-                        ? Icons.send_outlined
-                        : Icons.save_outlined,
-                    text: _viaDiscord ? l10n.convertForDiscord : l10n.convert,
+                    prefixIcon: Icons.save_outlined,
+                    text: l10n.convert,
                   ),
               ],
             ),
@@ -1202,23 +1103,8 @@ class _ClipEditorState extends State<ClipEditor> {
                     onTap: () => _reveal(output),
                     text: l10n.openFolder,
                   ),
-                  CustomButton(
-                    style: CustomButtonStyle.secondary,
-                    loading: _openingShare,
-                    onTap: _openingShare ? null : () => _share(output),
-                    text: _openingShare
-                        ? l10n.openingDiscord
-                        : l10n.openDiscord,
-                  ),
                 ],
               ),
-              if (shareStatus != null)
-                Text(switch (shareStatus) {
-                  _ShareStatus.discordOpened => l10n.discordFileCopied,
-                  _ShareStatus.fileCopied => l10n.discordFileCopiedOpenChat,
-                  _ShareStatus.dragFromFolder => l10n.discordDragExport,
-                  _ShareStatus.attachFromFolder => l10n.discordAttachExport,
-                }, style: TextStyle(color: theme.textColorSecondary)),
             ],
           ],
         ),

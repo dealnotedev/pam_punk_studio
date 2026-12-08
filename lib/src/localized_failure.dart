@@ -1,6 +1,6 @@
 import '../l10n/app_localizations.dart';
 import 'video_engine.dart';
-import 'windows_sharing.dart';
+import 'windows_explorer.dart';
 
 String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
   EncodeCancelled() => l10n.conversionCanceled,
@@ -23,7 +23,7 @@ String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
     diagnostics,
   ),
   ExportedVideoMissing(:final path) => l10n.errorExportedVideoMissing(path),
-  WindowsSharingUnavailable() => l10n.errorWindowsSharingUnavailable,
+  WindowsExplorerUnavailable() => l10n.errorWindowsExplorerUnavailable,
   _ => error.toString(),
 };
 

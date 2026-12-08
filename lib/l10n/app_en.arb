@@ -12,21 +12,7 @@
   "chooseFfmpegFolder": "Choose FFmpeg folder",
   "chooseFfmpegFolderMenu": "Choose FFmpeg folder…",
   "ffmpegToolsFound": "FFmpeg and FFprobe found.",
-  "explorerMenuEnabled": "Send via Discord was added to File Explorer. On Windows 11, look under “Show more options.”",
-  "explorerMenuDisabled": "Send via Discord was removed from File Explorer.",
-  "explorerMenuUpdateFailed": "Could not update the File Explorer menu. {details}",
-  "@explorerMenuUpdateFailed": {
-    "placeholders": {
-      "details": {
-        "type": "String"
-      }
-    }
-  },
   "conversionCanceled": "Conversion canceled.",
-  "discordFileCopied": "File copied. Choose a chat in Discord and press Ctrl+V.",
-  "discordFileCopiedOpenChat": "File copied. Open a chat in Discord and press Ctrl+V.",
-  "discordDragExport": "Open the folder and drag the exported MP4 into a Discord chat.",
-  "discordAttachExport": "Use “Open folder” to find the exported file and attach it in Discord.",
   "outputFolderOpenFailed": "Could not open the folder. {details}",
   "@outputFolderOpenFailed": {
     "placeholders": {
@@ -43,8 +29,6 @@
   "openVideoTooltip": "Open video (Ctrl+O)",
   "openVideoShortcut": "Ctrl+O",
   "settings": "Settings",
-  "sendViaDiscord": "Send via Discord",
-  "explorerSendViaDiscord": "Send via Discord in File Explorer",
   "openingVideo": "Opening {fileName}…",
   "@openingVideo": {
     "placeholders": {
@@ -95,7 +79,6 @@
   "exportFileProfile": "MP4 · 720p60 · < 10 MB",
   "cancel": "Cancel",
   "convert": "Convert",
-  "convertForDiscord": "Convert for Discord",
   "conversionProgress": "Conversion progress",
   "stoppingFfmpeg": "Stopping FFmpeg…",
   "startingFfmpeg": "Starting FFmpeg…",
@@ -125,8 +108,6 @@
     }
   },
   "openFolder": "Open folder",
-  "openingDiscord": "Opening Discord…",
-  "openDiscord": "Open Discord",
   "dropVideoHere": "Drop the video here",
   "appTitle": "Lina Video Converter",
   "highlightsChooseFolder": "Choose clips folder",
@@ -210,5 +191,5 @@
       }
     }
   },
-  "errorWindowsSharingUnavailable": "File sharing is available on Windows only."
+  "errorWindowsExplorerUnavailable": "Opening the export folder is available on Windows only."
 }
