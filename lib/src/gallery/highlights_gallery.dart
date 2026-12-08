@@ -6,7 +6,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
@@ -240,7 +240,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       widget.onFolderChanged?.call(selected);
     } catch (_) {
       if (!mounted) return;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = context.l10n;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(l10n.highlightsAddFolderError)));
     } finally {
@@ -262,7 +262,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       }
     } catch (_) {
       if (!mounted) return;
-      final message = AppLocalizations.of(context)!.highlightsOpenFolderError;
+      final message = context.l10n.highlightsOpenFolderError;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     }
@@ -325,7 +325,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final header = DecoratedBox(
       decoration: BoxDecoration(
         color: widget.showGrid ? theme.surfaceSecondary : null,
@@ -470,7 +470,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   Widget _buildHeader(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final title = Semantics(
       header: true,
       child: Text(
@@ -604,7 +604,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     GameplayRecordingFolder folder,
   ) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final sources = folder.kinds
         .map(
           (kind) => switch (kind) {
@@ -785,7 +785,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   Widget _buildEmpty(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     if (_initialScan) {
       return Center(
         child: SizedBox.square(
@@ -877,7 +877,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     required bool allowHover,
   }) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final localizations = MaterialLocalizations.of(context);
     final date = localizations.formatShortDate(clip.modified);
     final time = localizations.formatTimeOfDay(
@@ -1074,7 +1074,7 @@ class _HighlightEventBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     const ink = Color(0xFF171322);
     final isKill = event == _HighlightEvent.kill;
     return DecoratedBox(
@@ -1275,7 +1275,7 @@ class _PreviewScrubberState extends State<_PreviewScrubber> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     return ValueListenableBuilder(
       valueListenable: widget.playback.progress,
       builder: (context, progress, _) {

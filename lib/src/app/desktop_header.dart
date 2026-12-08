@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n.dart';
 import 'ui/ripple_icon.dart';
 import 'ui/themes.dart';
 
@@ -82,7 +82,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final iconRadius = BorderRadius.circular(8);
     final title = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

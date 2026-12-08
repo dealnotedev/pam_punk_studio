@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/ripple_icon.dart';
@@ -68,7 +68,6 @@ class _ClipEditorState extends State<ClipEditor> {
   bool get _exporting => _exportSession != null;
   bool get _busy => _viewModel.state.current.loading || _exporting || _exiting;
   bool get _canEdit => _viewModel.state.current.video != null && !_busy;
-  AppLocalizations get _l10n => AppLocalizations.of(context)!;
 
   @override
   void initState() {
@@ -146,7 +145,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final source = await openFile(
       acceptedTypeGroups: [
         XTypeGroup(
-          label: _l10n.videoFileType,
+          label: context.l10n.videoFileType,
           extensions: HighlightsGallery.videoExtensions,
         ),
       ],
@@ -165,7 +164,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _dragging = false;
     final error = await _viewModel.returnToGallery();
     if (mounted && error != null) {
-      final l10n = _l10n;
+      final l10n = context.l10n;
       _notify(l10n.previewStopFailed(localizedFailure(error, l10n)));
     }
   }
@@ -181,7 +180,7 @@ class _ClipEditorState extends State<ClipEditor> {
         ? _viewModel.toggleMute()
         : _viewModel.setVolume(volume));
     if (mounted && error != null) {
-      final l10n = _l10n;
+      final l10n = context.l10n;
       _notify(l10n.previewVolumeChangeFailed(localizedFailure(error, l10n)));
     }
   }
@@ -210,7 +209,9 @@ class _ClipEditorState extends State<ClipEditor> {
       final dialog = showExportSheet(context, session: session);
       unawaited(session.start());
       final cancelled = await dialog;
-      if (mounted && cancelled == true) _notify(_l10n.conversionCanceled);
+      if (mounted && cancelled == true) {
+        _notify(context.l10n.conversionCanceled);
+      }
     } finally {
       await session.cancel();
       if (mounted) setState(() => _exportSession = null);
@@ -259,7 +260,7 @@ class _ClipEditorState extends State<ClipEditor> {
                       .where((file) => HighlightsGallery.accepts(file.path))
                       .firstOrNull;
                   if (file == null) {
-                    _notify(_l10n.dropSupportedVideo);
+                    _notify(this.context.l10n.dropSupportedVideo);
                   } else {
                     unawaited(_load(file.path));
                   }
@@ -390,7 +391,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  _l10n.openingVideo(name),
+                  context.l10n.openingVideo(name),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -487,7 +488,7 @@ class _ClipEditorState extends State<ClipEditor> {
     required bool showDrawer,
   }) {
     final theme = Theme.of(context);
-    final l10n = _l10n;
+    final l10n = context.l10n;
     final buttonRadius = BorderRadius.circular(7);
     return Row(
       children: [
@@ -584,7 +585,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _preview(VideoInfo video) {
     final theme = Theme.of(context);
-    final l10n = _l10n;
+    final l10n = context.l10n;
     final frameSize = video.frameSize;
     final frameRate = video.averageFrameRate;
     final format = [
@@ -643,7 +644,7 @@ class _ClipEditorState extends State<ClipEditor> {
     VideoInfo video, {
     required String? sourceFormat,
   }) {
-    final l10n = _l10n;
+    final l10n = context.l10n;
     const overlay = Color(0xDC15132D);
     const foreground = Color(0xFFF5F4FF);
     const chipStyle = TextStyle(
@@ -809,7 +810,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _timeline(VideoInfo video, Duration position) {
     final theme = Theme.of(context);
-    final l10n = _l10n;
+    final l10n = context.l10n;
     final state = _viewModel.state.current;
     final buttonRadius = BorderRadius.circular(8);
     return Column(
@@ -933,7 +934,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _exportPanel(VideoInfo video) {
     final theme = Theme.of(context);
-    final l10n = _l10n;
+    final l10n = context.l10n;
     final state = _viewModel.state.current;
     final plan = VideoEngine.planExport(video, state.end - state.start);
     return DecoratedBox(
@@ -979,7 +980,7 @@ class _ClipEditorState extends State<ClipEditor> {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: SelectableText(
-          localizedFailure(error, _l10n),
+          localizedFailure(error, context.l10n),
           style: TextStyle(color: errorColor),
         ),
       ),
@@ -1007,7 +1008,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
                 const SizedBox(height: 9),
                 Text(
-                  _l10n.dropVideoHere,
+                  context.l10n.dropVideoHere,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ],

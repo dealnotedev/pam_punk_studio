@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n.dart';
 import '../editor/editor.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_explorer.dart';
@@ -48,7 +49,7 @@ class PamPunkStudioApp extends StatelessWidget {
       await WindowsExplorer.openDirectory(VideoEngine.exportDirectory);
     } catch (error) {
       if (!context.mounted) return;
-      final l10n = AppLocalizations.of(context)!;
+      final l10n = context.l10n;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -63,7 +64,7 @@ class PamPunkStudioApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
+      onGenerateTitle: (context) => context.l10n.appTitle,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         ...GlobalMaterialLocalizations.delegates,

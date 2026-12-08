@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n.dart';
 import '../app/ui/ripple_icon.dart';
 
 class PreviewVolumeControl extends StatelessWidget {
@@ -21,7 +21,7 @@ class PreviewVolumeControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final muted = value == 0;
     return DecoratedBox(
       decoration: BoxDecoration(

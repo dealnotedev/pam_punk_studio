@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/ripple_icon.dart';
@@ -125,7 +126,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     final output = _session.output;
     final error = _session.error;
     final frameColor = output != null
@@ -421,7 +422,7 @@ class _ExportPreviewState extends State<_ExportPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = context.l10n;
     if (_previewFailed) {
       return Center(child: Text(l10n.exportPreviewUnavailable));
     }
