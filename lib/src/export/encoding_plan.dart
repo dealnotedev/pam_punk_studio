@@ -36,7 +36,11 @@ final class ExportPlan {
   static const maximumVideoBitRate = 40000000;
   static const _maximumPlanningBytes = 19600000;
   static const _maximumHardwareTargetBitRate = 30000000;
-  static const _qualityCrf = 20;
+
+  /// At the density gate below, CRF 18 filled about half of the size limit on
+  /// a fast 8-second 1080p60 game clip, so the budget pays for the extra
+  /// detail over CRF 20.
+  static const _qualityCrf = 18;
 
   /// Budgets at or above this density rarely reach the CRF bitrate ceiling.
   /// Below it, two-pass encoding spends the budget where the clip needs it.

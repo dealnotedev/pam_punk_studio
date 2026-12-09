@@ -19,12 +19,18 @@ void main() {
 
     expect(hardware.encoder, HevcEncoder.qsv);
     expect(hardware.decoder, HardwareDecoder.cuda);
-    expect(hardware.basicEncoderFeatures, isFalse);
+    expect(hardware.features, EncoderFeatures.full);
     expect(hardware.issue, isNull);
-    expect(invocations, ['cuda', 'hevc_nvenc', 'hevc_nvenc basic', 'hevc_qsv']);
+    expect(invocations, [
+      'cuda',
+      'hevc_nvenc',
+      'hevc_nvenc reduced',
+      'hevc_nvenc basic',
+      'hevc_qsv',
+    ]);
     // Detection runs once per engine.
     await engine.hardware;
-    expect(invocations, hasLength(4));
+    expect(invocations, hasLength(5));
   });
 
   test('an outdated NVIDIA driver is reported', () async {
@@ -48,29 +54,37 @@ void main() {
     expect(hardware.encoder, isNull);
     expect(hardware.decoder, HardwareDecoder.d3d11va);
     expect(hardware.issue, HardwareIssue.nvidiaDriverOutdated);
+    // Smaller NVENC option sets cannot help with an outdated driver.
     expect(invocations, [
       'cuda',
       'd3d11va',
       'hevc_nvenc',
       'hevc_qsv',
+      'hevc_qsv reduced',
       'hevc_amf',
     ]);
   });
 
-  test('NVENC without B-frame support passes with the basic options', () async {
-    final engine = _engine(
-      (arguments) => _Process(
-        exitCode: switch (_describe(arguments)) {
-          'cuda' || 'hevc_nvenc basic' => 0,
-          _ => 1,
-        },
-      ),
-    );
+  test('encoders fall back to smaller option sets', () async {
+    for (final (passing, encoder, features) in [
+      ('hevc_nvenc reduced', HevcEncoder.nvenc, EncoderFeatures.reduced),
+      ('hevc_nvenc basic', HevcEncoder.nvenc, EncoderFeatures.basic),
+      ('hevc_qsv reduced', HevcEncoder.qsv, EncoderFeatures.reduced),
+    ]) {
+      final engine = _engine(
+        (arguments) => _Process(
+          exitCode: switch (_describe(arguments)) {
+            'cuda' => 0,
+            final probe => probe == passing ? 0 : 1,
+          },
+        ),
+      );
 
-    final hardware = await engine.hardware;
+      final hardware = await engine.hardware;
 
-    expect(hardware.encoder, HevcEncoder.nvenc);
-    expect(hardware.basicEncoderFeatures, isTrue);
+      expect(hardware.encoder, encoder, reason: passing);
+      expect(hardware.features, features, reason: passing);
+    }
   });
 
   test(
@@ -180,13 +194,22 @@ VideoEngine _engine(
       run(arguments),
 );
 
-/// Names a probe by its device or encoder.
+/// Names a probe by its device, or by its encoder and option set.
 String _describe(List<String> arguments) {
   final device = arguments.indexOf('-init_hw_device');
   if (device >= 0) return arguments[device + 1].split('=').first;
-  final codec = arguments[arguments.indexOf('-c:v') + 1];
-  final bFrames = arguments.indexOf('-bf');
-  return bFrames >= 0 && arguments[bFrames + 1] == '0' ? '$codec basic' : codec;
+  String? argument(String name) {
+    final index = arguments.indexOf(name);
+    return index >= 0 ? arguments[index + 1] : null;
+  }
+
+  final codec = argument('-c:v')!;
+  return switch (codec) {
+    'hevc_nvenc' when argument('-bf') == '0' => '$codec basic',
+    'hevc_nvenc' when argument('-tf_level') == null => '$codec reduced',
+    'hevc_qsv' when argument('-low_power') == null => '$codec reduced',
+    _ => codec,
+  };
 }
 
 final class _Process implements Process {

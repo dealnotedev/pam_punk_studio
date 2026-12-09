@@ -14,7 +14,7 @@ void main() {
 
     expect((plan.width, plan.height), (1920, 1080));
     expect(plan.frameRate, 60);
-    expect(plan.crf, 20);
+    expect(plan.crf, 18);
     expect(_estimatedBytes(plan, duration), 19000000);
   });
 
@@ -30,7 +30,7 @@ void main() {
 
     expect(plan.videoBitRate, 25181333);
     expect(plan.qualityRateControl(duration), (
-      crf: 20,
+      crf: 18,
       maxBitRate: 23244307,
       bufferBits: 11622153,
     ));
@@ -89,7 +89,7 @@ void main() {
     expect((plan.width, plan.height), (640, 358));
     expect(plan.frameRate, 24000 / 1001);
     expect(plan.audioBitRate, 0);
-    expect(plan.crf, 20);
+    expect(plan.crf, 18);
   });
 
   test('tiny sources meet the minimum HEVC frame dimensions', () {
@@ -133,7 +133,7 @@ void main() {
     final short = planFor(const Duration(seconds: 8));
     final long = planFor(const Duration(seconds: 20));
     expect(short.bitsPerPixel, greaterThanOrEqualTo(0.15));
-    expect(short.crf, 20);
+    expect(short.crf, 18);
     expect(long.bitsPerPixel, lessThan(0.15));
     expect(long.crf, isNull);
     // A low source bitrate does not predict the trim's complexity.
@@ -172,7 +172,7 @@ void main() {
 
     final fallback = hardware.withEncoder(HevcEncoder.x265);
     expect(fallback.encoder, HevcEncoder.x265);
-    expect(fallback.crf, 20);
+    expect(fallback.crf, 18);
     expect(fallback.videoBitRate, hardware.videoBitRate);
   });
 
