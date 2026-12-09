@@ -17,7 +17,7 @@ Use **Exported videos** in the title bar to open `%USERPROFILE%\Videos\Pam Punk 
 
 ## Build
 
-You need Flutter with Windows support and Visual Studio with the Desktop development with C++ workload. The first build downloads the native video player libraries and the [FFmpeg 9.1 Essentials distribution for Windows x64](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
+You need Flutter with Windows support and Visual Studio with the Desktop development with C++ workload. The first Windows x64 build downloads the native video player libraries and builds the project's FFmpeg 9.1 profile using a temporary MSYS2 toolchain. Allow extra time and 3 GB of temporary disk space for the first build. Subsequent builds use the cached runtime.
 
 ```powershell
 flutter pub get
@@ -26,6 +26,8 @@ flutter build windows --release
 ```
 
 Run the executable from `build\windows\x64\runner\Release`. Keep the accompanying DLLs and the `data` and `ffmpeg` folders beside it when moving or sharing the build. The app automatically uses the bundled `ffmpeg.exe` and `ffprobe.exe` from `ffmpeg\bin`.
+
+The `ffmpeg` folder contains the two tools, their runtime DLLs, and build and license notices. The build replaces this folder on installation so previous FFmpeg files are removed. See the [FFmpeg build notes](docs/ffmpeg-build-research.md) for the selected features and source requirements for distribution.
 
 ## Gameplay recordings
 

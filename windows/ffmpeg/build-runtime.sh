@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# != 3 )); then
+  printf 'Usage: %s <ffmpeg-source-dir> <build-dir> <install-prefix>\n' "$0" >&2
+  exit 2
+fi
+
+source_dir=$(cygpath -au -- "$1")
+build_dir=$(cygpath -au -- "$2")
+install_prefix=$(cygpath -au -- "$3")
+
+if [[ ! -f "$source_dir/configure" ]]; then
+  printf 'FFmpeg configure script not found in %s\n' "$source_dir" >&2
+  exit 2
+fi
+
+mkdir -p -- "$build_dir"
+cd -- "$build_dir"
+
+# Configure recognizes ./src without expanding its path. Keep all paths passed
+# to FFmpeg's build scripts relative so the checkout can contain spaces.
+mkdir -p src
+cp -a -- "$source_dir/." src/
+
+# The hardware probes use lavfi. The decoder probe uses the null muxer's
+# default video encoder, wrapped_avframe.
+# Clang compiles the CUDA filters with FFmpeg's compatibility headers.
+TMPDIR=. sh ./src/configure \
+  --prefix=/ffmpeg-runtime \
+  --enable-shared --disable-static --disable-autodetect \
+  --enable-gpl --enable-version3 --enable-libx265 --enable-libdav1d \
+  --enable-zlib --enable-bzlib --enable-lzma \
+  --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-d3d11va \
+  --enable-cuda-llvm --nvcc=clang \
+  --enable-libvpl --enable-amf \
+  --disable-ffplay --disable-doc --disable-debug --disable-network \
+  --disable-devices --enable-indev=lavfi \
+  --disable-encoders \
+  --enable-encoder=libx265,aac,mjpeg,wrapped_avframe,hevc_nvenc,hevc_qsv,hevc_amf \
+  --disable-muxers --enable-muxer=mp4,null,image2pipe \
+  --disable-protocols --enable-protocol=file,pipe \
+  --disable-filters \
+  --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc
+
+for feature in \
+  FFMPEG FFPROBE SHARED AVDEVICE CUDA NVDEC NVENC D3D11VA LIBVPL AMF \
+  LAVFI_INDEV LIBDAV1D_DECODER WRAPPED_AVFRAME_DECODER \
+  LIBX265_ENCODER AAC_ENCODER MJPEG_ENCODER WRAPPED_AVFRAME_ENCODER \
+  HEVC_NVENC_ENCODER HEVC_QSV_ENCODER HEVC_AMF_ENCODER \
+  H264_NVDEC_HWACCEL HEVC_NVDEC_HWACCEL AV1_NVDEC_HWACCEL \
+  H264_D3D11VA2_HWACCEL HEVC_D3D11VA2_HWACCEL AV1_D3D11VA2_HWACCEL \
+  MP4_MUXER NULL_MUXER IMAGE2PIPE_MUXER FILE_PROTOCOL PIPE_PROTOCOL \
+  SCALE_FILTER SETSAR_FILTER PAD_FILTER FPS_FILTER ARESAMPLE_FILTER \
+  PREMULTIPLY_DYNAMIC_FILTER SETPTS_FILTER SCALE_CUDA_FILTER PAD_CUDA_FILTER \
+  TESTSRC2_FILTER NULLSRC_FILTER TRIM_FILTER ATRIM_FILTER TRANSPOSE_FILTER
+do
+  if ! grep -Fqx "#define CONFIG_${feature} 1" config.h config_components.h; then
+    printf 'FFmpeg configure did not enable %s. See ffbuild/config.log.\n' "$feature" >&2
+    exit 1
+  fi
+done
+
+make -j "${JOBS:-$(nproc)}"
+make install DESTDIR=stage
+mkdir -p -- "$install_prefix"
+cp -a -- stage/ffmpeg-runtime/. "$install_prefix/"

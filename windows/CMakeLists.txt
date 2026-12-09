@@ -57,15 +57,6 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# Fetch the Windows FFmpeg distribution used by the video editor.
-include(FetchContent)
-FetchContent_Declare(ffmpeg_dist
-  URL "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z"
-  URL_HASH SHA256=835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c
-  TLS_VERIFY ON)
-FetchContent_MakeAvailable(ffmpeg_dist)
-
-
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
 # run in place. This is done instead of making a separate bundle (as on Linux)
@@ -88,7 +79,24 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 
-install(DIRECTORY "${ffmpeg_dist_SOURCE_DIR}/"
+# Build the Windows FFmpeg runtime once per profile and install a clean copy.
+# The install directory may still contain an older FFmpeg distribution.
+set(FFMPEG_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg-runtime")
+install(CODE "
+  execute_process(
+    COMMAND \"${CMAKE_COMMAND}\" \"-DFFMPEG_CACHE_DIR=${FFMPEG_CACHE_DIR}\"
+      -P \"${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/prepare-runtime.cmake\"
+    RESULT_VARIABLE ffmpeg_result)
+  if(NOT ffmpeg_result STREQUAL \"0\")
+    message(FATAL_ERROR \"Could not prepare the FFmpeg runtime\")
+  endif()
+  file(REMOVE_RECURSE \"\$ENV{DESTDIR}${INSTALL_BUNDLE_LIB_DIR}/ffmpeg\")
+  file(REMOVE_RECURSE
+    \"${CMAKE_CURRENT_BINARY_DIR}/_deps/ffmpeg_dist-src\"
+    \"${CMAKE_CURRENT_BINARY_DIR}/_deps/ffmpeg_dist-build\"
+    \"${CMAKE_CURRENT_BINARY_DIR}/_deps/ffmpeg_dist-subbuild\")
+  " COMPONENT Runtime)
+install(DIRECTORY "${FFMPEG_CACHE_DIR}/runtime/"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/ffmpeg" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
