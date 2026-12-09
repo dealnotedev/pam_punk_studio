@@ -1157,7 +1157,10 @@ final class VideoEngine {
     if (fitted.width == plan.width && fitted.height == plan.height) {
       return '$timing,$scale';
     }
-    return '$timing,$scale,${_pad(plan.width, plan.height, gpu: true)}';
+    // pad_cuda keeps the input's display aspect ratio by changing the pixel
+    // aspect ratio. Restore square pixels, as the CPU chain does.
+    return '$timing,$scale,${_pad(plan.width, plan.height, gpu: true)},'
+        'setsar=1';
   }
 
   /// Matches the size that [_fitAndPad] scales to before padding.
