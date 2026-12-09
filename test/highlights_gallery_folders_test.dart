@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/ripple_icon.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
@@ -79,8 +80,13 @@ void main() {
         ),
       );
 
-      final collapse = find.byTooltip('Collapse section');
-      final expand = find.byTooltip('Expand section');
+      Finder sectionButton(IconData icon) => find.ancestor(
+        of: find.byIcon(icon),
+        matching: find.byType(RippleIcon),
+      );
+
+      final collapse = sectionButton(Icons.keyboard_arrow_down_rounded);
+      final expand = sectionButton(Icons.keyboard_arrow_right_rounded);
       final obsTitle = find.text('OBS Studio');
       final obsPathText = find.text(obsPath);
       final nvidiaTitle = find.text('NVIDIA Highlights');
@@ -88,6 +94,13 @@ void main() {
       final nvidiaClip = find.text(nvidiaRecording);
       expect(collapse, findsNWidgets(2));
       expect(expand, findsNothing);
+      expect(
+        find.ancestor(
+          of: find.byIcon(Icons.keyboard_arrow_down_rounded),
+          matching: find.byType(Tooltip),
+        ),
+        findsNothing,
+      );
       expect(obsClip, findsOneWidget);
       expect(nvidiaClip, findsOneWidget);
       final toggleRight = tester.getRect(collapse.first).right;
@@ -98,6 +111,13 @@ void main() {
       await tester.tap(collapse.first);
       await tester.pumpAndSettle();
       expect(expand, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byIcon(Icons.keyboard_arrow_right_rounded),
+          matching: find.byType(Tooltip),
+        ),
+        findsNothing,
+      );
       expect(obsTitle, findsOneWidget);
       expect(obsPathText, findsOneWidget);
       expect(obsClip, findsNothing);

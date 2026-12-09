@@ -530,10 +530,7 @@ Future<void> _testGalleryResize(
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
   }
-  final sectionArrow = find.descendant(
-    of: find.byTooltip('Collapse section'),
-    matching: find.byIcon(Icons.keyboard_arrow_down_rounded),
-  );
+  final sectionArrow = find.byIcon(Icons.keyboard_arrow_down_rounded);
   expect(Focus.of(tester.element(sectionArrow)).hasPrimaryFocus, isTrue);
 
   final tabsToClip = explorerButtons.evaluate().length + 1;

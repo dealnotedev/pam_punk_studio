@@ -729,11 +729,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           return Row(
             children: [
               Semantics(
+                label: expanded
+                    ? l10n.highlightsCollapseSection
+                    : l10n.highlightsExpandSection,
                 expanded: expanded,
                 child: RippleIcon(
-                  tooltip: expanded
-                      ? l10n.highlightsCollapseSection
-                      : l10n.highlightsExpandSection,
                   size: 19,
                   padding: 9,
                   borderRadius: BorderRadius.circular(7),
