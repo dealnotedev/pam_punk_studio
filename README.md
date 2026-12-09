@@ -29,6 +29,8 @@ Run the executable from `build\windows\x64\runner\Release`. Keep the accompanyin
 
 The `ffmpeg` folder contains the two tools, their runtime DLLs, and build and license notices. The build replaces this folder on installation so previous FFmpeg files are removed. See the [FFmpeg build notes](docs/ffmpeg-build-research.md) for the selected features and source requirements for distribution.
 
+To distribute the app with its updater, follow the [Windows release guide](docs/windows-releases.md).
+
 ## Gameplay recordings
 
 - The gallery finds recording folders at startup and shows them together after scanning. It reads the configured NVIDIA and OBS Studio folders, the Windows Xbox Game Bar folder, and supported default locations. Each section shows its folder path and an **Open in File Explorer** button.

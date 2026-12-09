@@ -1,0 +1,93 @@
+{
+  "@@locale": "en",
+  "windowTitle": "Pam Punk Studio Updater",
+  "heading": "Software update",
+  "appName": "Pam Punk Studio",
+  "installedLabel": "Installed version",
+  "latestLabel": "Latest version",
+  "whatsNew": "What's new",
+  "loadingNotes": "Loading release notes…",
+  "noNotes": "No release notes available.",
+  "installFolderDetail": "Installation replaces the contents of the app folder and keeps the updater and cover cache.",
+  "cancelDownload": "Cancel download",
+  "retry": "Try again",
+  "openStudio": "Open Pam Punk Studio",
+  "updateStudio": "Install update",
+  "openingStudio": "Opening Pam Punk Studio…",
+  "downloadingAction": "Downloading…",
+  "checkingAction": "Checking…",
+  "preparingAction": "Preparing update…",
+  "checkingTitle": "Checking for updates",
+  "checkingDetail": "Checking the latest stable release on GitHub.",
+  "recoveryTitle": "Restoring the previous version",
+  "recoveryDetail": "The previous installation was interrupted. Please wait.",
+  "availableTitle": "A new version is available",
+  "packageSize": "Download size is {size} MB. Finish any exports before installing. Pam Punk Studio will close during installation.",
+  "currentTitle": "No update available",
+  "currentDetail": "When an update is released, it will appear here.",
+  "downloadTitle": "Downloading the update",
+  "downloadDetail": "Pam Punk Studio stays open during the download.",
+  "downloadProgress": "{received} / {total} MB",
+  "verifyTitle": "Checking and extracting",
+  "verifyDetail": "Extracting the verified update and checking its version.",
+  "stopTitle": "Closing Pam Punk Studio",
+  "stopDetail": "Waiting for the app to close before replacing its files.",
+  "installTitle": "Installing the update",
+  "installDetail": "Keep your computer on while the updater replaces the app files.",
+  "doneTitle": "Update installed",
+  "doneDetail": "The new version is ready to open.",
+  "errorTitle": "Couldn't complete the update",
+  "cancelled": "Update cancelled. Application files have not changed.",
+  "networkError": "Couldn't connect to GitHub. Check your connection and try again.",
+  "fileError": "Couldn't update application files. Check folder permissions and free disk space.",
+  "unexpectedError": "Something went wrong. Restart the updater and try again.",
+  "invalidVersion": "The version number has an unsupported format.",
+  "invalidUrl": "The release contains an invalid download link.",
+  "rateLimited": "GitHub has temporarily limited requests. Please try again later.",
+  "packageUnavailable": "The release has no update package yet. Please try again later.",
+  "invalidMetadata": "The update package has no valid size or SHA-256 checksum.",
+  "downloadSizeMismatch": "The download size does not match the release.",
+  "checksumMismatch": "The archive is damaged. SHA-256 verification failed.",
+  "unsafePath": "The package contains a path outside the allowed installation area.",
+  "linksUnsupported": "The update contains a symbolic link, or the installation folder uses one.",
+  "invalidPackage": "The package is invalid or is for a different application.",
+  "tooManyFiles": "The update archive contains too many files.",
+  "packageTooLarge": "The extracted update is too large.",
+  "versionMismatch": "The package version does not match the selected release.",
+  "missingRuntime": "The update does not contain the Pam Punk Studio executable.",
+  "invalidInstallation": "Pam Punk Studio was not found. Put the updater folder beside the application executable.",
+  "recoveryRequired": "The previous installation must be restored first. Try again.",
+  "invalidJournal": "The recovery journal is damaged. The backup has been kept.",
+  "updateBusy": "Another update is already in progress.",
+  "closeStudio": "Could not close Pam Punk Studio. Finish any exports, then close it and try again.",
+  "startStudioFailed": "Could not open Pam Punk Studio. Try again.",
+  "@packageSize": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "@downloadProgress": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "linkOpenFailed": "Could not open the link. Try again.",
+  "reinstallStudio": "Reinstall this version",
+  "reinstallTitle": "This version is already installed",
+  "downgradeStudio": "Install {version}",
+  "downgradeTitle": "Your version is newer than the GitHub release",
+  "@downgradeStudio": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  }
+}

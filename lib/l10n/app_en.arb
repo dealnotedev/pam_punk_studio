@@ -221,6 +221,15 @@
   },
   "dropVideoHere": "Drop the video here",
   "appTitle": "Pam Punk Studio",
+  "updateAvailable": "Version {version} is available",
+  "@updateAvailable": {
+    "placeholders": {
+      "version": { "type": "String" }
+    }
+  },
+  "updateOpen": "Open updater",
+  "updateDismiss": "Dismiss update notice",
+  "updateLaunchFailed": "Could not open the updater. Try again.",
   "highlightsAddFolder": "Add clips folder",
   "highlightsRefresh": "Refresh clips",
   "highlightsAddFolderError": "Could not add the clips folder.",

@@ -1,0 +1,31 @@
+name: pam_punk_studio_updater
+description: Standalone Windows updater for Pam Punk Studio.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  archive: ^4.4.0
+  crypto: ^3.0.7
+  dio: ^5.11.1
+  ffi: ^2.2.0
+  flutter_markdown_plus: ^1.0.12
+  intl: ^0.20.3
+  material_ui: ^1.13.0
+  path: ^1.9.1
+  win32: ^6.4.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  generate: true
+  uses-material-design: true

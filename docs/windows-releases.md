@@ -1,0 +1,14 @@
+# Windows releases
+
+Run `./tools/build_release.ps1` from the repository root on Windows x64 with the Windows build prerequisites installed. Close any instances running from the project’s build output so Windows can replace the executables. The script builds Pam Punk Studio and its updater, then writes the archives and `SHA256SUMS.txt` to `build/releases/<version>-<timestamp>/`.
+
+- `Release.zip` is the full Windows x64 distribution. Extract it into a dedicated, writable Pam Punk Studio folder and run `pam_punk_studio.exe` from there. Use this archive for first-time installations, upgrades from builds without the updater, and updates to the updater itself.
+- `update.zip` contains the current app build. The updater checks the download against the size and SHA-256 digest from GitHub before applying it.
+
+Set `version` in `pubspec.yaml` to the next `major.minor.patch+build` value and publish a stable GitHub release with the corresponding `v<major>.<minor>.<patch>` tag. A build version of `0.1.1+2` uses the tag `v0.1.1`. Attach `Release.zip`, `update.zip`, and `SHA256SUMS.txt` to the release. [GitHub releases](https://github.com/dealnotedev/pam_punk_studio/releases)
+
+Updates replace the contents of the installation folder with the paths in `update.zip` and preserve the `updater` and `highlights-thumbnails` folders. Keep personal files outside the installation folder. The clip editor saves its exports to `%USERPROFILE%\Videos\Pam Punk Studio` by default.
+
+If an update is interrupted, run `updater\pam_punk_studio_updater.exe` from the installation folder to recover it.
+
+The packaging script uses the files installed by the current Windows build, including FFmpeg's build and license notices. See the [FFmpeg build notes](ffmpeg-build-research.md) for distribution requirements.

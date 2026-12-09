@@ -12,6 +12,8 @@ import '../platform/windows/windows_explorer.dart';
 import 'desktop_header.dart';
 import 'ui/localized_failure.dart';
 import 'ui/themes.dart';
+import 'updates/update_notice.dart';
+import 'updates/update_service.dart';
 
 Future<void> runPamPunkStudio(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,14 +37,26 @@ Future<void> runPamPunkStudio(List<String> args) async {
     }
   }
 
-  runApp(PamPunkStudioApp(source: args.firstOrNull, customFrame: customFrame));
+  runApp(
+    PamPunkStudioApp(
+      source: args.firstOrNull,
+      customFrame: customFrame,
+      updateService: Platform.isWindows ? const UpdateService() : null,
+    ),
+  );
 }
 
 class PamPunkStudioApp extends StatelessWidget {
-  const PamPunkStudioApp({super.key, this.source, this.customFrame = false});
+  const PamPunkStudioApp({
+    super.key,
+    this.source,
+    this.customFrame = false,
+    this.updateService,
+  });
 
   final String? source;
   final bool customFrame;
+  final UpdateService? updateService;
 
   Future<void> _openExportFolder(BuildContext context) async {
     try {
@@ -62,6 +76,8 @@ class PamPunkStudioApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final editor = ClipEditor(initialSource: source);
+    final service = updateService;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       onGenerateTitle: (context) => context.l10n.appTitle,
@@ -80,7 +96,9 @@ class PamPunkStudioApp extends StatelessWidget {
             : null,
         child: child!,
       ),
-      home: ClipEditor(initialSource: source),
+      home: service == null
+          ? editor
+          : UpdateNotice(service: service, child: editor),
     );
   }
 }
