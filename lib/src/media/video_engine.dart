@@ -53,12 +53,30 @@ enum HardwareIssue {
   nvidiaDriverOutdated,
 }
 
+/// The export option set that a hardware encoder accepted in its test encode,
+/// from the most to the least demanding.
+enum EncoderFeatures {
+  /// Every option. NVENC adds the lookahead level and the temporal filter.
+  /// Quick Sync uses its low-power encoder, which is several times faster for
+  /// slightly less detail.
+  full,
+
+  /// NVENC without the lookahead level and the temporal filter, which some
+  /// chips lack. Quick Sync on its full-power encoder, for chips without a
+  /// low-power HEVC encoder.
+  reduced,
+
+  /// NVENC also without B-frames and temporal AQ. Some NVIDIA chips, such as
+  /// the GTX 1650 (TU117), lack these features.
+  basic,
+}
+
 final class HardwareSupport {
   const HardwareSupport({
     this.encoder,
     this.decoder,
     this.issue,
-    this.basicEncoderFeatures = false,
+    this.features = EncoderFeatures.full,
   });
 
   static const none = HardwareSupport();
@@ -72,9 +90,8 @@ final class HardwareSupport {
   /// Explains why a hardware encoder that is likely present is unusable.
   final HardwareIssue? issue;
 
-  /// The encoder passed its test only without B-frames and temporal AQ.
-  /// Some NVIDIA chips, such as the GTX 1650 (TU117), lack these features.
-  final bool basicEncoderFeatures;
+  /// The option set that [encoder] accepted.
+  final EncoderFeatures features;
 }
 
 final class EncodeProgress {
@@ -327,31 +344,43 @@ final class VideoEngine {
       HevcEncoder.qsv,
       HevcEncoder.amf,
     ]) {
-      final result = await _probeEncoder(encoder);
-      if (result.exitCode == 0) {
-        return HardwareSupport(encoder: encoder, decoder: decoder);
-      }
-      if (encoder != HevcEncoder.nvenc) continue;
-      if (result.stderr.contains('minimum required Nvidia driver') ||
-          result.stderr.contains('required nvenc API version')) {
-        issue = HardwareIssue.nvidiaDriverOutdated;
-      } else if ((await _probeEncoder(encoder, basicFeatures: true)).exitCode ==
-          0) {
-        return HardwareSupport(
-          encoder: encoder,
-          decoder: decoder,
-          basicEncoderFeatures: true,
-        );
+      for (final features in _featureLevels(encoder)) {
+        final result = await _probeEncoder(encoder, features);
+        if (result.exitCode == 0) {
+          return HardwareSupport(
+            encoder: encoder,
+            decoder: decoder,
+            features: features,
+          );
+        }
+        if (encoder == HevcEncoder.nvenc &&
+            (result.stderr.contains('minimum required Nvidia driver') ||
+                result.stderr.contains('required nvenc API version'))) {
+          // Fewer options cannot help with an outdated driver.
+          issue = HardwareIssue.nvidiaDriverOutdated;
+          break;
+        }
       }
     }
     return HardwareSupport(decoder: decoder, issue: issue);
   }
 
+  /// The option sets to test for [encoder], in order of preference.
+  static List<EncoderFeatures> _featureLevels(HevcEncoder encoder) =>
+      switch (encoder) {
+        HevcEncoder.nvenc => EncoderFeatures.values,
+        HevcEncoder.qsv => const [
+          EncoderFeatures.full,
+          EncoderFeatures.reduced,
+        ],
+        HevcEncoder.amf || HevcEncoder.x265 => const [EncoderFeatures.full],
+      };
+
   /// Encodes a few test frames with the export options of [encoder].
   Future<({int exitCode, Uint8List stdout, String stderr})> _probeEncoder(
-    HevcEncoder encoder, {
-    bool basicFeatures = false,
-  }) => _runTool([
+    HevcEncoder encoder,
+    EncoderFeatures features,
+  ) => _runTool([
     '-hide_banner',
     '-nostdin',
     '-loglevel',
@@ -366,7 +395,7 @@ final class VideoEngine {
       encoder,
       _probeRates,
       level: _probeLevel,
-      basicFeatures: basicFeatures,
+      features: features,
     ),
     '-pix_fmt',
     'nv12',
@@ -945,7 +974,7 @@ final class VideoEngine {
           plan.encoder,
           rates,
           level: plan.mainTierLevel(rates.maxBitRate),
-          basicFeatures: hardware.basicEncoderFeatures,
+          features: hardware.features,
         )
       else
         ..._x265Arguments(plan, interval, pass),
@@ -1023,12 +1052,13 @@ final class VideoEngine {
 
   /// Hardware encoders choose the High tier of a lower level for short,
   /// high-bitrate exports unless both the tier and the level are explicit.
-  /// Each encoder spells the level differently.
+  /// Each encoder spells the level differently. The `:v` specifier keeps the
+  /// generic level option away from the audio encoder.
   static List<String> _hardwareVideoArguments(
     HevcEncoder encoder,
     ({int targetBitRate, int maxBitRate, int bufferBits}) rates, {
     required ({String name, int idc}) level,
-    bool basicFeatures = false,
+    required EncoderFeatures features,
   }) {
     final rateControl = [
       '-b:v',
@@ -1055,7 +1085,7 @@ final class VideoEngine {
         '32',
         '-spatial-aq',
         '1',
-        if (basicFeatures) ...[
+        if (features == EncoderFeatures.basic) ...[
           '-temporal-aq',
           '0',
           '-b_ref_mode',
@@ -1070,13 +1100,21 @@ final class VideoEngine {
           '-bf',
           '4',
         ],
+        // About one VMAF point for a quarter more encoding time. The
+        // temporal filter needs the four B-frames above.
+        if (features == EncoderFeatures.full) ...[
+          '-lookahead_level',
+          'auto',
+          '-tf_level',
+          '4',
+        ],
         '-g',
         '250',
         '-profile:v',
         'main',
-        '-tier',
+        '-tier:v',
         'main',
-        '-level',
+        '-level:v',
         level.name,
       ],
       HevcEncoder.qsv => [
@@ -1085,20 +1123,19 @@ final class VideoEngine {
         '-preset',
         'veryslow',
         ...rateControl,
-        '-look_ahead_depth',
-        '40',
         '-extbrc',
         '1',
         '-bf',
         '4',
         '-g',
         '250',
+        if (features == EncoderFeatures.full) ...['-low_power', '1'],
         '-profile:v',
         'main',
-        '-tier',
+        '-tier:v',
         'main',
         // Quick Sync numbers levels as ten times the level, such as 41.
-        '-level',
+        '-level:v',
         '${level.idc ~/ 3}',
       ],
       HevcEncoder.amf => [
@@ -1119,9 +1156,9 @@ final class VideoEngine {
         '250',
         '-profile:v',
         'main',
-        '-profile_tier',
+        '-profile_tier:v',
         'main',
-        '-level',
+        '-level:v',
         '${level.idc}',
       ],
       HevcEncoder.x265 => throw ArgumentError.value(

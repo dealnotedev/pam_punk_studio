@@ -316,9 +316,12 @@ void main() {
     expect(_argument(arguments, '-c:v'), 'hevc_nvenc');
     expect(_argument(arguments, '-b:v'), '7000000');
     expect(_argument(arguments, '-maxrate'), '14000000');
+    expect(_argument(arguments, '-bf'), '4');
+    expect(_argument(arguments, '-lookahead_level'), 'auto');
+    expect(_argument(arguments, '-tf_level'), '4');
     expect(_argument(arguments, '-profile:v'), 'main');
-    expect(_argument(arguments, '-tier'), 'main');
-    expect(_argument(arguments, '-level'), '4.1');
+    expect(_argument(arguments, '-tier:v'), 'main');
+    expect(_argument(arguments, '-level:v'), '4.1');
     expect(_argument(arguments, '-tag:v'), 'hvc1');
     expect(arguments, isNot(contains('-pix_fmt')));
     expect(arguments, isNot(contains('-x265-params')));
@@ -559,44 +562,84 @@ void main() {
       expect(arguments, isNot(contains('-hwaccel_output_format')));
       expect(_argument(arguments, '-pix_fmt'), 'nv12');
       // Each encoder spells the Main tier Level 4.1 differently.
-      expect(_argument(arguments, '-level'), level);
+      expect(_argument(arguments, '-level:v'), level);
       expect(
-        arguments,
-        contains(
-          hardware.encoder == HevcEncoder.amf ? '-profile_tier' : '-tier',
+        _argument(
+          arguments,
+          hardware.encoder == HevcEncoder.amf ? '-profile_tier:v' : '-tier:v',
         ),
+        'main',
       );
+      if (hardware.encoder == HevcEncoder.qsv) {
+        expect(_argument(arguments, '-low_power'), '1');
+        expect(_argument(arguments, '-extbrc'), '1');
+      }
+      expect(arguments, isNot(contains('-look_ahead_depth')));
+      expect(arguments, isNot(contains('-tf_level')));
       for (final file in outputDirectory.listSync()) {
         file.deleteSync(recursive: true);
       }
     }
   });
 
-  test('NVENC without B-frame support uses the basic option set', () async {
-    final invocations = <List<String>>[];
-    final session = _session(
-      outputDirectory,
-      (_, arguments, {workingDirectory}) async {
-        invocations.add(arguments);
-        _writeOutput(arguments, workingDirectory!);
-        return _EncodeProcess()..finish();
-      },
-      video: _gpuVideo,
-      plan: _gpuPlan,
-      hardware: const HardwareSupport(
+  test('encoders use the option set that passed their test encode', () async {
+    Future<List<String>> exportWith(HardwareSupport hardware) async {
+      final invocations = <List<String>>[];
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          invocations.add(arguments);
+          _writeOutput(arguments, workingDirectory!);
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: _gpuPlan,
+        hardware: hardware,
+      );
+      addTearDown(session.dispose);
+      await session.start();
+      for (final file in outputDirectory.listSync()) {
+        file.deleteSync(recursive: true);
+      }
+      return invocations.single;
+    }
+
+    // Without the lookahead level and the temporal filter.
+    final reduced = await exportWith(
+      const HardwareSupport(
         encoder: HevcEncoder.nvenc,
         decoder: HardwareDecoder.cuda,
-        basicEncoderFeatures: true,
+        features: EncoderFeatures.reduced,
       ),
     );
-    addTearDown(session.dispose);
+    expect(_argument(reduced, '-bf'), '4');
+    expect(_argument(reduced, '-temporal-aq'), '1');
+    expect(reduced, isNot(contains('-lookahead_level')));
+    expect(reduced, isNot(contains('-tf_level')));
 
-    await session.start();
+    // Also without B-frames and temporal AQ.
+    final basic = await exportWith(
+      const HardwareSupport(
+        encoder: HevcEncoder.nvenc,
+        decoder: HardwareDecoder.cuda,
+        features: EncoderFeatures.basic,
+      ),
+    );
+    expect(_argument(basic, '-bf'), '0');
+    expect(_argument(basic, '-b_ref_mode'), 'disabled');
+    expect(_argument(basic, '-temporal-aq'), '0');
+    expect(basic, isNot(contains('-tf_level')));
 
-    final arguments = invocations.single;
-    expect(_argument(arguments, '-bf'), '0');
-    expect(_argument(arguments, '-b_ref_mode'), 'disabled');
-    expect(_argument(arguments, '-temporal-aq'), '0');
+    // Quick Sync on its full-power encoder.
+    final fullPower = await exportWith(
+      const HardwareSupport(
+        encoder: HevcEncoder.qsv,
+        decoder: HardwareDecoder.d3d11va,
+        features: EncoderFeatures.reduced,
+      ),
+    );
+    expect(_argument(fullPower, '-c:v'), 'hevc_qsv');
+    expect(fullPower, isNot(contains('-low_power')));
   });
 
   test('GPU size retries lower the rate the encoder received', () async {
