@@ -8,7 +8,7 @@ ThemeData updaterTheme([Brightness brightness = Brightness.dark]) {
   final onSurface = dark ? const Color(0xFFF7F4FF) : const Color(0xFF201A36);
   const lime = Color(0xFFD6FA58);
   const onLime = Color(0xFF1B2307);
-  return ThemeData(
+  final theme = ThemeData(
     useMaterial3: false,
     colorScheme:
         ColorScheme.fromSwatch(
@@ -47,6 +47,27 @@ ThemeData updaterTheme([Brightness brightness = Brightness.dark]) {
               ? BorderSide.none
               : const BorderSide(color: Color(0x90466309)),
         ),
+      ),
+    ),
+  );
+  return theme.copyWith(
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      width: 420,
+      insetPadding: const EdgeInsets.only(bottom: 16),
+      backgroundColor: theme.accentSubtle,
+      contentTextStyle: theme.textTheme.bodyMedium?.copyWith(
+        color: theme.textColorPrimary,
+        height: 1.4,
+      ),
+      actionTextColor: theme.accentColor,
+      closeIconColor: theme.textColorSecondary,
+      shape: BeveledRectangleBorder(
+        borderRadius: const BorderRadius.only(
+          topRight: Radius.circular(9),
+          bottomLeft: Radius.circular(9),
+        ),
+        side: BorderSide(color: theme.accentColor.withValues(alpha: 0.65)),
       ),
     ),
   );

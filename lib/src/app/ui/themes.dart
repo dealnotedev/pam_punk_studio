@@ -58,7 +58,7 @@ class Themes {
               ? const Color(0xFFF7F4FF)
               : const Color(0xFF201A36),
         );
-    return ThemeData(
+    final theme = ThemeData(
       useMaterial3: false,
       colorScheme: scheme,
       scaffoldBackgroundColor: surface,
@@ -69,6 +69,27 @@ class Themes {
         cursorColor: violet,
         selectionColor: violet.withValues(alpha: 0.24),
         selectionHandleColor: violet,
+      ),
+    );
+    return theme.copyWith(
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        width: 420,
+        insetPadding: const EdgeInsets.only(bottom: 16),
+        backgroundColor: theme.accentSubtle,
+        contentTextStyle: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.textColorPrimary,
+          height: 1.4,
+        ),
+        actionTextColor: theme.accentColor,
+        closeIconColor: theme.textColorSecondary,
+        shape: BeveledRectangleBorder(
+          borderRadius: const BorderRadius.only(
+            topRight: Radius.circular(9),
+            bottomLeft: Radius.circular(9),
+          ),
+          side: BorderSide(color: theme.accentColor.withValues(alpha: 0.65)),
+        ),
       ),
     );
   }
