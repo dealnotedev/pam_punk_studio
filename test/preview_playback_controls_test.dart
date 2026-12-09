@@ -1,0 +1,187 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/editor/preview_playback_controls.dart';
+
+const _surfaceKey = ValueKey('video surface');
+const _halfFade = Duration(milliseconds: 75);
+const _fade = Duration(milliseconds: 150);
+
+void main() {
+  testWidgets('Pause fades after pointer inactivity or leaving the preview', (
+    tester,
+  ) async {
+    await _mountPreview(tester, playing: true);
+    final pause = find.byIcon(Icons.pause_rounded);
+    expect(_buttonOpacity(tester), 0);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    const outside = Offset(10, 10);
+    final inside = tester.getCenter(find.byKey(_surfaceKey));
+    await mouse.addPointer(location: outside);
+    await mouse.moveTo(inside);
+    await tester.pump();
+    await tester.pump(_halfFade);
+    expect(_buttonOpacity(tester), allOf(greaterThan(0), lessThan(1)));
+    await tester.pump(_halfFade);
+    expect(_buttonOpacity(tester), 1);
+    expect(pause, findsOneWidget);
+    expect(find.semantics.byLabel('Pause (Space)'), findsOneWidget);
+    expect(find.byType(Tooltip), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 850));
+    await mouse.moveBy(const Offset(10, 0));
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(_buttonOpacity(tester), 1);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(pause.hitTestable(), findsNothing);
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 0);
+
+    await mouse.moveBy(const Offset(10, 0));
+    await tester.pump();
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 1);
+
+    await mouse.moveTo(outside);
+    await tester.pump();
+    expect(pause.hitTestable(), findsNothing);
+    expect(find.semantics.byLabel('Pause (Space)'), findsNothing);
+    await tester.pump(_halfFade);
+    final fadingOpacity = _buttonOpacity(tester);
+    expect(fadingOpacity, allOf(greaterThan(0), lessThan(1)));
+
+    await mouse.moveTo(inside);
+    await tester.pump();
+    expect(_buttonOpacity(tester), fadingOpacity);
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 1);
+
+    await mouse.moveTo(outside);
+    await tester.pump();
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 0);
+    await mouse.removePointer();
+  });
+
+  testWidgets('Play hides after two seconds and returns on pointer movement', (
+    tester,
+  ) async {
+    var videoTaps = 0;
+    await _mountPreview(tester, playing: false, onVideoTap: () => videoTaps++);
+    final play = find.byIcon(Icons.play_arrow_rounded);
+    expect(play, findsOneWidget);
+    expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
+    expect(find.byType(Tooltip), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(_buttonOpacity(tester), 1);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(play.hitTestable(), findsNothing);
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 0);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final surface = find.byKey(_surfaceKey);
+    final inside = tester.getTopLeft(surface) + const Offset(20, 20);
+    await mouse.addPointer(location: inside);
+    await tester.pump();
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 1);
+
+    await tester.pump(const Duration(milliseconds: 850));
+    await mouse.moveBy(const Offset(10, 0));
+    await tester.pump(const Duration(seconds: 1));
+    expect(_buttonOpacity(tester), 1);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(_halfFade);
+    expect(_buttonOpacity(tester), allOf(greaterThan(0), lessThan(1)));
+
+    await tester.tapAt(tester.getCenter(surface));
+    await tester.pump();
+    expect(videoTaps, 1);
+    final pause = find.byIcon(Icons.pause_rounded);
+    expect(pause, findsOneWidget);
+    await tester.tapAt(inside);
+    await tester.pump();
+    expect(play, findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 0);
+
+    await mouse.moveBy(const Offset(10, 0));
+    await tester.pump();
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 1);
+    await mouse.removePointer();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('starting playback outside the preview fades out Play', (
+    tester,
+  ) async {
+    await _mountPreview(tester, playing: false);
+    await tester.tapAt(tester.getCenter(find.byKey(_surfaceKey)));
+    await tester.pump();
+    await tester.pump(_halfFade);
+    expect(_buttonOpacity(tester), allOf(greaterThan(0), lessThan(1)));
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.pause_rounded), findsNothing);
+    await tester.pump(_halfFade);
+    expect(_buttonOpacity(tester), 0);
+  });
+}
+
+double _buttonOpacity(WidgetTester tester) {
+  final fade = find.descendant(
+    of: find.byType(AnimatedOpacity),
+    matching: find.byType(FadeTransition),
+  );
+  return tester.widget<FadeTransition>(fade).opacity.value;
+}
+
+Future<void> _mountPreview(
+  WidgetTester tester, {
+  required bool playing,
+  VoidCallback? onVideoTap,
+}) {
+  final playback = ValueNotifier(playing);
+  addTearDown(playback.dispose);
+  void togglePlayback() => playback.value = !playback.value;
+
+  return tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 400,
+            height: 300,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: playback,
+              builder: (context, value, child) => PreviewPlaybackControls(
+                playing: value,
+                onTogglePlayback: togglePlayback,
+                iconSize: 26,
+                padding: 12,
+                background: const Color(0xDC15132D),
+                foreground: const Color(0xFFF5F4FF),
+                child: child!,
+              ),
+              child: GestureDetector(
+                key: _surfaceKey,
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  onVideoTap?.call();
+                  togglePlayback();
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

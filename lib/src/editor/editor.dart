@@ -29,6 +29,7 @@ import '../gallery/highlights_gallery_controller.dart';
 import '../media/video_engine.dart';
 import 'clip_timeline.dart';
 import 'editor_view_model.dart';
+import 'preview_playback_controls.dart';
 import 'preview_volume_control.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
@@ -327,15 +328,15 @@ class _ClipEditorState extends State<ClipEditor> {
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      autofocus: true,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
-              unawaited(_pickVideo()),
-          const SingleActivator(LogicalKeyboardKey.space): () =>
-              unawaited(_viewModel.togglePlayback()),
-        },
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
+            unawaited(_pickVideo()),
+        const SingleActivator(LogicalKeyboardKey.space): () =>
+            unawaited(_viewModel.togglePlayback()),
+      },
+      child: Focus(
+        autofocus: true,
         child: LayoutBuilder(
           builder: (context, layout) {
             final theme = Theme.of(context);
@@ -792,7 +793,7 @@ class _ClipEditorState extends State<ClipEditor> {
                   .clamp(0.0, double.infinity)
                   .toDouble()
             : double.infinity;
-        return Stack(
+        final preview = Stack(
           fit: StackFit.expand,
           children: [
             GestureDetector(
@@ -883,32 +884,20 @@ class _ClipEditorState extends State<ClipEditor> {
                 },
               ),
             ),
-            StreamBuilder<bool>(
-              stream: _player.stream.playing,
-              initialData: _player.state.playing,
-              builder: (context, snapshot) {
-                final playing = snapshot.data ?? false;
-                return Center(
-                  child: RippleIcon(
-                    size: playbackIconSize,
-                    padding: playbackPadding,
-                    borderRadius: BorderRadius.circular(12),
-                    background: overlay,
-                    hoverColor: foreground.withValues(alpha: 0.16),
-                    tooltip: playing
-                        ? l10n.pausePlaybackShortcut
-                        : l10n.playSegmentShortcut,
-                    onTap: _canEdit ? _viewModel.togglePlayback : null,
-                    iconWidget: Icon(
-                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      color: foreground,
-                      size: playbackIconSize,
-                    ),
-                  ),
-                );
-              },
-            ),
           ],
+        );
+        return StreamBuilder<bool>(
+          stream: _player.stream.playing,
+          initialData: _player.state.playing,
+          builder: (context, snapshot) => PreviewPlaybackControls(
+            playing: snapshot.data ?? false,
+            onTogglePlayback: _canEdit ? _viewModel.togglePlayback : null,
+            iconSize: playbackIconSize,
+            padding: playbackPadding,
+            background: overlay,
+            foreground: foreground,
+            child: preview,
+          ),
         );
       },
     );

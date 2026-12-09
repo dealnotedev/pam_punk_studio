@@ -1,0 +1,139 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/l10n.dart';
+import '../app/ui/ripple_icon.dart';
+
+class PreviewPlaybackControls extends StatefulWidget {
+  const PreviewPlaybackControls({
+    super.key,
+    required this.playing,
+    required this.onTogglePlayback,
+    required this.iconSize,
+    required this.padding,
+    required this.background,
+    required this.foreground,
+    required this.child,
+  });
+
+  final bool playing;
+  final VoidCallback? onTogglePlayback;
+  final double iconSize;
+  final double padding;
+  final Color background;
+  final Color foreground;
+  final Widget child;
+
+  @override
+  State<PreviewPlaybackControls> createState() =>
+      _PreviewPlaybackControlsState();
+}
+
+class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
+  static const _hideDelay = Duration(seconds: 2);
+  static const _fadeDuration = Duration(milliseconds: 150);
+
+  Timer? _hideTimer;
+  bool _mouseOverPreview = false;
+  bool _buttonTimedOut = false;
+  // Keep the current icon while it fades out.
+  bool _buttonShowsPause = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _restartHideTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant PreviewPlaybackControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playing == widget.playing) return;
+    _buttonShowsPause = widget.playing && _mouseOverPreview;
+    _buttonTimedOut = false;
+    _restartHideTimer();
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  void _restartHideTimer() {
+    _hideTimer?.cancel();
+    if (widget.playing && !_mouseOverPreview) return;
+    _hideTimer = Timer(
+      _hideDelay,
+      () => setState(() => _buttonTimedOut = true),
+    );
+  }
+
+  void _showButtonTemporarily() {
+    if (_buttonTimedOut) setState(() => _buttonTimedOut = false);
+    _restartHideTimer();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final showButton =
+        !_buttonTimedOut && (!widget.playing || _mouseOverPreview);
+    final playbackButton = RippleIcon(
+      size: widget.iconSize,
+      padding: widget.padding,
+      borderRadius: BorderRadius.circular(12),
+      background: widget.background,
+      hoverColor: widget.foreground.withValues(alpha: 0.16),
+      onTap: widget.onTogglePlayback,
+      iconWidget: Icon(
+        _buttonShowsPause ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        color: widget.foreground,
+        size: widget.iconSize,
+        semanticLabel: _buttonShowsPause
+            ? l10n.pausePlaybackShortcut
+            : l10n.playSegmentShortcut,
+      ),
+    );
+    return MouseRegion(
+      onEnter: (_) {
+        setState(() {
+          _mouseOverPreview = true;
+          _buttonShowsPause = widget.playing;
+        });
+        _showButtonTemporarily();
+      },
+      onExit: (_) {
+        setState(() => _mouseOverPreview = false);
+        if (widget.playing) _hideTimer?.cancel();
+      },
+      onHover: (_) => _showButtonTemporarily(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          Center(
+            child: IgnorePointer(
+              ignoring: !showButton,
+              child: ExcludeFocus(
+                excluding: !showButton,
+                child: ExcludeSemantics(
+                  excluding: !showButton,
+                  child: AnimatedOpacity(
+                    opacity: showButton ? 1 : 0,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : _fadeDuration,
+                    curve: Curves.easeInOut,
+                    child: playbackButton,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
