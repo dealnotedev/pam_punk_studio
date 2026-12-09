@@ -968,10 +968,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
     final event = _HighlightEvent.fromFilename(clip.name);
     final canRecycle = widget.enabled && widget.onRecycleClip != null;
-    final thumbnailKey = canRecycle ? GlobalKey() : null;
     final cover = _buildCover(context, clip);
     final thumbnail = Stack(
-      key: thumbnailKey,
       fit: StackFit.expand,
       children: [
         cover,
@@ -1055,7 +1053,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                     ? VideoRecycleSource(
                         key: ValueKey(clip.path),
                         name: clip.name,
-                        thumbnailKey: thumbnailKey,
+                        thumbnailBottomInset: captionHeight,
                         preview: cover,
                         onDragStart: _clearHover,
                         onRecycle: () => _recycleClip(clip.path),

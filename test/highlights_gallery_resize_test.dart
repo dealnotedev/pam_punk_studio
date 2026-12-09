@@ -418,6 +418,11 @@ Future<void> _testGalleryResize(
           ...GlobalMaterialLocalizations.delegates,
         ],
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => VideoRecycleArea(
+          binLabel: 'Recycle Bin',
+          releaseLabel: 'Release to recycle',
+          child: child!,
+        ),
         home: Scaffold(
           body: Align(
             alignment: Alignment.centerRight,
@@ -432,6 +437,7 @@ Future<void> _testGalleryResize(
                   return cover;
                 },
                 onOpen: (path) => openedPath = path,
+                onRecycleClip: (_, _) async {},
                 openFolder: (_) async {},
                 onPickVideo: () => videoPickerRequests++,
                 createHoverPlayback: preview == null ? null : () => preview,
@@ -489,6 +495,11 @@ Future<void> _testGalleryResize(
   for (final width in [801.0, 802.0, 855.0, 480.0, 1280.0, 1920.0, 800.0]) {
     tester.view.physicalSize = Size(width, 600);
     await tester.pump();
+    expect(
+      rawImage,
+      findsOneWidget,
+      reason: 'the cover disappeared during resize to width $width',
+    );
     expect(
       tester.widget<RawImage>(rawImage).image,
       decoded,

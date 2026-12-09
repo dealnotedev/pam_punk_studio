@@ -205,7 +205,7 @@ class VideoRecycleSource extends StatefulWidget {
     required this.preview,
     required this.onRecycle,
     required this.child,
-    this.thumbnailKey,
+    this.thumbnailBottomInset = 0,
     this.onDragStart,
   });
 
@@ -213,7 +213,7 @@ class VideoRecycleSource extends StatefulWidget {
   final Widget preview;
   final Future<void> Function() onRecycle;
   final Widget child;
-  final GlobalKey? thumbnailKey;
+  final double thumbnailBottomInset;
   final VoidCallback? onDragStart;
 
   @override
@@ -230,10 +230,15 @@ class _VideoRecycleSourceState extends State<VideoRecycleSource> {
   bool _pickupAttempted = false;
 
   void _start(_VideoRecycleAreaState area, {Offset? position}) {
-    final render = (widget.thumbnailKey?.currentContext ?? context)
-        .findRenderObject();
+    final render = context.findRenderObject();
     if (render is! RenderBox || !render.hasSize) return;
-    final origin = render.localToGlobal(render.size.center(Offset.zero));
+    final thumbnailHeight = math.max(
+      0.0,
+      render.size.height - widget.thumbnailBottomInset,
+    );
+    final origin = render.localToGlobal(
+      Offset(render.size.width / 2, thumbnailHeight / 2),
+    );
     if (area._start(
       this,
       origin: origin,
