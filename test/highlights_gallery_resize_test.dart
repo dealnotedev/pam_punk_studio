@@ -525,7 +525,18 @@ Future<void> _testGalleryResize(
   final explorerButtons = showGrid
       ? find.text('Open in File Explorer')
       : find.byTooltip('Open in File Explorer');
-  final tabsToClip = (showGrid ? 4 : 3) + explorerButtons.evaluate().length;
+  final tabsToSection = showGrid ? 4 : 3;
+  for (var step = 0; step < tabsToSection; step++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  final sectionArrow = find.descendant(
+    of: find.byTooltip('Collapse section'),
+    matching: find.byIcon(Icons.keyboard_arrow_down_rounded),
+  );
+  expect(Focus.of(tester.element(sectionArrow)).hasPrimaryFocus, isTrue);
+
+  final tabsToClip = explorerButtons.evaluate().length + 1;
   for (var step = 0; step < tabsToClip; step++) {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();

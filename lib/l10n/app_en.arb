@@ -248,6 +248,8 @@
   "highlightsAddFolder": "Add clips folder",
   "highlightsRefresh": "Refresh clips",
   "highlightsAddFolderError": "Could not add the clips folder.",
+  "highlightsCollapseSection": "Collapse section",
+  "highlightsExpandSection": "Expand section",
   "highlightsOpenFolder": "Open in File Explorer",
   "highlightsOpenFolderError": "Could not open the folder in File Explorer.",
   "highlightsPathUser": "User",

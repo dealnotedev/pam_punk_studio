@@ -122,6 +122,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   ({String path, Future<File?> result})? _activeCover;
   late HighlightsGalleryController _controller;
   GameplayRecordingScan? _visibleScan;
+  Set<String> _collapsedFolders = const {};
   bool _choosingFolder = false;
   bool _hoverAllowed = false;
   bool _scrolling = false;
@@ -132,6 +133,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   bool get _initialScan => _visibleScan == null;
   bool get _hasUnreadableFolders => _visibleScan?.hasUnreadableFolders ?? false;
+  Object get _folderExpansionStorageKey =>
+      ('highlights-collapsed-folders', widget.showGrid, widget.initialFolder);
 
   @override
   void initState() {
@@ -141,9 +144,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _restoreCollapsedFolders();
+  }
+
+  @override
   void didUpdateWidget(covariant HighlightsGallery oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.loadCover != widget.loadCover) _covers.clear();
+    if (oldWidget.showGrid != widget.showGrid ||
+        oldWidget.initialFolder != widget.initialFolder) {
+      _restoreCollapsedFolders();
+    }
     if (oldWidget.controller != widget.controller ||
         (widget.controller == null &&
             (oldWidget.initialFolder != widget.initialFolder ||
@@ -160,6 +173,28 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     _scrollController.dispose();
     _hover?.dispose();
     super.dispose();
+  }
+
+  void _restoreCollapsedFolders() {
+    final bucket = PageStorage.maybeOf(context);
+    if (bucket == null) return;
+    _collapsedFolders =
+        bucket.readState(context, identifier: _folderExpansionStorageKey)
+            as Set<String>? ??
+        const {};
+  }
+
+  void _toggleFolder(String path) {
+    _clearHover();
+    final collapsedFolders = {..._collapsedFolders};
+    if (!collapsedFolders.remove(path)) collapsedFolders.add(path);
+    setState(() => _collapsedFolders = collapsedFolders);
+    PageStorage.maybeOf(context)?.writeState(
+      context,
+      collapsedFolders,
+      identifier: _folderExpansionStorageKey,
+    );
+    _showLatestScanAfterFrame();
   }
 
   void _attachController() {
@@ -192,6 +227,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (next == _visibleScan) return;
     _clearHover();
     setState(() => _visibleScan = next);
+  }
+
+  void _showLatestScanAfterFrame() {
+    if (_controller.value == _visibleScan) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showLatestScan();
+    });
   }
 
   bool get _belowTop {
@@ -228,12 +270,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       _clearHoverAfterFrame();
     } else if (notification is ScrollEndNotification) {
       _scrolling = false;
-      if (notification.metrics.extentBefore <= 1 &&
-          _controller.value != _visibleScan) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _showLatestScan();
-        });
-      }
+      if (notification.metrics.extentBefore <= 1) _showLatestScanAfterFrame();
     }
     return false;
   }
@@ -378,7 +415,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final folders = _visibleScan?.folders ?? const <GameplayRecordingFolder>[];
     final clipCount = folders.fold(
       0,
-      (count, folder) => count + folder.clips.length,
+      (count, folder) => _collapsedFolders.contains(folder.path)
+          ? count
+          : count + folder.clips.length,
     );
     final warning = _hasUnreadableFolders && folders.isNotEmpty
         ? Padding(
@@ -618,31 +657,36 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     var clipOffset = 0;
     final slivers = <Widget>[];
     for (final folder in folders) {
+      final expanded = !_collapsedFolders.contains(folder.path);
       slivers.add(
         SliverMainAxisGroup(
           key: ValueKey(folder.path),
           slivers: [
-            SliverToBoxAdapter(child: _buildFolderHeader(context, folder)),
-            _buildClipSliver(
-              context,
-              folder.clips,
-              maxWidth,
-              columns: columns,
-              hover: hover,
-              clipOffset: clipOffset,
+            SliverToBoxAdapter(
+              child: _buildFolderHeader(context, folder, expanded: expanded),
             ),
+            if (expanded)
+              _buildClipSliver(
+                context,
+                folder.clips,
+                maxWidth,
+                columns: columns,
+                hover: hover,
+                clipOffset: clipOffset,
+              ),
           ],
         ),
       );
-      clipOffset += folder.clips.length;
+      if (expanded) clipOffset += folder.clips.length;
     }
     return slivers;
   }
 
   Widget _buildFolderHeader(
     BuildContext context,
-    GameplayRecordingFolder folder,
-  ) {
+    GameplayRecordingFolder folder, {
+    required bool expanded,
+  }) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final sources = folder.kinds
@@ -684,6 +728,27 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               MediaQuery.textScalerOf(context).scale(12) <= 18;
           return Row(
             children: [
+              Semantics(
+                expanded: expanded,
+                child: RippleIcon(
+                  tooltip: expanded
+                      ? l10n.highlightsCollapseSection
+                      : l10n.highlightsExpandSection,
+                  size: 19,
+                  padding: 9,
+                  borderRadius: BorderRadius.circular(7),
+                  background: theme.surfaceTertiary,
+                  onTap: () => _toggleFolder(folder.path),
+                  iconWidget: Icon(
+                    expanded
+                        ? Icons.keyboard_arrow_down_rounded
+                        : Icons.keyboard_arrow_right_rounded,
+                    size: 19,
+                    color: theme.textColorPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

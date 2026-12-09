@@ -10,6 +10,125 @@ import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 void main() {
+  for (final showGrid in [true, false]) {
+    final layout = showGrid ? 'grid' : 'sidebar';
+    testWidgets('collapses each video section independently in the $layout', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(showGrid ? 600 : 264, 1200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      const obsPath = r'D:\Recordings\OBS';
+      const nvidiaPath = r'D:\Recordings\NVIDIA';
+      const obsRecording = 'OBS recording.mp4';
+      const nvidiaRecording = 'NVIDIA recording.mp4';
+      final modified = DateTime(2026);
+      final controller = _StaticGalleryController()
+        ..value = GameplayRecordingScan(
+          folders: [
+            GameplayRecordingFolder(
+              path: obsPath,
+              kinds: const [GameplayRecordingSourceKind.obs],
+              clips: [
+                (
+                  path: '$obsPath\\$obsRecording',
+                  name: obsRecording,
+                  game: '',
+                  modified: modified,
+                  size: 1,
+                ),
+              ],
+            ),
+            GameplayRecordingFolder(
+              path: nvidiaPath,
+              kinds: const [GameplayRecordingSourceKind.nvidiaHighlights],
+              clips: [
+                (
+                  path: '$nvidiaPath\\$nvidiaRecording',
+                  name: nvidiaRecording,
+                  game: '',
+                  modified: modified,
+                  size: 1,
+                ),
+              ],
+            ),
+          ],
+          hasUnreadableFolders: false,
+        );
+      addTearDown(controller.dispose);
+      final showGallery = ValueNotifier(true);
+      addTearDown(showGallery.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: showGallery,
+              builder: (context, show, _) => show
+                  ? HighlightsGallery(
+                      controller: controller,
+                      showGrid: showGrid,
+                      onOpen: (_) {},
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+
+      final collapse = find.byTooltip('Collapse section');
+      final expand = find.byTooltip('Expand section');
+      final obsTitle = find.text('OBS Studio');
+      final obsPathText = find.text(obsPath);
+      final nvidiaTitle = find.text('NVIDIA Highlights');
+      final obsClip = find.text(obsRecording);
+      final nvidiaClip = find.text(nvidiaRecording);
+      expect(collapse, findsNWidgets(2));
+      expect(expand, findsNothing);
+      expect(obsClip, findsOneWidget);
+      expect(nvidiaClip, findsOneWidget);
+      final toggleRight = tester.getRect(collapse.first).right;
+      expect(toggleRight, lessThan(tester.getTopLeft(obsTitle).dx));
+      expect(toggleRight, lessThan(tester.getTopLeft(obsPathText).dx));
+      final expandedNvidiaTop = tester.getTopLeft(nvidiaTitle).dy;
+
+      await tester.tap(collapse.first);
+      await tester.pumpAndSettle();
+      expect(expand, findsOneWidget);
+      expect(obsTitle, findsOneWidget);
+      expect(obsPathText, findsOneWidget);
+      expect(obsClip, findsNothing);
+      expect(nvidiaClip, findsOneWidget);
+      expect(tester.getTopLeft(nvidiaTitle).dy, lessThan(expandedNvidiaTop));
+
+      showGallery.value = false;
+      await tester.pump();
+      showGallery.value = true;
+      await tester.pumpAndSettle();
+      expect(expand, findsOneWidget);
+      expect(obsClip, findsNothing);
+
+      await tester.tap(collapse);
+      await tester.pumpAndSettle();
+      expect(expand, findsNWidgets(2));
+      expect(nvidiaClip, findsNothing);
+
+      await tester.tap(expand.first);
+      await tester.pumpAndSettle();
+      expect(obsClip, findsOneWidget);
+      expect(nvidiaClip, findsNothing);
+
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(nvidiaClip, findsOneWidget);
+      expect(expand, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('masks the Windows profile name and omits wide folder tooltips', (
     tester,
   ) async {
