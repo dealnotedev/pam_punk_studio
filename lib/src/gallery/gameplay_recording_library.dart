@@ -1,5 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/windows/gameplay_recording_sources.dart';
 
@@ -64,8 +65,7 @@ class RecordingLibrary {
     String? initialFolder,
     Future<List<GameplayRecordingSource>> Function()? discoverSources,
     this._exportDirectory,
-    bool persistFolders = false,
-    File? foldersFile,
+    this._persistFolders = false,
     DateTime Function()? now,
   }) : _initialFolder = initialFolder,
        _discoverSources =
@@ -73,11 +73,9 @@ class RecordingLibrary {
            (initialFolder == null
                ? discoverGameplayRecordingSources
                : _noSources),
-       _persistFolders = persistFolders || foldersFile != null,
-       _foldersFile =
-           foldersFile ?? (persistFolders ? _savedFoldersFile() : null),
        _now = now ?? DateTime.now;
 
+  static const _recordingFoldersKey = 'recording_folders';
   static const _recordingCooldown = Duration(seconds: 4);
   static const _emptyScan = GameplayRecordingScan(
     folders: [],
@@ -88,8 +86,8 @@ class RecordingLibrary {
   final Future<List<GameplayRecordingSource>> Function() _discoverSources;
   final Directory? _exportDirectory;
   final bool _persistFolders;
-  final File? _foldersFile;
   final DateTime Function() _now;
+  late final _preferences = SharedPreferencesAsync();
 
   Future<List<String>>? _manualFolders;
   Future<void> _pendingAddition = Future<void>.value();
@@ -104,7 +102,9 @@ class RecordingLibrary {
     bool Function()? isCancelled,
   }) async {
     if (isCancelled?.call() ?? false) return _emptyScan;
-    final manualFolders = await _getManualFolders();
+    final manualFolders = await _getManualFolders().onError<Object>(
+      (_, _) => [?_initialFolder],
+    );
     if (isCancelled?.call() ?? false) return _emptyScan;
     await _ensureSources(discover: discover);
     if (isCancelled?.call() ?? false) return _emptyScan;
@@ -141,13 +141,26 @@ class RecordingLibrary {
     return addition;
   }
 
-  Future<List<String>> _getManualFolders() =>
-      _manualFolders ??= _loadManualFolders();
+  Future<List<String>> _getManualFolders() async {
+    final pending = _manualFolders ??= _loadManualFolders();
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_manualFolders, pending)) _manualFolders = null;
+      rethrow;
+    }
+  }
 
-  Future<List<String>> _loadManualFolders() async => [
-    if (_foldersFile case final file?) ...await _readSavedFolders(file),
-    ?_initialFolder,
-  ];
+  Future<List<String>> _loadManualFolders() async {
+    try {
+      final saved = _persistFolders
+          ? await _preferences.getStringList(_recordingFoldersKey)
+          : null;
+      return [...?saved?.where((path) => path.isNotEmpty), ?_initialFolder];
+    } on TypeError {
+      return [?_initialFolder];
+    }
+  }
 
   Future<bool> _addFolder(String path) async {
     if (path.isEmpty) return false;
@@ -159,7 +172,9 @@ class RecordingLibrary {
       return false;
     }
     final updated = [...folders, path];
-    if (_persistFolders) await _writeSavedFolders(_foldersFile, updated);
+    if (_persistFolders) {
+      await _preferences.setStringList(_recordingFoldersKey, updated);
+    }
     _manualFolders = Future.value(updated);
     return true;
   }
@@ -344,51 +359,4 @@ String _directoryKey(String path) {
     _ => normalized,
   };
   return unprefixed.replaceFirst(RegExp(r'\\+$'), '');
-}
-
-File? _savedFoldersFile() {
-  final environment = Platform.environment;
-  final base = environment['LOCALAPPDATA'] ?? environment['APPDATA'];
-  if (base == null || base.isEmpty) return null;
-  return File.fromUri(
-    Directory(base).uri.resolve('Pam Punk Studio/recording-folders.json'),
-  );
-}
-
-Future<List<String>> _readSavedFolders(File file) async {
-  try {
-    final value = jsonDecode(await file.readAsString());
-    if (value is List) {
-      return value
-          .whereType<String>()
-          .where((path) => path.isNotEmpty)
-          .toList();
-    }
-  } on FileSystemException {
-    // A first launch has no saved folders yet.
-  } on FormatException {
-    // Discovery still works if the saved settings are unreadable.
-  }
-  return const [];
-}
-
-Future<void> _writeSavedFolders(File? file, List<String> paths) async {
-  if (file == null) {
-    throw const FileSystemException('Application data folder unavailable');
-  }
-  final parent = await file.parent.create(recursive: true);
-  // Keep the replacement on the same volume as the destination.
-  final temporary = await parent.createTemp('.recording-folders-');
-  final pending = File.fromUri(temporary.uri.resolve('folders.json'));
-  try {
-    await pending.writeAsString(jsonEncode(paths), flush: true);
-    await pending.rename(file.path);
-  } finally {
-    try {
-      if (await pending.exists()) await pending.delete();
-      await temporary.delete();
-    } on FileSystemException {
-      // A leftover temporary file does not affect the saved settings.
-    }
-  }
 }

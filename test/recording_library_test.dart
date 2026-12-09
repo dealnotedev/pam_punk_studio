@@ -1,9 +1,13 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+
+const _recordingFoldersKey = 'recording_folders';
 
 void main() {
   final now = DateTime.utc(2026, 1, 15, 12);
@@ -106,10 +110,11 @@ void main() {
       for (final folder in [saved, first, second]) {
         _clip(folder, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
       }
-      final settings = _file(root, 'recording-folders.json')
-        ..writeAsStringSync(jsonEncode([saved.path]));
+      _usePreferences(InMemorySharedPreferencesAsync.empty());
+      final preferences = SharedPreferencesAsync();
+      await preferences.setStringList(_recordingFoldersKey, [saved.path]);
       RecordingLibrary openLibrary() => RecordingLibrary(
-        foldersFile: settings,
+        persistFolders: true,
         discoverSources: () async => [],
         now: () => now,
       );
@@ -131,7 +136,7 @@ void main() {
           isFalse,
         );
       }
-      expect(jsonDecode(await settings.readAsString()), [
+      expect(await preferences.getStringList(_recordingFoldersKey), [
         saved.path,
         first.path,
         second.path,
@@ -151,55 +156,79 @@ void main() {
     },
   );
 
-  test('keeps a configured folder when the settings JSON is damaged', () async {
-    final configured = _directory(root, 'Configured');
-    final added = _directory(root, 'Added');
-    final settings = _file(root, 'recording-folders.json')
-      ..writeAsStringSync('[broken JSON');
-    _clip(configured, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
-    final library = RecordingLibrary(
-      initialFolder: configured.path,
-      foldersFile: settings,
-      now: () => now,
-    );
+  test(
+    'keeps a configured folder when the saved preference has the wrong type',
+    () async {
+      final configured = _directory(root, 'Configured');
+      final added = _directory(root, 'Added');
+      _usePreferences(InMemorySharedPreferencesAsync.empty());
+      final preferences = SharedPreferencesAsync();
+      await preferences.setString(_recordingFoldersKey, 'unexpected value');
+      _clip(configured, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
+      final library = RecordingLibrary(
+        initialFolder: configured.path,
+        persistFolders: true,
+        now: () => now,
+      );
 
-    final scan = await library.scan();
-    expect(scan.folders.single.path, configured.path);
-    expect(scan.hasUnreadableFolders, isFalse);
-    expect(await library.addFolder(added.path), isTrue);
-    expect(jsonDecode(await settings.readAsString()), [
-      configured.path,
-      added.path,
-    ]);
-  });
+      final scan = await library.scan();
+      expect(scan.folders.single.path, configured.path);
+      expect(scan.hasUnreadableFolders, isFalse);
+      expect(await library.addFolder(added.path), isTrue);
+      expect(await preferences.getStringList(_recordingFoldersKey), [
+        configured.path,
+        added.path,
+      ]);
+    },
+  );
 
   test('a failed save leaves the folder absent and permits a retry', () async {
     final recordings = _directory(root, 'Recordings');
     _clip(recordings, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
-    final settings = _file(root, 'recording-folders.json');
-    final blockedDestination = Directory(settings.path)..createSync();
+    final preferences = _FailingPreferences();
+    _usePreferences(preferences);
     final library = RecordingLibrary(
-      foldersFile: settings,
+      persistFolders: true,
       discoverSources: () async => [],
       now: () => now,
     );
 
-    await expectLater(
-      library.addFolder(recordings.path),
-      throwsA(isA<FileSystemException>()),
-    );
+    await expectLater(library.addFolder(recordings.path), throwsStateError);
     expect((await library.scan()).folders, isEmpty);
     expect(
-      root.listSync().map(
-        (entry) => entry.uri.pathSegments.lastWhere((part) => part.isNotEmpty),
-      ),
-      unorderedEquals(['Recordings', 'recording-folders.json']),
+      await SharedPreferencesAsync().getStringList(_recordingFoldersKey),
+      isNull,
     );
 
-    await blockedDestination.delete();
+    preferences.failSaves = false;
     expect(await library.addFolder(recordings.path), isTrue);
     expect((await library.scan()).folders.single.path, recordings.path);
+    expect(await SharedPreferencesAsync().getStringList(_recordingFoldersKey), [
+      recordings.path,
+    ]);
   });
+}
+
+void _usePreferences(SharedPreferencesAsyncPlatform preferences) {
+  final previous = SharedPreferencesAsyncPlatform.instance;
+  SharedPreferencesAsyncPlatform.instance = preferences;
+  addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+}
+
+final class _FailingPreferences extends InMemorySharedPreferencesAsync {
+  _FailingPreferences() : super.empty();
+
+  bool failSaves = true;
+
+  @override
+  Future<bool> setStringList(
+    String key,
+    List<String> value,
+    SharedPreferencesOptions options,
+  ) async {
+    if (failSaves) throw StateError('Could not save preferences');
+    return super.setStringList(key, value, options);
+  }
 }
 
 Directory _directory(Directory parent, String name) =>
