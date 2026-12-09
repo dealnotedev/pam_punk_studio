@@ -4,7 +4,14 @@ A clip editor for Windows. Drag a video into the window, set the trim points on 
 
 Pam Punk Studio uses a dark theme with violet, cyan, and lime accents. Use **Open video** in the gallery or press Ctrl+O from the editor. The arrow beside the clip title returns to the gallery. UI text is stored in `lib/l10n/app_en.arb`.
 
-Exports use H.265 in MP4 and stay below 20,000,000 bytes. The editor updates the planned resolution, frame rate, and encoding mode as you adjust the trim. It picks a 720p or 1080p resolution cap to match the source and the available bitrate, preserves the aspect ratio, and keeps the original frame rate up to 60 fps. Clips with room in the size budget use quality-based encoding. Tighter budgets use two-pass encoding with a target bitrate, and an oversized quality-based export automatically retries in two-pass mode.
+Exports encode H.265 (HEVC Main) in MP4 and stay below 20,000,000 bytes. The editor picks a 720p or 1080p resolution cap to match the source and bitrate budget. It preserves the aspect ratio and keeps the original frame rate up to 60 fps, rounding recorder averages such as 59.9998 fps to a standard rate. Export normally budgets 19 MB for video, audio, and container overhead. The app checks the actual file size before saving and retries oversized exports automatically.
+
+The switch next to **Export clip** chooses the encoder, and the app remembers the choice:
+
+- **Fast** encodes on the GPU with NVIDIA NVENC, Intel Quick Sync, or AMD AMF. At startup the app runs a short test encode to find a working encoder. On NVIDIA cards, decoding, scaling, and encoding all stay on the GPU. GPU exports take seconds. Long clips lose a little detail compared with Quality. If the GPU encoder fails during an export, the export continues with x265 and the dialog says so. **Fast** is unavailable when no encoder passes the test, for example with an NVIDIA driver older than 610, and the panel shows the reason.
+- **Quality** uses the x265 `slow` preset. Budgets of at least 0.15 bits per pixel use CRF with a bitrate ceiling. Tighter budgets use two-pass encoding with a fast first pass. Retries for an oversized file repeat only the second pass.
+
+Both modes read source frames with the GPU decoder when one is available. GPU decoding is faster for 4K AV1 recordings, and it can read NVIDIA recordings that the software AV1 decoder rejects.
 
 Use **Exported videos** in the title bar to open `%USERPROFILE%\Videos\Pam Punk Studio`. During export, the crystal and progress meter respond to FFmpeg, and the dialog shows the current settings, pass, estimated percentage, speed, and retries. Reduced motion keeps the effect still between progress updates. Click **Cancel** to stop encoding. The finished export can be played in the dialog or shown in File Explorer.
 

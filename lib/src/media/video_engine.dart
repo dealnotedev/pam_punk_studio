@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -16,14 +17,64 @@ final class VideoInfo {
     this.frameSize,
     this.averageFrameRate,
     this.sourceVideoBitRate,
+    this.videoCodec,
+    this.codedFrameSize,
+    this.rotation = 0,
   });
 
   final String path;
   final Duration duration;
   final bool hasAudio;
+
+  /// The displayed frame size after rotation and pixel aspect correction.
   final ({int width, int height})? frameSize;
   final double? averageFrameRate;
   final int? sourceVideoBitRate;
+
+  /// The FFprobe codec name, such as `av1` or `h264`.
+  final String? videoCodec;
+
+  /// The stored frame size before rotation and pixel aspect correction.
+  final ({int width, int height})? codedFrameSize;
+
+  /// The display rotation in degrees: 0, 90, 180, or 270.
+  final int rotation;
+
+  /// Whether the GPU can scale frames without rotating or reshaping pixels.
+  bool get allowsGpuScaling =>
+      rotation == 0 && frameSize != null && codedFrameSize == frameSize;
+}
+
+/// Hardware decoders that FFmpeg can use before the CPU filters.
+enum HardwareDecoder { cuda, d3d11va }
+
+enum HardwareIssue {
+  /// The NVIDIA driver is older than the NVENC API in the bundled FFmpeg.
+  nvidiaDriverOutdated,
+}
+
+final class HardwareSupport {
+  const HardwareSupport({
+    this.encoder,
+    this.decoder,
+    this.issue,
+    this.basicEncoderFeatures = false,
+  });
+
+  static const none = HardwareSupport();
+
+  /// The first HEVC hardware encoder that completed a test encode.
+  final HevcEncoder? encoder;
+
+  /// The decoder that reads sources for every encoder.
+  final HardwareDecoder? decoder;
+
+  /// Explains why a hardware encoder that is likely present is unusable.
+  final HardwareIssue? issue;
+
+  /// The encoder passed its test only without B-frames and temporal AQ.
+  /// Some NVIDIA chips, such as the GTX 1650 (TU117), lack these features.
+  final bool basicEncoderFeatures;
 }
 
 final class EncodeProgress {
@@ -36,6 +87,9 @@ final class EncodeProgress {
     this.speed,
   });
 
+  /// A fast x265 first pass takes about a quarter of a two-pass attempt.
+  static const _firstPassShare = 0.25;
+
   final int attempt;
   final int pass;
   final double fraction;
@@ -45,12 +99,14 @@ final class EncodeProgress {
 
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
-    final lowerBound = 1 - math.pow(0.15, attempt - 1);
-    final upperBound = 1 - math.pow(0.15, attempt);
+    // Hardware attempts are short and more often need a size correction.
+    final retryShare = plan?.encoder.isHardware ?? false ? 0.4 : 0.15;
+    final lowerBound = 1 - math.pow(retryShare, attempt - 1);
+    final upperBound = 1 - math.pow(retryShare, attempt);
     final passWeight = switch ((passCount, pass)) {
       (1, _) => fraction,
-      (_, 1) => 0.45 * fraction,
-      _ => 0.45 + 0.55 * fraction,
+      (_, 1) => _firstPassShare * fraction,
+      _ => _firstPassShare + (1 - _firstPassShare) * fraction,
     };
     return (lowerBound + (upperBound - lowerBound) * passWeight).clamp(
       0.0,
@@ -97,6 +153,7 @@ abstract interface class EncodeTask {
 final class _EncodeTask implements EncodeTask {
   @override
   late final Future<File> result;
+  final _cancelSignal = Completer<void>();
   Process? _process;
   bool _cancelled = false;
 
@@ -104,7 +161,18 @@ final class _EncodeTask implements EncodeTask {
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
+    _cancelSignal.complete();
     _process?.kill();
+  }
+
+  /// Waits for [future] unless the task is cancelled first.
+  Future<T> _unlessCancelled<T extends Object>(Future<T> future) async {
+    final result = await Future.any<T?>([
+      future,
+      _cancelSignal.future.then((_) => null),
+    ]);
+    _checkCancelled();
+    return result!;
   }
 
   void _checkCancelled() {
@@ -118,17 +186,68 @@ typedef EncodeProcessStarter = Future<Process> Function(
   String? workingDirectory,
 });
 
+/// How an encode reads and scales source frames.
+enum _FramePath {
+  /// NVIDIA decoding, scaling, and encoding without copying frames to the CPU.
+  gpu,
+
+  /// Hardware decoding followed by the CPU filters.
+  hardwareDecode,
+
+  /// CPU decoding and filters.
+  software,
+}
+
+final class _EncodeJob {
+  const _EncodeJob({
+    required this.task,
+    required this.video,
+    required this.start,
+    required this.interval,
+    required this.work,
+    required this.hardware,
+    required this.onProgress,
+  });
+
+  final _EncodeTask task;
+  final VideoInfo video;
+  final Duration start;
+  final Duration interval;
+  final Directory work;
+  final HardwareSupport hardware;
+  final void Function(EncodeProgress progress)? onProgress;
+
+  File get candidate =>
+      File.fromUri(work.uri.resolve(VideoEngine._candidateName));
+}
+
 final class VideoEngine {
+  /// [hardware] replaces detection, for example in tests.
   VideoEngine.withTools({
     required this._ffmpeg,
     required this._ffprobe,
     this._startEncodeProcess = Process.start,
-  });
+    HardwareSupport? hardware,
+    this._probeTimeout = const Duration(seconds: 10),
+  }) : _hardware = hardware == null ? null : Future.value(hardware),
+       _decoder = hardware == null ? null : Future.value(hardware.decoder);
 
   static const maxAttempts = 4;
   static const _utf8 = Utf8Codec(allowMalformed: true);
   static const _coverPosition = Duration(seconds: 20);
   static const _shortCoverOffset = Duration(milliseconds: 100);
+  static const _frameTimeout = Duration(seconds: 30);
+  static const _probeLevel = (name: '3', idc: 90);
+  static const _candidateName = 'candidate.mp4';
+  static const _statsName = 'x265-pass.log';
+  // Main tier keeps short, high-bitrate exports playable on decoders that do
+  // not support the High tier.
+  static const _x265MainTier = 'high-tier=0';
+  static const _probeRates = (
+    targetBitRate: 2000000,
+    maxBitRate: 4000000,
+    bufferBits: 4000000,
+  );
   // The JPEG uses square pixels. Size it by the displayed aspect ratio
   // even when the source contains non-square pixels.
   static const _coverFilter =
@@ -138,7 +257,10 @@ final class VideoEngine {
   final String _ffmpeg;
   final String _ffprobe;
   final EncodeProcessStarter _startEncodeProcess;
+  final Duration _probeTimeout;
   final _pendingCovers = <String, Future<File?>>{};
+  Future<HardwareSupport>? _hardware;
+  Future<HardwareDecoder?>? _decoder;
 
   static Directory get exportDirectory {
     final home = Platform.environment['USERPROFILE'] ?? Directory.current.path;
@@ -152,14 +274,18 @@ final class VideoEngine {
         .resolve('highlights-thumbnails/'),
   );
 
-  static ExportPlan? planExport(VideoInfo video, Duration duration) =>
-      ExportPlan.forClip(
-        duration: duration,
-        frameSize: video.frameSize,
-        frameRate: video.averageFrameRate,
-        sourceBitRate: video.sourceVideoBitRate,
-        hasAudio: video.hasAudio,
-      );
+  static ExportPlan? planExport(
+    VideoInfo video,
+    Duration duration, {
+    HevcEncoder encoder = HevcEncoder.x265,
+  }) => ExportPlan.forClip(
+    duration: duration,
+    frameSize: video.frameSize,
+    frameRate: video.averageFrameRate,
+    sourceBitRate: video.sourceVideoBitRate,
+    hasAudio: video.hasAudio,
+    encoder: encoder,
+  );
 
   static Future<VideoEngine> discover() async {
     final extension = Platform.isWindows ? '.exe' : '';
@@ -180,6 +306,127 @@ final class VideoEngine {
     throw VideoFailure.toolsMissing;
   }
 
+  /// Detects hardware decoding and HEVC encoding once per engine. Each
+  /// encoder must complete a short test encode with the export options.
+  Future<HardwareSupport> get hardware => _hardware ??= _detectHardware()
+      .catchError((Object _) => HardwareSupport.none);
+
+  /// Detects only the hardware decoder, which x265 exports also use.
+  Future<HardwareDecoder?> get _hardwareDecoder =>
+      _decoder ??= _detectDecoder().catchError((Object _) => null);
+
+  Future<HardwareSupport> _detectHardware() async {
+    final decoder = await _hardwareDecoder;
+    HardwareIssue? issue;
+    for (final encoder in const [
+      HevcEncoder.nvenc,
+      HevcEncoder.qsv,
+      HevcEncoder.amf,
+    ]) {
+      final result = await _probeEncoder(encoder);
+      if (result.exitCode == 0) {
+        return HardwareSupport(encoder: encoder, decoder: decoder);
+      }
+      if (encoder != HevcEncoder.nvenc) continue;
+      if (result.stderr.contains('minimum required Nvidia driver') ||
+          result.stderr.contains('required nvenc API version')) {
+        issue = HardwareIssue.nvidiaDriverOutdated;
+      } else if ((await _probeEncoder(encoder, basicFeatures: true)).exitCode ==
+          0) {
+        return HardwareSupport(
+          encoder: encoder,
+          decoder: decoder,
+          basicEncoderFeatures: true,
+        );
+      }
+    }
+    return HardwareSupport(decoder: decoder, issue: issue);
+  }
+
+  /// Encodes a few test frames with the export options of [encoder].
+  Future<({int exitCode, Uint8List stdout, String stderr})> _probeEncoder(
+    HevcEncoder encoder, {
+    bool basicFeatures = false,
+  }) => _runTool([
+    '-hide_banner',
+    '-nostdin',
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=640x360:rate=30',
+    '-frames:v',
+    '15',
+    ..._hardwareVideoArguments(
+      encoder,
+      _probeRates,
+      level: _probeLevel,
+      basicFeatures: basicFeatures,
+    ),
+    '-pix_fmt',
+    'nv12',
+    '-f',
+    'null',
+    '-',
+  ]);
+
+  Future<HardwareDecoder?> _detectDecoder() async {
+    for (final decoder in HardwareDecoder.values) {
+      final result = await _runTool([
+        '-hide_banner',
+        '-nostdin',
+        '-loglevel',
+        'error',
+        '-init_hw_device',
+        '${decoder.name}=probe',
+        '-f',
+        'lavfi',
+        '-i',
+        'nullsrc=size=64x64:duration=0.1',
+        '-frames:v',
+        '1',
+        '-f',
+        'null',
+        '-',
+      ]);
+      if (result.exitCode == 0) return decoder;
+    }
+    return null;
+  }
+
+  /// Runs FFmpeg and kills it if a driver stops responding. The default
+  /// timeout suits probes.
+  Future<({int exitCode, Uint8List stdout, String stderr})> _runTool(
+    List<String> arguments, {
+    Duration? timeout,
+  }) async {
+    final Process process;
+    try {
+      process = await _startEncodeProcess(_ffmpeg, arguments);
+    } on ProcessException catch (error) {
+      return (exitCode: -1, stdout: Uint8List(0), stderr: error.message);
+    }
+    final stdout = BytesBuilder(copy: false);
+    final output = process.stdout.forEach(stdout.add);
+    final errors = process.stderr.transform(_utf8.decoder).join();
+    var timedOut = false;
+    final exitCode = await process.exitCode.timeout(
+      timeout ?? _probeTimeout,
+      onTimeout: () {
+        timedOut = true;
+        process.kill();
+        return process.exitCode;
+      },
+    );
+    await output;
+    return (
+      exitCode: timedOut ? -1 : exitCode,
+      stdout: stdout.takeBytes(),
+      stderr: await errors,
+    );
+  }
+
   Future<VideoInfo> probe(String path) async {
     final input = File(path).absolute;
     final result = await Process.run(
@@ -188,8 +435,9 @@ final class VideoEngine {
         '-v',
         'error',
         '-show_entries',
-        'format=duration:stream=codec_type,duration,width,height,avg_frame_rate,'
-            'r_frame_rate,sample_aspect_ratio,bit_rate:stream_side_data=rotation:'
+        'format=duration:stream=codec_type,codec_name,duration,width,height,'
+            'avg_frame_rate,r_frame_rate,sample_aspect_ratio,bit_rate:'
+            'stream_side_data=rotation:'
             'stream_disposition=attached_pic,timed_thumbnails',
         '-of',
         'json',
@@ -223,25 +471,36 @@ final class VideoEngine {
     if (duration == null) {
       throw VideoFailure.durationUnknown;
     }
+    final codec = primaryVideo['codec_name'];
+    final width = primaryVideo['width'];
+    final height = primaryVideo['height'];
+    final rotation = _rotation(primaryVideo);
     return VideoInfo(
       path: input.path,
       duration: duration,
       hasAudio: streams.any((stream) => stream['codec_type'] == 'audio'),
-      frameSize: _displayFrameSize(primaryVideo),
+      frameSize: _displayFrameSize(primaryVideo, rotation),
       averageFrameRate:
           _parseRatio(primaryVideo['avg_frame_rate'], '/') ??
           _parseRatio(primaryVideo['r_frame_rate'], '/'),
       sourceVideoBitRate: _parseBitRate(primaryVideo['bit_rate']),
+      videoCodec: codec is String && codec.isNotEmpty ? codec : null,
+      codedFrameSize: width is int && width > 0 && height is int && height > 0
+          ? (width: width, height: height)
+          : null,
+      rotation: rotation,
     );
   }
 
   Future<Uint8List?> thumbnail(
     String path, {
     Duration position = Duration.zero,
+    String? codec,
   }) => _readJpeg(
     File(path).absolute.path,
     position: position,
     filter: _fitAndPad(160, 90),
+    codec: codec,
   );
 
   /// Reuses a cached cover until the source file changes.
@@ -305,6 +564,7 @@ final class VideoEngine {
         source.path,
         position: timestamp,
         filter: _coverFilter,
+        codec: video.videoCodec,
       );
       if (bytes != null) break;
     }
@@ -337,41 +597,57 @@ final class VideoEngine {
     String path, {
     required Duration position,
     required String filter,
+    String? codec,
   }) async {
-    final result = await Process.run(
-      _ffmpeg,
-      [
-        '-hide_banner',
-        '-nostdin',
-        '-loglevel',
-        'error',
-        '-ss',
-        _timestamp(position),
-        '-i',
-        path,
-        '-map',
-        '0:V:0',
-        '-vf',
-        filter,
-        '-frames:v',
-        '1',
-        '-an',
-        '-sn',
-        '-dn',
-        '-c:v',
-        'mjpeg',
-        '-q:v',
-        '5',
-        '-f',
-        'image2pipe',
-        'pipe:1',
-      ],
-      stdoutEncoding: null,
-      stderrEncoding: _utf8,
-    );
-    final bytes = result.stdout as List<int>;
-    if (result.exitCode != 0 || bytes.isEmpty) return null;
-    return bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+    // The software AV1 decoder in the bundled FFmpeg is slow at 4K and
+    // rejects some NVIDIA recordings, so read AV1 on the GPU when possible.
+    final preferHardware = codec == 'av1';
+    if (!preferHardware) {
+      final frame = await _extractJpeg(path, position, filter);
+      if (frame != null) return frame;
+    }
+    if (await _hardwareDecoder case final decoder?) {
+      final frame = await _extractJpeg(path, position, filter, decoder);
+      if (frame != null) return frame;
+    }
+    return preferHardware ? _extractJpeg(path, position, filter) : null;
+  }
+
+  Future<Uint8List?> _extractJpeg(
+    String path,
+    Duration position,
+    String filter, [
+    HardwareDecoder? decoder,
+  ]) async {
+    final result = await _runTool([
+      '-hide_banner',
+      '-nostdin',
+      '-loglevel',
+      'error',
+      if (decoder != null) ...['-hwaccel', decoder.name],
+      '-ss',
+      _timestamp(position),
+      '-i',
+      path,
+      '-map',
+      '0:V:0',
+      '-vf',
+      filter,
+      '-frames:v',
+      '1',
+      '-an',
+      '-sn',
+      '-dn',
+      '-c:v',
+      'mjpeg',
+      '-q:v',
+      '5',
+      '-f',
+      'image2pipe',
+      'pipe:1',
+    ], timeout: _frameTimeout);
+    if (result.exitCode != 0 || result.stdout.isEmpty) return null;
+    return result.stdout;
   }
 
   Future<List<Uint8List?>> thumbnails(
@@ -386,7 +662,11 @@ final class VideoEngine {
       final center =
           video.duration.inMicroseconds * (2 * index + 1) ~/ (2 * count);
       frames.add(
-        await thumbnail(video.path, position: Duration(microseconds: center)),
+        await thumbnail(
+          video.path,
+          position: Duration(microseconds: center),
+          codec: video.videoCodec,
+        ),
       );
     }
     return frames;
@@ -434,58 +714,56 @@ final class VideoEngine {
       throw VideoFailure.outputAlreadyExists;
     }
 
-    final interval = end - start;
+    // x265 needs only the decoder, which is detected before the encoders.
+    final hardware = await task._unlessCancelled(
+      plan.encoder.isHardware
+          ? this.hardware
+          : _hardwareDecoder.then(
+              (decoder) => HardwareSupport(decoder: decoder),
+            ),
+    );
     await output.parent.create(recursive: true);
     task._checkCancelled();
     final work = await output.parent.createTemp('.pam-punk-studio-encode-');
-    final candidate = File.fromUri(work.uri.resolve('candidate.mp4'));
+    final job = _EncodeJob(
+      task: task,
+      video: video,
+      start: start,
+      interval: end - start,
+      work: work,
+      hardware: hardware,
+      onProgress: onProgress,
+    );
 
     try {
       var activePlan = plan;
-      for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-        final passCount = activePlan.crf == null ? 2 : 1;
-        for (var pass = 1; pass <= passCount; pass++) {
-          await _encodePass(
-            task: task,
-            arguments: _encodeArguments(
-              video: video,
-              start: start,
-              interval: interval,
-              plan: activePlan,
-              attempt: attempt,
-              pass: pass,
-            ),
-            work: work,
-            interval: interval,
-            attempt: attempt,
-            pass: pass,
-            passCount: passCount,
-            plan: activePlan,
-            onProgress: onProgress,
-          );
-        }
-
-        task._checkCancelled();
-        final actualBytes = await candidate.length();
-        task._checkCancelled();
-        if (actualBytes <= 0) throw VideoFailure.emptyOutput;
-        if (actualBytes < ExportPlan.maxOutputBytes) {
-          return _publish(candidate, output);
-        }
-        if (attempt < maxAttempts) {
-          activePlan = activePlan.withVideoBitRate(
-            activePlan.crf == null
-                ? _reducedBitRate(
-                    activePlan.videoBitRate,
-                    actualBytes,
-                    interval,
-                    activePlan.audioBitRate,
-                  )
-                : activePlan.videoBitRate,
-          );
-        }
+      if (activePlan.encoder.isHardware &&
+          activePlan.encoder != hardware.encoder) {
+        // The plan can predate detection. Use the detected encoder or x265.
+        activePlan = activePlan.withEncoder(
+          hardware.encoder ?? HevcEncoder.x265,
+        );
       }
-      throw VideoFailure.fileSizeLimit;
+      if (activePlan.encoder.isHardware) {
+        // A driver, memory, or session failure must not block the export.
+        // x265 is slower but needs no hardware.
+        try {
+          return await _encodeWithRetries(job, activePlan, output);
+        } on VideoEncodingFailure {
+          task._checkCancelled();
+        } on VideoFailure catch (failure) {
+          // Size failures mean the GPU rate control missed the budget.
+          // x265 two-pass allocates bits more accurately.
+          if (failure != VideoFailure.fileSizeLimit &&
+              failure != VideoFailure.segmentTooLong &&
+              failure != VideoFailure.emptyOutput) {
+            rethrow;
+          }
+          task._checkCancelled();
+        }
+        activePlan = activePlan.withEncoder(HevcEncoder.x265);
+      }
+      return await _encodeWithRetries(job, activePlan, output);
     } finally {
       try {
         await work.delete(recursive: true);
@@ -495,17 +773,129 @@ final class VideoEngine {
     }
   }
 
+  Future<File> _encodeWithRetries(
+    _EncodeJob job,
+    ExportPlan plan,
+    File output,
+  ) async {
+    final task = job.task;
+    final paths = _framePaths(plan.encoder, job.video, job.hardware);
+    var pathIndex = 0;
+    var activePlan = plan;
+    var firstPassReady = false;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      while (true) {
+        try {
+          await _runAttempt(
+            job,
+            activePlan,
+            attempt: attempt,
+            path: paths[pathIndex],
+            reuseFirstPass: firstPassReady,
+          );
+          break;
+        } on VideoEncodingFailure {
+          // Try a frame path with fewer hardware dependencies.
+          task._checkCancelled();
+          if (pathIndex == paths.length - 1) rethrow;
+          pathIndex++;
+          firstPassReady = false;
+        }
+      }
+      task._checkCancelled();
+      final actualBytes = await job.candidate.length();
+      task._checkCancelled();
+      if (actualBytes <= 0) throw VideoFailure.emptyOutput;
+      if (actualBytes < ExportPlan.maxOutputBytes) {
+        return _publish(job.candidate, output);
+      }
+      if (attempt < maxAttempts) {
+        final quality = activePlan.crf != null;
+        final hardwareEncoder = activePlan.encoder.isHardware;
+        final twoPass = !hardwareEncoder && !quality;
+        activePlan = activePlan.withVideoBitRate(
+          quality
+              ? activePlan.videoBitRate
+              : _reducedBitRate(
+                  // Reduce the rate that the encoder actually received.
+                  hardwareEncoder
+                      ? activePlan.hardwareRateControl.targetBitRate
+                      : activePlan.videoBitRate,
+                  actualBytes,
+                  job.interval,
+                  activePlan.audioBitRate,
+                ),
+        );
+        // x265 statistics describe the frames, not the bitrate, so a
+        // second pass alone can retarget a finished first pass.
+        firstPassReady = twoPass;
+      }
+    }
+    throw VideoFailure.fileSizeLimit;
+  }
+
+  Future<void> _runAttempt(
+    _EncodeJob job,
+    ExportPlan plan, {
+    required int attempt,
+    required _FramePath path,
+    required bool reuseFirstPass,
+  }) async {
+    final singlePass = plan.encoder.isHardware || plan.crf != null;
+    final passes = singlePass
+        ? const [0]
+        : reuseFirstPass
+        ? const [2]
+        : const [1, 2];
+    for (final pass in passes) {
+      await _encodePass(
+        task: job.task,
+        arguments: _encodeArguments(
+          video: job.video,
+          start: job.start,
+          interval: job.interval,
+          plan: plan,
+          path: path,
+          hardware: job.hardware,
+          pass: pass,
+        ),
+        work: job.work,
+        interval: job.interval,
+        attempt: attempt,
+        pass: singlePass ? 1 : pass,
+        passCount: singlePass ? 1 : 2,
+        plan: plan,
+        onProgress: job.onProgress,
+      );
+    }
+  }
+
+  static List<_FramePath> _framePaths(
+    HevcEncoder encoder,
+    VideoInfo video,
+    HardwareSupport hardware,
+  ) => [
+    if (encoder == HevcEncoder.nvenc &&
+        hardware.decoder == HardwareDecoder.cuda &&
+        video.allowsGpuScaling)
+      _FramePath.gpu,
+    if (hardware.decoder != null) _FramePath.hardwareDecode,
+    _FramePath.software,
+  ];
+
+  /// [pass] is 0 for a single-pass encode, or 1 or 2 for x265 two-pass.
   static List<String> _encodeArguments({
     required VideoInfo video,
     required Duration start,
     required Duration interval,
     required ExportPlan plan,
-    required int attempt,
+    required _FramePath path,
+    required HardwareSupport hardware,
     required int pass,
   }) {
-    final stats = 'pass-$attempt';
-    final crf = plan.crf;
-    final writesOutput = crf != null || pass == 2;
+    final writesOutput = pass != 1;
+    final hardwareEncoder = plan.encoder.isHardware;
+    final rates = plan.hardwareRateControl;
     return [
       '-y',
       '-hide_banner',
@@ -519,6 +909,19 @@ final class VideoEngine {
       'pipe:1',
       '-abort_on',
       'empty_output',
+      ...switch (path) {
+        _FramePath.gpu => const [
+          '-hwaccel',
+          'cuda',
+          '-hwaccel_output_format',
+          'cuda',
+        ],
+        _FramePath.hardwareDecode => ['-hwaccel', hardware.decoder!.name],
+        _FramePath.software => const <String>[],
+      },
+      // Keep the keyframe pre-roll. The video filter aligns it to the frame
+      // grid and trims it, and atrim does the same for audio.
+      '-noaccurate_seek',
       '-ss',
       _timestamp(start),
       '-i',
@@ -528,27 +931,27 @@ final class VideoEngine {
       '-map',
       '0:V:0',
       '-vf',
-      '${_fitAndPad(plan.width, plan.height)},fps=${plan.frameRate}',
-      '-c:v',
-      'libx265',
-      '-preset',
-      'slow',
-      if (crf != null) ...[
-        '-crf',
-        '$crf',
-      ] else ...[
-        '-b:v',
-        '${plan.videoBitRate}',
-        '-x265-params',
-        'pass=$pass:stats=$stats',
+      _videoFilter(plan, video, gpu: path == _FramePath.gpu),
+      if (hardwareEncoder)
+        ..._hardwareVideoArguments(
+          plan.encoder,
+          rates,
+          level: plan.mainTierLevel(rates.maxBitRate),
+          basicFeatures: hardware.basicEncoderFeatures,
+        )
+      else
+        ..._x265Arguments(plan, interval, pass),
+      if (path != _FramePath.gpu) ...[
+        '-pix_fmt',
+        hardwareEncoder ? 'nv12' : 'yuv420p',
       ],
-      '-pix_fmt',
-      'yuv420p',
       '-fps_mode',
       'cfr',
       if (writesOutput && video.hasAudio && plan.audioBitRate > 0) ...[
         '-map',
         '0:a:0',
+        '-af',
+        'atrim=start=0',
         '-c:a',
         'aac',
         '-b:a',
@@ -572,9 +975,198 @@ final class VideoEngine {
         '+faststart',
         '-f',
         'mp4',
-        'candidate.mp4',
+        _candidateName,
       ],
     ];
+  }
+
+  static List<String> _x265Arguments(
+    ExportPlan plan,
+    Duration interval,
+    int pass,
+  ) {
+    final quality = plan.qualityRateControl(interval);
+    return [
+      '-c:v',
+      HevcEncoder.x265.codec,
+      '-preset',
+      'slow',
+      if (quality != null) ...[
+        '-crf',
+        '${quality.crf}',
+        '-maxrate',
+        '${quality.maxBitRate}',
+        '-bufsize',
+        '${quality.bufferBits}',
+        '-x265-params',
+        _x265MainTier,
+      ] else ...[
+        '-b:v',
+        '${plan.videoBitRate}',
+        '-x265-params',
+        // The first pass only collects statistics, so it can use x265's fast
+        // analysis. The second pass keeps the full slow preset.
+        pass == 1
+            ? 'pass=1:stats=$_statsName:slow-firstpass=0:$_x265MainTier'
+            : 'pass=2:stats=$_statsName:$_x265MainTier',
+      ],
+    ];
+  }
+
+  /// Hardware encoders choose the High tier of a lower level for short,
+  /// high-bitrate exports unless both the tier and the level are explicit.
+  /// Each encoder spells the level differently.
+  static List<String> _hardwareVideoArguments(
+    HevcEncoder encoder,
+    ({int targetBitRate, int maxBitRate, int bufferBits}) rates, {
+    required ({String name, int idc}) level,
+    bool basicFeatures = false,
+  }) {
+    final rateControl = [
+      '-b:v',
+      '${rates.targetBitRate}',
+      '-maxrate',
+      '${rates.maxBitRate}',
+      '-bufsize',
+      '${rates.bufferBits}',
+    ];
+    return switch (encoder) {
+      HevcEncoder.nvenc => [
+        '-c:v',
+        encoder.codec,
+        '-preset',
+        'p7',
+        '-tune',
+        'hq',
+        '-multipass',
+        'fullres',
+        '-rc',
+        'vbr',
+        ...rateControl,
+        '-rc-lookahead',
+        '32',
+        '-spatial-aq',
+        '1',
+        if (basicFeatures) ...[
+          '-temporal-aq',
+          '0',
+          '-b_ref_mode',
+          'disabled',
+          '-bf',
+          '0',
+        ] else ...[
+          '-temporal-aq',
+          '1',
+          '-b_ref_mode',
+          'middle',
+          '-bf',
+          '4',
+        ],
+        '-g',
+        '250',
+        '-profile:v',
+        'main',
+        '-tier',
+        'main',
+        '-level',
+        level.name,
+      ],
+      HevcEncoder.qsv => [
+        '-c:v',
+        encoder.codec,
+        '-preset',
+        'veryslow',
+        ...rateControl,
+        '-look_ahead_depth',
+        '40',
+        '-extbrc',
+        '1',
+        '-bf',
+        '4',
+        '-g',
+        '250',
+        '-profile:v',
+        'main',
+        '-tier',
+        'main',
+        // Quick Sync numbers levels as ten times the level, such as 41.
+        '-level',
+        '${level.idc ~/ 3}',
+      ],
+      HevcEncoder.amf => [
+        '-c:v',
+        encoder.codec,
+        '-usage',
+        'transcoding',
+        '-quality',
+        'quality',
+        '-rc',
+        'vbr_peak',
+        ...rateControl,
+        '-preanalysis',
+        'true',
+        '-pa_lookahead_buffer_depth',
+        '40',
+        '-g',
+        '250',
+        '-profile:v',
+        'main',
+        '-profile_tier',
+        'main',
+        '-level',
+        '${level.idc}',
+      ],
+      HevcEncoder.x265 => throw ArgumentError.value(
+        encoder,
+        'encoder',
+        'Not a hardware encoder',
+      ),
+    };
+  }
+
+  static String _videoFilter(
+    ExportPlan plan,
+    VideoInfo video, {
+    required bool gpu,
+  }) {
+    // Recorder timestamps jitter around the frame grid. Shift the keyframe
+    // pre-roll so that the keyframe sits exactly on an output frame, so the
+    // frame rate filter keeps every source frame in its own slot. Without
+    // this, the first frame repeats, and trims that start near half a frame
+    // drop and repeat frames throughout. Then remove the pre-roll before
+    // scaling.
+    final rate = plan.frameRateArgument;
+    final timing =
+        'setpts=PTS-STARTPTS+round(STARTPTS*TB*($rate))/(($rate)*TB),'
+        'fps=$rate,trim=start=0';
+    if (!gpu) return '$timing,${_fitAndPad(plan.width, plan.height)}';
+
+    final fitted = _fittedSize(video, plan);
+    // Like setsar=1 in the CPU chain, reset_sar keeps square pixels.
+    final scale =
+        'scale_cuda=w=${fitted.width}:h=${fitted.height}:'
+        'interp_algo=lanczos:format=nv12:reset_sar=1';
+    if (fitted.width == plan.width && fitted.height == plan.height) {
+      return '$timing,$scale';
+    }
+    // There is no CUDA padding filter. Pad the scaled frame on the CPU.
+    return '$timing,$scale,hwdownload,format=nv12,'
+        '${_pad(plan.width, plan.height)}';
+  }
+
+  /// Matches the size that [_fitAndPad] scales to before padding.
+  static ({int width, int height}) _fittedSize(
+    VideoInfo video,
+    ExportPlan plan,
+  ) {
+    final source = video.frameSize;
+    if (source == null) return (width: plan.width, height: plan.height);
+    final aspect = source.width / source.height;
+    int even(double value) => math.max(2, (value / 2).truncate() * 2);
+    return (
+      width: even(math.min(plan.width.toDouble(), plan.height * aspect)),
+      height: even(math.min(plan.height.toDouble(), plan.width / aspect)),
+    );
   }
 
   Future<void> _encodePass({
@@ -691,7 +1283,7 @@ final class VideoEngine {
         (audioBitRate + ExportPlan.containerBitRate) *
         interval.inMicroseconds ~/
         8000000;
-    final targetVideoBytes = ExportPlan.retryTargetBytes - nonVideoBytes;
+    final targetVideoBytes = ExportPlan.targetOutputBytes - nonVideoBytes;
     final actualVideoBytes = math.max(1, actualBytes - nonVideoBytes);
     final reduced = math.min(
       currentBitRate - 1,
@@ -710,7 +1302,22 @@ final class VideoEngine {
     return microseconds > 0 ? Duration(microseconds: microseconds) : null;
   }
 
-  static ({int width, int height})? _displayFrameSize(Map stream) {
+  static int _rotation(Map stream) {
+    final sideData = stream['side_data_list'];
+    if (sideData is! List) return 0;
+    for (final item in sideData.whereType<Map>()) {
+      final rotation = item['rotation'];
+      if (rotation is num && rotation.isFinite) {
+        return (rotation / 90).round() * 90 % 360;
+      }
+    }
+    return 0;
+  }
+
+  static ({int width, int height})? _displayFrameSize(
+    Map stream,
+    int rotation,
+  ) {
     final width = stream['width'];
     final height = stream['height'];
     if (width is! int || width <= 0 || height is! int || height <= 0) {
@@ -721,16 +1328,7 @@ final class VideoEngine {
       1,
       (width * (sampleAspectRatio ?? 1)).round(),
     );
-    final sideData = stream['side_data_list'];
-    final quarterTurn =
-        sideData is List &&
-        sideData.whereType<Map>().any((item) {
-          final rotation = item['rotation'];
-          return rotation is num &&
-              rotation.isFinite &&
-              rotation.round().abs() % 180 == 90;
-        });
-    return quarterTurn
+    return rotation % 180 == 90
         ? (width: height, height: displayWidth)
         : (width: displayWidth, height: height);
   }
@@ -764,5 +1362,8 @@ final class VideoEngine {
   static String _fitAndPad(int width, int height) =>
       "scale=w='max(2,trunc(min($width,$height*dar)/2)*2)':"
       "h='max(2,trunc(min($height,$width/dar)/2)*2)':flags=lanczos,"
-      'setsar=1,pad=$width:$height:(ow-iw)/2:(oh-ih)/2:black';
+      'setsar=1,${_pad(width, height)}';
+
+  static String _pad(int width, int height) =>
+      'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:black';
 }

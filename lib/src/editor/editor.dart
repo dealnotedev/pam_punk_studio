@@ -9,16 +9,20 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
-import '../export/export_plan_summary.dart';
+import '../export/encoding_plan.dart';
+import '../export/export_panel.dart';
 import '../export/export_result_sheet.dart';
 import '../export/export_session.dart';
+import '../export/export_speed_toggle.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
@@ -59,15 +63,39 @@ class _ClipEditorState extends State<ClipEditor> {
   late final StreamSubscription<EditorState> _editorUpdates;
   late final AppLifecycleListener _lifecycle;
 
+  static const _exportSpeedKey = 'export_speed';
+
   VideoEngine? _engine;
+  HardwareSupport? _hardware;
   HighlightsGallery? _sidebarGallery;
   ExportSession? _exportSession;
+  ExportSpeed _exportSpeed = ExportSpeed.fast;
+  bool _exportSpeedChosen = false;
+  bool _startingExport = false;
+  Completer<void>? _gpuDetectionWait;
   bool _exiting = false;
   bool _dragging = false;
 
   bool get _exporting => _exportSession != null;
-  bool get _busy => _viewModel.state.current.loading || _exporting || _exiting;
+  bool get _busy =>
+      _viewModel.state.current.loading ||
+      _exporting ||
+      _startingExport ||
+      _exiting;
   bool get _canEdit => _viewModel.state.current.video != null && !_busy;
+  bool get _gpuUnavailable => _hardware != null && _hardware?.encoder == null;
+  ExportSpeed get _effectiveExportSpeed =>
+      _gpuUnavailable ? ExportSpeed.quality : _exportSpeed;
+  bool get _gpuDetectionPending =>
+      _effectiveExportSpeed == ExportSpeed.fast && _hardware == null;
+
+  /// Hardware encoders share rate control, so a fast plan made before
+  /// detection finishes uses NVENC as a stand-in. The engine encodes with
+  /// the detected encoder.
+  HevcEncoder get _plannedEncoder => switch (_effectiveExportSpeed) {
+    ExportSpeed.quality => HevcEncoder.x265,
+    ExportSpeed.fast => _hardware?.encoder ?? HevcEncoder.nvenc,
+  };
 
   @override
   void initState() {
@@ -99,6 +127,7 @@ class _ClipEditorState extends State<ClipEditor> {
         return AppExitResponse.exit;
       },
     );
+    unawaited(_loadExportSpeed());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -128,8 +157,54 @@ class _ClipEditorState extends State<ClipEditor> {
   Future<VideoEngine> _loadEngine() async {
     if (_engine case final engine?) return engine;
     final engine = await VideoEngine.discover();
-    if (mounted && _engine == null) setState(() => _engine = engine);
+    if (mounted && _engine == null) {
+      setState(() => _engine = engine);
+      unawaited(_detectHardware(engine));
+    }
     return _engine ?? engine;
+  }
+
+  Future<void> _detectHardware(VideoEngine engine) async {
+    final hardware = await engine.hardware;
+    if (mounted) setState(() => _hardware = hardware);
+  }
+
+  Future<void> _loadExportSpeed() async {
+    try {
+      final name = await SharedPreferencesAsync().getString(_exportSpeedKey);
+      final speed = ExportSpeed.values.asNameMap()[name];
+      if (speed != null && mounted && !_exportSpeedChosen) {
+        setState(() => _exportSpeed = speed);
+      }
+    } catch (_) {
+      // Exports use the default speed if preferences are unavailable.
+    }
+  }
+
+  void _setExportSpeed(ExportSpeed speed) {
+    _exportSpeedChosen = true;
+    // Quality needs no GPU, so a pending export can start right away.
+    if (speed == ExportSpeed.quality) _gpuDetectionWait?.complete();
+    _gpuDetectionWait = null;
+    if (speed == _exportSpeed) return;
+    setState(() => _exportSpeed = speed);
+    unawaited(_saveExportSpeed(speed));
+  }
+
+  Future<void> _saveExportSpeed(ExportSpeed speed) async {
+    try {
+      await SharedPreferencesAsync().setString(_exportSpeedKey, speed.name);
+    } catch (_) {
+      // The choice still applies to this session if it cannot be saved.
+    }
+  }
+
+  String? _fastUnavailableReason(AppLocalizations l10n) {
+    final hardware = _hardware;
+    if (hardware == null || hardware.encoder != null) return null;
+    return hardware.issue == HardwareIssue.nvidiaDriverOutdated
+        ? l10n.exportSpeedDriverOutdated
+        : l10n.exportSpeedNoGpu;
   }
 
   Future<void> _warmUpGallery() async {
@@ -186,13 +261,37 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   Future<void> _export() async {
+    final engine = _engine;
+    if (_busy || _viewModel.state.current.video == null || engine == null) {
+      return;
+    }
+    if (_gpuDetectionPending) {
+      // GPU detection normally finishes during startup. Wait for it rather
+      // than encoding a fast export on the CPU. Choosing Quality ends the
+      // wait.
+      final wait = _gpuDetectionWait = Completer<void>();
+      setState(() => _startingExport = true);
+      final hardware = await Future.any<HardwareSupport?>([
+        engine.hardware,
+        wait.future.then((_) => null),
+      ]);
+      if (identical(_gpuDetectionWait, wait)) _gpuDetectionWait = null;
+      if (!mounted) return;
+      setState(() {
+        _hardware ??= hardware;
+        _startingExport = false;
+      });
+    }
     final state = _viewModel.state.current;
     final video = state.video;
-    final engine = _engine;
-    if (_busy || video == null || engine == null) return;
+    if (_busy || video == null) return;
     final start = state.start;
     final end = state.end;
-    final plan = VideoEngine.planExport(video, end - start);
+    final plan = VideoEngine.planExport(
+      video,
+      end - start,
+      encoder: _plannedEncoder,
+    );
     if (plan == null) return;
     final session = ExportSession.forClip(
       engine: engine,
@@ -933,40 +1032,21 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   Widget _exportPanel(VideoInfo video) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
     final state = _viewModel.state.current;
-    final plan = VideoEngine.planExport(video, state.end - state.start);
-    return DecoratedBox(
-      decoration: theme.cardDecoration,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: plan != null
-                  ? ExportPlanSummary(plan: plan)
-                  : Text(
-                      l10n.errorSegmentTooLong,
-                      style: TextStyle(
-                        color: theme.colorScheme.error,
-                        fontSize: 12,
-                      ),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 190),
-              child: CustomButton(
-                style: CustomButtonStyle.primary,
-                onTap: _canEdit && plan != null ? _export : null,
-                prefixIcon: Icons.bolt_rounded,
-                text: l10n.exportClip,
-              ),
-            ),
-          ],
-        ),
+    return ExportPanel(
+      plan: VideoEngine.planExport(
+        video,
+        state.end - state.start,
+        encoder: _plannedEncoder,
       ),
+      speed: _effectiveExportSpeed,
+      encoderLabel: _gpuDetectionPending
+          ? context.l10n.exportEncoderPending
+          : null,
+      fastUnavailableReason: _fastUnavailableReason(context.l10n),
+      onSpeedChanged: _exporting ? null : _setExportSpeed,
+      onExport: _canEdit ? _export : null,
+      starting: _startingExport,
     );
   }
 

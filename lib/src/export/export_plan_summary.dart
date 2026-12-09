@@ -6,9 +6,12 @@ import '../app/ui/themes.dart';
 import 'encoding_plan.dart';
 
 class ExportPlanSummary extends StatelessWidget {
-  const ExportPlanSummary({super.key, required this.plan});
+  const ExportPlanSummary({super.key, required this.plan, this.encoderLabel});
 
   final ExportPlan plan;
+
+  /// Replaces the encoder name, for example while GPU detection runs.
+  final String? encoderLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -18,10 +21,21 @@ class ExportPlanSummary extends StatelessWidget {
     final style = theme.textTheme.bodySmall?.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    final encoder =
+        encoderLabel ??
+        switch (plan.encoder) {
+          HevcEncoder.x265 => l10n.exportEncoderX265,
+          HevcEncoder.nvenc => l10n.exportEncoderNvenc,
+          HevcEncoder.qsv => l10n.exportEncoderQsv,
+          HevcEncoder.amf => l10n.exportEncoderAmf,
+        };
+    final targetBitRate = plan.encoder.isHardware
+        ? plan.hardwareRateControl.targetBitRate
+        : plan.videoBitRate;
     final video = switch (plan.crf) {
       final int quality => l10n.exportVideoQuality(quality),
       null => l10n.exportTargetVideoRate(
-        numbers.format(plan.videoBitRate / 1000000),
+        numbers.format(targetBitRate / 1000000),
       ),
     };
     final audio = plan.audioBitRate == 0
@@ -48,7 +62,7 @@ class ExportPlanSummary extends StatelessWidget {
         ),
         const SizedBox(height: 3),
         Text(
-          '$video · $audio · $limit',
+          '$encoder · $video · $audio · $limit',
           style: style?.copyWith(color: theme.textColorSecondary),
         ),
       ],

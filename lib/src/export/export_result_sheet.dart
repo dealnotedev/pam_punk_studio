@@ -306,11 +306,10 @@ class _ExportSheetState extends State<_ExportSheet> {
     } else if (progress == null) {
       status = l10n.startingFfmpeg;
     } else {
-      status = l10n.encodingProgress(
-        progress.pass,
-        progress.passCount,
-        progress.attempt - 1,
-      );
+      final retries = progress.attempt - 1;
+      status = progress.plan?.encoder.isHardware ?? false
+          ? l10n.encodingHardwareProgress(retries)
+          : l10n.encodingProgress(progress.pass, progress.passCount, retries);
       if (progress.speed case final speed?) {
         status = l10n.encodingProgressWithSpeed(status, speed);
       }
@@ -332,10 +331,38 @@ class _ExportSheetState extends State<_ExportSheet> {
   Widget _footer(AppLocalizations l10n, File? output) {
     final theme = Theme.of(context);
     final revealError = _revealError;
+    final usesCpuFallback =
+        _session.plan.encoder.isHardware && !_plan.encoder.isHardware;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (usesCpuFallback)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 16,
+                    color: theme.textColorSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.exportCpuFallback,
+                      style: TextStyle(
+                        color: theme.textColorSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (revealError != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
