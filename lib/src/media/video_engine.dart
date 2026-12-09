@@ -37,7 +37,7 @@ final class VideoInfo {
   /// The stored frame size before rotation and pixel aspect correction.
   final ({int width, int height})? codedFrameSize;
 
-  /// The display rotation in degrees: 0, 90, 180, or 270.
+  /// The display rotation in whole degrees, as applied by FFmpeg.
   final int rotation;
 
   /// Whether the GPU can scale frames without rotating or reshaping pixels.
@@ -253,6 +253,10 @@ final class VideoEngine {
   static const _coverFilter =
       "scale=w='max(1,round(min(3840,min(ih,480)*dar)))':"
       "h='max(1,round(min(min(ih,480),3840/dar)))':flags=lanczos,setsar=1";
+  static final _displayMatrixRow = RegExp(
+    r'^[0-9a-fA-F]{8}:[ \t]+(-?\d+)[ \t]+(-?\d+)',
+    multiLine: true,
+  );
 
   final String _ffmpeg;
   final String _ffprobe;
@@ -408,23 +412,27 @@ final class VideoEngine {
       return (exitCode: -1, stdout: Uint8List(0), stderr: error.message);
     }
     final stdout = BytesBuilder(copy: false);
-    final output = process.stdout.forEach(stdout.add);
-    final errors = process.stderr.transform(_utf8.decoder).join();
-    var timedOut = false;
-    final exitCode = await process.exitCode.timeout(
-      timeout ?? _probeTimeout,
-      onTimeout: () {
-        timedOut = true;
-        process.kill();
-        return process.exitCode;
-      },
-    );
-    await output;
-    return (
-      exitCode: timedOut ? -1 : exitCode,
-      stdout: stdout.takeBytes(),
-      stderr: await errors,
-    );
+    final stderr = StringBuffer();
+    final output = process.stdout.listen(stdout.add);
+    final errors = process.stderr.transform(_utf8.decoder).listen(stderr.write);
+    try {
+      final (exitCode, _, _) = await (
+        process.exitCode,
+        output.asFuture<void>(),
+        errors.asFuture<void>(),
+      ).wait.timeout(timeout ?? _probeTimeout);
+      return (
+        exitCode: exitCode,
+        stdout: stdout.takeBytes(),
+        stderr: stderr.toString(),
+      );
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      // The process or its pipes can stay open after a failed termination.
+      output.cancel().ignore();
+      errors.cancel().ignore();
+      return (exitCode: -1, stdout: Uint8List(0), stderr: stderr.toString());
+    }
   }
 
   Future<VideoInfo> probe(String path) async {
@@ -437,7 +445,7 @@ final class VideoEngine {
         '-show_entries',
         'format=duration:stream=codec_type,codec_name,duration,width,height,'
             'avg_frame_rate,r_frame_rate,sample_aspect_ratio,bit_rate:'
-            'stream_side_data=rotation:'
+            'stream_side_data=displaymatrix,rotation:'
             'stream_disposition=attached_pic,timed_thumbnails',
         '-of',
         'json',
@@ -1149,9 +1157,7 @@ final class VideoEngine {
     if (fitted.width == plan.width && fitted.height == plan.height) {
       return '$timing,$scale';
     }
-    // There is no CUDA padding filter. Pad the scaled frame on the CPU.
-    return '$timing,$scale,hwdownload,format=nv12,'
-        '${_pad(plan.width, plan.height)}';
+    return '$timing,$scale,${_pad(plan.width, plan.height, gpu: true)}';
   }
 
   /// Matches the size that [_fitAndPad] scales to before padding.
@@ -1306,12 +1312,30 @@ final class VideoEngine {
     final sideData = stream['side_data_list'];
     if (sideData is! List) return 0;
     for (final item in sideData.whereType<Map>()) {
-      final rotation = item['rotation'];
+      final rotation =
+          _displayMatrixRotation(item['displaymatrix']) ?? item['rotation'];
       if (rotation is num && rotation.isFinite) {
-        return (rotation / 90).round() * 90 % 360;
+        return rotation.round() % 360;
       }
     }
     return 0;
+  }
+
+  /// FFprobe truncates its rotation field. Use the matrix so we can apply
+  /// FFmpeg's rounding before deciding whether it transposes the frame.
+  static double? _displayMatrixRotation(Object? matrix) {
+    if (matrix is! String) return null;
+    final rows = _displayMatrixRow.allMatches(matrix).take(2).toList();
+    if (rows.length != 2) return null;
+
+    final a = double.parse(rows[0][1]!);
+    final b = double.parse(rows[0][2]!);
+    final c = double.parse(rows[1][1]!);
+    final d = double.parse(rows[1][2]!);
+    final scaleX = math.sqrt(a * a + c * c);
+    final scaleY = math.sqrt(b * b + d * d);
+    if (scaleX == 0 || scaleY == 0) return null;
+    return -math.atan2(b / scaleY, a / scaleX) * 180 / math.pi;
   }
 
   static ({int width, int height})? _displayFrameSize(
@@ -1364,6 +1388,6 @@ final class VideoEngine {
       "h='max(2,trunc(min($height,$width/dar)/2)*2)':flags=lanczos,"
       'setsar=1,${_pad(width, height)}';
 
-  static String _pad(int width, int height) =>
-      'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:black';
+  static String _pad(int width, int height, {bool gpu = false}) =>
+      '${gpu ? 'pad_cuda' : 'pad'}=$width:$height:(ow-iw)/2:(oh-ih)/2:black';
 }

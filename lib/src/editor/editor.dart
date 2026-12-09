@@ -174,7 +174,7 @@ class _ClipEditorState extends State<ClipEditor> {
       final name = await SharedPreferencesAsync().getString(_exportSpeedKey);
       final speed = ExportSpeed.values.asNameMap()[name];
       if (speed != null && mounted && !_exportSpeedChosen) {
-        setState(() => _exportSpeed = speed);
+        _applyExportSpeed(speed);
       }
     } catch (_) {
       // Exports use the default speed if preferences are unavailable.
@@ -182,13 +182,20 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _setExportSpeed(ExportSpeed speed) {
+    final shouldSave = !_exportSpeedChosen || speed != _exportSpeed;
     _exportSpeedChosen = true;
-    // Quality needs no GPU, so a pending export can start right away.
-    if (speed == ExportSpeed.quality) _gpuDetectionWait?.complete();
-    _gpuDetectionWait = null;
-    if (speed == _exportSpeed) return;
-    setState(() => _exportSpeed = speed);
-    unawaited(_saveExportSpeed(speed));
+    _applyExportSpeed(speed);
+    if (shouldSave) unawaited(_saveExportSpeed(speed));
+  }
+
+  void _applyExportSpeed(ExportSpeed speed) {
+    if (speed != _exportSpeed) setState(() => _exportSpeed = speed);
+    // Quality needs no GPU encoder, so a pending export can start right away.
+    if (speed == ExportSpeed.quality) {
+      final wait = _gpuDetectionWait;
+      _gpuDetectionWait = null;
+      wait?.complete();
+    }
   }
 
   Future<void> _saveExportSpeed(ExportSpeed speed) async {

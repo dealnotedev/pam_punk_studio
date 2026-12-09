@@ -332,7 +332,7 @@ void main() {
   });
 
   test(
-    'GPU frames are padded on the CPU when the aspect ratio differs',
+    'adding padding for a different aspect ratio keeps every frame on the GPU',
     () async {
       final invocations = <List<String>>[];
       final session = _session(
@@ -360,7 +360,7 @@ void main() {
         _argument(invocations.single, '-vf'),
         'setpts=PTS-STARTPTS+round(STARTPTS*TB*(60))/((60)*TB),fps=60,trim=start=0,'
         'scale_cuda=w=1440:h=1080:interp_algo=lanczos:format=nv12:reset_sar=1,'
-        'hwdownload,format=nv12,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black',
+        'pad_cuda=1920:1080:(ow-iw)/2:(oh-ih)/2:black',
       );
       expect(invocations.single, contains('-an'));
     },

@@ -94,6 +94,51 @@ void main() {
     },
   );
 
+  test('a probe that cannot be killed times out and falls back', () async {
+    final hung = _Process.hung(canKill: false);
+    final engine = _engine(
+      (arguments) => switch (_describe(arguments)) {
+        'cuda' => hung,
+        'd3d11va' || 'hevc_nvenc' => _Process(),
+        _ => _Process(exitCode: 1),
+      },
+      probeTimeout: const Duration(milliseconds: 50),
+    );
+
+    final hardware = await engine.hardware.timeout(const Duration(seconds: 2));
+
+    expect(hung.killed, isTrue);
+    expect(hardware.decoder, HardwareDecoder.d3d11va);
+    expect(hardware.encoder, HevcEncoder.nvenc);
+  });
+
+  test('the probe deadline also covers draining its output pipes', () async {
+    final stdout = StreamController<List<int>>();
+    final stderr = StreamController<List<int>>();
+    addTearDown(() async {
+      await Future.wait([stdout.close(), stderr.close()]);
+    });
+    final exited = _Process.exitedWithOpenPipes(
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    );
+    final engine = _engine(
+      (arguments) => switch (_describe(arguments)) {
+        'cuda' => exited,
+        'd3d11va' || 'hevc_nvenc' => _Process(),
+        _ => _Process(exitCode: 1),
+      },
+      probeTimeout: const Duration(milliseconds: 50),
+    );
+
+    final hardware = await engine.hardware.timeout(const Duration(seconds: 2));
+
+    expect(hardware.decoder, HardwareDecoder.d3d11va);
+    expect(hardware.encoder, HevcEncoder.nvenc);
+    expect(stdout.hasListener, isFalse);
+    expect(stderr.hasListener, isFalse);
+  });
+
   test('frames of AV1 sources are read on the GPU first', () async {
     final invocations = <List<String>>[];
     final engine = VideoEngine.withTools(
@@ -147,16 +192,23 @@ String _describe(List<String> arguments) {
 final class _Process implements Process {
   _Process({int exitCode = 0, List<int> stdout = const [], String stderr = ''})
     : stdout = Stream.value(stdout),
-      stderr = Stream.value(utf8.encode(stderr)) {
+      stderr = Stream.value(utf8.encode(stderr)),
+      _canKill = true {
     _exit.complete(exitCode);
   }
 
-  /// A process that exits only when killed.
-  _Process.hung()
+  /// A process that has not exited and may reject an attempt to kill it.
+  _Process.hung({this._canKill = true})
     : stdout = const Stream.empty(),
       stderr = const Stream.empty();
 
+  _Process.exitedWithOpenPipes({required this.stdout, required this.stderr})
+    : _canKill = false {
+    _exit.complete(0);
+  }
+
   final _exit = Completer<int>();
+  final bool _canKill;
   bool killed = false;
 
   @override
@@ -177,6 +229,7 @@ final class _Process implements Process {
   @override
   bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
     killed = true;
+    if (!_canKill) return false;
     if (!_exit.isCompleted) _exit.complete(1);
     return true;
   }
