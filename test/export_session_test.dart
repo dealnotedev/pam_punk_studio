@@ -13,6 +13,14 @@ const _video = VideoInfo(
   duration: _clipDuration,
   hasAudio: true,
 );
+const _gpuVideo = VideoInfo(
+  path: 'sample.mp4',
+  duration: _clipDuration,
+  hasAudio: true,
+  frameSize: (width: 3840, height: 2160),
+  codedFrameSize: (width: 3840, height: 2160),
+  videoCodec: 'av1',
+);
 const _plan = ExportPlan(
   width: 1280,
   height: 720,
@@ -20,6 +28,18 @@ const _plan = ExportPlan(
   videoBitRate: 5000000,
   audioBitRate: 128000,
   crf: 20,
+);
+const _gpuPlan = ExportPlan(
+  width: 1920,
+  height: 1080,
+  frameRate: 60,
+  videoBitRate: 7000000,
+  audioBitRate: 128000,
+  encoder: HevcEncoder.nvenc,
+);
+const _nvidia = HardwareSupport(
+  encoder: HevcEncoder.nvenc,
+  decoder: HardwareDecoder.cuda,
 );
 
 void main() {
@@ -106,7 +126,7 @@ void main() {
   );
 
   test(
-    'oversized exports retry in two passes and publish the final file',
+    'oversized exports retry in two passes and then repeat only pass two',
     () async {
       final invocations = <List<String>>[];
       final publishedDuringEncoding = <File>[];
@@ -120,23 +140,11 @@ void main() {
         publishedDuringEncoding.addAll(
           outputDirectory.listSync().whereType<File>(),
         );
-        final work = Directory(workingDirectory!);
-        if (arguments[arguments.length - 2] == 'mp4') {
-          final candidate = File.fromUri(work.uri.resolve(arguments.last));
-          if (invocations.length < 5) {
-            final oversized = candidate.openSync(mode: FileMode.write);
-            try {
-              oversized.truncateSync(ExportPlan.maxOutputBytes + 4096);
-            } finally {
-              oversized.closeSync();
-            }
-          } else {
-            candidate.writeAsStringSync('final encode');
-          }
-        } else {
-          File.fromUri(work.uri.resolve('pass.stats'))
-              .writeAsStringSync('encoder statistics');
-        }
+        _writeOutput(
+          arguments,
+          workingDirectory!,
+          oversized: invocations.length < 4,
+        );
         return _EncodeProcess(
           progress: 'out_time_us=5000000\nspeed=1.5x\nprogress=continue\n',
         )..finish();
@@ -150,20 +158,46 @@ void main() {
       await session.start();
 
       expect(session.status, ExportStatus.succeeded);
-      expect(invocations, hasLength(5));
-      expect(invocations.first, contains('-crf'));
+      expect(invocations, hasLength(4));
+      expect(_argument(invocations.first, '-crf'), '20');
+      expect(_argument(invocations.first, '-maxrate'), '4761904');
+      expect(_argument(invocations.first, '-bufsize'), '2380952');
+      expect(_argument(invocations.first, '-x265-params'), 'high-tier=0');
+      expect(
+        invocations.map((arguments) => _argument(arguments, '-c:v')),
+        everyElement('libx265'),
+      );
+      expect(
+        invocations.map((arguments) => _argument(arguments, '-preset')),
+        everyElement('slow'),
+      );
+      for (final arguments in invocations.skip(1)) {
+        expect(arguments, isNot(contains('-maxrate')));
+        expect(arguments, isNot(contains('-bufsize')));
+      }
+      // The fast first pass runs once. A size retry reuses its statistics.
       expect(
         invocations
             .skip(1)
             .map((arguments) => _argument(arguments, '-x265-params')),
         [
-          'pass=1:stats=pass-2',
-          'pass=2:stats=pass-2',
-          'pass=1:stats=pass-3',
-          'pass=2:stats=pass-3',
+          'pass=1:stats=x265-pass.log:slow-firstpass=0:high-tier=0',
+          'pass=2:stats=x265-pass.log:high-tier=0',
+          'pass=2:stats=x265-pass.log:high-tier=0',
         ],
       );
+      expect(invocations[1].last, Platform.isWindows ? 'NUL' : '/dev/null');
+      // Only output passes carry audio. Both passes keep a constant frame
+      // rate, because x265 rejects statistics for a different frame count.
+      expect(invocations[1], contains('-an'));
+      expect(invocations[1], isNot(contains('-af')));
+      expect(_argument(invocations[2], '-af'), 'atrim=start=0');
+      expect(
+        invocations.map((arguments) => _argument(arguments, '-fps_mode')),
+        everyElement('cfr'),
+      );
       final fallbackBitRate = int.parse(_argument(invocations[1], '-b:v'));
+      expect(_argument(invocations[2], '-b:v'), '$fallbackBitRate');
       final reducedBitRate = int.parse(_argument(invocations[3], '-b:v'));
       expect(fallbackBitRate, _plan.videoBitRate);
       expect(reducedBitRate, lessThan(fallbackBitRate));
@@ -171,13 +205,7 @@ void main() {
         progressEvents
             .where((event) => event.speed == '1.5x' && event.fraction == 0.5)
             .map((event) => (event.attempt, event.pass, event.passCount)),
-        containsAllInOrder([
-          (1, 1, 1),
-          (2, 1, 2),
-          (2, 2, 2),
-          (3, 1, 2),
-          (3, 2, 2),
-        ]),
+        containsAllInOrder([(1, 1, 1), (2, 1, 2), (2, 2, 2), (3, 2, 2)]),
       );
       expect(session.progress?.plan?.videoBitRate, reducedBitRate);
       expect(publishedDuringEncoding, isEmpty);
@@ -188,6 +216,531 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'x265 reads frames from the hardware decoder and fixes the frame start',
+    () async {
+      final invocations = <List<String>>[];
+      final session = _session(outputDirectory, (
+        _,
+        arguments, {
+        workingDirectory,
+      }) async {
+        invocations.add(arguments);
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess()..finish();
+      }, hardware: _nvidia);
+      addTearDown(session.dispose);
+
+      await session.start();
+
+      expect(session.status, ExportStatus.succeeded);
+      final arguments = invocations.single;
+      expect(_argument(arguments, '-hwaccel'), 'cuda');
+      expect(arguments, isNot(contains('-hwaccel_output_format')));
+      expect(arguments.indexOf('-hwaccel'), lessThan(arguments.indexOf('-i')));
+      expect(
+        _argument(arguments, '-vf'),
+        startsWith(
+          'setpts=PTS-STARTPTS+round(STARTPTS*TB*(30))/((30)*TB),fps=30,trim=start=0,scale=',
+        ),
+      );
+      expect(_argument(arguments, '-pix_fmt'), 'yuv420p');
+      expect(_argument(arguments, '-fps_mode'), 'cfr');
+      // The keyframe pre-roll is kept, aligned, and trimmed on both streams.
+      final seek = arguments.indexOf('-noaccurate_seek');
+      expect(seek, greaterThanOrEqualTo(0));
+      expect(seek, lessThan(arguments.indexOf('-ss')));
+      expect(arguments.indexOf('-ss'), lessThan(arguments.indexOf('-i')));
+      expect(_argument(arguments, '-af'), 'atrim=start=0');
+    },
+  );
+
+  test('a failing hardware decoder falls back to CPU decoding', () async {
+    final invocations = <List<String>>[];
+    final session = _session(outputDirectory, (
+      _,
+      arguments, {
+      workingDirectory,
+    }) async {
+      invocations.add(arguments);
+      if (arguments.contains('-hwaccel')) {
+        return _EncodeProcess(diagnostics: 'decoder error\n')..finish(1);
+      }
+      _writeOutput(arguments, workingDirectory!);
+      return _EncodeProcess()..finish();
+    }, hardware: _nvidia);
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    expect(session.status, ExportStatus.succeeded);
+    expect(invocations, hasLength(2));
+    expect(invocations.first, contains('-hwaccel'));
+    expect(invocations.last, isNot(contains('-hwaccel')));
+    expect(_argument(invocations.last, '-crf'), '20');
+  });
+
+  test('GPU exports decode, scale, and encode on the GPU', () async {
+    final invocations = <List<String>>[];
+    final progressEvents = <EncodeProgress>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess(
+          progress: 'out_time_us=5000000\nspeed=4.2x\nprogress=continue\n',
+        )..finish();
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+    session.addListener(() {
+      if (session.progress case final progress?) progressEvents.add(progress);
+    });
+
+    await session.start();
+
+    expect(session.status, ExportStatus.succeeded);
+    final arguments = invocations.single;
+    expect(_argument(arguments, '-hwaccel'), 'cuda');
+    expect(_argument(arguments, '-hwaccel_output_format'), 'cuda');
+    expect(
+      _argument(arguments, '-vf'),
+      'setpts=PTS-STARTPTS+round(STARTPTS*TB*(60))/((60)*TB),fps=60,trim=start=0,'
+      'scale_cuda=w=1920:h=1080:interp_algo=lanczos:format=nv12:reset_sar=1',
+    );
+    expect(_argument(arguments, '-c:v'), 'hevc_nvenc');
+    expect(_argument(arguments, '-b:v'), '7000000');
+    expect(_argument(arguments, '-maxrate'), '14000000');
+    expect(_argument(arguments, '-profile:v'), 'main');
+    expect(_argument(arguments, '-tier'), 'main');
+    expect(_argument(arguments, '-level'), '4.1');
+    expect(_argument(arguments, '-tag:v'), 'hvc1');
+    expect(arguments, isNot(contains('-pix_fmt')));
+    expect(arguments, isNot(contains('-x265-params')));
+    expect(
+      progressEvents
+          .where((event) => event.fraction == 0.5)
+          .map((event) => (event.attempt, event.pass, event.passCount)),
+      [(1, 1, 1)],
+    );
+    expect(progressEvents.last.plan?.encoder, HevcEncoder.nvenc);
+  });
+
+  test(
+    'GPU frames are padded on the CPU when the aspect ratio differs',
+    () async {
+      final invocations = <List<String>>[];
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          invocations.add(arguments);
+          _writeOutput(arguments, workingDirectory!);
+          return _EncodeProcess()..finish();
+        },
+        video: const VideoInfo(
+          path: 'sample.mp4',
+          duration: _clipDuration,
+          hasAudio: false,
+          frameSize: (width: 1440, height: 1080),
+          codedFrameSize: (width: 1440, height: 1080),
+        ),
+        plan: _gpuPlan,
+        hardware: _nvidia,
+      );
+      addTearDown(session.dispose);
+
+      await session.start();
+
+      expect(
+        _argument(invocations.single, '-vf'),
+        'setpts=PTS-STARTPTS+round(STARTPTS*TB*(60))/((60)*TB),fps=60,trim=start=0,'
+        'scale_cuda=w=1440:h=1080:interp_algo=lanczos:format=nv12:reset_sar=1,'
+        'hwdownload,format=nv12,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black',
+      );
+      expect(invocations.single, contains('-an'));
+    },
+  );
+
+  test('rotated sources are scaled on the CPU before GPU encoding', () async {
+    final invocations = <List<String>>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess()..finish();
+      },
+      video: const VideoInfo(
+        path: 'sample.mp4',
+        duration: _clipDuration,
+        hasAudio: true,
+        frameSize: (width: 1080, height: 1920),
+        codedFrameSize: (width: 1920, height: 1080),
+        rotation: 90,
+      ),
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    final arguments = invocations.single;
+    expect(_argument(arguments, '-hwaccel'), 'cuda');
+    expect(arguments, isNot(contains('-hwaccel_output_format')));
+    expect(_argument(arguments, '-vf'), contains('scale=w='));
+    expect(_argument(arguments, '-pix_fmt'), 'nv12');
+    expect(_argument(arguments, '-c:v'), 'hevc_nvenc');
+  });
+
+  test('oversized GPU exports retry in one pass at a lower bitrate', () async {
+    final invocations = <List<String>>[];
+    final progressEvents = <EncodeProgress>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        _writeOutput(
+          arguments,
+          workingDirectory!,
+          oversized: invocations.length == 1,
+        );
+        return _EncodeProcess(
+          progress: 'out_time_us=5000000\nprogress=continue\n',
+        )..finish();
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+    session.addListener(() {
+      if (session.progress case final progress?) progressEvents.add(progress);
+    });
+
+    await session.start();
+
+    expect(session.status, ExportStatus.succeeded);
+    expect(invocations, hasLength(2));
+    expect(
+      invocations.map((arguments) => _argument(arguments, '-c:v')),
+      everyElement('hevc_nvenc'),
+    );
+    final retryBitRate = int.parse(_argument(invocations.last, '-b:v'));
+    expect(retryBitRate, lessThan(_gpuPlan.videoBitRate));
+    expect(
+      progressEvents
+          .where((event) => event.fraction == 0.5)
+          .map((event) => (event.attempt, event.pass, event.passCount)),
+      [(1, 1, 1), (2, 1, 1)],
+    );
+  });
+
+  test('a failing GPU encoder falls back to x265', () async {
+    final invocations = <List<String>>[];
+    final progressEvents = <EncodeProgress>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        if (arguments.contains('hevc_nvenc')) {
+          return _EncodeProcess(diagnostics: 'No capable devices found\n')
+            ..finish(1);
+        }
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess(
+          progress: 'out_time_us=5000000\nprogress=continue\n',
+        )..finish();
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+    session.addListener(() {
+      if (session.progress case final progress?) progressEvents.add(progress);
+    });
+
+    await session.start();
+
+    expect(session.status, ExportStatus.succeeded);
+    expect(invocations.map((arguments) => _argument(arguments, '-c:v')), [
+      'hevc_nvenc',
+      'hevc_nvenc',
+      'hevc_nvenc',
+      'libx265',
+      'libx265',
+    ]);
+    // Each GPU attempt drops one hardware dependency before x265 takes over.
+    expect(invocations[0], contains('-hwaccel_output_format'));
+    expect(invocations[1], isNot(contains('-hwaccel_output_format')));
+    expect(invocations[1], contains('-hwaccel'));
+    expect(invocations[2], isNot(contains('-hwaccel')));
+    expect(
+      invocations
+          .skip(3)
+          .map((arguments) => _argument(arguments, '-x265-params')),
+      [
+        'pass=1:stats=x265-pass.log:slow-firstpass=0:high-tier=0',
+        'pass=2:stats=x265-pass.log:high-tier=0',
+      ],
+    );
+    expect(invocations[3], contains('-hwaccel'));
+    expect(progressEvents.last.plan?.encoder, HevcEncoder.x265);
+    expect(session.progress?.attempt, 1);
+    expect(await session.output!.readAsString(), 'final encode');
+  });
+
+  test('GPU plans use x265 when no hardware encoder is available', () async {
+    final invocations = <List<String>>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess()..finish();
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+    );
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    expect(session.status, ExportStatus.succeeded);
+    expect(
+      invocations.map((arguments) => _argument(arguments, '-c:v')),
+      everyElement('libx265'),
+    );
+    expect(invocations.first, isNot(contains('-hwaccel')));
+  });
+
+  test('GPU plans use the detected hardware encoder', () async {
+    for (final (hardware, level) in [
+      (
+        const HardwareSupport(
+          encoder: HevcEncoder.qsv,
+          decoder: HardwareDecoder.d3d11va,
+        ),
+        '41',
+      ),
+      (
+        const HardwareSupport(
+          encoder: HevcEncoder.amf,
+          decoder: HardwareDecoder.d3d11va,
+        ),
+        '123',
+      ),
+    ]) {
+      final invocations = <List<String>>[];
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          invocations.add(arguments);
+          _writeOutput(arguments, workingDirectory!);
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: _gpuPlan,
+        hardware: hardware,
+      );
+      addTearDown(session.dispose);
+
+      await session.start();
+
+      final arguments = invocations.single;
+      expect(_argument(arguments, '-c:v'), hardware.encoder!.codec);
+      expect(_argument(arguments, '-hwaccel'), 'd3d11va');
+      expect(arguments, isNot(contains('-hwaccel_output_format')));
+      expect(_argument(arguments, '-pix_fmt'), 'nv12');
+      // Each encoder spells the Main tier Level 4.1 differently.
+      expect(_argument(arguments, '-level'), level);
+      expect(
+        arguments,
+        contains(
+          hardware.encoder == HevcEncoder.amf ? '-profile_tier' : '-tier',
+        ),
+      );
+      for (final file in outputDirectory.listSync()) {
+        file.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('NVENC without B-frame support uses the basic option set', () async {
+    final invocations = <List<String>>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess()..finish();
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: const HardwareSupport(
+        encoder: HevcEncoder.nvenc,
+        decoder: HardwareDecoder.cuda,
+        basicEncoderFeatures: true,
+      ),
+    );
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    final arguments = invocations.single;
+    expect(_argument(arguments, '-bf'), '0');
+    expect(_argument(arguments, '-b_ref_mode'), 'disabled');
+    expect(_argument(arguments, '-temporal-aq'), '0');
+  });
+
+  test('GPU size retries lower the rate the encoder received', () async {
+    final invocations = <List<String>>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        _writeOutput(
+          arguments,
+          workingDirectory!,
+          oversized: invocations.length == 1,
+        );
+        return _EncodeProcess()..finish();
+      },
+      video: _gpuVideo,
+      plan: const ExportPlan(
+        width: 1920,
+        height: 1080,
+        frameRate: 60,
+        videoBitRate: 35000000,
+        audioBitRate: 128000,
+        encoder: HevcEncoder.nvenc,
+      ),
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    // The first attempt is capped at 30 Mb/s, so the retry must go below it.
+    expect(_argument(invocations.first, '-b:v'), '30000000');
+    expect(int.parse(_argument(invocations.last, '-b:v')), lessThan(30000000));
+  });
+
+  test(
+    'GPU exports that miss the budget at the minimum rate use x265',
+    () async {
+      final invocations = <List<String>>[];
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          invocations.add(arguments);
+          // GPU rate control cannot reach the tiny budget of a long clip.
+          _writeOutput(
+            arguments,
+            workingDirectory!,
+            bytes: arguments.contains('hevc_nvenc') ? 40000000 : null,
+          );
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: const ExportPlan(
+          width: 1280,
+          height: 720,
+          frameRate: 60,
+          videoBitRate: 20000,
+          audioBitRate: 128000,
+          encoder: HevcEncoder.nvenc,
+        ),
+        hardware: _nvidia,
+      );
+      addTearDown(session.dispose);
+
+      await session.start();
+
+      expect(session.status, ExportStatus.succeeded);
+      expect(invocations.map((arguments) => _argument(arguments, '-c:v')), [
+        'hevc_nvenc',
+        'libx265',
+        'libx265',
+      ]);
+      expect(await session.output!.readAsString(), 'final encode');
+    },
+  );
+
+  test('cancelling during a failing GPU attempt does not start x265', () async {
+    final invocations = <List<String>>[];
+    late final ExportSession session;
+    session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        unawaited(session.cancel());
+        return _EncodeProcess(diagnostics: 'encoder stopped\n')..finish(1);
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    expect(session.status, ExportStatus.cancelled);
+    expect(invocations.map((arguments) => _argument(arguments, '-c:v')), [
+      'hevc_nvenc',
+    ]);
+    expect(await outputDirectory.list().toList(), isEmpty);
+  });
+
+  test('a decoder failure during a pass-two retry reruns pass one', () async {
+    final invocations = <List<String>>[];
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        invocations.add(arguments);
+        if (invocations.length == 3) {
+          return _EncodeProcess(diagnostics: 'decoder lost\n')..finish(1);
+        }
+        _writeOutput(
+          arguments,
+          workingDirectory!,
+          oversized: invocations.length == 2,
+        );
+        return _EncodeProcess()..finish();
+      },
+      plan: const ExportPlan(
+        width: 1280,
+        height: 720,
+        frameRate: 30,
+        videoBitRate: 2000000,
+        audioBitRate: 128000,
+      ),
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+
+    await session.start();
+
+    expect(session.status, ExportStatus.succeeded);
+    String describe(List<String> arguments) =>
+        '${arguments.contains('-hwaccel') ? 'gpu' : 'cpu'} '
+        '${_argument(arguments, '-x265-params').split(':').first}';
+    // Statistics from the hardware decoder are not reused after switching
+    // to the software decoder.
+    expect(invocations.map(describe), [
+      'gpu pass=1',
+      'gpu pass=2',
+      'gpu pass=2',
+      'cpu pass=1',
+      'cpu pass=2',
+    ]);
+  });
 
   test('encoder failure removes partial output and temporary files', () async {
     final session = _session(outputDirectory, (
@@ -222,19 +775,50 @@ ExportSession _session(
   Directory outputDirectory,
   EncodeProcessStarter startProcess, {
   Future<void> Function()? prepare,
+  VideoInfo video = _video,
+  ExportPlan plan = _plan,
+  HardwareSupport hardware = HardwareSupport.none,
 }) => ExportSession.forClip(
   engine: VideoEngine.withTools(
     ffmpeg: 'ffmpeg',
     ffprobe: 'ffprobe',
     startEncodeProcess: startProcess,
+    hardware: hardware,
   ),
-  video: _video,
+  video: video,
   start: Duration.zero,
   end: _clipDuration,
-  plan: _plan,
+  plan: plan,
   outputDirectory: outputDirectory,
   prepare: prepare,
 );
+
+/// Simulates FFmpeg output: an MP4 for output passes, statistics otherwise.
+void _writeOutput(
+  List<String> arguments,
+  String workingDirectory, {
+  bool oversized = false,
+  int? bytes,
+}) {
+  final work = Directory(workingDirectory);
+  if (arguments[arguments.length - 2] != 'mp4') {
+    File.fromUri(work.uri.resolve('x265-pass.log'))
+        .writeAsStringSync('encoder statistics');
+    return;
+  }
+  final candidate = File.fromUri(work.uri.resolve(arguments.last));
+  final size = bytes ?? (oversized ? ExportPlan.maxOutputBytes + 4096 : null);
+  if (size == null) {
+    candidate.writeAsStringSync('final encode');
+    return;
+  }
+  final file = candidate.openSync(mode: FileMode.write);
+  try {
+    file.truncateSync(size);
+  } finally {
+    file.closeSync();
+  }
+}
 
 String _argument(List<String> arguments, String option) =>
     arguments[arguments.indexOf(option) + 1];

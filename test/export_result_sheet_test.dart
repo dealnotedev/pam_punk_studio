@@ -190,6 +190,95 @@ void main() {
     expect(disposed, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  _gpuProgressTest();
+}
+
+void _gpuProgressTest() {
+  testWidgets('GPU exports show retries and the CPU fallback', (tester) async {
+    final task = _TestEncodeTask();
+    const gpuPlan = ExportPlan(
+      width: 1920,
+      height: 1080,
+      frameRate: 60,
+      videoBitRate: 7000000,
+      audioBitRate: 128000,
+      encoder: HevcEncoder.nvenc,
+    );
+    late ValueChanged<EncodeProgress> reportProgress;
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: gpuPlan,
+      startEncoding: (onProgress) {
+        reportProgress = onProgress;
+        return task;
+      },
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        // The progress effect animates continuously unless motion is reduced.
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                unawaited(showExportSheet(context, session: session));
+                unawaited(session.start());
+              },
+              child: const Text('Open export'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open export'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('NVENC · 7 Mb/s target'), findsOneWidget);
+
+    reportProgress(
+      const EncodeProgress(
+        attempt: 2,
+        pass: 1,
+        passCount: 1,
+        fraction: 0.5,
+        plan: gpuPlan,
+        speed: '3.1x',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('GPU encoding · Retry 1 · 3.1x'), findsOneWidget);
+    expect(find.textContaining('uses the CPU'), findsNothing);
+
+    reportProgress(
+      EncodeProgress(
+        attempt: 1,
+        pass: 1,
+        fraction: 0.2,
+        plan: gpuPlan.withEncoder(HevcEncoder.x265),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Pass 1 of 2'), findsOneWidget);
+    expect(
+      find.text('The GPU encoder failed, so this export uses the CPU.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('x265 · 7 Mb/s target'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    task.completion.completeError(const EncodeCancelled());
+    await session.cancel();
+    await tester.pumpAndSettle();
+  });
 }
 
 final class _TestEncodeTask implements EncodeTask {

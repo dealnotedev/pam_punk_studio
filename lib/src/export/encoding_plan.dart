@@ -1,5 +1,20 @@
 import 'dart:math' as math;
 
+/// HEVC encoders that exports can use.
+enum HevcEncoder {
+  x265('libx265'),
+  nvenc('hevc_nvenc'),
+  qsv('hevc_qsv'),
+  amf('hevc_amf');
+
+  const HevcEncoder(this.codec);
+
+  /// The FFmpeg encoder name.
+  final String codec;
+
+  bool get isHardware => this != x265;
+}
+
 final class ExportPlan {
   const ExportPlan({
     required this.width,
@@ -8,24 +23,51 @@ final class ExportPlan {
     required this.videoBitRate,
     required this.audioBitRate,
     this.crf,
+    this.encoder = HevcEncoder.x265,
   });
 
   static const maxOutputBytes = 20000000;
   static const containerBitRate = 24000;
   static const minimumVideoBitRate = 16000;
-  static const retryTargetBytes = 19400000;
-  static const _initialTargetBytes = 19600000;
+  static const targetOutputBytes = 19000000;
+
+  /// The HEVC Level 5.1 Main tier bitrate limit. Capping peaks here keeps
+  /// short exports at a level that common hardware decoders accept.
+  static const maximumVideoBitRate = 40000000;
+  static const _maximumPlanningBytes = 19600000;
+  static const _maximumHardwareTargetBitRate = 30000000;
   static const _qualityCrf = 20;
+
+  /// Budgets at or above this density rarely reach the CRF bitrate ceiling.
+  /// Below it, two-pass encoding spends the budget where the clip needs it.
+  static const _qualityBitsPerPixel = 0.15;
   static const _minimumEncoderEdge = 16;
 
   final int width;
   final int height;
   final double frameRate;
 
-  /// The two-pass bitrate, used only as a fallback target when CRF is set.
+  /// The target video bitrate, including the buffer allowance in quality mode.
   final int videoBitRate;
   final int audioBitRate;
+
+  /// The x265 constant rate factor. Null selects two-pass encoding for x265.
+  /// Hardware encoders always use single-pass VBR at [videoBitRate].
   final int? crf;
+  final HevcEncoder encoder;
+
+  double get bitsPerPixel => videoBitRate / (width * height * frameRate);
+
+  /// The output frame rate as an exact FFmpeg rational where possible.
+  String get frameRateArgument {
+    final integer = frameRate.round();
+    if ((frameRate - integer).abs() < 1e-6) return '$integer';
+    final ntsc = (frameRate * 1.001).round();
+    if ((frameRate - ntsc * 1000 / 1001).abs() < 1e-6) {
+      return '${ntsc * 1000}/1001';
+    }
+    return '$frameRate';
+  }
 
   static ExportPlan? forClip({
     required Duration duration,
@@ -33,6 +75,7 @@ final class ExportPlan {
     double? frameRate,
     int? sourceBitRate,
     required bool hasAudio,
+    HevcEncoder encoder = HevcEncoder.x265,
   }) {
     final microseconds = duration.inMicroseconds;
     if (microseconds <= 0) return null;
@@ -40,16 +83,30 @@ final class ExportPlan {
     final source = frameSize ?? (width: 1280, height: 720);
     if (source.width < 2 || source.height < 2) return null;
     final sourceFps = frameRate != null && frameRate.isFinite && frameRate > 0
-        ? frameRate
+        ? _standardFrameRate(frameRate)
         : 30.0;
-    final fps = math.min(sourceFps, 60.0);
-    final availableBitRate =
-        _initialTargetBytes * 8000000 ~/ microseconds - containerBitRate;
+    // Halve 119.88 fps captures to 59.94 fps instead of dropping frames
+    // unevenly.
+    final fps = sourceFps <= 60
+        ? sourceFps
+        : _isNtscRate(sourceFps)
+        ? 60000 / 1001
+        : 60.0;
+    final maximumBitRate =
+        _maximumPlanningBytes * 8000000 ~/ microseconds - containerBitRate;
     final audioBitRate = hasAudio
-        ? (availableBitRate ~/ 8).clamp(24000, 128000)
+        ? (maximumBitRate ~/ 8).clamp(24000, 128000)
         : 0;
-    final videoBudget = availableBitRate - audioBitRate;
-    if (videoBudget < minimumVideoBitRate) return null;
+    if (maximumBitRate - audioBitRate < minimumVideoBitRate) return null;
+
+    // Keep more headroom for encoder and muxer variance. Trims near the
+    // duration limit can use the minimum supported video bitrate.
+    final videoBudget = math.max(
+      minimumVideoBitRate,
+      targetOutputBytes * 8000000 ~/ microseconds -
+          containerBitRate -
+          audioBitRate,
+    );
 
     final high = _fit(source, shortEdge: 1080, longEdge: 1920);
     final highRate = _qualityBitRate(
@@ -64,10 +121,6 @@ final class ExportPlan {
     final frame = videoBudget >= highRate ~/ 2
         ? high
         : _fit(source, shortEdge: 720, longEdge: 1280);
-    final qualityRate = frame == high
-        ? highRate
-        : _qualityBitRate(frame, fps, source, sourceFps, sourceBitRate);
-    final useCrf = videoBudget >= qualityRate;
 
     return ExportPlan(
       width: frame.width,
@@ -75,17 +128,167 @@ final class ExportPlan {
       frameRate: fps,
       videoBitRate: videoBudget,
       audioBitRate: audioBitRate,
-      crf: useCrf ? _qualityCrf : null,
+      crf: encoder.isHardware
+          ? null
+          : _crfFor(frame.width, frame.height, fps, videoBudget),
+      encoder: encoder,
     );
   }
 
+  /// Keeps the frame, audio, and encoder. A fixed bitrate replaces CRF.
   ExportPlan withVideoBitRate(int bitRate) => ExportPlan(
     width: width,
     height: height,
     frameRate: frameRate,
     videoBitRate: bitRate,
     audioBitRate: audioBitRate,
+    encoder: encoder,
   );
+
+  /// Keeps the frame and budget, and chooses the rate control for [encoder].
+  ExportPlan withEncoder(HevcEncoder encoder) => ExportPlan(
+    width: width,
+    height: height,
+    frameRate: frameRate,
+    videoBitRate: videoBitRate,
+    audioBitRate: audioBitRate,
+    crf: encoder.isHardware
+        ? null
+        : _crfFor(width, height, frameRate, videoBitRate),
+    encoder: encoder,
+  );
+
+  ({int crf, int maxBitRate, int bufferBits})? qualityRateControl(
+    Duration duration,
+  ) {
+    final quality = crf;
+    if (quality == null || encoder.isHardware) return null;
+
+    final microseconds = duration.inMicroseconds;
+    final frameMicroseconds = (Duration.microsecondsPerSecond / frameRate)
+        .clamp(1, microseconds)
+        .ceil();
+    final bufferMicroseconds = math.max(
+      Duration.microsecondsPerSecond ~/ 2,
+      frameMicroseconds,
+    );
+    // Reserve the whole VBV buffer within the video budget for the clip.
+    final maxBitRate = math.min(
+      maximumVideoBitRate,
+      videoBitRate * microseconds ~/ (microseconds + bufferMicroseconds),
+    );
+    final bufferBits =
+        maxBitRate * bufferMicroseconds ~/ Duration.microsecondsPerSecond;
+    return (crf: quality, maxBitRate: maxBitRate, bufferBits: bufferBits);
+  }
+
+  /// The lowest HEVC level whose Main tier supports this frame, frame rate,
+  /// and peak bitrate. Hardware encoders may otherwise choose the High tier
+  /// for short, high-bitrate exports, which some decoders reject.
+  ///
+  /// [name] is the dotted level, such as `4.1`. [idc] is general_level_idc,
+  /// which is 30 times the level.
+  ({String name, int idc}) mainTierLevel(int peakBitRate) {
+    // Level limits apply to the coded picture, which HEVC pads to multiples
+    // of the minimum coding block size of 8.
+    final pictureSize = ((width + 7) & ~7) * ((height + 7) & ~7);
+    final sampleRate = pictureSize * frameRate;
+    for (final level in _hevcLevels) {
+      if (pictureSize <= level.maxPictureSize &&
+          sampleRate <= level.maxSampleRate &&
+          peakBitRate <= level.maxBitRate) {
+        return (name: level.name, idc: level.idc);
+      }
+    }
+    final highest = _hevcLevels.last;
+    return (name: highest.name, idc: highest.idc);
+  }
+
+  // Main tier limits from ITU-T H.265 Table A.8. The CPB size limit at each
+  // of these levels equals its bitrate limit in bits.
+  static const _hevcLevels = [
+    (
+      name: '3',
+      idc: 90,
+      maxPictureSize: 552960,
+      maxSampleRate: 16588800,
+      maxBitRate: 6000000,
+    ),
+    (
+      name: '3.1',
+      idc: 93,
+      maxPictureSize: 983040,
+      maxSampleRate: 33177600,
+      maxBitRate: 10000000,
+    ),
+    (
+      name: '4',
+      idc: 120,
+      maxPictureSize: 2228224,
+      maxSampleRate: 66846720,
+      maxBitRate: 12000000,
+    ),
+    (
+      name: '4.1',
+      idc: 123,
+      maxPictureSize: 2228224,
+      maxSampleRate: 133693440,
+      maxBitRate: 20000000,
+    ),
+    (
+      name: '5',
+      idc: 150,
+      maxPictureSize: 8912896,
+      maxSampleRate: 267386880,
+      maxBitRate: 25000000,
+    ),
+    (
+      name: '5.1',
+      idc: 153,
+      maxPictureSize: 8912896,
+      maxSampleRate: 534773760,
+      maxBitRate: 40000000,
+    ),
+  ];
+
+  /// Single-pass VBR limits for hardware encoders. Hardware rate control
+  /// follows the target only approximately, so the engine checks the size.
+  ({int targetBitRate, int maxBitRate, int bufferBits})
+  get hardwareRateControl {
+    final target = math.min(videoBitRate, _maximumHardwareTargetBitRate);
+    final peak = math.min(target * 2, maximumVideoBitRate);
+    return (targetBitRate: target, maxBitRate: peak, bufferBits: peak);
+  }
+
+  static int? _crfFor(int width, int height, double fps, int videoBitRate) =>
+      videoBitRate >= width * height * fps * _qualityBitsPerPixel
+      ? _qualityCrf
+      : null;
+
+  // Recorders report averages such as 59.99977 for 60 fps captures; NVIDIA
+  // recordings deviate from 60 by up to 0.016%. A standard rate keeps the
+  // output time base clean. The 0.05% window cannot reach from 60 to 59.94,
+  // which are 0.1% apart.
+  static double _standardFrameRate(double fps) {
+    const tolerance = 0.0005;
+    final integer = fps.roundToDouble();
+    if ((fps - integer).abs() <= fps * tolerance) return integer;
+    final ntscBase = (fps * 1.001).round();
+    final ntsc = ntscBase * 1000 / 1001;
+    if (_ntscBases.contains(ntscBase) &&
+        (fps - ntsc).abs() <= fps * tolerance) {
+      return ntsc;
+    }
+    return fps;
+  }
+
+  static const _ntscBases = {24, 30, 48, 60, 120, 240};
+
+  static bool _isNtscRate(double fps) {
+    final base = (fps * 1.001).roundToDouble();
+    return fps != fps.roundToDouble() &&
+        (fps - base * 1000 / 1001).abs() < 1e-6;
+  }
 
   static ({int width, int height}) _fit(
     ({int width, int height}) source, {
@@ -108,7 +311,8 @@ final class ExportPlan {
       }
     }
 
-    // libx265 requires at least 16 pixels per edge and even 4:2:0 dimensions.
+    // HEVC encoders require at least 16 pixels per edge and even 4:2:0
+    // dimensions.
     return (
       width: math.max(_minimumEncoderEdge, width & ~1),
       height: math.max(_minimumEncoderEdge, height & ~1),
@@ -122,9 +326,8 @@ final class ExportPlan {
     double sourceFps,
     int? sourceBitRate,
   ) {
-    // The rate is a planning estimate for moving footage, not a requirement
-    // imposed on the CRF encode. Whole-source average bitrate is a weak signal
-    // for a trim, so bound its influence to leave room for bursts of motion.
+    // Whole-source average bitrate is a weak estimate for a trim. Bound its
+    // influence when choosing the resolution.
     final baseline = math.max(
       minimumVideoBitRate,
       (frame.width * frame.height * math.max(1.0, fps) * 0.08).round(),

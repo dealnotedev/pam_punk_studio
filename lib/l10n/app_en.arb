@@ -136,6 +136,20 @@
     }
   },
   "exportNoAudio": "No audio",
+  "exportEncoderX265": "x265",
+  "exportEncoderNvenc": "NVENC",
+  "exportEncoderQsv": "Quick Sync",
+  "exportEncoderAmf": "AMF",
+  "exportEncoderPending": "GPU",
+  "exportCheckingGpu": "Checking the GPU…",
+  "exportSpeed": "Export speed",
+  "exportSpeedFast": "Fast",
+  "exportSpeedQuality": "Quality",
+  "exportSpeedFastTooltip": "Encode on the GPU. Many times faster, with slightly less detail in longer clips.",
+  "exportSpeedQualityTooltip": "Encode with x265 on the CPU. Best detail, but slower.",
+  "exportSpeedNoGpu": "No supported GPU encoder was found. Exports use the CPU.",
+  "exportSpeedDriverOutdated": "GPU encoding needs NVIDIA driver 610 or newer, which supports GeForce GTX 16 and RTX 20 series cards and later. Update the driver and restart the app.",
+  "exportCpuFallback": "The GPU encoder failed, so this export uses the CPU.",
   "exportSizeLimit": "< {size} MB",
   "@exportSizeLimit": {
     "placeholders": {
@@ -164,6 +178,14 @@
       "totalPasses": {
         "type": "int"
       },
+      "retries": {
+        "type": "int"
+      }
+    }
+  },
+  "encodingHardwareProgress": "GPU encoding{retries, plural, =0{} other{ · Retry {retries}}}",
+  "@encodingHardwareProgress": {
+    "placeholders": {
       "retries": {
         "type": "int"
       }

@@ -15,7 +15,48 @@ void main() {
     expect((plan.width, plan.height), (1920, 1080));
     expect(plan.frameRate, 60);
     expect(plan.crf, 20);
-    expect(_estimatedBytes(plan, duration), 19600000);
+    expect(_estimatedBytes(plan, duration), 19000000);
+  });
+
+  test('quality rate control reserves space for the encoder buffer', () {
+    const duration = Duration(seconds: 6);
+    final plan = ExportPlan.forClip(
+      duration: duration,
+      frameSize: (width: 3840, height: 2160),
+      frameRate: 60,
+      sourceBitRate: 70000000,
+      hasAudio: true,
+    )!;
+
+    expect(plan.videoBitRate, 25181333);
+    expect(plan.qualityRateControl(duration), (
+      crf: 20,
+      maxBitRate: 23244307,
+      bufferBits: 11622153,
+    ));
+  });
+
+  test('quality limits fit FFmpeg options even for very short trims', () {
+    for (final duration in [
+      const Duration(milliseconds: 1),
+      const Duration(milliseconds: 100),
+    ]) {
+      final plan = ExportPlan.forClip(duration: duration, hasAudio: true)!;
+      final limits = plan.qualityRateControl(duration)!;
+
+      expect(
+        limits.maxBitRate,
+        inInclusiveRange(1000, ExportPlan.maximumVideoBitRate),
+      );
+      expect(limits.bufferBits, inInclusiveRange(1000, 0x7fffffff));
+      expect(
+        limits.maxBitRate * duration.inMicroseconds ~/ 1000000 +
+            limits.bufferBits,
+        lessThanOrEqualTo(
+          plan.videoBitRate * duration.inMicroseconds ~/ 1000000,
+        ),
+      );
+    }
   });
 
   test('a longer high-motion selection trades resolution for detail', () {
@@ -31,8 +72,9 @@ void main() {
     expect((plan.width, plan.height), (1280, 720));
     expect(plan.frameRate, 60);
     expect(plan.crf, isNull);
+    expect(plan.qualityRateControl(duration), isNull);
     expect(plan.audioBitRate, 128000);
-    expect(_estimatedBytes(plan, duration), 19599997.5);
+    expect(_estimatedBytes(plan, duration), 18999997.5);
   });
 
   test('small sources keep their native rate and are not enlarged', () {
@@ -78,17 +120,130 @@ void main() {
     expect((wide.width, wide.height), (1920, 810));
   });
 
-  test('source bitrate guides the choice of quality or two-pass mode', () {
-    ExportPlan planAt(int sourceBitRate) => ExportPlan.forClip(
-      duration: const Duration(seconds: 20),
+  test('bits per pixel choose between quality and two-pass mode', () {
+    ExportPlan planFor(Duration duration, {int? sourceBitRate}) =>
+        ExportPlan.forClip(
+          duration: duration,
+          frameSize: (width: 1920, height: 1080),
+          frameRate: 60,
+          sourceBitRate: sourceBitRate,
+          hasAudio: false,
+        )!;
+
+    final short = planFor(const Duration(seconds: 8));
+    final long = planFor(const Duration(seconds: 20));
+    expect(short.bitsPerPixel, greaterThanOrEqualTo(0.15));
+    expect(short.crf, 20);
+    expect(long.bitsPerPixel, lessThan(0.15));
+    expect(long.crf, isNull);
+    // A low source bitrate does not predict the trim's complexity.
+    expect(
+      planFor(const Duration(seconds: 20), sourceBitRate: 4000000).crf,
+      isNull,
+    );
+  });
+
+  test('hardware plans keep the frame and budget without CRF', () {
+    const duration = Duration(seconds: 4);
+    ExportPlan planWith(HevcEncoder encoder) => ExportPlan.forClip(
+      duration: duration,
+      frameSize: (width: 3840, height: 2160),
+      frameRate: 60,
+      sourceBitRate: 70000000,
+      hasAudio: true,
+      encoder: encoder,
+    )!;
+
+    final software = planWith(HevcEncoder.x265);
+    final hardware = planWith(HevcEncoder.nvenc);
+    expect(hardware.encoder, HevcEncoder.nvenc);
+    expect(hardware.crf, isNull);
+    expect(hardware.qualityRateControl(duration), isNull);
+    expect(
+      (hardware.width, hardware.height),
+      (software.width, software.height),
+    );
+    expect(hardware.videoBitRate, software.videoBitRate);
+    expect(hardware.hardwareRateControl, (
+      targetBitRate: 30000000,
+      maxBitRate: ExportPlan.maximumVideoBitRate,
+      bufferBits: ExportPlan.maximumVideoBitRate,
+    ));
+
+    final fallback = hardware.withEncoder(HevcEncoder.x265);
+    expect(fallback.encoder, HevcEncoder.x265);
+    expect(fallback.crf, 20);
+    expect(fallback.videoBitRate, hardware.videoBitRate);
+  });
+
+  test('hardware peaks stay within twice the target bitrate', () {
+    final plan = ExportPlan.forClip(
+      duration: const Duration(seconds: 30),
       frameSize: (width: 1920, height: 1080),
       frameRate: 60,
-      sourceBitRate: sourceBitRate,
+      hasAudio: true,
+      encoder: HevcEncoder.qsv,
+    )!;
+
+    final rates = plan.hardwareRateControl;
+    expect(rates.targetBitRate, plan.videoBitRate);
+    expect(rates.maxBitRate, plan.videoBitRate * 2);
+    expect(rates.bufferBits, rates.maxBitRate);
+  });
+
+  test('hardware exports signal the Main tier of a sufficient level', () {
+    ExportPlan planFor(int width, int height, double frameRate) => ExportPlan(
+      width: width,
+      height: height,
+      frameRate: frameRate,
+      videoBitRate: 1000000,
+      audioBitRate: 0,
+      encoder: HevcEncoder.nvenc,
+    );
+
+    final fullHd = planFor(1920, 1080, 60);
+    expect(fullHd.mainTierLevel(14000000), (name: '4.1', idc: 123));
+    expect(fullHd.mainTierLevel(20000000), (name: '4.1', idc: 123));
+    expect(fullHd.mainTierLevel(25000000), (name: '5', idc: 150));
+    expect(fullHd.mainTierLevel(37696000), (name: '5.1', idc: 153));
+    expect(fullHd.mainTierLevel(ExportPlan.maximumVideoBitRate), (
+      name: '5.1',
+      idc: 153,
+    ));
+    final hd = planFor(1280, 720, 60);
+    expect(hd.mainTierLevel(9829332).name, '4');
+    expect(hd.mainTierLevel(15000000).name, '4.1');
+    expect(planFor(1280, 720, 30).mainTierLevel(5000000).name, '3.1');
+    expect(planFor(640, 360, 30).mainTierLevel(4000000), (name: '3', idc: 90));
+    // The coded picture is padded to multiples of 8, so 1282 x 766 exceeds
+    // the Level 3.1 picture size that 1280 x 766 still fits.
+    expect(planFor(1280, 766, 30).mainTierLevel(4000000).name, '3.1');
+    expect(planFor(1282, 766, 30).mainTierLevel(4000000).name, '4');
+    expect(planFor(1080, 1920, 60).mainTierLevel(14000000).name, '4.1');
+  });
+
+  test('recorded frame rates snap to standard rates', () {
+    ExportPlan planAt(double frameRate) => ExportPlan.forClip(
+      duration: const Duration(seconds: 10),
+      frameSize: (width: 1920, height: 1080),
+      frameRate: frameRate,
       hasAudio: false,
     )!;
 
-    expect(planAt(4000000).crf, 20);
-    expect(planAt(18000000).crf, isNull);
+    expect(planAt(59.99977).frameRate, 60);
+    expect(planAt(59.99977).frameRateArgument, '60');
+    // The widest deviation measured in NVIDIA recordings.
+    expect(planAt(60.00965).frameRateArgument, '60');
+    expect(planAt(59.99361).frameRateArgument, '60');
+    expect(planAt(60000 / 1001).frameRateArgument, '60000/1001');
+    expect(planAt(30000 / 1001).frameRateArgument, '30000/1001');
+    expect(planAt(29.97).frameRateArgument, '30000/1001');
+    expect(planAt(24000 / 1001).frameRateArgument, '24000/1001');
+    expect(planAt(25).frameRateArgument, '25');
+    expect(planAt(47.5).frameRateArgument, '47.5');
+    // Higher rates are reduced to 60 fps, or halved to 59.94 fps for NTSC.
+    expect(planAt(144).frameRateArgument, '60');
+    expect(planAt(120000 / 1001).frameRateArgument, '60000/1001');
   });
 
   test('zero and unaffordable selections cannot be planned', () {
@@ -97,23 +252,38 @@ void main() {
     }
   });
 
-  test('a bitrate retry preserves dimensions, frame rate, and audio', () {
-    const original = ExportPlan(
-      width: 1920,
-      height: 1080,
-      frameRate: 30,
-      videoBitRate: 6500000,
-      audioBitRate: 128000,
-      crf: 20,
-    );
+  test('long selections can still use the minimum video bitrate', () {
+    const duration = Duration(minutes: 40);
+    final plan = ExportPlan.forClip(duration: duration, hasAudio: true)!;
 
-    final retry = original.withVideoBitRate(3000000);
+    expect(plan.videoBitRate, ExportPlan.minimumVideoBitRate);
+    expect(_estimatedBytes(plan, duration), 19200000);
+  });
 
-    expect((retry.width, retry.height), (original.width, original.height));
-    expect(retry.frameRate, original.frameRate);
-    expect(retry.audioBitRate, original.audioBitRate);
-    expect(retry.videoBitRate, 3000000);
-    expect(retry.crf, isNull);
+  test('a bitrate retry preserves the frame, audio, and encoder', () {
+    for (final (encoder, crf) in [
+      (HevcEncoder.x265, 20),
+      (HevcEncoder.nvenc, null),
+    ]) {
+      final original = ExportPlan(
+        width: 1920,
+        height: 1080,
+        frameRate: 30,
+        videoBitRate: 6500000,
+        audioBitRate: 128000,
+        crf: crf,
+        encoder: encoder,
+      );
+
+      final retry = original.withVideoBitRate(3000000);
+
+      expect((retry.width, retry.height), (original.width, original.height));
+      expect(retry.frameRate, original.frameRate);
+      expect(retry.audioBitRate, original.audioBitRate);
+      expect(retry.videoBitRate, 3000000);
+      expect(retry.crf, isNull);
+      expect(retry.encoder, encoder);
+    }
   });
 }
 
