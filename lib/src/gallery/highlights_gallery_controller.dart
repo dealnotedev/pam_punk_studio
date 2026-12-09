@@ -15,6 +15,10 @@ class HighlightsGalleryController
   Future<void>? _refreshWork;
   bool _discoveryRequested = false;
   bool _disposed = false;
+  String? _publishingRecycledPath;
+
+  /// The deleted path during its synchronous notification to visible galleries.
+  String? get publishingRecycledPath => _publishingRecycledPath;
 
   void start() {
     if (_disposed || _timer != null) return;
@@ -49,6 +53,24 @@ class HighlightsGalleryController
   Future<void> addFolder(String path) async {
     if (_disposed) return;
     if (await _library.addFolder(path)) await refresh(discover: true);
+  }
+
+  void removeRecycledClip(String path) {
+    if (_disposed) return;
+    // Discard a scan already in flight, which may still contain this file.
+    unawaited(refresh(discover: true));
+    _publishingRecycledPath = path;
+    try {
+      final next = value?.withoutClip(path);
+      if (identical(next, value)) {
+        // A scrolling gallery may still be displaying an older scan.
+        notifyListeners();
+      } else {
+        value = next;
+      }
+    } finally {
+      _publishingRecycledPath = null;
+    }
   }
 
   bool _sameScan(GameplayRecordingScan? previous, GameplayRecordingScan next) {

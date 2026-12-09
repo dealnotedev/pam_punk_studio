@@ -19,6 +19,21 @@
     }
   },
   "dropSupportedVideo": "Drop a video file such as MP4, MKV, or MOV.",
+  "videoRecycleBin": "Recycle Bin",
+  "videoRecycleRelease": "Release to recycle",
+  "videoRecycled": "Moved {fileName} to the Recycle Bin.",
+  "@videoRecycled": {
+    "placeholders": {
+      "fileName": { "type": "String" }
+    }
+  },
+  "videoRecycleFailed": "Could not move {fileName} to the Recycle Bin. {details}",
+  "@videoRecycleFailed": {
+    "placeholders": {
+      "fileName": { "type": "String" },
+      "details": { "type": "String" }
+    }
+  },
   "backToGallery": "Back to the gallery",
   "highlightsTitle": "Gameplay recordings",
   "highlightsKillBadge": "KILL",

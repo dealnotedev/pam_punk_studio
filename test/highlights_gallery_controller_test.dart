@@ -124,6 +124,34 @@ void main() {
     },
   );
 
+  test('recycled clips are removed before the next scan completes', () async {
+    final folder = createRecordings('recordings');
+    final controller = HighlightsGalleryController(
+      library: RecordingLibrary(
+        discoverSources: () async => [_source(folder)],
+        now: () => now,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    final clip = controller.value!.folders.single.clips.single;
+    await File(clip.path)
+        .rename(File.fromUri(root.uri.resolve('recycled')).path);
+
+    final recycledPaths = <String?>[];
+    controller.addListener(
+      () => recycledPaths.add(controller.publishingRecycledPath),
+    );
+    controller.removeRecycledClip(clip.path);
+    expect(controller.value!.folders, isEmpty);
+    expect(recycledPaths, [clip.path]);
+    expect(controller.publishingRecycledPath, isNull);
+
+    await controller.refresh();
+    expect(controller.value!.folders, isEmpty);
+    expect(recycledPaths, [clip.path]);
+  });
+
   test(
     'disposing during discovery prevents a pending scan from publishing',
     () async {

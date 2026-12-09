@@ -27,6 +27,7 @@ import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
 import '../media/video_engine.dart';
+import '../platform/windows/windows_recycle_bin.dart';
 import 'clip_timeline.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
@@ -252,6 +253,29 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  Future<void> _recycleVideo(
+    String path,
+    Future<void> Function() releasePreview,
+  ) async {
+    if (_busy) return;
+    final filename = File(path).uri.pathSegments.last;
+    try {
+      final recycled = await _viewModel.recycleClip(path, () async {
+        await releasePreview();
+        if (!mounted || _exiting) {
+          throw StateError('The editor is closed.');
+        }
+        await recycleVideoFile(path);
+        _recordingGallery.removeRecycledClip(path);
+      });
+      if (mounted && recycled) _notify(context.l10n.videoRecycled(filename));
+    } catch (error) {
+      if (!mounted || _exiting) return;
+      final l10n = context.l10n;
+      _notify(l10n.videoRecycleFailed(filename, localizedFailure(error, l10n)));
+    }
+  }
+
   void _notify(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -420,12 +444,14 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _gallery({bool showGrid = false}) {
     final enabled = showGrid ? !_busy : !_exporting;
+    final onRecycleClip = Platform.isWindows && !_busy ? _recycleVideo : null;
     final loadCover = _engine?.highlightCover;
     final error = _viewModel.state.current.error;
     final sidebar = _sidebarGallery;
     if (!showGrid &&
         sidebar != null &&
         sidebar.enabled == enabled &&
+        sidebar.onRecycleClip == onRecycleClip &&
         sidebar.loadCover == loadCover) {
       return sidebar;
     }
@@ -437,6 +463,7 @@ class _ClipEditorState extends State<ClipEditor> {
       selection: _selectedClip,
       loadCover: loadCover,
       controller: _recordingGallery,
+      onRecycleClip: onRecycleClip,
       onPickVideo: showGrid ? _pickVideo : null,
       onOpen: (path) {
         if (_busy) return;

@@ -11,6 +11,7 @@ import '../app/ui/buttons.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../app/ui/video_recycle_drag.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
@@ -22,6 +23,7 @@ class HighlightsGallery extends StatefulWidget {
   const HighlightsGallery({
     super.key,
     required this.onOpen,
+    this.onRecycleClip,
     this.selectedPath,
     this.selection,
     this.initialFolder,
@@ -42,6 +44,11 @@ class HighlightsGallery extends StatefulWidget {
   static bool accepts(String path) => acceptsGameplayRecordingVideo(path);
 
   final ValueChanged<String> onOpen;
+  final Future<void> Function(
+    String path,
+    Future<void> Function() releasePreview,
+  )?
+  onRecycleClip;
   final String? selectedPath;
   final ValueListenable<String?>? selection;
   final String? initialFolder;
@@ -112,12 +119,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   final _covers = <GameplayRecordingClip, Future<File?>>{};
   final _scrollController = ScrollController();
   Future<void> _coverQueue = Future<void>.value();
+  ({String path, Future<File?> result})? _activeCover;
   late HighlightsGalleryController _controller;
   GameplayRecordingScan? _visibleScan;
   bool _choosingFolder = false;
   bool _hoverAllowed = false;
   bool _scrolling = false;
   bool _hoverClearScheduled = false;
+  String? _recyclingPath;
   String? _scrubbingPath;
   GalleryHoverPlayback? _hover;
 
@@ -174,10 +183,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   }
 
   void _showLatestScan() {
-    final next = _controller.value;
-    if (next == _visibleScan || (!_initialScan && (_scrolling || _belowTop))) {
-      return;
+    var next = _controller.value;
+    if (!_initialScan && (_scrolling || _belowTop)) {
+      final recycledPath = _controller.publishingRecycledPath;
+      if (recycledPath == null) return;
+      next = _visibleScan!.withoutClip(recycledPath);
     }
+    if (next == _visibleScan) return;
     _clearHover();
     setState(() => _visibleScan = next);
   }
@@ -274,6 +286,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
     final cached = _covers.remove(clip);
     if (cached != null) return _covers[clip] = cached;
+    if (_recyclingPath == clip.path) return null;
     if (_covers.length >= _coverCacheSize) {
       _covers.remove(_covers.keys.first);
     }
@@ -281,14 +294,41 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     late final Future<File?> cover;
     cover = _coverQueue.then<File?>((_) async {
       if (!mounted || !identical(_covers[clip], cover)) return null;
+      if (_recyclingPath == clip.path) {
+        _covers.remove(clip);
+        return null;
+      }
+      _activeCover = (path: clip.path, result: cover);
       try {
         return await load(clip.path);
       } catch (_) {
         return null;
+      } finally {
+        _activeCover = null;
       }
     });
     _coverQueue = cover.then<void>((_) {});
     return _covers[clip] = cover;
+  }
+
+  Future<void> _recycleClip(String path) async {
+    final recycle = widget.onRecycleClip;
+    if (recycle == null || _recyclingPath != null || !widget.enabled) return;
+    _recyclingPath = path;
+    try {
+      await recycle(path, () async {
+        _clearHover();
+        final hover = _hover;
+        final cover = _activeCover;
+        await Future.wait<void>([
+          if (hover != null) hover.releaseForRecycle(),
+          if (cover != null && cover.path == path)
+            cover.result.then<void>((_) {}),
+        ]);
+      });
+    } finally {
+      if (mounted) setState(() => _recyclingPath = null);
+    }
   }
 
   Widget _buildCover(BuildContext context, GameplayRecordingClip clip) {
@@ -927,10 +967,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       ],
     );
     final event = _HighlightEvent.fromFilename(clip.name);
+    final canRecycle = widget.enabled && widget.onRecycleClip != null;
+    final thumbnailKey = canRecycle ? GlobalKey() : null;
+    final cover = _buildCover(context, clip);
     final thumbnail = Stack(
+      key: thumbnailKey,
       fit: StackFit.expand,
       children: [
-        _buildCover(context, clip),
+        cover,
         if (hover != null && allowHover)
           ValueListenableBuilder<String?>(
             valueListenable: hover.visiblePath,
@@ -980,6 +1024,18 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   )
                 : const SizedBox.shrink(),
           );
+    final tapSurface = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: open,
+        mouseCursor: canRecycle ? SystemMouseCursors.grab : null,
+        canRequestFocus: widget.enabled,
+        excludeFromSemantics: true,
+        focusColor: theme.colorScheme.secondary.withValues(alpha: 0.23),
+        hoverColor: Colors.transparent,
+      ),
+    );
     Widget decorate(String? path, Widget child) {
       final selected = _samePath(clip.path, path);
       return Semantics(
@@ -995,19 +1051,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             children: [
               child,
               Positioned.fill(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    borderRadius: radius,
-                    onTap: open,
-                    canRequestFocus: widget.enabled,
-                    excludeFromSemantics: true,
-                    focusColor: theme.colorScheme.secondary.withValues(
-                      alpha: 0.23,
-                    ),
-                    hoverColor: Colors.transparent,
-                  ),
-                ),
+                child: canRecycle
+                    ? VideoRecycleSource(
+                        key: ValueKey(clip.path),
+                        name: clip.name,
+                        thumbnailKey: thumbnailKey,
+                        preview: cover,
+                        onDragStart: _clearHover,
+                        onRecycle: () => _recycleClip(clip.path),
+                        child: tapSurface,
+                      )
+                    : tapSurface,
               ),
               if (seekBar != null)
                 Positioned(
@@ -1043,6 +1097,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           );
     bool startHover() {
       if (!_hoverAllowed ||
+          _recyclingPath != null ||
           _scrolling ||
           (_scrubbingPath != null && _scrubbingPath != clip.path)) {
         return false;

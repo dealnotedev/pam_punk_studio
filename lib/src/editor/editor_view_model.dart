@@ -93,6 +93,7 @@ final class EditorViewModel {
   bool _playPastOutPoint = false;
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
+  final _frameLoads = <Future<void>, String>{};
 
   Observable<EditorState> get state => _state;
 
@@ -117,7 +118,7 @@ final class EditorViewModel {
       final video = await _probe(path);
       if (_disposed) return;
       _replaceClip(video);
-      unawaited(_loadFrames(video, _clipRevision));
+      _startFrameLoad(video);
       try {
         await _playback.open(video.path);
       } catch (error) {
@@ -156,6 +157,76 @@ final class EditorViewModel {
     }
   }
 
+  /// Releases readers of the source before moving it to the Recycle Bin.
+  Future<bool> recycleClip(String path, Future<void> Function() recycle) async {
+    if (_busy) return false;
+    _loading = true;
+    _publish();
+    final video = _video;
+    var stopAttempted = false;
+    var wasPlaying = false;
+    var position = Duration.zero;
+    try {
+      final key = _sourceKey(path);
+      final activeKey = video == null ? null : _sourceKey(video.path);
+      final selected =
+          video != null &&
+          (activeKey == key || await _sameResolvedSource(video.path, path));
+      if (selected) {
+        _requestedSeek = null;
+        _clipRevision++;
+        await _seekWork;
+        if (_disposed) return false;
+        wasPlaying = _playback.isPlaying;
+        position = _playback.position;
+        stopAttempted = true;
+        await _playback.stop();
+      }
+      await Future.wait([
+        for (final entry in _frameLoads.entries)
+          if (entry.value == key || (selected && entry.value == activeKey))
+            entry.key,
+      ]);
+      if (_disposed) return false;
+      await recycle();
+      if (selected && !_disposed) _replaceClip(null);
+      return true;
+    } catch (_) {
+      if (stopAttempted && !_disposed) {
+        try {
+          await _playback.open(video!.path);
+          if (!wasPlaying) await _playback.pause();
+          if (position != Duration.zero) await _playback.seek(position);
+          if (!_disposed) _previewError = null;
+        } catch (error) {
+          if (!_disposed) _setPreviewError(error);
+        }
+        if (!_disposed && _frames.isEmpty) _startFrameLoad(video!);
+      }
+      rethrow;
+    } finally {
+      if (!_disposed) {
+        _loading = false;
+        _publish();
+      }
+    }
+  }
+
+  static Future<bool> _sameResolvedSource(String first, String second) async {
+    try {
+      final firstPath = await File(first).resolveSymbolicLinks();
+      final secondPath = await File(second).resolveSymbolicLinks();
+      return _sourceKey(firstPath) == _sourceKey(secondPath);
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  static String _sourceKey(String path) {
+    final absolute = File(path).absolute.uri.normalizePath().toFilePath();
+    return Platform.isWindows ? absolute.toLowerCase() : absolute;
+  }
+
   void _replaceClip(VideoInfo? video) {
     _clipRevision++;
     _video = video;
@@ -167,6 +238,12 @@ final class EditorViewModel {
     _end = video?.duration ?? Duration.zero;
     _playPastOutPoint = false;
     _publish();
+  }
+
+  void _startFrameLoad(VideoInfo video) {
+    final load = _loadFrames(video, _clipRevision);
+    _frameLoads[load] = _sourceKey(video.path);
+    unawaited(load.then((_) => _frameLoads.remove(load)));
   }
 
   Future<void> _loadFrames(VideoInfo video, int revision) async {

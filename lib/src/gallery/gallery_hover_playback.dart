@@ -55,6 +55,14 @@ class GalleryHoverPlayback {
     _changeRequest(null);
   }
 
+  Future<void> releaseForRecycle() {
+    if (!_disposed) {
+      clear();
+      _enqueue(_release);
+    }
+    return _operations;
+  }
+
   void seek(String path, Duration position) {
     if (_disposed ||
         _requestedPath != path ||

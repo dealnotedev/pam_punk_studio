@@ -57,6 +57,33 @@ class GameplayRecordingScan {
 
   final List<GameplayRecordingFolder> folders;
   final bool hasUnreadableFolders;
+
+  GameplayRecordingScan withoutClip(String path) {
+    if (!folders.any(
+      (folder) => folder.clips.any((clip) => clip.path == path),
+    )) {
+      return this;
+    }
+    final remaining = <GameplayRecordingFolder>[];
+    for (final folder in folders) {
+      final clips = folder.clips.where((clip) => clip.path != path).toList();
+      if (clips.isEmpty) continue;
+      remaining.add(
+        clips.length == folder.clips.length
+            ? folder
+            : GameplayRecordingFolder(
+                path: folder.path,
+                kinds: folder.kinds,
+                clips: List.unmodifiable(clips),
+              ),
+      );
+    }
+    remaining.sort(_compareFolders);
+    return GameplayRecordingScan(
+      folders: List.unmodifiable(remaining),
+      hasUnreadableFolders: hasUnreadableFolders,
+    );
+  }
 }
 
 /// Discovers and scans recording folders and stores manually added folders.

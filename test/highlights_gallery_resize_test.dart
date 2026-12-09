@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,8 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
+import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 
 void main() {
   testWidgets('empty home gallery keeps a single scroll surface', (
@@ -264,10 +268,111 @@ void main() {
   for (final showGrid in [true, false]) {
     final layout = showGrid ? 'grid' : 'sidebar';
     testWidgets(
+      '$layout recycles a dropped clip after its cover releases the file',
+      (tester) => _testGalleryRecycle(tester, showGrid: showGrid),
+    );
+    testWidgets(
       '$layout resizing keeps the decoded highlight cover on screen',
       (tester) => _testGalleryResize(tester, showGrid: showGrid),
     );
   }
+}
+
+Future<void> _testGalleryRecycle(
+  WidgetTester tester, {
+  required bool showGrid,
+}) async {
+  final folder = Directory.systemTemp.createTempSync('pam-punk-recycle-');
+  addTearDown(() => folder.deleteSync(recursive: true));
+  final clip = File.fromUri(folder.uri.resolve('Clip.mp4'))
+    ..writeAsBytesSync([1])
+    ..setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 1)));
+  final preview = _FakeGalleryHoverPlayback();
+  final cover = Completer<File?>();
+  final controller = HighlightsGalleryController(
+    library: RecordingLibrary(initialFolder: folder.path),
+  );
+  addTearDown(controller.dispose);
+  final opened = <String>[];
+  final recycled = <String>[];
+  final source = find.byType(VideoRecycleSource);
+  final bin = find.text('Recycle Bin');
+  var coverStarted = false;
+
+  await tester.runAsync(() async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: VideoRecycleArea(
+          binLabel: 'Recycle Bin',
+          releaseLabel: 'Release to recycle',
+          child: Scaffold(
+            body: HighlightsGallery(
+              showGrid: showGrid,
+              controller: controller,
+              onOpen: opened.add,
+              loadCover: (_) {
+                coverStarted = true;
+                return cover.future;
+              },
+              onRecycleClip: (path, releasePreview) async {
+                await releasePreview();
+                recycled.add(path);
+                clip.renameSync('${clip.path}.recycled');
+                controller.removeRecycledClip(path);
+              },
+              createHoverPlayback: () => preview,
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var attempt = 0; attempt < 100 && !coverStarted; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await tester.pump();
+    }
+  });
+
+  expect(coverStarted, isTrue);
+  final center = tester.getCenter(source);
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: center);
+  await tester.pump();
+  if (showGrid) {
+    final seek = tester.getCenter(find.byType(Slider));
+    await mouse.moveTo(seek);
+    await mouse.down(seek);
+    await mouse.moveBy(const Offset(40, 0));
+    await mouse.up();
+    await tester.pump();
+    expect(preview.seeks, isNotEmpty);
+    expect(bin, findsNothing);
+  }
+
+  await mouse.moveTo(center);
+  await mouse.down(center);
+  await mouse.moveBy(const Offset(42, 10));
+  await tester.pump();
+  expect(bin, findsOneWidget);
+  await mouse.moveTo(tester.getCenter(bin));
+  await mouse.up();
+  await tester.pump();
+  expect(recycled, isEmpty);
+
+  await tester.runAsync(() async {
+    cover.complete(null);
+    await Future<void>.delayed(Duration.zero);
+  });
+  await tester.pump();
+  expect(recycled, [clip.path]);
+  expect(source, findsNothing);
+  expect(opened, isEmpty);
+  if (showGrid) expect(preview.recycleReleases, 1);
+  await mouse.removePointer();
 }
 
 Future<void> _testGalleryResize(
@@ -504,6 +609,7 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
       ));
 
   final seeks = <Duration>[];
+  int recycleReleases = 0;
 
   @override
   void enter(String path) => visiblePath.value = path;
@@ -515,6 +621,12 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
 
   @override
   void clear() => visiblePath.value = null;
+
+  @override
+  Future<void> releaseForRecycle() async {
+    recycleReleases++;
+    clear();
+  }
 
   @override
   void seek(String path, Duration position) {

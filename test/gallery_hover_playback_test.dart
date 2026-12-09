@@ -92,6 +92,35 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets(
+    'recycling waits for the pending preview and releases the player',
+    (tester) async {
+      final opening = Completer<void>();
+      final disposing = Completer<void>();
+      final session = _FakeHoverSession()
+        ..openGate = opening
+        ..disposeGate = disposing;
+      final preview = GalleryHoverPlayback.withSession(() => session);
+      preview.enter('video.mp4');
+      await tester.pump(const Duration(milliseconds: 250));
+
+      var released = false;
+      final release = preview.releaseForRecycle().then((_) => released = true);
+      expect(session.calls, ['open video.mp4']);
+      expect(released, isFalse);
+      opening.complete();
+      await tester.pump();
+      expect(session.calls, ['open video.mp4', 'stop', 'dispose']);
+      expect(released, isFalse);
+
+      disposing.complete();
+      await release;
+      expect(released, isTrue);
+      preview.dispose();
+      await tester.pump();
+    },
+  );
+
   testWidgets('progress follows the player and pending seeks are clamped', (
     tester,
   ) async {
@@ -176,6 +205,7 @@ class _FakeHoverSession implements GalleryHoverSession {
   String? currentPath;
   Completer<void>? openGate;
   Completer<void>? seekGate;
+  Completer<void>? disposeGate;
   Future<void> frame = Future<void>.value();
 
   @override
@@ -219,6 +249,7 @@ class _FakeHoverSession implements GalleryHoverSession {
   @override
   Future<void> dispose() async {
     calls.add('dispose');
+    await disposeGate?.future;
     await positions.close();
     await durationEvents.close();
   }

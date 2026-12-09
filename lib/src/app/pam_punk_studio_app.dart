@@ -12,6 +12,7 @@ import '../platform/windows/windows_explorer.dart';
 import 'desktop_header.dart';
 import 'ui/localized_failure.dart';
 import 'ui/themes.dart';
+import 'ui/video_recycle_drag.dart';
 import 'updates/update_notice.dart';
 import 'updates/update_service.dart';
 
@@ -89,12 +90,16 @@ class PamPunkStudioApp extends StatelessWidget {
       themeMode: ThemeMode.dark,
       theme: Themes.light,
       darkTheme: Themes.dark,
-      builder: (context, child) => DesktopFrame(
-        customFrame: customFrame,
-        onOpenExports: Platform.isWindows
-            ? () => _openExportFolder(context)
-            : null,
-        child: child!,
+      builder: (context, child) => VideoRecycleArea(
+        binLabel: context.l10n.videoRecycleBin,
+        releaseLabel: context.l10n.videoRecycleRelease,
+        child: DesktopFrame(
+          customFrame: customFrame,
+          onOpenExports: Platform.isWindows
+              ? () => _openExportFolder(context)
+              : null,
+          child: child!,
+        ),
       ),
       home: service == null
           ? editor
