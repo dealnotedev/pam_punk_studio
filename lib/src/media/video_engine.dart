@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
+import 'timeline_thumbnails.dart';
 
 final class VideoInfo {
   const VideoInfo({
@@ -433,7 +434,12 @@ final class VideoEngine {
   Future<({int exitCode, Uint8List stdout, String stderr})> _runTool(
     List<String> arguments, {
     Duration? timeout,
+    ThumbnailCancellation? cancellation,
   }) async {
+    if (cancellation?.isCancelled == true) {
+      return (exitCode: -1, stdout: Uint8List(0), stderr: '');
+    }
+
     final Process process;
     try {
       process = await _startEncodeProcess(_ffmpeg, arguments);
@@ -444,24 +450,45 @@ final class VideoEngine {
     final stderr = StringBuffer();
     final output = process.stdout.listen(stdout.add);
     final errors = process.stderr.transform(_utf8.decoder).listen(stderr.write);
+    final exit = process.exitCode;
+    var finished = false;
     try {
-      final (exitCode, _, _) = await (
-        process.exitCode,
+      final completed = (
+        exit,
         output.asFuture<void>(),
         errors.asFuture<void>(),
-      ).wait.timeout(timeout ?? _probeTimeout);
-      return (
-        exitCode: exitCode,
-        stdout: stdout.takeBytes(),
-        stderr: stderr.toString(),
-      );
+      ).wait;
+      final result =
+          await (cancellation == null
+                  ? completed
+                  : Future.any([
+                      completed,
+                      cancellation.whenCancelled.then((_) => null),
+                    ]))
+              .timeout(timeout ?? _probeTimeout);
+      if (result != null && cancellation?.isCancelled != true) {
+        final (exitCode, _, _) = result;
+        finished = true;
+        return (
+          exitCode: exitCode,
+          stdout: stdout.takeBytes(),
+          stderr: stderr.toString(),
+        );
+      }
     } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
-      // The process or its pipes can stay open after a failed termination.
-      output.cancel().ignore();
-      errors.cancel().ignore();
-      return (exitCode: -1, stdout: Uint8List(0), stderr: stderr.toString());
+      // Fall through to process cleanup.
+    } finally {
+      if (!finished) {
+        final killed = process.kill(ProcessSignal.sigkill);
+        output.cancel().ignore();
+        errors.cancel().ignore();
+        // A cancelled thumbnail must release the source before it is recycled.
+        if (cancellation != null && (cancellation.isCancelled || killed)) {
+          await exit;
+        }
+      }
     }
+    return (exitCode: -1, stdout: Uint8List(0), stderr: stderr.toString());
   }
 
   Future<VideoInfo> probe(String path) async {
@@ -533,11 +560,13 @@ final class VideoEngine {
     String path, {
     Duration position = Duration.zero,
     String? codec,
+    ThumbnailCancellation? cancellation,
   }) => _readJpeg(
     File(path).absolute.path,
     position: position,
     filter: _fitAndPad(160, 90),
     codec: codec,
+    cancellation: cancellation,
   );
 
   /// Reuses a cached cover until the source file changes.
@@ -635,78 +664,91 @@ final class VideoEngine {
     required Duration position,
     required String filter,
     String? codec,
+    ThumbnailCancellation? cancellation,
   }) async {
+    if (cancellation?.isCancelled == true) return null;
+
     // The software AV1 decoder in the bundled FFmpeg is slow at 4K and
     // rejects some NVIDIA recordings, so read AV1 on the GPU when possible.
     final preferHardware = codec == 'av1';
     if (!preferHardware) {
-      final frame = await _extractJpeg(path, position, filter);
+      final frame = await _extractJpeg(
+        path,
+        position,
+        filter,
+        cancellation: cancellation,
+      );
       if (frame != null) return frame;
     }
-    if (await _hardwareDecoder case final decoder?) {
-      final frame = await _extractJpeg(path, position, filter, decoder);
+    if (cancellation?.isCancelled == true) return null;
+
+    final decoder = cancellation == null
+        ? await _hardwareDecoder
+        : await Future.any([
+            _hardwareDecoder,
+            cancellation.whenCancelled.then((_) => null),
+          ]);
+    if (cancellation?.isCancelled == true) return null;
+
+    if (decoder != null) {
+      final frame = await _extractJpeg(
+        path,
+        position,
+        filter,
+        decoder: decoder,
+        cancellation: cancellation,
+      );
       if (frame != null) return frame;
     }
-    return preferHardware ? _extractJpeg(path, position, filter) : null;
+    return preferHardware
+        ? _extractJpeg(path, position, filter, cancellation: cancellation)
+        : null;
   }
 
   Future<Uint8List?> _extractJpeg(
     String path,
     Duration position,
-    String filter, [
+    String filter, {
     HardwareDecoder? decoder,
-  ]) async {
-    final result = await _runTool([
-      '-hide_banner',
-      '-nostdin',
-      '-loglevel',
-      'error',
-      if (decoder != null) ...['-hwaccel', decoder.name],
-      '-ss',
-      _timestamp(position),
-      '-i',
-      path,
-      '-map',
-      '0:V:0',
-      '-vf',
-      filter,
-      '-frames:v',
-      '1',
-      '-an',
-      '-sn',
-      '-dn',
-      '-c:v',
-      'mjpeg',
-      '-q:v',
-      '5',
-      '-f',
-      'image2pipe',
-      'pipe:1',
-    ], timeout: _frameTimeout);
-    if (result.exitCode != 0 || result.stdout.isEmpty) return null;
-    return result.stdout;
-  }
-
-  Future<List<Uint8List?>> thumbnails(
-    VideoInfo video, {
-    int count = 8,
-    bool Function()? isCancelled,
+    ThumbnailCancellation? cancellation,
   }) async {
-    RangeError.checkValueInInterval(count, 1, 60, 'count');
-    final frames = <Uint8List?>[];
-    for (var index = 0; index < count; index++) {
-      if (isCancelled?.call() ?? false) break;
-      final center =
-          video.duration.inMicroseconds * (2 * index + 1) ~/ (2 * count);
-      frames.add(
-        await thumbnail(
-          video.path,
-          position: Duration(microseconds: center),
-          codec: video.videoCodec,
-        ),
-      );
+    final result = await _runTool(
+      [
+        '-hide_banner',
+        '-nostdin',
+        '-loglevel',
+        'error',
+        if (decoder != null) ...['-hwaccel', decoder.name],
+        '-ss',
+        _timestamp(position),
+        '-i',
+        path,
+        '-map',
+        '0:V:0',
+        '-vf',
+        filter,
+        '-frames:v',
+        '1',
+        '-an',
+        '-sn',
+        '-dn',
+        '-c:v',
+        'mjpeg',
+        '-q:v',
+        '5',
+        '-f',
+        'image2pipe',
+        'pipe:1',
+      ],
+      timeout: _frameTimeout,
+      cancellation: cancellation,
+    );
+    if (result.exitCode != 0 ||
+        result.stdout.isEmpty ||
+        cancellation?.isCancelled == true) {
+      return null;
     }
-    return frames;
+    return result.stdout;
   }
 
   EncodeTask encode({

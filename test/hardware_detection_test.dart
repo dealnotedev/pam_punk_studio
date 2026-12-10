@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
@@ -181,6 +182,109 @@ void main() {
     expect(invocations.first, isNot(contains('-hwaccel')));
     expect(invocations.last, contains('-hwaccel'));
   });
+
+  test('cancelling a thumbnail closes its pipes and waits for exit', () async {
+    final stdout = StreamController<List<int>>();
+    final stderr = StreamController<List<int>>();
+    addTearDown(() {
+      stdout.close().ignore();
+      stderr.close().ignore();
+    });
+    final reading = Completer<void>();
+    stdout.onListen = reading.complete;
+    final process = _Process.pendingExit(
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    );
+    var starts = 0;
+    final engine = VideoEngine.withTools(
+      ffmpeg: 'ffmpeg',
+      ffprobe: 'ffprobe',
+      hardware: const HardwareSupport(decoder: HardwareDecoder.cuda),
+      startEncodeProcess: (_, _, {workingDirectory}) async {
+        starts++;
+        return process;
+      },
+    );
+
+    final cancellation = ThumbnailCancellation();
+    var completed = false;
+    final thumbnail = engine
+        .thumbnail('clip.mp4', cancellation: cancellation)
+        .whenComplete(() => completed = true);
+    await reading.future;
+    cancellation.cancel();
+    await process.whenKilled;
+
+    expect(completed, isFalse);
+    expect(stdout.hasListener, isFalse);
+    expect(stderr.hasListener, isFalse);
+    process.finish(1);
+    expect(await thumbnail, isNull);
+    expect(starts, 1);
+  });
+
+  test('cancelling during process startup kills the late thumbnail', () async {
+    final process = _Process.hung();
+    final starting = Completer<void>();
+    final start = Completer<Process>();
+    final engine = VideoEngine.withTools(
+      ffmpeg: 'ffmpeg',
+      ffprobe: 'ffprobe',
+      hardware: HardwareSupport.none,
+      startEncodeProcess: (_, _, {workingDirectory}) {
+        starting.complete();
+        return start.future;
+      },
+    );
+
+    final cancellation = ThumbnailCancellation();
+    var completed = false;
+    final thumbnail = engine
+        .thumbnail('clip.mp4', cancellation: cancellation)
+        .whenComplete(() => completed = true);
+    await starting.future;
+    cancellation.cancel();
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+
+    start.complete(process);
+    expect(await thumbnail, isNull);
+    expect(process.killed, isTrue);
+  });
+
+  test(
+    'cancelling a thumbnail leaves shared decoder detection running',
+    () async {
+      final probe = _Process.hung(canKill: false);
+      final detecting = Completer<void>();
+      var probes = 0;
+      var jpegStarts = 0;
+      final engine = _engine((arguments) {
+        if (arguments.contains('mjpeg')) jpegStarts++;
+        if (_describe(arguments) != 'cuda') return _Process();
+        probes++;
+        detecting.complete();
+        return probe;
+      });
+
+      final cancellation = ThumbnailCancellation();
+      final thumbnail = engine.thumbnail(
+        'clip.mp4',
+        codec: 'av1',
+        cancellation: cancellation,
+      );
+      await detecting.future;
+      cancellation.cancel();
+
+      expect(await thumbnail.timeout(const Duration(seconds: 2)), isNull);
+      expect(probe.killed, isFalse);
+      probe.finish();
+      expect((await engine.hardware).decoder, HardwareDecoder.cuda);
+      expect(probes, 1);
+      expect(jpegStarts, 0);
+    },
+  );
 }
 
 VideoEngine _engine(
@@ -230,9 +334,16 @@ final class _Process implements Process {
     _exit.complete(0);
   }
 
+  _Process.pendingExit({required this.stdout, required this.stderr})
+    : _canKill = false;
+
   final _exit = Completer<int>();
+  final _killed = Completer<void>();
   final bool _canKill;
-  bool killed = false;
+  bool get killed => _killed.isCompleted;
+  Future<void> get whenKilled => _killed.future;
+
+  void finish([int code = 0]) => _exit.complete(code);
 
   @override
   Future<int> get exitCode => _exit.future;
@@ -251,7 +362,7 @@ final class _Process implements Process {
 
   @override
   bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
-    killed = true;
+    if (!killed) _killed.complete();
     if (!_canKill) return false;
     if (!_exit.isCompleted) _exit.complete(1);
     return true;

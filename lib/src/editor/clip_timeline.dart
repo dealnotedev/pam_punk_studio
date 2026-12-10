@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../media/timeline_thumbnails.dart';
 
 enum _TimelineTarget { start, end, playhead }
 
@@ -294,7 +295,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: List.generate(
-                widget.thumbnails.isEmpty ? 8 : widget.thumbnails.length,
+                widget.thumbnails.isEmpty
+                    ? timelineThumbnailCount
+                    : widget.thumbnails.length,
                 (index) => _frame(index, theme),
               ),
             ),

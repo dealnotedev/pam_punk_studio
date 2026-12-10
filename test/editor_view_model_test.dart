@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/editor_view_model.dart';
+import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
@@ -187,51 +188,108 @@ void main() {
     },
   );
 
-  test('thumbnails arriving from a previous clip are ignored', () async {
-    final firstFrames = Completer<List<Uint8List?>>();
-    final secondFrames = Completer<List<Uint8List?>>();
-    final cancellationChecks = <String, bool Function()>{};
+  test(
+    'timeline thumbnails publish immutable snapshots as slots fill',
+    () async {
+      final thumbnails = _ThumbnailLoader();
+      final model = _editor(_FakePlayback(), loadThumbnails: thumbnails.load);
+      await model.loadClip('clip.mp4');
+
+      final load = thumbnails.loads.single;
+      final first = Uint8List.fromList([1]);
+      final last = Uint8List.fromList([2]);
+      final slots = List<Uint8List?>.filled(8, null)..first = first;
+      load.publish(slots);
+      final partial = model.state.current.frames;
+
+      expect(partial, [first, null, null, null, null, null, null, null]);
+      expect(() => partial[0] = null, throwsUnsupportedError);
+      slots.last = last;
+      expect(partial.last, isNull);
+
+      load.publish(slots);
+      expect(model.state.current.frames.last, same(last));
+      expect(partial.last, isNull);
+      load.finish();
+    },
+  );
+
+  test(
+    'switching clips cancels thumbnails before the new probe finishes',
+    () async {
+      final thumbnails = _ThumbnailLoader();
+      final probe = Completer<VideoInfo>();
+      final model = _editor(
+        _FakePlayback(),
+        probe: (path) =>
+            path == 'first.mp4' ? Future.value(_video(path)) : probe.future,
+        loadThumbnails: thumbnails.load,
+      );
+      await model.loadClip('first.mp4');
+      final first = thumbnails.loads.single;
+      expect(first.cancellation.isCancelled, isFalse);
+
+      final opening = model.loadClip('second.mp4');
+      expect(first.cancellation.isCancelled, isTrue);
+      await first.cancellation.whenCancelled;
+      expect(probe.isCompleted, isFalse);
+      final stale = Uint8List.fromList([1]);
+      first.publish(List<Uint8List?>.filled(8, null)..first = stale);
+      expect(model.state.current.frames, isNot(contains(stale)));
+      first.finish();
+
+      probe.complete(_video('second.mp4'));
+      await opening;
+      final second = thumbnails.loads.last;
+      final current = Uint8List.fromList([2]);
+      second.publish(List<Uint8List?>.filled(8, null)..first = current);
+      expect(second.path, 'second.mp4');
+      expect(second.cancellation.isCancelled, isFalse);
+      expect(model.state.current.video?.path, 'second.mp4');
+      expect(model.state.current.frames.first, same(current));
+      second.finish();
+    },
+  );
+
+  test('a failed switch resumes thumbnails with the existing slots', () async {
+    final thumbnails = _ThumbnailLoader();
+    final failure = StateError('Clip cannot be opened');
     final model = _editor(
       _FakePlayback(),
-      loadThumbnails: (video, {required isCancelled}) {
-        cancellationChecks[video.path] = isCancelled;
-        return video.path == 'first.mp4'
-            ? firstFrames.future
-            : secondFrames.future;
-      },
+      probe: (path) async => path == 'clip.mp4' ? _video(path) : throw failure,
+      loadThumbnails: thumbnails.load,
     );
-    await model.loadClip('first.mp4');
-    expect(cancellationChecks['first.mp4']!(), isFalse);
-    await model.loadClip('second.mp4');
-    expect(cancellationChecks['first.mp4']!(), isTrue);
-    expect(cancellationChecks['second.mp4']!(), isFalse);
+    await model.loadClip('clip.mp4');
+    final first = thumbnails.loads.single;
+    final frame = Uint8List.fromList([1]);
+    final slots = List<Uint8List?>.filled(8, null)..first = frame;
+    first.publish(slots);
 
-    final currentFrame = Uint8List.fromList([2]);
-    secondFrames.complete([currentFrame]);
-    await pumpEventQueue();
-    firstFrames.complete([
-      Uint8List.fromList([1]),
-    ]);
+    final opening = model.loadClip('unavailable.mp4');
+    expect(first.cancellation.isCancelled, isTrue);
+    first.finish();
+    await opening;
     await pumpEventQueue();
 
-    expect(model.state.current.video?.path, 'second.mp4');
-    expect(model.state.current.frames.single, same(currentFrame));
+    expect(model.state.current.error, same(failure));
+    expect(model.state.current.video?.path, 'clip.mp4');
+    expect(model.state.current.frames, slots);
+    expect(thumbnails.loads, hasLength(2));
+    final resumed = thumbnails.loads.last;
+    expect(resumed.path, 'clip.mp4');
+    expect(resumed.cancellation.isCancelled, isFalse);
+    expect(resumed.previousFrames, slots);
+    resumed.finish();
   });
 
   test(
     'recycling the open clip waits for its playback and thumbnails',
     () async {
-      final pendingFrames = Completer<List<Uint8List?>>();
-      late bool Function() cancelled;
+      final thumbnails = _ThumbnailLoader();
       final playback = _FakePlayback();
-      final model = _editor(
-        playback,
-        loadThumbnails: (_, {required isCancelled}) {
-          cancelled = isCancelled;
-          return pendingFrames.future;
-        },
-      );
+      final model = _editor(playback, loadThumbnails: thumbnails.load);
       await model.loadClip('clip.mp4');
+      final frames = thumbnails.loads.single;
 
       var moved = false;
       final recycle = model.recycleClip('clip.mp4', () async {
@@ -239,7 +297,7 @@ void main() {
         moved = true;
       });
       await pumpEventQueue();
-      expect(cancelled(), isTrue);
+      expect(frames.cancellation.isCancelled, isTrue);
       expect(moved, isFalse);
       expect(model.state.current.loading, isTrue);
       expect(model.state.current.video?.path, 'clip.mp4');
@@ -248,7 +306,7 @@ void main() {
         isFalse,
       );
 
-      pendingFrames.complete([]);
+      frames.finish();
       expect(await recycle, isTrue);
       expect(moved, isTrue);
       expect(model.state.current.video, isNull);
@@ -257,10 +315,15 @@ void main() {
     },
   );
 
-  test('a failed recycle preserves the open clip and its trim', () async {
+  test('a failed recycle restores playback and resumes thumbnails', () async {
     final playback = _FakePlayback();
-    final model = _editor(playback);
+    final thumbnails = _ThumbnailLoader();
+    final model = _editor(playback, loadThumbnails: thumbnails.load);
     await model.loadClip('clip.mp4');
+    final frames = thumbnails.loads.single;
+    final frame = Uint8List.fromList([1]);
+    final slots = List<Uint8List?>.filled(8, null)..first = frame;
+    frames.publish(slots);
     const start = Duration(seconds: 2);
     const end = Duration(seconds: 8);
     const position = Duration(seconds: 4);
@@ -270,17 +333,24 @@ void main() {
     playback.tick(position);
     final failure = StateError('File is in use');
 
-    await expectLater(
+    final recycle = expectLater(
       model.recycleClip('clip.mp4', () async => throw failure),
       throwsA(same(failure)),
     );
+    await pumpEventQueue();
+    expect(frames.cancellation.isCancelled, isTrue);
+    frames.finish();
+    await recycle;
 
     expect(model.state.current.video?.path, 'clip.mp4');
     expect(model.state.current.start, start);
     expect(model.state.current.end, end);
+    expect(model.state.current.frames, slots);
     expect(model.state.current.loading, isFalse);
     expect(playback.position, position);
     expect(playback.isPlaying, isFalse);
+    expect(thumbnails.loads, hasLength(2));
+    expect(thumbnails.loads.last.previousFrames, slots);
   });
 
   test('recycling another clip leaves the selected preview playing', () async {
@@ -303,23 +373,84 @@ void main() {
 EditorViewModel _editor(
   _FakePlayback playback, {
   Duration duration = const Duration(seconds: 10),
-  Future<List<Uint8List?>> Function(
+  Future<VideoInfo> Function(String path)? probe,
+  Future<void> Function(
     VideoInfo video, {
-    required bool Function() isCancelled,
+    required ThumbnailCancellation cancellation,
+    required List<Uint8List?> previousFrames,
+    required void Function(List<Uint8List?>) onFrames,
   })?
   loadThumbnails,
 }) {
   final model = EditorViewModel(
     playback: playback,
-    probe: (path) async =>
-        VideoInfo(path: path, duration: duration, hasAudio: false),
-    loadThumbnails: loadThumbnails ?? (_, {required isCancelled}) async => [],
+    probe: probe ?? (path) async => _video(path, duration: duration),
+    loadThumbnails:
+        loadThumbnails ??
+        (
+          _, {
+          required cancellation,
+          required previousFrames,
+          required onFrames,
+        }) async {},
   );
   addTearDown(() async {
     model.dispose();
     await playback.close();
   });
   return model;
+}
+
+VideoInfo _video(
+  String path, {
+  Duration duration = const Duration(seconds: 10),
+}) => VideoInfo(path: path, duration: duration, hasAudio: false);
+
+final class _ThumbnailLoader {
+  _ThumbnailLoader() {
+    addTearDown(() {
+      for (final load in loads) {
+        load.finish();
+      }
+    });
+  }
+
+  final loads = <_ThumbnailLoad>[];
+
+  Future<void> load(
+    VideoInfo video, {
+    required ThumbnailCancellation cancellation,
+    required List<Uint8List?> previousFrames,
+    required void Function(List<Uint8List?>) onFrames,
+  }) {
+    final load = _ThumbnailLoad(
+      video.path,
+      cancellation,
+      previousFrames,
+      onFrames,
+    );
+    loads.add(load);
+    return load.finished.future;
+  }
+}
+
+final class _ThumbnailLoad {
+  _ThumbnailLoad(
+    this.path,
+    this.cancellation,
+    this.previousFrames,
+    this.publish,
+  );
+
+  final String path;
+  final ThumbnailCancellation cancellation;
+  final List<Uint8List?> previousFrames;
+  final void Function(List<Uint8List?>) publish;
+  final finished = Completer<void>();
+
+  void finish() {
+    if (!finished.isCompleted) finished.complete();
+  }
 }
 
 final class _FakePlayback implements EditorPlayback {

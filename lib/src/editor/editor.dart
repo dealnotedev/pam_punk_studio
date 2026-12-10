@@ -29,6 +29,7 @@ import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
+import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_recycle_bin.dart';
 import 'clip_timeline.dart';
@@ -115,10 +116,27 @@ class _ClipEditorState extends State<ClipEditor> {
         if (!mounted) throw StateError('The editor is closed.');
         return engine.probe(path);
       },
-      loadThumbnails: (video, {required isCancelled}) async {
-        final engine = await _loadEngine();
-        return engine.thumbnails(video, isCancelled: isCancelled);
-      },
+      loadThumbnails:
+          (
+            video, {
+            required cancellation,
+            required previousFrames,
+            required onFrames,
+          }) async {
+            final engine = await _loadEngine();
+            await loadTimelineThumbnails(
+              video.duration,
+              cancellation: cancellation,
+              previousFrames: previousFrames,
+              readFrame: (position) => engine.thumbnail(
+                video.path,
+                position: position,
+                codec: video.videoCodec,
+                cancellation: cancellation,
+              ),
+              onFrames: onFrames,
+            );
+          },
       isBlocked: () => _exporting || _exiting,
     );
     _editorUpdates = _viewModel.state.changes.listen((_) {

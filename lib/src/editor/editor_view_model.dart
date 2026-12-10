@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
 
@@ -69,9 +70,11 @@ final class EditorViewModel {
 
   final EditorPlayback _playback;
   final Future<VideoInfo> Function(String path) _probe;
-  final Future<List<Uint8List?>> Function(
+  final Future<void> Function(
     VideoInfo video, {
-    required bool Function() isCancelled,
+    required ThumbnailCancellation cancellation,
+    required List<Uint8List?> previousFrames,
+    required void Function(List<Uint8List?>) onFrames,
   })
   _loadThumbnails;
   final bool Function()? _isBlocked;
@@ -88,7 +91,7 @@ final class EditorViewModel {
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
   double _lastAudibleVolume = 100;
-  int _clipRevision = 0;
+  ThumbnailCancellation? _frameCancellation;
   bool _loading = false;
   bool _disposed = false;
   bool _playPastOutPoint = false;
@@ -105,6 +108,7 @@ final class EditorViewModel {
 
   Future<void> loadClip(String path) async {
     if (_busy) return;
+    final resumeFrames = _cancelFrameLoad();
     _loading = true;
     _openingPath = path;
     _selectedPath = File(path).absolute.path;
@@ -129,8 +133,10 @@ final class EditorViewModel {
       }
     } catch (error) {
       if (!_disposed) {
-        _selectedPath = _video?.path;
+        final current = _video;
+        _selectedPath = current?.path;
         _error = error;
+        if (resumeFrames && current != null) _startFrameLoad(current);
       }
     } finally {
       if (!_disposed) {
@@ -167,6 +173,7 @@ final class EditorViewModel {
     _loading = true;
     _publish();
     final video = _video;
+    var resumeFrames = false;
     var stopAttempted = false;
     var wasPlaying = false;
     var position = Duration.zero;
@@ -178,7 +185,7 @@ final class EditorViewModel {
           (activeKey == key || await _sameResolvedSource(video.path, path));
       if (selected) {
         _requestedSeek = null;
-        _clipRevision++;
+        resumeFrames = _cancelFrameLoad();
         await _playbackWork;
         await _seekWork;
         if (_disposed) return false;
@@ -206,8 +213,8 @@ final class EditorViewModel {
         } catch (error) {
           if (!_disposed) _setPreviewError(error);
         }
-        if (!_disposed && _frames.isEmpty) _startFrameLoad(video!);
       }
+      if (resumeFrames && !_disposed) _startFrameLoad(video!);
       rethrow;
     } finally {
       if (!_disposed) {
@@ -233,7 +240,7 @@ final class EditorViewModel {
   }
 
   void _replaceClip(VideoInfo? video) {
-    _clipRevision++;
+    _cancelFrameLoad();
     _video = video;
     _selectedPath = video?.path;
     _error = null;
@@ -246,19 +253,41 @@ final class EditorViewModel {
   }
 
   void _startFrameLoad(VideoInfo video) {
-    final load = _loadFrames(video, _clipRevision);
+    final cancellation = _frameCancellation = ThumbnailCancellation();
+    final load = _loadFrames(video, cancellation);
     _frameLoads[load] = _sourceKey(video.path);
-    unawaited(load.then((_) => _frameLoads.remove(load)));
+    unawaited(
+      load.then((_) {
+        _frameLoads.remove(load);
+        if (identical(_frameCancellation, cancellation)) {
+          _frameCancellation = null;
+        }
+      }),
+    );
   }
 
-  Future<void> _loadFrames(VideoInfo video, int revision) async {
-    bool isCancelled() => _disposed || revision != _clipRevision;
+  bool _cancelFrameLoad() {
+    final cancellation = _frameCancellation;
+    _frameCancellation = null;
+    cancellation?.cancel();
+    return cancellation != null;
+  }
+
+  Future<void> _loadFrames(
+    VideoInfo video,
+    ThumbnailCancellation cancellation,
+  ) async {
     try {
-      final frames = await _loadThumbnails(video, isCancelled: isCancelled);
-      if (!isCancelled()) {
-        _frames = List.unmodifiable(frames);
-        _publish();
-      }
+      await _loadThumbnails(
+        video,
+        cancellation: cancellation,
+        previousFrames: _frames,
+        onFrames: (frames) {
+          if (cancellation.isCancelled) return;
+          _frames = List.unmodifiable(frames);
+          _publish();
+        },
+      );
     } catch (_) {
       // The timeline remains usable without thumbnails.
     }
@@ -455,6 +484,7 @@ final class EditorViewModel {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelFrameLoad();
     _requestedSeek = null;
     unawaited(_positions.cancel());
     unawaited(_playerErrors.cancel());
