@@ -315,6 +315,101 @@ void main() {
     },
   );
 
+  test(
+    'recycling the open clip keeps the editor open for its replacement',
+    () async {
+      final playback = _FakePlayback();
+      final replacement = Completer<VideoInfo>();
+      final model = _editor(
+        playback,
+        probe: (path) async {
+          if (path == 'next.mp4') return replacement.future;
+          return _video(path);
+        },
+      );
+      await model.loadClip('clip.mp4');
+      model.setStart(const Duration(seconds: 3));
+      await pumpEventQueue();
+
+      final states = <EditorState>[];
+      final subscription = model.state.changes.listen(states.add);
+      addTearDown(subscription.cancel);
+      final move = Completer<void>();
+      final recycle = model.recycleClip(
+        'clip.mp4',
+        () => move.future,
+        replacementPath: 'next.mp4',
+      );
+      await pumpEventQueue();
+      expect(model.state.current.video?.path, 'clip.mp4');
+      expect(playback.isPlaying, isFalse);
+
+      move.complete();
+      await pumpEventQueue();
+      expect(model.state.current.openingPath, 'next.mp4');
+      expect(model.state.current.loading, isTrue);
+      await model.loadClip('other.mp4');
+      expect(
+        await model.recycleClip(
+          'other.mp4',
+          () async => fail('Recycled while opening'),
+        ),
+        isFalse,
+      );
+      expect(model.state.current.openingPath, 'next.mp4');
+
+      const duration = Duration(seconds: 20);
+      replacement.complete(_video('next.mp4', duration: duration));
+      expect(await recycle, isTrue);
+      await pumpEventQueue();
+
+      expect(model.state.current.video?.path, 'next.mp4');
+      expect(model.state.current.selectedPath, 'next.mp4');
+      expect(model.state.current.openingPath, isNull);
+      expect(model.state.current.loading, isFalse);
+      expect(model.state.current.start, Duration.zero);
+      expect(model.state.current.end, duration);
+      expect(playback.openedPaths, ['clip.mp4', 'next.mp4']);
+      expect(playback.isPlaying, isTrue);
+      final editorPaths = states.map(
+        (state) => state.openingPath ?? state.video?.path,
+      );
+      expect(editorPaths, containsAllInOrder(['clip.mp4', 'next.mp4']));
+      expect(editorPaths, isNot(contains(null)));
+    },
+  );
+
+  test(
+    'a failed replacement open still reports a successful recycle',
+    () async {
+      final playback = _FakePlayback();
+      final failure = StateError('Replacement cannot be opened');
+      final model = _editor(
+        playback,
+        probe: (path) async =>
+            path == 'clip.mp4' ? _video(path) : throw failure,
+      );
+      await model.loadClip('clip.mp4');
+
+      expect(
+        await model.recycleClip(
+          'clip.mp4',
+          () async {},
+          replacementPath: 'next.mp4',
+        ),
+        isTrue,
+      );
+
+      expect(model.state.current.error, same(failure));
+      expect(model.state.current.video, isNull);
+      expect(model.state.current.selectedPath, isNull);
+      expect(model.state.current.openingPath, isNull);
+      expect(model.state.current.loading, isFalse);
+      expect(playback.openedPaths, ['clip.mp4']);
+      expect(playback.isPlaying, isFalse);
+    },
+  );
+
   test('a failed recycle restores playback and resumes thumbnails', () async {
     final playback = _FakePlayback();
     final thumbnails = _ThumbnailLoader();
@@ -334,7 +429,11 @@ void main() {
     final failure = StateError('File is in use');
 
     final recycle = expectLater(
-      model.recycleClip('clip.mp4', () async => throw failure),
+      model.recycleClip(
+        'clip.mp4',
+        () async => throw failure,
+        replacementPath: 'next.mp4',
+      ),
       throwsA(same(failure)),
     );
     await pumpEventQueue();
@@ -349,6 +448,7 @@ void main() {
     expect(model.state.current.loading, isFalse);
     expect(playback.position, position);
     expect(playback.isPlaying, isFalse);
+    expect(playback.openedPaths, ['clip.mp4', 'clip.mp4']);
     expect(thumbnails.loads, hasLength(2));
     expect(thumbnails.loads.last.previousFrames, slots);
   });
@@ -360,12 +460,17 @@ void main() {
     var moved = false;
 
     expect(
-      await model.recycleClip('another.mp4', () async => moved = true),
+      await model.recycleClip(
+        'another.mp4',
+        () async => moved = true,
+        replacementPath: 'next.mp4',
+      ),
       isTrue,
     );
 
     expect(moved, isTrue);
     expect(model.state.current.video?.path, 'selected.mp4');
+    expect(playback.openedPaths, ['selected.mp4']);
     expect(playback.isPlaying, isTrue);
   });
 }
@@ -455,6 +560,7 @@ final class _ThumbnailLoad {
 
 final class _FakePlayback implements EditorPlayback {
   final calls = <String>[];
+  final openedPaths = <String>[];
   final _positions = StreamController<Duration>.broadcast();
   Future<void>? pauseGate;
   Future<void>? seekGate;
@@ -477,6 +583,7 @@ final class _FakePlayback implements EditorPlayback {
 
   @override
   Future<void> open(String path) async {
+    openedPaths.add(path);
     position = Duration.zero;
     isPlaying = true;
   }

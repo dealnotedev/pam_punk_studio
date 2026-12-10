@@ -340,10 +340,12 @@ void main() {
     await mouse.removePointer();
   });
 
-  for (final width in [800.0, 300.0]) {
+  for (final (width, hasNextClip) in [(800.0, true), (300.0, false)]) {
+    final neighbor = hasNextClip ? 'next' : 'previous';
     testWidgets(
-      'a dropped clip is recycled after its cover releases the file at width $width',
-      (tester) => _testGalleryRecycle(tester, width: width),
+      'recycling after cover release passes the $neighbor clip at width $width',
+      (tester) =>
+          _testGalleryRecycle(tester, width: width, hasNextClip: hasNextClip),
     );
   }
   testWidgets(
@@ -355,16 +357,23 @@ void main() {
 Future<void> _testGalleryRecycle(
   WidgetTester tester, {
   required double width,
+  required bool hasNextClip,
 }) async {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = Size(width, 600);
+  tester.view.physicalSize = Size(width, 850);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
   final folder = Directory.systemTemp.createTempSync('pam-punk-recycle-');
   addTearDown(() => folder.deleteSync(recursive: true));
-  final clip = File.fromUri(folder.uri.resolve('Clip.mp4'))
-    ..writeAsBytesSync([1])
-    ..setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 1)));
+  final now = DateTime.now();
+  File addClip(String name, int ageInMinutes) =>
+      File.fromUri(folder.uri.resolve(name))
+        ..writeAsBytesSync([1])
+        ..setLastModifiedSync(now.subtract(Duration(minutes: ageInMinutes)));
+
+  final previousClip = addClip('Previous clip.mp4', 1);
+  final clip = addClip('Clip.mp4', 2);
+  final replacement = hasNextClip ? addClip('Next clip.mp4', 3) : previousClip;
   final preview = _FakeGalleryHoverPlayback();
   final cover = Completer<File?>();
   final controller = HighlightsGalleryController(
@@ -372,8 +381,11 @@ Future<void> _testGalleryRecycle(
   );
   addTearDown(controller.dispose);
   final opened = <String>[];
-  final recycled = <String>[];
-  final source = find.byType(VideoRecycleSource);
+  final recycled = <({String path, String? replacementPath})>[];
+  final source = find.byWidgetPredicate(
+    (widget) =>
+        widget is VideoRecycleSource && widget.key == ValueKey(clip.path),
+  );
   final bin = find.text('Recycle Bin');
   var coverStarted = false;
 
@@ -392,13 +404,14 @@ Future<void> _testGalleryRecycle(
             body: HighlightsGallery(
               controller: controller,
               onOpen: opened.add,
-              loadCover: (_) {
+              loadCover: (path) async {
+                if (path != clip.path) return null;
                 coverStarted = true;
                 return cover.future;
               },
-              onRecycleClip: (path, releasePreview) async {
+              onRecycleClip: (path, releasePreview, {replacementPath}) async {
                 await releasePreview();
-                recycled.add(path);
+                recycled.add((path: path, replacementPath: replacementPath));
                 clip.renameSync('${clip.path}.recycled');
                 controller.removeRecycledClip(path);
               },
@@ -446,7 +459,7 @@ Future<void> _testGalleryRecycle(
     await Future<void>.delayed(Duration.zero);
   });
   await tester.pump();
-  expect(recycled, [clip.path]);
+  expect(recycled, [(path: clip.path, replacementPath: replacement.path)]);
   expect(source, findsNothing);
   expect(opened, isEmpty);
   expect(preview.recycleReleases, 1);
@@ -507,7 +520,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
               return cover;
             },
             onOpen: (path) => openedPath = path,
-            onRecycleClip: (_, _) async {},
+            onRecycleClip: (_, _, {replacementPath}) async {},
             openFolder: (_) async {},
             onPickVideo: () => videoPickerRequests++,
             createHoverPlayback: () => preview,

@@ -278,8 +278,9 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _recycleVideo(
     String path,
-    Future<void> Function() releasePreview,
-  ) async {
+    Future<void> Function() releasePreview, {
+    String? replacementPath,
+  }) async {
     if (_busy) return;
     final filename = File(path).uri.pathSegments.last;
     try {
@@ -290,7 +291,7 @@ class _ClipEditorState extends State<ClipEditor> {
         }
         await recycleVideoFile(path);
         _recordingGallery.removeRecycledClip(path);
-      });
+      }, replacementPath: replacementPath);
       if (mounted && recycled) _notify(context.l10n.videoRecycled(filename));
     } catch (error) {
       if (!mounted || _exiting) return;

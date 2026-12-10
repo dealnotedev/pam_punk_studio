@@ -110,13 +110,21 @@ final class EditorViewModel {
     if (_busy) return;
     final resumeFrames = _cancelFrameLoad();
     _loading = true;
-    _openingPath = path;
-    _selectedPath = File(path).absolute.path;
-    _error = null;
     _requestedSeek = null;
-    _publish();
-
     try {
+      await _openClip(path, resumeFrames: resumeFrames);
+    } finally {
+      _finishLoading();
+    }
+  }
+
+  Future<void> _openClip(String path, {bool resumeFrames = false}) async {
+    try {
+      _openingPath = path;
+      _selectedPath = File(path).absolute.path;
+      _error = null;
+      _publish();
+
       await _playbackWork;
       await _seekWork;
       if (_disposed) return;
@@ -125,6 +133,7 @@ final class EditorViewModel {
       final video = await _probe(path);
       if (_disposed) return;
       _replaceClip(video);
+      _publish();
       _startFrameLoad(video);
       try {
         await _playback.open(video.path);
@@ -138,13 +147,14 @@ final class EditorViewModel {
         _error = error;
         if (resumeFrames && current != null) _startFrameLoad(current);
       }
-    } finally {
-      if (!_disposed) {
-        _loading = false;
-        _openingPath = null;
-        _publish();
-      }
     }
+  }
+
+  void _finishLoading() {
+    if (_disposed) return;
+    _loading = false;
+    _openingPath = null;
+    _publish();
   }
 
   Future<Object?> returnToGallery() async {
@@ -152,6 +162,7 @@ final class EditorViewModel {
     _loading = true;
     _requestedSeek = null;
     _replaceClip(null);
+    _publish();
     try {
       await _playbackWork;
       await _seekWork;
@@ -160,15 +171,16 @@ final class EditorViewModel {
     } catch (error) {
       return error;
     } finally {
-      if (!_disposed) {
-        _loading = false;
-        _publish();
-      }
+      _finishLoading();
     }
   }
 
   /// Releases readers of the source before moving it to the Recycle Bin.
-  Future<bool> recycleClip(String path, Future<void> Function() recycle) async {
+  Future<bool> recycleClip(
+    String path,
+    Future<void> Function() recycle, {
+    String? replacementPath,
+  }) async {
     if (_busy) return false;
     _loading = true;
     _publish();
@@ -201,7 +213,12 @@ final class EditorViewModel {
       ]);
       if (_disposed) return false;
       await recycle();
-      if (selected && !_disposed) _replaceClip(null);
+      if (selected && !_disposed) {
+        _replaceClip(null);
+        if (replacementPath != null && !(_isBlocked?.call() ?? false)) {
+          await _openClip(replacementPath);
+        }
+      }
       return true;
     } catch (_) {
       if (stopAttempted && !_disposed) {
@@ -217,10 +234,7 @@ final class EditorViewModel {
       if (resumeFrames && !_disposed) _startFrameLoad(video!);
       rethrow;
     } finally {
-      if (!_disposed) {
-        _loading = false;
-        _publish();
-      }
+      _finishLoading();
     }
   }
 
@@ -249,7 +263,6 @@ final class EditorViewModel {
     _start = Duration.zero;
     _end = video?.duration ?? Duration.zero;
     _playPastOutPoint = false;
-    _publish();
   }
 
   void _startFrameLoad(VideoInfo video) {

@@ -50,8 +50,9 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<String> onOpen;
   final Future<void> Function(
     String path,
-    Future<void> Function() releasePreview,
-  )?
+    Future<void> Function() releasePreview, {
+    String? replacementPath,
+  })?
   onRecycleClip;
   final String? selectedPath;
   final ValueListenable<String?>? selection;
@@ -450,6 +451,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final recycle = widget.onRecycleClip;
     if (recycle == null || _recyclingPath != null || !widget.enabled) return;
     _recyclingPath = path;
+    final replacementPath = _replacementFor(path);
     try {
       await recycle(path, () async {
         _clearHover();
@@ -460,10 +462,24 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           if (cover != null && cover.path == path)
             cover.result.then<void>((_) {}),
         ]);
-      });
+      }, replacementPath: replacementPath);
     } finally {
       if (mounted) setState(() => _recyclingPath = null);
     }
+  }
+
+  String? _replacementFor(String path) {
+    String? previousPath;
+    var found = false;
+    for (final folder in _visibleScan?.folders ?? const []) {
+      if (_collapsedFolders.contains(folder.path)) continue;
+      for (final clip in folder.clips) {
+        if (found) return clip.path;
+        found = clip.path == path;
+        if (!found) previousPath = clip.path;
+      }
+    }
+    return found ? previousPath : null;
   }
 
   Widget _buildCover(BuildContext context, GameplayRecordingClip clip) {
