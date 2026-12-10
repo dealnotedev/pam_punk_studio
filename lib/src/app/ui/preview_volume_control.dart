@@ -67,6 +67,8 @@ class PreviewVolumeControl extends StatelessWidget {
                 tickMarkShape: SliderTickMarkShape.noTickMark,
               ),
               child: Semantics(
+                // Keep the volume indicator's overlay anchored to this slider.
+                container: true,
                 label: l10n.previewVolume,
                 child: Slider(
                   padding: const EdgeInsetsDirectional.only(start: 6, end: 12),

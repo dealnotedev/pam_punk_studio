@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +17,76 @@ import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 
 void main() {
+  final binding = _GallerySemanticsBinding();
+
+  testWidgets('hover preview updates keep controls in the semantics tree', (
+    tester,
+  ) async {
+    final tree = <int, List<int>>{};
+    final unreachable = <int>{};
+    binding.observeUpdate = (update) {
+      // The Windows bridge retains unchanged nodes and follows traversal order.
+      tree.addAll(update);
+      final reachable = <int>{};
+      void visit(int id) {
+        if (!reachable.add(id)) return;
+        tree[id]?.forEach(visit);
+      }
+
+      visit(0);
+      unreachable.addAll(update.keys.where((id) => !reachable.contains(id)));
+      tree.removeWhere((id, _) => !reachable.contains(id));
+    };
+    addTearDown(() => binding.observeUpdate = null);
+
+    final folder = Directory.systemTemp.createTempSync('pam-punk-preview-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final clip = File.fromUri(folder.uri.resolve('Clip.mp4'))
+      ..writeAsBytesSync([1])
+      ..setLastModifiedSync(
+        DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+    final card = find.byKey(ValueKey(clip.path));
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: HighlightsGallery(
+              initialFolder: folder.path,
+              onOpen: (_) {},
+              loadCover: (_) async => null,
+              createHoverPlayback: _FakeGalleryHoverPlayback.new,
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 100 && card.evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(tree, contains(0));
+    expect(unreachable, isEmpty, reason: 'Before hovering the clip');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(card));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.byType(PreviewVolumeControl), findsOneWidget);
+    expect(_findPreviewSeek(), findsOneWidget);
+    expect(unreachable, isEmpty, reason: 'While the hover controls appear');
+
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    expect(unreachable, isEmpty, reason: 'After the hover controls disappear');
+  });
+
   testWidgets('empty home gallery keeps a single scroll surface', (
     tester,
   ) async {
@@ -692,6 +764,91 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
 Finder _findPreviewSeek() => find.byWidgetPredicate(
   (widget) => widget is Slider && widget.label == 'Preview position',
 );
+
+class _GallerySemanticsBinding extends AutomatedTestWidgetsFlutterBinding {
+  void Function(Map<int, List<int>>)? observeUpdate;
+
+  @override
+  ui.SemanticsUpdateBuilder createSemanticsUpdateBuilder() {
+    final observe = observeUpdate;
+    return observe == null
+        ? super.createSemanticsUpdateBuilder()
+        : _TraversalUpdateBuilder(observe);
+  }
+}
+
+class _TraversalUpdateBuilder extends Fake
+    implements ui.SemanticsUpdateBuilder {
+  _TraversalUpdateBuilder(this.onUpdate);
+
+  final void Function(Map<int, List<int>>) onUpdate;
+  final _childrenByNode = <int, List<int>>{};
+
+  @override
+  ui.SemanticsUpdate build() {
+    onUpdate(_childrenByNode);
+    return ui.SemanticsUpdateBuilder().build();
+  }
+
+  @override
+  void updateCustomAction({
+    required int id,
+    String? label,
+    String? hint,
+    int overrideId = -1,
+  }) {}
+
+  @override
+  void updateNode({
+    required int id,
+    required ui.SemanticsFlags flags,
+    required int actions,
+    required int maxValueLength,
+    required int currentValueLength,
+    required int textSelectionBase,
+    required int textSelectionExtent,
+    required int platformViewId,
+    required int scrollChildren,
+    required int scrollIndex,
+    required int? traversalParent,
+    required double scrollPosition,
+    required double scrollExtentMax,
+    required double scrollExtentMin,
+    required Rect rect,
+    required String identifier,
+    required String label,
+    List<ui.StringAttribute>? labelAttributes,
+    required String value,
+    List<ui.StringAttribute>? valueAttributes,
+    required String increasedValue,
+    List<ui.StringAttribute>? increasedValueAttributes,
+    required String decreasedValue,
+    List<ui.StringAttribute>? decreasedValueAttributes,
+    required String hint,
+    List<ui.StringAttribute>? hintAttributes,
+    String? tooltip,
+    TextDirection? textDirection,
+    required Float64List transform,
+    required Float64List hitTestTransform,
+    required Int32List childrenInTraversalOrder,
+    required Int32List childrenInHitTestOrder,
+    required Int32List additionalActions,
+    int headingLevel = 0,
+    String? linkUrl,
+    ui.SemanticsRole role = ui.SemanticsRole.none,
+    required List<String>? controlsNodes,
+    ui.SemanticsValidationResult validationResult =
+        ui.SemanticsValidationResult.none,
+    ui.SemanticsHitTestBehavior hitTestBehavior =
+        ui.SemanticsHitTestBehavior.defer,
+    required ui.SemanticsInputType inputType,
+    required Locale? locale,
+    required String minValue,
+    required String maxValue,
+  }) {
+    _childrenByNode[id] = childrenInTraversalOrder;
+  }
+}
 
 class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   static const frameKey = ValueKey('gallery-test-preview-frame');
