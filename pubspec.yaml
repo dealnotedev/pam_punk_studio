@@ -1,7 +1,7 @@
 name: pam_punk_studio
 description: "Windows clip editor and video compressor."
 publish_to: 'none'
-version: 1.2.0+5
+version: 1.2.1+6
 
 environment:
   sdk: ^3.13.1
