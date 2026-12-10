@@ -34,7 +34,10 @@ class TrimControls extends StatelessWidget {
       shape: const RoundedRectangleBorder(),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
-      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+      textStyle: theme.textTheme.labelLarge?.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
     );
 
     Widget button({

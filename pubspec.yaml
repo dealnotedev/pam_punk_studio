@@ -41,3 +41,19 @@ dependency_overrides:
 flutter:
   generate: true
   uses-material-design: true
+  assets:
+    - assets/fonts/chakra_petch/OFL.txt
+  fonts:
+    - family: Chakra Petch Studio
+      fonts:
+        - asset: assets/fonts/chakra_petch/ChakraPetch-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/chakra_petch/ChakraPetch-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/chakra_petch/ChakraPetch-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/chakra_petch/ChakraPetch-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf
+          weight: 700
+          style: italic

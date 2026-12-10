@@ -61,6 +61,7 @@ class Themes {
     final theme = ThemeData(
       useMaterial3: false,
       colorScheme: scheme,
+      fontFamily: 'Chakra Petch Studio',
       scaffoldBackgroundColor: surface,
       dividerColor: divider,
       splashColor: violet.withValues(alpha: 0.14),
