@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
 import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
@@ -544,6 +545,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   expect(coverRequests, 1);
   final openVideo = find.byTooltip('Open video (Ctrl+O)');
   final explorerButton = find.text('1 video');
+  final compactExplorerButton = find.text('1');
   expect(openVideo, findsOneWidget);
   final card = find.byKey(ValueKey(video.path));
   final cardShell = find.descendant(
@@ -612,7 +614,18 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     expect(imageBounds.right, cardBounds.right);
     expect(coverRequests, 1);
     expect(openVideo, findsOneWidget);
-    expect(explorerButton, findsOneWidget);
+    final compact = width == 300;
+    expect(explorerButton, compact ? findsNothing : findsOneWidget);
+    expect(compactExplorerButton, compact ? findsOneWidget : findsNothing);
+    final folderButton = find.ancestor(
+      of: compact ? compactExplorerButton : explorerButton,
+      matching: find.byType(CustomButton),
+    );
+    final folderIcon = find.descendant(
+      of: folderButton,
+      matching: find.byIcon(Icons.folder_open_outlined),
+    );
+    expect(folderIcon, compact ? findsNothing : findsOneWidget);
   }
 
   const tabsToSection = 4;

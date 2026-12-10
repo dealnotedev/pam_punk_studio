@@ -59,7 +59,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final width in [600.0, 300.0]) {
+  for (final (width, countLabel) in [(600.0, '1 video'), (300.0, '1')]) {
     testWidgets('collapses each video section independently at width $width', (
       tester,
     ) async {
@@ -108,6 +108,7 @@ void main() {
       addTearDown(controller.dispose);
       final showGallery = ValueNotifier(true);
       addTearDown(showGallery.dispose);
+      String? openedPath;
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -116,7 +117,11 @@ void main() {
             body: ValueListenableBuilder(
               valueListenable: showGallery,
               builder: (context, show, _) => show
-                  ? HighlightsGallery(controller: controller, onOpen: (_) {})
+                  ? HighlightsGallery(
+                      controller: controller,
+                      openFolder: (path) async => openedPath = path,
+                      onOpen: (_) {},
+                    )
                   : const SizedBox.shrink(),
             ),
           ),
@@ -135,7 +140,7 @@ void main() {
       final nvidiaTitle = find.text('NVIDIA Highlights');
       final obsClip = find.text(obsRecording);
       final nvidiaClip = find.text(nvidiaRecording);
-      final folderCounts = find.text('1 video');
+      final folderCounts = find.text(countLabel);
       expect(collapse, findsNWidgets(2));
       expect(expand, findsNothing);
       expect(
@@ -168,7 +173,13 @@ void main() {
       expect(obsClip, findsNothing);
       expect(nvidiaClip, findsOneWidget);
       expect(folderCounts, findsNWidgets(2));
+      expect(
+        find.bySemanticsLabel(RegExp('Open in File Explorer')),
+        findsNWidgets(2),
+      );
       expect(tester.getTopLeft(nvidiaTitle).dy, lessThan(expandedNvidiaTop));
+      await tester.tap(folderCounts.first);
+      expect(openedPath, obsPath);
 
       showGallery.value = false;
       await tester.pump();

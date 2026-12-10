@@ -105,6 +105,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   static const _captionTextHeight = 1.35;
   static const _homeCardGap = 12.0;
   static const _homeGridPadding = EdgeInsets.fromLTRB(14, 4, 14, 14);
+  static const _folderHeaderPadding = EdgeInsets.fromLTRB(14, 10, 14, 8);
   static const _homeCardReferenceWidth = 275.0;
   static const _homeCardScale = 1.15;
   static const _singleCardMaxWidth = 550.0;
@@ -760,6 +761,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     required int columns,
     required GalleryHoverPlayback hover,
   }) {
+    final compactFolderButton =
+        maxWidth - _folderHeaderPadding.horizontal < 420 ||
+        MediaQuery.textScalerOf(context).scale(12) > 18;
     var clipOffset = 0;
     final slivers = <Widget>[];
     for (final folder in folders) {
@@ -769,7 +773,12 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           key: ValueKey(folder.path),
           slivers: [
             SliverToBoxAdapter(
-              child: _buildFolderHeader(context, folder, expanded: expanded),
+              child: _buildFolderHeader(
+                context,
+                folder,
+                expanded: expanded,
+                compactButton: compactFolderButton,
+              ),
             ),
             if (expanded)
               _buildClipSliver(
@@ -793,6 +802,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     BuildContext context,
     GameplayRecordingFolder folder, {
     required bool expanded,
+    required bool compactButton,
   }) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -826,8 +836,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final action = widget.openFolder != null || Platform.isWindows
         ? () => unawaited(_openRecordingFolder(folder.path))
         : null;
+    final count = folder.clips.length;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      padding: _folderHeaderPadding,
       child: Row(
         children: [
           Semantics(
@@ -884,9 +895,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           Semantics(
             label: l10n.highlightsOpenFolder,
             child: CustomButton(
-              text: l10n.highlightsFolderVideoCount(folder.clips.length),
+              text: compactButton
+                  ? count.toString()
+                  : l10n.highlightsFolderVideoCount(count),
               style: CustomButtonStyle.secondary,
-              prefixIcon: Icons.folder_open_outlined,
+              prefixIcon: compactButton ? null : Icons.folder_open_outlined,
               onTap: action,
             ),
           ),
