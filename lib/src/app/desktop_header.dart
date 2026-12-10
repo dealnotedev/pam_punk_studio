@@ -256,10 +256,6 @@ class _ExportFolderButton extends StatelessWidget {
         MediaQuery.sizeOf(context).width >= 520 &&
         MediaQuery.textScalerOf(context).scale(12) <= 17;
     final tint = theme.accentColor;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(7),
-      side: BorderSide(color: tint.withValues(alpha: 0.36)),
-    );
     return Semantics(
       container: true,
       button: true,
@@ -267,13 +263,11 @@ class _ExportFolderButton extends StatelessWidget {
         message: tooltip,
         excludeFromSemantics: showLabel,
         child: Material(
-          color: tint.withValues(alpha: 0.10),
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
+          type: MaterialType.transparency,
           child: InkWell(
             onTap: onTap,
-            customBorder: shape,
-            hoverColor: tint.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(7),
+            hoverColor: tint.withValues(alpha: 0.13),
             focusColor: tint.withValues(alpha: 0.24),
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: showLabel ? 9 : 8),

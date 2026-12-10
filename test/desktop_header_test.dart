@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -94,7 +95,7 @@ void main() {
     ]);
   });
 
-  testWidgets('the export folder action stays available above a dialog', (
+  testWidgets('the export folder action highlights and works above a dialog', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -145,6 +146,27 @@ void main() {
 
     expectExportFolderBesideTitle();
     expect(exportLabel, findsOneWidget);
+    expect(find.byIcon(Icons.folder_open_outlined), findsOneWidget);
+    final exportSurface = find.descendant(
+      of: exportFolder,
+      matching: find.byType(Material),
+    );
+    final accent = Theme.of(tester.element(exportLabel)).colorScheme.primary;
+    final hoverPaint = paints..rrect(color: accent.withAlpha(33));
+    expect(
+      tester.widget<Material>(exportSurface).type,
+      MaterialType.transparency,
+    );
+    expect(exportSurface, isNot(hoverPaint));
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(exportFolder));
+    await tester.pumpAndSettle();
+    expect(exportSurface, hoverPaint);
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    expect(exportSurface, isNot(hoverPaint));
+
     expect(
       tester.semantics.simulatedAccessibilityTraversal(),
       contains(
