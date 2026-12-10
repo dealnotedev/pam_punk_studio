@@ -11,7 +11,6 @@ class PreviewVolumeControl extends StatelessWidget {
     required this.onToggleMute,
     required this.background,
     required this.foreground,
-    this.showTooltips = true,
     this.onChangeStart,
     this.onChangeEnd,
   });
@@ -21,7 +20,6 @@ class PreviewVolumeControl extends StatelessWidget {
   final VoidCallback? onToggleMute;
   final Color background;
   final Color foreground;
-  final bool showTooltips;
   final ValueChanged<double>? onChangeStart;
   final ValueChanged<double>? onChangeEnd;
 
@@ -43,13 +41,12 @@ class PreviewVolumeControl extends StatelessWidget {
             padding: 6,
             borderRadius: BorderRadius.circular(6),
             hoverColor: foreground.withValues(alpha: 0.16),
-            tooltip: showTooltips ? muteLabel : null,
             onTap: onToggleMute,
             iconWidget: Icon(
               muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
               color: foreground,
               size: 16,
-              semanticLabel: showTooltips ? null : muteLabel,
+              semanticLabel: muteLabel,
             ),
           ),
           SizedBox(
@@ -67,7 +64,6 @@ class PreviewVolumeControl extends StatelessWidget {
                 tickMarkShape: SliderTickMarkShape.noTickMark,
               ),
               child: Semantics(
-                // Keep the volume indicator's overlay anchored to this slider.
                 container: true,
                 label: l10n.previewVolume,
                 child: Slider(
@@ -75,9 +71,6 @@ class PreviewVolumeControl extends StatelessWidget {
                   value: value,
                   max: 100,
                   divisions: 100,
-                  label: showTooltips
-                      ? l10n.previewVolumePercent(value.round())
-                      : null,
                   semanticFormatterCallback: (value) =>
                       l10n.previewVolumePercent(value.round()),
                   onChanged: onChanged,

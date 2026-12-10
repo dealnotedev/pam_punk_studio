@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -10,8 +11,11 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
+import '../app/ui/preview_seek_bar.dart';
+import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
+import '../app/ui/timecode.dart';
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
@@ -136,27 +140,15 @@ class _ExportSheetState extends State<_ExportSheet> {
         : theme.accentColor;
     final Widget media;
     if (output != null) {
+      final aspectRatio = _plan.width / _plan.height;
       media = Center(
         key: const ValueKey('preview'),
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+            maxWidth: MediaQuery.sizeOf(context).height * 0.55 * aspectRatio,
           ),
-          child: AspectRatio(
-            aspectRatio: _plan.width / _plan.height,
-            child: ClipPath(
-              clipper: const ShapeBorderClipper(
-                shape: BeveledRectangleBorder(
-                  borderRadius: BorderRadius.only(
-                    topLeft: Radius.circular(8),
-                    bottomRight: Radius.circular(12),
-                  ),
-                ),
-              ),
-              child: _ExportPreview(output: output),
-            ),
-          ),
+          child: _ExportPreview(output: output, aspectRatio: aspectRatio),
         ),
       );
     } else if (error != null) {
@@ -405,18 +397,23 @@ class _ExportSheetState extends State<_ExportSheet> {
 }
 
 class _ExportPreview extends StatefulWidget {
-  const _ExportPreview({required this.output});
+  const _ExportPreview({required this.output, required this.aspectRatio});
 
   final File output;
+  final double aspectRatio;
 
   @override
   State<_ExportPreview> createState() => _ExportPreviewState();
 }
 
 class _ExportPreviewState extends State<_ExportPreview> {
+  static const _overlay = Color(0xDC15132D);
+  static const _foreground = Color(0xFFF5F4FF);
+
   late final Player _player;
   late final VideoController _controller;
   late final StreamSubscription<String> _playerErrors;
+  double _lastAudibleVolume = 100;
   bool _previewFailed = false;
 
   @override
@@ -447,63 +444,195 @@ class _ExportPreviewState extends State<_ExportPreview> {
     if (mounted) setState(() => _previewFailed = true);
   }
 
+  void _setVolume(double volume) {
+    if (volume > 0) _lastAudibleVolume = volume;
+    unawaited(_player.setVolume(volume));
+  }
+
+  void _toggleMute() {
+    _setVolume(_player.state.volume == 0 ? _lastAudibleVolume : 0);
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+      final delta = event.scrollDelta.dy < 0 ? 5 : -5;
+      _setVolume((_player.state.volume + delta).clamp(0.0, 100.0));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     if (_previewFailed) {
-      return Center(child: Text(l10n.exportPreviewUnavailable));
+      return AspectRatio(
+        aspectRatio: widget.aspectRatio,
+        child: Center(child: Text(l10n.exportPreviewUnavailable)),
+      );
     }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // media_kit_video's controls use Flutter's legacy Material types.
-        // ignore: deprecated_member_use
-        MaterialUiCompatibilityBridge(
-          child: MaterialDesktopVideoControlsTheme(
-            normal: MaterialDesktopVideoControlsThemeData(
-              playAndPauseOnTap: true,
-              toggleFullscreenOnDoublePress: false,
-              keyboardShortcuts: {
-                const SingleActivator(LogicalKeyboardKey.space):
-                    _player.playOrPause,
-              },
-              bottomButtonBar: const [
-                MaterialDesktopVolumeButton(),
-                MaterialDesktopPositionIndicator(),
-              ],
-            ),
-            fullscreen: kDefaultMaterialDesktopVideoControlsThemeDataFullscreen,
-            child: Video(
-              controller: _controller,
-              controls: MaterialDesktopVideoControls,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space): _player.playOrPause,
+      },
+      child: Focus(
+        autofocus: true,
+        child: StreamBuilder<Duration>(
+          stream: _player.stream.duration,
+          initialData: _player.state.duration,
+          builder: (context, durationSnapshot) => StreamBuilder<Duration>(
+            stream: _player.stream.position,
+            initialData: _player.state.position,
+            builder: (context, positionSnapshot) {
+              final duration = durationSnapshot.data ?? Duration.zero;
+              final position = positionSnapshot.data ?? Duration.zero;
+              return Stack(
+                children: [
+                  // Let the seek target straddle the bottom edge of the video.
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      bottom: PreviewSeekBar.hitHeight / 2,
+                    ),
+                    child: _video(context, position, duration),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: PreviewSeekBar.hitHeight,
+                    child: PreviewSeekBar(
+                      position: position,
+                      duration: duration,
+                      label: l10n.highlightsPreviewPosition,
+                      onSeek: (position) => unawaited(_player.seek(position)),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _video(BuildContext context, Duration position, Duration duration) {
+    final l10n = context.l10n;
+    return AspectRatio(
+      aspectRatio: widget.aspectRatio,
+      child: ClipPath(
+        clipper: const ShapeBorderClipper(
+          shape: BeveledRectangleBorder(
+            borderRadius: BorderRadius.only(
+              topRight: Radius.circular(8),
+              bottomLeft: Radius.circular(12),
             ),
           ),
         ),
-        StreamBuilder<bool>(
-          stream: _player.stream.playing,
-          initialData: _player.state.playing,
-          builder: (context, snapshot) {
-            final playing = snapshot.data ?? false;
-            return Center(
-              child: RippleIcon(
-                size: 24,
-                padding: 10,
-                background: const Color(0xDC15132D),
-                borderRadius: BorderRadius.circular(12),
-                tooltip: playing
-                    ? l10n.pauseExportedVideo
-                    : l10n.playExportedVideo,
+        child: Listener(
+          onPointerSignal: _onPointerSignal,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
                 onTap: _player.playOrPause,
-                iconWidget: Icon(
-                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  color: Colors.white,
-                  size: 24,
+                child: Video(
+                  controller: _controller,
+                  controls: NoVideoControls,
                 ),
               ),
-            );
-          },
+              Center(
+                child: StreamBuilder<bool>(
+                  stream: _player.stream.playing,
+                  initialData: _player.state.playing,
+                  builder: (context, snapshot) {
+                    final playing = snapshot.data ?? false;
+                    return RippleIcon(
+                      size: 24,
+                      padding: 10,
+                      background: _overlay,
+                      borderRadius: BorderRadius.circular(12),
+                      hoverColor: _foreground.withValues(alpha: 0.16),
+                      onTap: _player.playOrPause,
+                      iconWidget: Icon(
+                        playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        color: _foreground,
+                        size: 24,
+                        semanticLabel: playing
+                            ? l10n.pauseExportedVideo
+                            : l10n.playExportedVideo,
+                      ),
+                    );
+                  },
+                ),
+              ),
+              PositionedDirectional(
+                top: 8,
+                start: 8,
+                end: 8,
+                child: Align(
+                  alignment: AlignmentDirectional.topStart,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: StreamBuilder<double>(
+                      stream: _player.stream.volume,
+                      initialData: _player.state.volume,
+                      builder: (context, snapshot) => PreviewVolumeControl(
+                        value: (snapshot.data ?? _player.state.volume).clamp(
+                          0.0,
+                          100.0,
+                        ),
+                        onChanged: _setVolume,
+                        onToggleMute: _toggleMute,
+                        background: _overlay,
+                        foreground: _foreground,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              PositionedDirectional(
+                start: 10,
+                end: 10,
+                bottom: 10,
+                child: Align(
+                  alignment: AlignmentDirectional.bottomEnd,
+                  child: IgnorePointer(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: _overlay,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            l10n.playbackPosition(
+                              timecode(position, showMilliseconds: false),
+                              timecode(duration, showMilliseconds: false),
+                            ),
+                            style: const TextStyle(
+                              color: _foreground,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              height: 1.2,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }

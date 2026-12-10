@@ -10,10 +10,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/preview_seek_bar.dart';
 import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
-import '../app/ui/timecode.dart';
 import '../app/ui/video_recycle_drag.dart';
 import '../app/ui/workspace_toolbar.dart';
 import '../media/video_engine.dart';
@@ -108,7 +108,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   static const _homeCardReferenceWidth = 275.0;
   static const _homeCardScale = 1.15;
   static const _singleCardMaxWidth = 550.0;
-  static const _seekHitHeight = 24.0;
   static final _windowsUserPath = RegExp(
     r'^((?:\\\\\?\\)?[a-z]:[/\\]Users[/\\])([^/\\]+)',
     caseSensitive: false,
@@ -1208,8 +1207,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                               Positioned(
                                 left: 0,
                                 right: 0,
-                                bottom: captionHeight - _seekHitHeight / 2,
-                                height: _seekHitHeight,
+                                bottom:
+                                    captionHeight -
+                                    PreviewSeekBar.hitHeight / 2,
+                                height: PreviewSeekBar.hitHeight,
                                 child: _PreviewScrubber(
                                   path: clip.path,
                                   playback: hover,
@@ -1443,23 +1444,6 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
   }
 }
 
-class _IdlePreviewTrack extends StatelessWidget {
-  const _IdlePreviewTrack();
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: Center(
-      child: SizedBox(
-        width: double.infinity,
-        height: 2,
-        child: ColoredBox(
-          color: Theme.of(context).accentColor.withValues(alpha: 0.30),
-        ),
-      ),
-    ),
-  );
-}
-
 class _PreviewAdjustmentEnded extends Notification {}
 
 class _GalleryPreviewVolume extends StatefulWidget {
@@ -1514,7 +1498,6 @@ class _GalleryPreviewVolumeState extends State<_GalleryPreviewVolume> {
       valueListenable: widget.audio,
       builder: (context, volume, _) => PreviewVolumeControl(
         value: volume,
-        showTooltips: false,
         onChanged: widget.audio.setVolume,
         onToggleMute: widget.audio.toggleMute,
         onChangeStart: (_) {
@@ -1535,7 +1518,7 @@ class _GalleryPreviewVolumeState extends State<_GalleryPreviewVolume> {
   }
 }
 
-class _PreviewScrubber extends StatefulWidget {
+class _PreviewScrubber extends StatelessWidget {
   const _PreviewScrubber({
     required this.path,
     required this.playback,
@@ -1547,76 +1530,19 @@ class _PreviewScrubber extends StatefulWidget {
   final ValueChanged<bool> onScrubChanged;
 
   @override
-  State<_PreviewScrubber> createState() => _PreviewScrubberState();
-}
-
-class _PreviewScrubberState extends State<_PreviewScrubber> {
-  double? _dragValue;
-  bool _adjusting = false;
-
-  @override
-  void dispose() {
-    if (_adjusting) widget.onScrubChanged(false);
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
     return ValueListenableBuilder(
-      valueListenable: widget.playback.progress,
-      builder: (context, progress, _) {
-        final duration = progress.duration;
-        final maximum = duration.inMicroseconds.toDouble();
-        if (maximum <= 0) return const _IdlePreviewTrack();
-        final value =
-            (_dragValue ?? progress.position.inMicroseconds.toDouble()).clamp(
-              0.0,
-              maximum,
-            );
-        return SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 2,
-            trackShape: const RectangularSliderTrackShape(),
-            activeTrackColor: theme.accentColor,
-            inactiveTrackColor: theme.accentColor.withValues(alpha: 0.30),
-            thumbColor: theme.accentColor,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
-            overlayColor: theme.accentColor.withValues(alpha: 0.23),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-            showValueIndicator: ShowValueIndicator.never,
-          ),
-          child: Slider(
-            padding: EdgeInsets.zero,
-            value: value,
-            max: maximum,
-            label: l10n.highlightsPreviewPosition,
-            semanticFormatterCallback: (value) => l10n.playbackPosition(
-              timecode(
-                Duration(microseconds: value.round()),
-                showMilliseconds: false,
-              ),
-              timecode(duration, showMilliseconds: false),
-            ),
-            onChangeStart: (_) {
-              _adjusting = true;
-              widget.onScrubChanged(true);
-            },
-            onChanged: (value) => setState(() => _dragValue = value),
-            onChangeEnd: (value) {
-              _adjusting = false;
-              widget.onScrubChanged(false);
-              setState(() => _dragValue = null);
-              widget.playback.seek(
-                widget.path,
-                Duration(microseconds: value.round()),
-              );
-              _PreviewAdjustmentEnded().dispatch(context);
-            },
-          ),
-        );
-      },
+      valueListenable: playback.progress,
+      builder: (context, progress, _) => PreviewSeekBar(
+        position: progress.position,
+        duration: progress.duration,
+        label: context.l10n.highlightsPreviewPosition,
+        onSeek: (position) {
+          playback.seek(path, position);
+          _PreviewAdjustmentEnded().dispatch(context);
+        },
+        onScrubChanged: onScrubChanged,
+      ),
     );
   }
 }
