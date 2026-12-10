@@ -102,8 +102,11 @@
       }
     }
   },
+  "setStart": "Set start",
   "setStartHere": "Set start here",
+  "setEnd": "Set end",
   "setEndHere": "Set end here",
+  "resetTrim": "Reset",
   "wholeClip": "Use the whole clip",
   "selectionRange": "{start}  →  {end}",
   "@selectionRange": {

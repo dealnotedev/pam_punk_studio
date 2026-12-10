@@ -13,7 +13,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
-import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
@@ -33,6 +32,7 @@ import '../platform/windows/windows_recycle_bin.dart';
 import 'clip_timeline.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
+import 'trim_controls.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
@@ -938,7 +938,6 @@ class _ClipEditorState extends State<ClipEditor> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final state = _viewModel.state.current;
-    final buttonRadius = BorderRadius.circular(8);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -963,33 +962,10 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
                 style: _timeStyle.copyWith(color: theme.textColorSecondary),
               ),
-            Wrap(
-              spacing: 4,
-              children: [
-                CustomButton(
-                  style: CustomButtonStyle.secondary,
-                  onTap: _canEdit ? () => _viewModel.setStart(position) : null,
-                  prefixIcon: Icons.first_page,
-                  text: l10n.setStartHere,
-                ),
-                CustomButton(
-                  style: CustomButtonStyle.secondary,
-                  onTap: _canEdit ? () => _viewModel.setEnd(position) : null,
-                  prefixIcon: Icons.last_page,
-                  text: l10n.setEndHere,
-                ),
-                RippleIcon(
-                  size: 16,
-                  borderRadius: buttonRadius,
-                  tooltip: l10n.wholeClip,
-                  onTap: _canEdit ? _viewModel.resetRange : null,
-                  iconWidget: Icon(
-                    Icons.refresh,
-                    size: 17,
-                    color: theme.textColorPrimary,
-                  ),
-                ),
-              ],
+            TrimControls(
+              onSetStart: _canEdit ? () => _viewModel.setStart(position) : null,
+              onSetEnd: _canEdit ? () => _viewModel.setEnd(position) : null,
+              onReset: _canEdit ? _viewModel.resetRange : null,
             ),
           ],
         ),
