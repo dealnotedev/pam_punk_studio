@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
@@ -10,6 +11,72 @@ import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 void main() {
+  testWidgets('the gallery pauses automatic scans while hidden or inactive', (
+    tester,
+  ) async {
+    final controller = _StaticGalleryController()
+      ..value = const GameplayRecordingScan(
+        folders: [],
+        hasUnreadableFolders: false,
+      );
+    final visible = ValueNotifier(false);
+    addTearDown(controller.dispose);
+    addTearDown(visible.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: visible,
+            child: HighlightsGallery(controller: controller, onOpen: (_) {}),
+            builder: (context, visible, child) => Visibility(
+              visible: visible,
+              maintainState: true,
+              child: child!,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(controller.activity, [false]);
+    expect(controller.activeAtStart, isFalse);
+
+    visible.value = true;
+    await tester.pump();
+    expect(controller.activity, [false, true]);
+
+    final context = tester.element(find.byType(HighlightsGallery));
+    final dialog = showDialog<void>(
+      context: context,
+      builder: (_) => const AlertDialog(content: Text('Exporting')),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.activity.last, isFalse);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    await dialog;
+    expect(controller.activity.last, isTrue);
+
+    Future<void> lifecycle(AppLifecycleState state) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.lifecycle.name,
+        SystemChannels.lifecycle.codec.encodeMessage(state.toString()),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    await lifecycle(AppLifecycleState.inactive);
+    expect(controller.activity.last, isFalse);
+    await lifecycle(AppLifecycleState.resumed);
+    expect(controller.activity, [false, true, false, true, false, true]);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(controller.activity.last, isFalse);
+  });
+
   testWidgets(
     'opening a clip shrinks the same gallery and reveals its selection',
     (tester) async {
@@ -188,6 +255,7 @@ void main() {
       tester.view.physicalSize = const Size(760, 640);
       await tester.pumpAndSettle();
       expect(gallery, findsNothing);
+      expect(controller.activity, [true, false]);
       expect(openVideo, findsNothing);
       expect(close, findsNothing);
       expect(back, findsOneWidget);
@@ -197,6 +265,7 @@ void main() {
       tester.view.physicalSize = const Size(1200, 640);
       await tester.pumpAndSettle();
       expect(tester.state(gallery), same(galleryState));
+      expect(controller.activity, [true, false, true]);
       expect(card.hitTestable(), findsNothing);
       expect(scrollPosition.pixels, splitOffset);
 
@@ -216,6 +285,12 @@ void main() {
 class _StaticGalleryController extends HighlightsGalleryController {
   _StaticGalleryController() : super(library: RecordingLibrary());
 
+  final activity = <bool>[];
+  bool? activeAtStart;
+
   @override
-  void start() {}
+  void setActive(bool active) => activity.add(active);
+
+  @override
+  void start() => activeAtStart = activity.lastOrNull;
 }

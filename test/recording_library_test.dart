@@ -65,8 +65,146 @@ void main() {
       ]);
       expect(folder.clips.map((clip) => clip.name), ['new.MKV', 'old.mp4']);
       expect(folder.clips.first.game, 'Exports old');
+      expect(
+        library.watchRoots,
+        unorderedEquals([recordings.path, emptyFolder.path]),
+      );
     },
   );
+
+  test('a path delta only updates the reported recordings', () async {
+    final first = _directory(root, 'First');
+    final second = _directory(root, 'Second');
+    final old = now.subtract(const Duration(seconds: 20));
+    _clip(first, 'updated.mp4', old);
+    _clip(second, 'unchanged.mp4', old);
+    final library = RecordingLibrary(
+      now: () => now,
+      discoverSources: () async => [
+        _source(first, GameplayRecordingSourceKind.obs),
+        _source(second, GameplayRecordingSourceKind.nvidiaGallery),
+      ],
+    );
+
+    final initial = await library.scan();
+    final unchanged = initial.folders.singleWhere(
+      (folder) => folder.path == second.path,
+    );
+    final updated = _file(first, 'updated.mp4')
+      ..writeAsBytesSync([1, 2])
+      ..setLastModifiedSync(old.add(const Duration(seconds: 1)));
+    _clip(first, 'unreported.mp4', old);
+
+    final delta = await library.scanChanges({
+      first.path: {updated.path},
+    });
+
+    expect(delta.folders, hasLength(2));
+    expect(delta.folders.first.path, first.path);
+    expect(delta.folders.first.clips.single.name, 'updated.mp4');
+    expect(delta.folders.first.clips.single.size, 2);
+    expect(delta.folders.last, same(unchanged));
+    expect(await library.scanChanges({}), same(delta));
+
+    final reconciled = await library.scan();
+    expect(reconciled.folders.first.clips.map((clip) => clip.name), [
+      'updated.mp4',
+      'unreported.mp4',
+    ]);
+  });
+
+  test(
+    'an active recording is rechecked without another watch event',
+    () async {
+      final recordings = _directory(root, 'Recordings');
+      var clock = now;
+      final library = RecordingLibrary(
+        initialFolder: recordings.path,
+        now: () => clock,
+      );
+      expect((await library.scan()).folders, isEmpty);
+
+      _clip(recordings, 'active.mp4', now);
+      final active = _file(recordings, 'active.mp4');
+      final pending = await library.scanChanges({
+        recordings.path: {active.path},
+      });
+      expect(pending.folders, isEmpty);
+      expect(
+        library.nextRecordingCheck?.toUtc(),
+        now.add(const Duration(seconds: 4)),
+      );
+
+      active.setLastModifiedSync(now.add(const Duration(seconds: 2)));
+      clock = now.add(const Duration(seconds: 4));
+      final rechecked = await library.scanChanges({});
+      expect(rechecked.folders, isEmpty);
+      expect(
+        library.nextRecordingCheck?.toUtc(),
+        now.add(const Duration(seconds: 6)),
+      );
+
+      clock = now.add(const Duration(seconds: 6));
+      final finished = await library.scanChanges({});
+      expect(finished.folders.single.clips.single.path, active.path);
+      expect(library.nextRecordingCheck, isNull);
+    },
+  );
+
+  test('directory deltas keep clips in their owning recording root', () async {
+    final recordings = _directory(root, 'Recordings');
+    final nestedSource = _directory(recordings, 'Nested source');
+    final exports = _directory(recordings, 'Exports');
+    final original = _directory(recordings, 'Game.mp4');
+    final old = now.subtract(const Duration(seconds: 20));
+    _clip(original, 'play.mp4', old);
+    _clip(nestedSource, 'existing.mp4', old);
+    final library = RecordingLibrary(
+      exportDirectory: exports,
+      now: () => now,
+      discoverSources: () async => [
+        _source(recordings, GameplayRecordingSourceKind.obs),
+        _source(nestedSource, GameplayRecordingSourceKind.nvidiaGallery),
+      ],
+    );
+    await library.scan();
+
+    final renamed = await original.rename(_file(recordings, 'Renamed').path);
+    _clip(exports, 'exported.mp4', old);
+    _clip(nestedSource, 'added.mp4', old);
+    final added = _file(nestedSource, 'added.mp4');
+    final moved = await library.scanChanges({
+      recordings.path: {
+        original.path,
+        renamed.path,
+        exports.path,
+        _file(exports, 'exported.mp4').path,
+        added.path,
+      },
+      nestedSource.path: {added.path},
+    });
+
+    expect(moved.folders, hasLength(2));
+    final outer = moved.folders.singleWhere(
+      (folder) => folder.path == recordings.path,
+    );
+    expect(outer.clips.single.path, _file(renamed, 'play.mp4').path);
+    expect(outer.clips.single.game, 'Renamed');
+    final nested = moved.folders.singleWhere(
+      (folder) => folder.path == nestedSource.path,
+    );
+    expect(nested.clips.map((clip) => clip.name), [
+      'added.mp4',
+      'existing.mp4',
+    ]);
+
+    await _file(renamed, 'play.mp4').delete();
+    await renamed.delete();
+    final removed = await library.scanChanges({
+      recordings.path: {renamed.path},
+    });
+    expect(removed.folders.single, same(nested));
+  });
 
   test(
     'keeps the last discovered roots after a failure and can recover',

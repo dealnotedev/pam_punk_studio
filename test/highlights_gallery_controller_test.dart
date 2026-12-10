@@ -180,9 +180,188 @@ void main() {
       expect(publications, 0);
     },
   );
+
+  test(
+    'watch events use a debounced batch and stay buffered while hidden',
+    () async {
+      final folder = createRecordings('watched');
+      final library = _TrackedLibrary([folder], () => now);
+      final events = StreamController<FileSystemEvent>.broadcast(sync: true);
+      addTearDown(events.close);
+      final watched = <String>[];
+      final controller = HighlightsGalleryController(
+        library: library,
+        watchDirectory: (path) {
+          watched.add(path);
+          return events.stream;
+        },
+        now: () => now,
+        watchDebounce: const Duration(milliseconds: 20),
+      );
+      addTearDown(controller.dispose);
+
+      controller.setActive(false);
+      controller.start();
+      await pumpEventQueue();
+      expect(library.fullScans, 0);
+
+      final initial = _nextScan(controller);
+      controller.setActive(true);
+      final original = (await initial).folders.single.clips.single.path;
+      expect(watched, [folder.path]);
+
+      final renamed = File.fromUri(folder.uri.resolve('renamed.mp4')).path;
+      final liveUpdate = _nextScan(controller);
+      File(original).renameSync(renamed);
+      events
+        ..add(FileSystemModifyEvent(folder.path, true, false))
+        ..add(
+          FileSystemModifyEvent(
+            File.fromUri(folder.uri.resolve('recorder.log')).path,
+            false,
+            true,
+          ),
+        )
+        ..add(FileSystemMoveEvent(original, false, renamed))
+        ..add(FileSystemModifyEvent(renamed, false, true));
+      expect(library.batches, isEmpty);
+      expect((await liveUpdate).folders.single.clips.single.path, renamed);
+      expect(library.batches, [
+        {
+          folder.path: {original, renamed},
+        },
+      ]);
+
+      controller.setActive(false);
+      File(renamed).deleteSync();
+      events.add(FileSystemDeleteEvent(renamed, false));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(controller.value!.folders.single.clips.single.path, renamed);
+      expect(library.batches, hasLength(1));
+      expect(events.hasListener, isTrue);
+
+      final resumed = _nextScan(controller);
+      controller.setActive(true);
+      expect((await resumed).folders, isEmpty);
+      expect(library.fullScans, 1);
+      expect(library.batches.last, {
+        folder.path: {renamed},
+      });
+      expect(watched, [folder.path]);
+    },
+  );
+
+  test('the recording cooldown expires without another watch event', () async {
+    final folder = createRecordings('recording');
+    final path = File.fromUri(folder.uri.resolve('clip.mp4')).path;
+    final readyAt = now.add(const Duration(milliseconds: 150));
+    File(path)
+        .setLastModifiedSync(readyAt.subtract(const Duration(seconds: 4)));
+    var clock = now;
+    final library = _TrackedLibrary([folder], () => clock);
+    final events = StreamController<FileSystemEvent>.broadcast();
+    addTearDown(events.close);
+    final controller = HighlightsGalleryController(
+      library: library,
+      watchDirectory: (_) => events.stream,
+      now: () => clock,
+    );
+    addTearDown(controller.dispose);
+
+    final initial = _nextScan(controller);
+    controller.start();
+    expect((await initial).folders, isEmpty);
+    expect(library.nextRecordingCheck?.toUtc(), readyAt);
+    final cooled = _nextScan(controller);
+    clock = readyAt;
+
+    expect((await cooled).folders.single.clips.single.path, path);
+    expect(library.fullScans, 1);
+    expect(library.batches, [<String, Set<String>>{}]);
+  });
+
+  test('a lost watcher refreshes only its own root', () async {
+    final folder = createRecordings('unwatched');
+    final healthy = createRecordings('healthy');
+    final library = _TrackedLibrary([folder, healthy], () => now);
+    final events = StreamController<FileSystemEvent>.broadcast(sync: true);
+    final healthyEvents = StreamController<FileSystemEvent>.broadcast();
+    addTearDown(events.close);
+    addTearDown(healthyEvents.close);
+    final registrations = <String, int>{};
+    final controller = HighlightsGalleryController(
+      library: library,
+      watchDirectory: (path) {
+        registrations.update(path, (count) => count + 1, ifAbsent: () => 1);
+        return path == folder.path ? events.stream : healthyEvents.stream;
+      },
+      now: () => now,
+      fallbackInterval: const Duration(milliseconds: 20),
+    );
+    addTearDown(controller.dispose);
+
+    final initial = _nextScan(controller);
+    controller.start();
+    for (final recordings in (await initial).folders) {
+      File(recordings.clips.single.path).deleteSync();
+    }
+    final recovered = _nextScan(controller);
+    events.addError(const FileSystemException('Watch stopped'));
+
+    expect((await recovered).folders.single.path, healthy.path);
+    expect(library.fullScans, 1);
+    expect(registrations, {folder.path: 2, healthy.path: 1});
+    expect(library.batches, [
+      {
+        folder.path: {folder.path},
+      },
+    ]);
+  });
 }
 
 GameplayRecordingSource _source(Directory folder) => GameplayRecordingSource(
   path: folder.path,
   kind: GameplayRecordingSourceKind.obs,
 );
+
+Future<GameplayRecordingScan> _nextScan(
+  HighlightsGalleryController controller,
+) {
+  final next = Completer<GameplayRecordingScan>();
+  void listener() {
+    controller.removeListener(listener);
+    next.complete(controller.value!);
+  }
+
+  controller.addListener(listener);
+  return next.future.timeout(const Duration(seconds: 5));
+}
+
+final class _TrackedLibrary extends RecordingLibrary {
+  _TrackedLibrary(List<Directory> directories, DateTime Function() now)
+    : super(
+        discoverSources: () async => directories.map(_source).toList(),
+        now: now,
+      );
+
+  int fullScans = 0;
+  final batches = <Map<String, Set<String>>>[];
+
+  @override
+  Future<GameplayRecordingScan> scan({
+    bool discover = false,
+    bool Function()? isCancelled,
+  }) {
+    fullScans++;
+    return super.scan(discover: discover, isCancelled: isCancelled);
+  }
+
+  @override
+  Future<GameplayRecordingScan> scanChanges(
+    Map<String, Set<String>> changes, {
+    bool Function()? isCancelled,
+  }) {
+    batches.add(changes);
+    return super.scanChanges(changes, isCancelled: isCancelled);
+  }
+}

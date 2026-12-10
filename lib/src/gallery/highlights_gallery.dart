@@ -133,6 +133,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   double? _galleryScrollOffset;
   bool _selectionNeedsReveal = false;
   bool _choosingFolder = false;
+  bool _visible = true;
+  bool _routeIsCurrent = true;
+  bool? _controllerActive;
   bool _hoverAllowed = false;
   bool _scrolling = false;
   bool _hoverClearScheduled = false;
@@ -142,6 +145,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   bool get _initialScan => _visibleScan == null;
   bool get _hasUnreadableFolders => _visibleScan?.hasUnreadableFolders ?? false;
+  bool get _appResumed {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
   Object get _folderExpansionStorageKey =>
       ('highlights-collapsed-folders', widget.initialFolder);
 
@@ -156,6 +164,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _restoreCollapsedFolders();
+    _syncGalleryVisibility();
   }
 
   @override
@@ -171,6 +180,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 oldWidget.discoverSources != widget.discoverSources))) {
       _detachController(oldWidget);
       _attachController();
+      _syncGalleryVisibility();
     }
   }
 
@@ -217,12 +227,31 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         );
     _replaceVisibleScan(_controller.value);
     _controller.addListener(_showLatestScan);
-    _controller.start();
+    _controllerActive = null;
   }
 
   void _detachController(HighlightsGallery previous) {
     _controller.removeListener(_showLatestScan);
-    if (previous.controller == null) _controller.dispose();
+    if (previous.controller == null) {
+      _controller.dispose();
+    } else {
+      _controller.setActive(false);
+    }
+  }
+
+  void _syncGalleryVisibility() {
+    _visible = Visibility.of(context);
+    _routeIsCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    _updateControllerActivity();
+  }
+
+  void _updateControllerActivity() {
+    final active = _visible && _routeIsCurrent && _appResumed;
+    final previous = _controllerActive;
+    if (active == previous) return;
+    _controllerActive = active;
+    _controller.setActive(active);
+    if (previous == null) _controller.start();
   }
 
   void _showLatestScan() {
@@ -263,6 +292,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) _clearHover();
+    _updateControllerActivity();
     setState(() {});
   }
 
@@ -531,21 +561,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ),
           )
         : null;
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    final visible = Visibility.of(context);
     final allowHover =
-        visible &&
+        _visible &&
         widget.enabled &&
         !_choosingFolder &&
-        (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
-        (ModalRoute.isCurrentOf(context) ?? true) &&
+        _appResumed &&
+        _routeIsCurrent &&
         !MediaQuery.disableAnimationsOf(context);
     if (_hoverAllowed && !allowHover) _clearHoverAfterFrame();
     _hoverAllowed = allowHover;
 
     final content = LayoutBuilder(
       builder: (context, constraints) {
-        _updateScrollForLayout(constraints.maxWidth, visible: visible);
+        _updateScrollForLayout(constraints.maxWidth, visible: _visible);
         final inset = constraints.maxWidth >= 860 ? 16.0 : 12.0;
         final available = math.max(
           1.0,
