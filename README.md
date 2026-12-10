@@ -2,6 +2,8 @@
 
 A clip editor for Windows. Drag a video into the window, set the trim points on the timeline, and click **Export clip**. Press Space to play or pause the selection and Ctrl+O to open a file.
 
+Focus a timeline marker with Tab and use the Left or Right arrow key to step by one frame. For a specific timestamp, edit **Start**, **Playhead**, or **End** below the timeline. Press Enter to apply the time or Esc to cancel the edit.
+
 Pam Punk Studio uses a dark theme with violet, cyan, and lime accents. Use **Open video** in the gallery or press Ctrl+O from the editor. The arrow beside the clip title returns to the gallery. UI text is stored in `lib/l10n/app_en.arb`.
 
 Exports encode H.265 (HEVC Main) in MP4 and stay below 20,000,000 bytes. The editor picks a 720p or 1080p resolution cap to match the source and bitrate budget. It preserves the aspect ratio and keeps the original frame rate up to 60 fps, rounding recorder averages such as 59.9998 fps to a standard rate. Export normally budgets 19 MB for video, audio, and container overhead. The app checks the actual file size before saving and retries oversized exports automatically.

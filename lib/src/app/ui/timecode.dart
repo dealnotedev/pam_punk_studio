@@ -11,3 +11,36 @@ String timecode(Duration value, {bool showMilliseconds = true}) {
       .padLeft(3, '0');
   return '$clock.$milliseconds';
 }
+
+String editableTimecode(Duration value) {
+  final milliseconds = timecode(value);
+  final remainder = value.inMicroseconds.remainder(1000);
+  return remainder == 0
+      ? milliseconds
+      : '$milliseconds${remainder.toString().padLeft(3, '0')}';
+}
+
+final _timecodeInput = RegExp(r'^(?:(?:(\d+):)?(\d+):)?(\d+)(?:\.(\d{1,6}))?$');
+
+/// Parses seconds, MM:SS, or HH:MM:SS with optional fractional seconds.
+Duration? parseTimecode(String text) {
+  final match = _timecodeInput.firstMatch(text.trim());
+  if (match == null) return null;
+
+  final hours = BigInt.parse(match[1] ?? '0');
+  final minutes = BigInt.parse(match[2] ?? '0');
+  final seconds = BigInt.parse(match[3]!);
+  final sixty = BigInt.from(60);
+  if ((match[1] != null && minutes >= sixty) ||
+      (match[2] != null && seconds >= sixty)) {
+    return null;
+  }
+
+  final fraction = int.parse((match[4] ?? '').padRight(6, '0'));
+  final totalSeconds = (hours * sixty + minutes) * sixty + seconds;
+  final microseconds =
+      totalSeconds * BigInt.from(Duration.microsecondsPerSecond) +
+      BigInt.from(fraction);
+  if (!microseconds.isValidInt) return null;
+  return Duration(microseconds: microseconds.toInt());
+}

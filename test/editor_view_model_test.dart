@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/editor_view_model.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -40,6 +41,66 @@ void main() {
     expect(model.state.current.minimumClip, duration);
     expect(model.state.current.start, Duration.zero);
     expect(model.state.current.end, duration);
+  });
+
+  test(
+    'rapid frame steps accumulate while the first seek is in flight',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(
+        playback,
+        probe: (path) async => VideoInfo(
+          path: path,
+          duration: const Duration(seconds: 10),
+          hasAudio: false,
+          averageFrameRate: 30000 / 1001,
+        ),
+      );
+      await model.loadClip('clip.mp4');
+
+      final seek = Completer<void>();
+      playback.seekGate = seek.future;
+      model.stepTimelinePosition(TimelineTarget.playhead, 1);
+      await pumpEventQueue();
+      expect(playback.position, Duration.zero);
+      expect(
+        model.state.current.precisePosition,
+        const Duration(microseconds: 33367),
+      );
+
+      model.stepTimelinePosition(TimelineTarget.playhead, 1);
+      model.stepTimelinePosition(TimelineTarget.playhead, 1);
+      expect(
+        model.state.current.precisePosition,
+        const Duration(microseconds: 100100),
+      );
+      seek.complete();
+      await pumpEventQueue();
+      expect(playback.position, const Duration(microseconds: 100100));
+      expect(playback.calls, ['pause', 'seek 33', 'seek 100']);
+      expect(playback.isPlaying, isFalse);
+
+      await model.togglePlayback();
+      expect(model.state.current.precisePosition, isNull);
+      expect(playback.isPlaying, isTrue);
+    },
+  );
+
+  test('timecode seeking and boundary edits work without a preview', () async {
+    final playback = _FakePlayback()..openError = StateError('No preview');
+    final model = _editor(playback);
+    await model.loadClip('clip.mp4');
+    expect(model.state.current.previewError, same(playback.openError));
+
+    const time = Duration(seconds: 7, microseconds: 33367);
+    model.seekPrecisely(time);
+    expect(model.state.current.precisePosition, time);
+    model.setStart(time);
+    model.stepTimelinePosition(TimelineTarget.end, -1);
+
+    expect(model.state.current.start, time);
+    expect(model.state.current.end, const Duration(microseconds: 9966667));
+    expect(playback.calls, isEmpty);
   });
 
   test('trim previews its boundaries and resetting pauses at zero', () async {
@@ -564,6 +625,7 @@ final class _FakePlayback implements EditorPlayback {
   final _positions = StreamController<Duration>.broadcast();
   Future<void>? pauseGate;
   Future<void>? seekGate;
+  Object? openError;
   double rate = 1;
 
   @override
@@ -584,6 +646,7 @@ final class _FakePlayback implements EditorPlayback {
   @override
   Future<void> open(String path) async {
     openedPaths.add(path);
+    if (openError case final error?) throw error;
     position = Duration.zero;
     isPlaying = true;
   }

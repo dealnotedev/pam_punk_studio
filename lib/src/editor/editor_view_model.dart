@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
+import 'timeline_position.dart';
 
 abstract interface class EditorPlayback {
   Duration get position;
@@ -34,6 +35,7 @@ final class EditorState {
     this.frames = const [],
     this.start = Duration.zero,
     this.end = Duration.zero,
+    this.precisePosition,
   });
 
   final VideoInfo? video;
@@ -45,6 +47,7 @@ final class EditorState {
   final List<Uint8List?> frames;
   final Duration start;
   final Duration end;
+  final Duration? precisePosition;
 
   Duration get minimumClip {
     const minimum = Duration(milliseconds: 100);
@@ -90,6 +93,7 @@ final class EditorViewModel {
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
+  Duration? _precisePosition;
   double _lastAudibleVolume = 100;
   ThumbnailCancellation? _frameCancellation;
   bool _loading = false;
@@ -262,6 +266,7 @@ final class EditorViewModel {
     _frames = const [];
     _start = Duration.zero;
     _end = video?.duration ?? Duration.zero;
+    _precisePosition = null;
     _playPastOutPoint = false;
   }
 
@@ -308,42 +313,98 @@ final class EditorViewModel {
 
   void setStart(Duration value) {
     if (!_canEdit) return;
-    _start = _bound(value, Duration.zero, _end - state.current.minimumClip);
-    _publish();
-    _requestSeek(_start);
+    _start = _clampForTarget(TimelineTarget.start, value);
+    _setPrecisePosition(_start);
   }
 
   void setEnd(Duration value) {
     if (!_canEdit) return;
-    _end = _bound(value, _start + state.current.minimumClip, _video!.duration);
-    _publish();
-    _requestSeek(_end);
+    _end = _clampForTarget(TimelineTarget.end, value);
+    _setPrecisePosition(_end);
   }
 
   void resetRange() {
     if (!_canEdit) return;
     _start = Duration.zero;
     _end = _video!.duration;
-    _publish();
-    _requestSeek(Duration.zero);
+    _setPrecisePosition(Duration.zero);
   }
 
   void previewStart() => _previewTrimBoundary(_start);
 
   void previewEnd() => _previewTrimBoundary(
-    _bound(_end - const Duration(seconds: 2), _start, _end),
+    clampTimelinePosition(_end - const Duration(seconds: 2), _start, _end),
   );
 
   void _previewTrimBoundary(Duration position) {
-    if (_canPreview) _requestSeek(position, playback: _SeekPlayback.play);
+    if (!_canPreview) return;
+    _clearPrecisePosition();
+    _requestSeek(position, playback: _SeekPlayback.play);
   }
 
   void seekOnTimeline(Duration position) {
     if (!_canEdit) return;
-    final target = _bound(position, Duration.zero, _video!.duration);
+    final target = _clampForTarget(TimelineTarget.playhead, position);
+    if (!_canPreview) {
+      _setPrecisePosition(target);
+      return;
+    }
+    _clearPrecisePosition();
     // Seeking beyond the selection previews the rest of the source.
     _playPastOutPoint = target >= _end;
     _requestSeek(target, playback: _SeekPlayback.preserve);
+  }
+
+  void seekPrecisely(Duration position) {
+    if (!_canEdit) return;
+    _setPrecisePosition(_clampForTarget(TimelineTarget.playhead, position));
+  }
+
+  void stepTimelinePosition(TimelineTarget target, int direction) {
+    if (!_canEdit) return;
+    final current = switch (target) {
+      TimelineTarget.start => _start,
+      TimelineTarget.playhead =>
+        _precisePosition ?? _requestedSeek?.position ?? _playback.position,
+      TimelineTarget.end => _end,
+    };
+    final next = _clampForTarget(
+      target,
+      stepTimelineFrame(current, _video!.averageFrameRate, direction),
+    );
+    if (next == current) return;
+    switch (target) {
+      case TimelineTarget.start:
+        setStart(next);
+      case TimelineTarget.playhead:
+        seekPrecisely(next);
+      case TimelineTarget.end:
+        setEnd(next);
+    }
+  }
+
+  Duration _clampForTarget(TimelineTarget target, Duration position) {
+    final (:min, :max) = timelineBounds(
+      target,
+      duration: _video!.duration,
+      start: _start,
+      end: _end,
+      minimumRange: state.current.minimumClip,
+    );
+    return clampTimelinePosition(position, min, max);
+  }
+
+  void _setPrecisePosition(Duration position) {
+    // Keep the exact edit timestamp while the native player handles the seek.
+    _precisePosition = position;
+    _publish();
+    if (_canPreview) _requestSeek(position);
+  }
+
+  void _clearPrecisePosition() {
+    if (_precisePosition == null) return;
+    _precisePosition = null;
+    _publish();
   }
 
   void _stopAtOutPoint(Duration position) {
@@ -411,7 +472,8 @@ final class EditorViewModel {
         return;
       }
       _playPastOutPoint = false;
-      final position = _playback.position;
+      final position = _precisePosition ?? _playback.position;
+      _clearPrecisePosition();
       if (position < _start || position >= _end) {
         _requestSeek(_start, playback: _SeekPlayback.play);
         await _seekWork;
@@ -484,14 +546,9 @@ final class EditorViewModel {
         frames: _frames,
         start: _start,
         end: _end,
+        precisePosition: _precisePosition,
       ),
     );
-  }
-
-  static Duration _bound(Duration position, Duration min, Duration max) {
-    if (position < min) return min;
-    if (position > max) return max;
-    return position;
   }
 
   void dispose() {

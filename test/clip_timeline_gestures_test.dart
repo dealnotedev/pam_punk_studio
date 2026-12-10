@@ -15,7 +15,7 @@ void main() {
       timeline.point(tester, _TimelineFixture.start, offset: 4),
       kind: PointerDeviceKind.mouse,
     );
-    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 200));
     await mouse.moveBy(const Offset(2, 5));
     expect(timeline.seeks, isEmpty);
     expect(timeline.previews, isEmpty);
@@ -49,25 +49,25 @@ void main() {
     expect(timeline.startChanges.single, greaterThan(_TimelineFixture.start));
     await tester.pump(const Duration(milliseconds: 80));
     await mouse.moveBy(const Offset(0, 4));
-    await tester.pump(const Duration(milliseconds: 19));
+    await tester.pump(const Duration(milliseconds: 119));
     expect(timeline.previews, isEmpty);
     expect(timeline.startChanges, hasLength(1));
 
     await tester.pump(const Duration(milliseconds: 1));
     expect(timeline.previews, ['start']);
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(timeline.previews, ['start']);
 
     await mouse.moveBy(const Offset(10, 0));
     await tester.pump(const Duration(milliseconds: 50));
     await mouse.moveBy(const Offset(10, 0));
-    await tester.pump(const Duration(milliseconds: 99));
+    await tester.pump(const Duration(milliseconds: 199));
     expect(timeline.previews, ['start']);
     await tester.pump(const Duration(milliseconds: 1));
     expect(timeline.previews, ['start', 'start']);
 
     await mouse.up();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(timeline.previews, ['start', 'start', 'start']);
     expect(timeline.seeks, isEmpty);
   });
@@ -86,8 +86,10 @@ void main() {
     expect(timeline.startChanges, [const Duration(seconds: 7)]);
     await tester.pump(const Duration(milliseconds: 60));
     await mouse.moveTo(timeline.point(tester, const Duration(seconds: 9)));
-    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump(const Duration(milliseconds: 139));
     expect(timeline.startChanges, [const Duration(seconds: 7)]);
+    expect(timeline.previews, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
     expect(timeline.previews, ['start']);
 
     await mouse.up();
@@ -112,17 +114,18 @@ void main() {
       final released = await dragEnd();
       expect(timeline.endChanges.single, lessThan(_TimelineFixture.end));
       await released.up();
-      await tester.pump(const Duration(milliseconds: 100));
+      expect(timeline.previews, ['end']);
+      await tester.pump(const Duration(milliseconds: 200));
       expect(timeline.previews, ['end']);
 
       final canceled = await dragEnd();
       await canceled.cancel();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(timeline.previews, ['end']);
 
       final disabled = await dragEnd();
       await timeline.mount(tester, enabled: false);
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 200));
       await disabled.up();
       expect(timeline.previews, ['end']);
       expect(timeline.startChanges, isEmpty);
@@ -167,6 +170,7 @@ class _TimelineFixture {
                 onStart: startChanges.add,
                 onEnd: endChanges.add,
                 onSeek: seeks.add,
+                onStep: (_, _) {},
                 onPreviewStart: () => previews.add('start'),
                 onPreviewEnd: () => previews.add('end'),
                 minimumRange: minimumRange,

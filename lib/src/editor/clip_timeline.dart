@@ -1,14 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart' show OrdinalSortKey;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../media/timeline_thumbnails.dart';
-
-enum _TimelineTarget { start, end, playhead }
+import 'timeline_position.dart';
 
 class ClipTimeline extends StatefulWidget {
   const ClipTimeline({
@@ -22,8 +22,10 @@ class ClipTimeline extends StatefulWidget {
     required this.onStart,
     required this.onEnd,
     required this.onSeek,
+    required this.onStep,
     required this.onPreviewStart,
     required this.onPreviewEnd,
+    this.frameRate,
     this.minimumRange = Duration.zero,
   });
 
@@ -36,8 +38,10 @@ class ClipTimeline extends StatefulWidget {
   final ValueChanged<Duration> onStart;
   final ValueChanged<Duration> onEnd;
   final ValueChanged<Duration> onSeek;
+  final void Function(TimelineTarget target, int direction) onStep;
   final VoidCallback onPreviewStart;
   final VoidCallback onPreviewEnd;
+  final double? frameRate;
   final Duration minimumRange;
 
   @override
@@ -50,14 +54,16 @@ class _ClipTimelineState extends State<ClipTimeline> {
   static const double _trackTop = 12;
   static const double _trackBottom = 3;
   static const double _handleDragSlop = 3;
-  static const _previewDelay = Duration(milliseconds: 100);
+  static const _previewDelay = Duration(milliseconds: 200);
+  final _focusOrder = OrderedTraversalPolicy();
   int? _pointer;
   double _pointerDownX = 0;
   double _pointerOffset = 0;
   bool _draggingHandle = false;
   Duration? _lastDragPosition;
   Timer? _previewTimer;
-  _TimelineTarget _target = _TimelineTarget.playhead;
+  var _target = TimelineTarget.playhead;
+  TimelineTarget? _focusedMarker;
 
   @override
   void didUpdateWidget(ClipTimeline oldWidget) {
@@ -83,7 +89,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
       milliseconds: (portion * widget.duration.inMilliseconds).round(),
     );
 
-    if (_target == _TimelineTarget.playhead) {
+    if (_target == TimelineTarget.playhead) {
       widget.onSeek(requestedPosition);
       return;
     }
@@ -91,27 +97,16 @@ class _ClipTimelineState extends State<ClipTimeline> {
       return;
     }
     _draggingHandle = true;
-    final isStart = _target == _TimelineTarget.start;
-    final sourceLength = widget.duration.inMicroseconds;
-    final min = isStart
-        ? 0
-        : (widget.start + widget.minimumRange).inMicroseconds.clamp(
-            0,
-            sourceLength,
-          );
-    final max = isStart
-        ? (widget.end - widget.minimumRange).inMicroseconds.clamp(
-            0,
-            sourceLength,
-          )
-        : sourceLength;
-    final position = Duration(
-      microseconds: requestedPosition.inMicroseconds.clamp(min, max),
+    final bounds = _bounds(_target);
+    final position = clampTimelinePosition(
+      requestedPosition,
+      bounds.min,
+      bounds.max,
     );
     if (_lastDragPosition == position) return;
     _lastDragPosition = position;
 
-    if (isStart) {
+    if (_target == TimelineTarget.start) {
       widget.onStart(position);
     } else {
       widget.onEnd(position);
@@ -121,9 +116,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   void _previewHandle() {
-    if (_target == _TimelineTarget.start) {
+    if (_target == TimelineTarget.start) {
       widget.onPreviewStart();
-    } else if (_target == _TimelineTarget.end) {
+    } else if (_target == TimelineTarget.end) {
       widget.onPreviewEnd();
     }
   }
@@ -135,16 +130,91 @@ class _ClipTimelineState extends State<ClipTimeline> {
     _pointer = null;
     _draggingHandle = false;
     _lastDragPosition = null;
-    if (canceled || !widget.enabled || _target == _TimelineTarget.playhead) {
+    if (canceled || !widget.enabled || _target == TimelineTarget.playhead) {
       return;
     }
     if (dragged) {
       _previewHandle();
     } else {
       widget.onSeek(
-        _target == _TimelineTarget.start ? widget.start : widget.end,
+        _target == TimelineTarget.start ? widget.start : widget.end,
       );
     }
+  }
+
+  ({Duration min, Duration max}) _bounds(TimelineTarget target) =>
+      timelineBounds(
+        target,
+        duration: widget.duration,
+        start: widget.start,
+        end: widget.end,
+        minimumRange: widget.minimumRange,
+      );
+
+  Widget _focusMarker(TimelineTarget target, Widget child) {
+    final l10n = context.l10n;
+    final (label, position) = switch (target) {
+      TimelineTarget.start => (l10n.timelineStartMarker, widget.start),
+      TimelineTarget.playhead => (l10n.timelinePlayheadMarker, widget.position),
+      TimelineTarget.end => (l10n.timelineEndMarker, widget.end),
+    };
+    final bounds = _bounds(target);
+    Duration step(int direction) => clampTimelinePosition(
+      stepTimelineFrame(position, widget.frameRate, direction),
+      bounds.min,
+      bounds.max,
+    );
+    final increased = step(1);
+    final decreased = step(-1);
+    final canIncrease = widget.enabled && increased > position;
+    final canDecrease = widget.enabled && decreased < position;
+    final order = target.index.toDouble();
+    return FocusTraversalOrder(
+      order: NumericFocusOrder(order),
+      child: Focus(
+        includeSemantics: false,
+        canRequestFocus: widget.enabled,
+        onFocusChange: (focused) {
+          if (focused == (_focusedMarker == target)) return;
+          setState(() => _focusedMarker = focused ? target : null);
+        },
+        onKeyEvent: (_, event) {
+          if (!widget.enabled ||
+              (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+            return KeyEventResult.ignored;
+          }
+          final direction = switch (event.logicalKey) {
+            LogicalKeyboardKey.arrowLeft => -1,
+            LogicalKeyboardKey.arrowRight => 1,
+            _ => 0,
+          };
+          if (direction == 0) return KeyEventResult.ignored;
+          widget.onStep(target, direction);
+          return KeyEventResult.handled;
+        },
+        child: Builder(
+          builder: (context) => Semantics(
+            container: true,
+            slider: true,
+            sortKey: OrdinalSortKey(order),
+            enabled: widget.enabled,
+            focusable: widget.enabled,
+            focused: widget.enabled ? _focusedMarker == target : null,
+            label: label,
+            value: timecode(position),
+            hint: widget.enabled ? l10n.timelineMarkerHint : null,
+            onFocus: widget.enabled
+                ? Focus.of(context, createDependency: false).requestFocus
+                : null,
+            increasedValue: canIncrease ? timecode(increased) : null,
+            decreasedValue: canDecrease ? timecode(decreased) : null,
+            onIncrease: canIncrease ? () => widget.onStep(target, 1) : null,
+            onDecrease: canDecrease ? () => widget.onStep(target, -1) : null,
+            child: child,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -155,7 +225,6 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final accent = widget.enabled
         ? cyan
         : Color.lerp(cyan, theme.textColorDisabled, 0.55)!;
-    const playheadColor = Color(0xFFF5F4FF);
     return LayoutBuilder(
       builder: (context, constraints) {
         final trackWidth = (constraints.maxWidth - _edge * 2).clamp(
@@ -165,7 +234,15 @@ class _ClipTimelineState extends State<ClipTimeline> {
         final left = _edge + _fraction(widget.start) * trackWidth;
         final right = _edge + _fraction(widget.end) * trackWidth;
         final playhead = _edge + _fraction(widget.position) * trackWidth;
+        final focusedPosition = switch (_focusedMarker) {
+          TimelineTarget.start => left,
+          TimelineTarget.playhead => playhead,
+          TimelineTarget.end => right,
+          null => null,
+        };
         return Semantics(
+          container: true,
+          explicitChildNodes: true,
           enabled: widget.enabled,
           label: l10n.timelineSelectionLabel(
             timecode(widget.start),
@@ -187,13 +264,13 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 final distanceToStart = (x - left).abs();
                 final distanceToEnd = (x - right).abs();
                 if (distanceToStart <= 11 && distanceToStart <= distanceToEnd) {
-                  _target = _TimelineTarget.start;
+                  _target = TimelineTarget.start;
                   _pointerOffset = x - left;
                 } else if (distanceToEnd <= 11) {
-                  _target = _TimelineTarget.end;
+                  _target = TimelineTarget.end;
                   _pointerOffset = x - right;
                 } else {
-                  _target = _TimelineTarget.playhead;
+                  _target = TimelineTarget.playhead;
                   _pointerOffset = 0;
                   _update(x, trackWidth);
                 }
@@ -215,58 +292,41 @@ class _ClipTimelineState extends State<ClipTimeline> {
               },
               child: SizedBox(
                 height: 66,
-                child: Stack(
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    Positioned(
-                      left: _edge,
-                      right: _edge,
-                      height: _trackTop,
-                      child: CustomPaint(
-                        painter: _TimelineRuler(
-                          theme.textColorSecondary.withValues(alpha: 0.55),
-                        ),
-                      ),
-                    ),
-                    _filmstrip(left, right, theme, accent),
-                    if (widget.duration > Duration.zero) ...[
-                      _handle(left, accent, theme.textColorPrimaryInverted),
-                      _handle(right, accent, theme.textColorPrimaryInverted),
+                child: FocusTraversalGroup(
+                  policy: _focusOrder,
+                  child: Stack(
+                    clipBehavior: Clip.hardEdge,
+                    children: [
                       Positioned(
-                        left: playhead - 1.5,
-                        width: 3,
-                        top: 5,
-                        bottom: _trackBottom,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: playheadColor,
-                              border: const Border.symmetric(
-                                vertical: BorderSide(
-                                  color: Colors.black54,
-                                  width: 0.75,
-                                ),
-                              ),
-                            ),
+                        left: _edge,
+                        right: _edge,
+                        height: _trackTop,
+                        child: CustomPaint(
+                          painter: _TimelineRuler(
+                            theme.textColorSecondary.withValues(alpha: 0.55),
                           ),
                         ),
                       ),
-                      Positioned(
-                        left: playhead - 4.5,
-                        width: 9,
-                        height: 7,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: playheadColor,
-                              border: Border.all(color: theme.inputBackground),
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
+                      _filmstrip(left, right, theme, accent),
+                      if (widget.duration > Duration.zero) ...[
+                        _handle(
+                          TimelineTarget.start,
+                          left,
+                          accent,
+                          theme.textColorPrimaryInverted,
                         ),
-                      ),
+                        _handle(
+                          TimelineTarget.end,
+                          right,
+                          accent,
+                          theme.textColorPrimaryInverted,
+                        ),
+                        _playhead(playhead, theme),
+                        if (widget.enabled && focusedPosition != null)
+                          _focusIndicator(focusedPosition),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -362,36 +422,108 @@ class _ClipTimelineState extends State<ClipTimeline> {
     );
   }
 
-  Widget _handle(double x, Color accent, Color grip) {
+  Widget _handle(TimelineTarget target, double x, Color accent, Color grip) {
     return Positioned(
       left: x - _handleWidth / 2,
       width: _handleWidth,
       top: _trackTop,
       bottom: _trackBottom,
-      child: MouseRegion(
-        cursor: widget.enabled
-            ? SystemMouseCursors.resizeLeftRight
-            : MouseCursor.defer,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: accent,
-            border: Border.all(color: Colors.black26),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(width: 1, height: 15, color: grip),
-                const SizedBox(width: 2),
-                Container(width: 1, height: 15, color: grip),
-              ],
+      child: _focusMarker(
+        target,
+        MouseRegion(
+          cursor: widget.enabled
+              ? SystemMouseCursors.resizeLeftRight
+              : MouseCursor.defer,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: accent,
+              border: Border.all(color: Colors.black26),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(width: 1, height: 15, color: grip),
+                  const SizedBox(width: 2),
+                  Container(width: 1, height: 15, color: grip),
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+
+  Widget _playhead(double x, ThemeData theme) {
+    const color = Color(0xFFF5F4FF);
+    return Positioned(
+      left: x - _handleWidth / 2,
+      width: _handleWidth,
+      top: 0,
+      bottom: _trackBottom,
+      child: _focusMarker(
+        TimelineTarget.playhead,
+        IgnorePointer(
+          child: Stack(
+            children: [
+              const Positioned(
+                left: (_handleWidth - 3) / 2,
+                width: 3,
+                top: 5,
+                bottom: 0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: color,
+                    border: Border.symmetric(
+                      vertical: BorderSide(color: Colors.black54, width: 0.75),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: (_handleWidth - 9) / 2,
+                width: 9,
+                height: 7,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: color,
+                    border: Border.all(color: theme.inputBackground),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _focusIndicator(double x) => Positioned(
+    left: x - _handleWidth / 2 - 2,
+    width: _handleWidth + 4,
+    top: _focusedMarker == TimelineTarget.playhead ? 0 : _trackTop - 2,
+    bottom: _trackBottom - 2,
+    child: IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.black),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(1),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.white),
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _TimelineRuler extends CustomPainter {

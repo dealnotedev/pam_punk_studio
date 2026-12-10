@@ -37,6 +37,7 @@ import 'clip_workspace.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
 import 'preview_speed_control.dart';
+import 'timeline_timecodes.dart';
 import 'trim_controls.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
@@ -687,7 +688,9 @@ class _ClipEditorState extends State<ClipEditor> {
           initialData: _player.state.position,
           builder: (context, snapshot) {
             final position = _displayPosition(
-              snapshot.data ?? Duration.zero,
+              _viewModel.state.current.precisePosition ??
+                  snapshot.data ??
+                  Duration.zero,
               video.duration,
             );
             return _timeline(video, position);
@@ -861,7 +864,9 @@ class _ClipEditorState extends State<ClipEditor> {
                       l10n.playbackPosition(
                         timecode(
                           _displayPosition(
-                            snapshot.data ?? Duration.zero,
+                            _viewModel.state.current.precisePosition ??
+                                snapshot.data ??
+                                Duration.zero,
                             video.duration,
                           ),
                         ),
@@ -978,7 +983,9 @@ class _ClipEditorState extends State<ClipEditor> {
           ),
         ),
         ClipTimeline(
+          key: ValueKey(video.path),
           duration: video.duration,
+          frameRate: video.averageFrameRate,
           minimumRange: state.minimumClip,
           start: state.start,
           end: state.end,
@@ -988,24 +995,23 @@ class _ClipEditorState extends State<ClipEditor> {
           onStart: _viewModel.setStart,
           onEnd: _viewModel.setEnd,
           onSeek: _viewModel.seekOnTimeline,
+          onStep: _viewModel.stepTimelinePosition,
           onPreviewStart: _viewModel.previewStart,
           onPreviewEnd: _viewModel.previewEnd,
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 9),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 12,
-            children: [
-              Text(
-                l10n.selectionRange(timecode(state.start), timecode(state.end)),
-                style: _timeStyle.copyWith(color: theme.colorScheme.secondary),
-              ),
-              Text(
-                l10n.segmentDuration(timecode(state.end - state.start)),
-                style: _timeStyle.copyWith(color: theme.textColorSecondary),
-              ),
-            ],
+          padding: const EdgeInsets.fromLTRB(9, 12, 9, 0),
+          child: TimelineTimecodes(
+            key: ValueKey(video.path),
+            duration: video.duration,
+            minimumRange: state.minimumClip,
+            start: state.start,
+            end: state.end,
+            position: position,
+            enabled: _canEdit,
+            onStart: _viewModel.setStart,
+            onEnd: _viewModel.setEnd,
+            onSeek: _viewModel.seekPrecisely,
           ),
         ),
       ],

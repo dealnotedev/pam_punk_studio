@@ -122,17 +122,6 @@
   "setEndHere": "Set end here",
   "resetTrim": "Reset",
   "wholeClip": "Use the whole clip",
-  "selectionRange": "{start}  →  {end}",
-  "@selectionRange": {
-    "placeholders": {
-      "start": {
-        "type": "String"
-      },
-      "end": {
-        "type": "String"
-      }
-    }
-  },
   "segmentDuration": "Selection {duration}",
   "@segmentDuration": {
     "placeholders": {
@@ -307,6 +296,21 @@
       "end": {
         "type": "String"
       }
+    }
+  },
+  "timelineStartMarker": "Trim start marker",
+  "timelinePlayheadMarker": "Playhead marker",
+  "timelineEndMarker": "Trim end marker",
+  "timelineMarkerHint": "Use the left and right arrow keys to move by one frame.",
+  "timelineStartTime": "Start",
+  "timelinePlayheadTime": "Playhead",
+  "timelineEndTime": "End",
+  "timelineInvalidTime": "Enter a time such as 01:23.456.",
+  "timelineTimeOutOfRange": "Enter a time between {min} and {max}.",
+  "@timelineTimeOutOfRange": {
+    "placeholders": {
+      "min": { "type": "String" },
+      "max": { "type": "String" }
     }
   },
   "windowMinimize": "Minimize",
