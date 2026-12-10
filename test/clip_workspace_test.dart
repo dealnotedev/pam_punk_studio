@@ -1,0 +1,221 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/workspace_toolbar.dart';
+import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
+import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+
+void main() {
+  testWidgets(
+    'opening a clip shrinks the same gallery and reveals its selection',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      const obs = r'D:\Recordings\OBS';
+      const highlights = r'D:\Recordings\Highlights';
+      final modified = DateTime(2026);
+      final controller = _StaticGalleryController()
+        ..value = GameplayRecordingScan(
+          folders: [
+            GameplayRecordingFolder(
+              path: obs,
+              kinds: const [GameplayRecordingSourceKind.obs],
+              clips: [
+                (
+                  path: '$obs\\Archived clip.mp4',
+                  name: 'Archived clip.mp4',
+                  game: '',
+                  modified: modified,
+                  size: 1,
+                ),
+              ],
+            ),
+            GameplayRecordingFolder(
+              path: highlights,
+              kinds: const [GameplayRecordingSourceKind.nvidiaHighlights],
+              clips: [
+                for (var index = 1; index <= 36; index++)
+                  (
+                    path: '$highlights\\Clip $index.mp4',
+                    name: 'Clip $index.mp4',
+                    game: '',
+                    modified: modified,
+                    size: 1,
+                  ),
+              ],
+            ),
+          ],
+          hasUnreadableFolders: false,
+        );
+      final selection = ValueNotifier<String?>(null);
+      addTearDown(controller.dispose);
+      addTearDown(selection.dispose);
+      var pickerRequests = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ValueListenableBuilder<String?>(
+              valueListenable: selection,
+              builder: (context, path, _) => ClipWorkspace(
+                gallery: HighlightsGallery(
+                  controller: controller,
+                  selection: selection,
+                  onOpen: (path) => selection.value = path,
+                  onPickVideo: () => pickerRequests++,
+                ),
+                editorBuilder: path == null
+                    ? null
+                    : (split) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          WorkspaceToolbar(
+                            child: Row(
+                              children: [
+                                TextButton(
+                                  key: const ValueKey('dismiss-editor'),
+                                  style: TextButton.styleFrom(
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () => selection.value = null,
+                                  child: Text(
+                                    split
+                                        ? 'Close editor'
+                                        : 'Back to the gallery',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gallery = find.byType(HighlightsGallery);
+      final galleryState = tester.state(gallery);
+      final scrollable = find.byType(Scrollable);
+      final scrollPosition = tester.state<ScrollableState>(scrollable).position;
+      final openVideo = find.byTooltip('Open video (Ctrl+O)');
+      final dismiss = find.byKey(const ValueKey('dismiss-editor'));
+      final close = find.text('Close editor');
+      final back = find.text('Back to the gallery');
+      final fullTitle = find.text('Gameplay recordings');
+      final compactTitle = find.text('Recordings');
+      final selectedPath = '$highlights\\Clip 22.mp4';
+      final card = find.byKey(ValueKey(selectedPath));
+      expect(tester.getSize(gallery).width, 1200);
+      expect(fullTitle, findsOneWidget);
+      expect(find.text('Archived clip.mp4'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Archived clip.mp4'), findsNothing);
+
+      await tester.scrollUntilVisible(card, 300, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      final homeOffset = scrollPosition.pixels;
+      expect(homeOffset, greaterThan(0));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      expect(selection.value, selectedPath);
+      expect(tester.state(gallery), same(galleryState));
+      expect(
+        tester.state<ScrollableState>(scrollable).position,
+        same(scrollPosition),
+      );
+      expect(tester.getSize(gallery).width, lessThan(1200 / 3));
+      expect(
+        tester.getTopRight(gallery).dx,
+        lessThan(tester.getTopLeft(dismiss).dx),
+      );
+      expect(close, findsOneWidget);
+      expect(back, findsNothing);
+      expect(fullTitle, findsNothing);
+      expect(compactTitle, findsOneWidget);
+      final title = tester.renderObject<RenderParagraph>(compactTitle);
+      expect(title.maxLines, 1);
+      expect(title.didExceedMaxLines, isFalse);
+      expect(find.byTooltip('Add clips folder').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Refresh clips').hitTestable(), findsOneWidget);
+
+      final toolbars = find.byType(WorkspaceToolbar);
+      final galleryToolbar = tester.getRect(toolbars.first);
+      final editorToolbar = tester.getRect(toolbars.last);
+      expect(galleryToolbar.top, editorToolbar.top);
+      expect(galleryToolbar.bottom, editorToolbar.bottom);
+      expect(galleryToolbar.right, editorToolbar.left);
+      Decoration toolbarDecoration(Finder toolbar) => tester
+          .widget<DecoratedBox>(
+            find
+                .descendant(of: toolbar, matching: find.byType(DecoratedBox))
+                .first,
+          )
+          .decoration;
+      expect(
+        toolbarDecoration(toolbars.first),
+        toolbarDecoration(toolbars.last),
+      );
+      expect(card.hitTestable(), findsOneWidget);
+      final highlighted = find.descendant(
+        of: card,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.selected == true,
+        ),
+      );
+      expect(highlighted, findsOneWidget);
+      await tester.tap(openVideo);
+      expect(pickerRequests, 1);
+
+      scrollPosition.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(card.hitTestable(), findsNothing);
+      final splitOffset = scrollPosition.pixels;
+      final editorElement = tester.element(dismiss);
+      tester.view.physicalSize = const Size(760, 640);
+      await tester.pumpAndSettle();
+      expect(gallery, findsNothing);
+      expect(openVideo, findsNothing);
+      expect(close, findsNothing);
+      expect(back, findsOneWidget);
+      expect(tester.element(dismiss), same(editorElement));
+      expect(scrollPosition.pixels, splitOffset);
+
+      tester.view.physicalSize = const Size(1200, 640);
+      await tester.pumpAndSettle();
+      expect(tester.state(gallery), same(galleryState));
+      expect(card.hitTestable(), findsNothing);
+      expect(scrollPosition.pixels, splitOffset);
+
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(gallery).width, 1200);
+      expect(scrollPosition.pixels, closeTo(homeOffset, 0.1));
+      expect(highlighted, findsNothing);
+      scrollPosition.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.keyboard_arrow_right_rounded), findsOneWidget);
+      expect(find.text('Archived clip.mp4'), findsNothing);
+    },
+  );
+}
+
+class _StaticGalleryController extends HighlightsGalleryController {
+  _StaticGalleryController() : super(library: RecordingLibrary());
+
+  @override
+  void start() {}
+}

@@ -18,6 +18,7 @@ import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../app/ui/workspace_toolbar.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_panel.dart';
 import '../export/export_result_sheet.dart';
@@ -30,6 +31,7 @@ import '../gallery/highlights_gallery_controller.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_recycle_bin.dart';
 import 'clip_timeline.dart';
+import 'clip_workspace.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
 import 'trim_controls.dart';
@@ -52,7 +54,6 @@ class ClipEditor extends StatefulWidget {
 }
 
 class _ClipEditorState extends State<ClipEditor> {
-  final _scaffold = GlobalKey<ScaffoldState>();
   final _selectedClip = ValueNotifier<String?>(null);
   final _galleryPreviewAudio = GalleryPreviewAudio();
   final _recordingGallery = HighlightsGalleryController(
@@ -71,7 +72,6 @@ class _ClipEditorState extends State<ClipEditor> {
 
   VideoEngine? _engine;
   HardwareSupport? _hardware;
-  HighlightsGallery? _sidebarGallery;
   ExportSession? _exportSession;
   ExportSpeed _exportSpeed = ExportSpeed.fast;
   bool _exportSpeedChosen = false;
@@ -355,6 +355,11 @@ class _ClipEditorState extends State<ClipEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final state = _viewModel.state.current;
+    final video = state.video;
+    final openingPath = state.openingPath;
+    final showEditor = video != null || openingPath != null;
+    final error = state.error;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
@@ -364,127 +369,65 @@ class _ClipEditorState extends State<ClipEditor> {
       },
       child: Focus(
         autofocus: true,
-        child: LayoutBuilder(
-          builder: (context, layout) {
-            final theme = Theme.of(context);
-            final wide = layout.maxWidth >= 860;
-            final state = _viewModel.state.current;
-            final video = state.video;
-            final openingPath = state.openingPath;
-            final showEditor = video != null || openingPath != null;
-            final showDrawer = !wide && showEditor;
-            return Scaffold(
-              key: _scaffold,
-              endDrawer: showDrawer
-                  ? Drawer(
-                      backgroundColor: theme.gallerySurface,
-                      child: SafeArea(child: _gallery()),
-                    )
-                  : null,
-              body: DropTarget(
-                enable: ModalRoute.isCurrentOf(context) ?? true,
-                onDragEntered: (_) {
-                  if (!_busy) setState(() => _dragging = true);
-                },
-                onDragExited: (_) => setState(() => _dragging = false),
-                onDragDone: (details) {
-                  setState(() => _dragging = false);
-                  if (_busy) return;
-                  final file = details.files
-                      .where((file) => HighlightsGallery.accepts(file.path))
-                      .firstOrNull;
-                  if (file == null) {
-                    _notify(this.context.l10n.dropSupportedVideo);
-                  } else {
-                    unawaited(_load(file.path));
-                  }
-                },
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (!showEditor)
-                      _gallery(showGrid: true)
-                    else
-                      Padding(
-                        padding: EdgeInsets.all(wide ? 16 : 12),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: RepaintBoundary(
-                                child: _editorWorkspace(
-                                  video,
-                                  openingPath: openingPath,
-                                  showDrawer: showDrawer,
-                                ),
-                              ),
-                            ),
-                            if (wide) ...[
-                              const SizedBox(width: 14),
-                              SizedBox(
-                                width: 264,
-                                child: DecoratedBox(
-                                  decoration: theme.cardDecoration.copyWith(
-                                    color: theme.gallerySurface,
-                                  ),
-                                  child: _gallery(),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    if (_dragging && !_busy) _dropOverlay(),
-                  ],
+        child: Scaffold(
+          body: DropTarget(
+            enable: ModalRoute.isCurrentOf(context) ?? true,
+            onDragEntered: (_) {
+              if (!_busy) setState(() => _dragging = true);
+            },
+            onDragExited: (_) => setState(() => _dragging = false),
+            onDragDone: (details) {
+              setState(() => _dragging = false);
+              if (_busy) return;
+              final file = details.files
+                  .where((file) => HighlightsGallery.accepts(file.path))
+                  .firstOrNull;
+              if (file == null) {
+                _notify(context.l10n.dropSupportedVideo);
+              } else {
+                unawaited(_load(file.path));
+              }
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClipWorkspace(
+                  gallery: HighlightsGallery(
+                    enabled: !_busy,
+                    previewAudio: _galleryPreviewAudio,
+                    homeNotice: !showEditor && error != null
+                        ? _errorPanel(error)
+                        : null,
+                    selection: _selectedClip,
+                    loadCover: _engine?.highlightCover,
+                    controller: _recordingGallery,
+                    onRecycleClip: Platform.isWindows && !_busy
+                        ? _recycleVideo
+                        : null,
+                    onPickVideo: _pickVideo,
+                    onOpen: (path) => unawaited(_load(path)),
+                  ),
+                  editorBuilder: showEditor
+                      ? (split) => _editorWorkspace(
+                          video,
+                          openingPath: openingPath,
+                          split: split,
+                        )
+                      : null,
                 ),
-              ),
-            );
-          },
+                if (_dragging && !_busy) _dropOverlay(),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _gallery({bool showGrid = false}) {
-    final enabled = showGrid ? !_busy : !_exporting;
-    final onRecycleClip = Platform.isWindows && !_busy ? _recycleVideo : null;
-    final loadCover = _engine?.highlightCover;
-    final error = _viewModel.state.current.error;
-    final sidebar = _sidebarGallery;
-    if (!showGrid &&
-        sidebar != null &&
-        sidebar.enabled == enabled &&
-        sidebar.onRecycleClip == onRecycleClip &&
-        sidebar.loadCover == loadCover) {
-      return sidebar;
-    }
-
-    final gallery = HighlightsGallery(
-      enabled: enabled,
-      showGrid: showGrid,
-      previewAudio: showGrid ? _galleryPreviewAudio : null,
-      homeNotice: showGrid && error != null ? _errorPanel(error) : null,
-      selection: _selectedClip,
-      loadCover: loadCover,
-      controller: _recordingGallery,
-      onRecycleClip: onRecycleClip,
-      onPickVideo: showGrid ? _pickVideo : null,
-      onOpen: (path) {
-        if (_busy) return;
-        if (_scaffold.currentState?.isEndDrawerOpen ?? false) {
-          Navigator.of(context).pop();
-        }
-        unawaited(_load(path));
-      },
-    );
-    if (!showGrid) _sidebarGallery = gallery;
-    return gallery;
-  }
-
   Widget _editorWorkspace(
     VideoInfo? video, {
     required String? openingPath,
-    required bool showDrawer,
+    required bool split,
   }) {
     final path = openingPath ?? video!.path;
     final filename = File(path).uri.pathSegments.last;
@@ -494,12 +437,21 @@ class _ClipEditorState extends State<ClipEditor> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _clipHeading(filename, compact: compact, showDrawer: showDrawer),
-            SizedBox(height: compact ? 8 : 12),
+            WorkspaceToolbar(
+              child: _clipHeading(filename, compact: compact, split: split),
+            ),
             Expanded(
-              child: openingPath != null
-                  ? _openingEditor(openingPath)
-                  : _editor(video!),
+              child: Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  16,
+                  compact ? 8 : 12,
+                  12,
+                  12,
+                ),
+                child: openingPath != null
+                    ? _openingEditor(openingPath)
+                    : _editor(video!),
+              ),
             ),
           ],
         );
@@ -623,7 +575,7 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _clipHeading(
     String filename, {
     required bool compact,
-    required bool showDrawer,
+    required bool split,
   }) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -635,10 +587,11 @@ class _ClipEditorState extends State<ClipEditor> {
           padding: 9,
           borderRadius: buttonRadius,
           background: theme.surfaceTertiary,
-          tooltip: l10n.backToGallery,
+          tooltip: split ? null : l10n.backToGallery,
           onTap: _canEdit ? _returnToGallery : null,
           iconWidget: Icon(
-            Icons.arrow_back_rounded,
+            split ? Icons.close_rounded : Icons.arrow_back_rounded,
+            semanticLabel: split ? l10n.closeEditor : null,
             size: 19,
             color: theme.textColorPrimary,
           ),
@@ -646,6 +599,7 @@ class _ClipEditorState extends State<ClipEditor> {
         const SizedBox(width: 10),
         Expanded(
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
@@ -680,22 +634,6 @@ class _ClipEditorState extends State<ClipEditor> {
             ],
           ),
         ),
-        if (showDrawer) ...[
-          const SizedBox(width: 10),
-          RippleIcon(
-            size: 18,
-            padding: 8,
-            borderRadius: buttonRadius,
-            background: theme.surfaceTertiary,
-            tooltip: l10n.highlightsTitle,
-            onTap: _busy ? null : () => _scaffold.currentState?.openEndDrawer(),
-            iconWidget: Icon(
-              Icons.video_library_outlined,
-              size: 18,
-              color: theme.textColorPrimary,
-            ),
-          ),
-        ],
       ],
     );
   }

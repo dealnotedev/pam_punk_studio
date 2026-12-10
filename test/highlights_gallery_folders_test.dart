@@ -59,13 +59,12 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final showGrid in [true, false]) {
-    final layout = showGrid ? 'grid' : 'sidebar';
-    testWidgets('collapses each video section independently in the $layout', (
+  for (final width in [600.0, 300.0]) {
+    testWidgets('collapses each video section independently at width $width', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = Size(showGrid ? 600 : 264, 1200);
+      tester.view.physicalSize = Size(width, 1200);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
 
@@ -117,11 +116,7 @@ void main() {
             body: ValueListenableBuilder(
               valueListenable: showGallery,
               builder: (context, show, _) => show
-                  ? HighlightsGallery(
-                      controller: controller,
-                      showGrid: showGrid,
-                      onOpen: (_) {},
-                    )
+                  ? HighlightsGallery(controller: controller, onOpen: (_) {})
                   : const SizedBox.shrink(),
             ),
           ),
@@ -347,7 +342,6 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               body: HighlightsGallery(
-                showGrid: true,
                 controller: controller,
                 openFolder: (path) async => openedFolders.add(path),
                 onOpen: (_) {},

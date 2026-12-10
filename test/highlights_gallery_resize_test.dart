@@ -36,7 +36,6 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HighlightsGallery(
-              showGrid: true,
               initialFolder: folder.path,
               onOpen: (_) {},
               onPickVideo: () {},
@@ -115,7 +114,6 @@ void main() {
                       ),
                     )
                   : HighlightsGallery(
-                      showGrid: true,
                       initialFolder: folder.path,
                       onOpen: (_) => setState(() => editing = true),
                     ),
@@ -202,7 +200,6 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HighlightsGallery(
-              showGrid: true,
               initialFolder: root.path,
               onOpen: (path) => openedPath = path,
               createHoverPlayback: () => preview,
@@ -271,23 +268,26 @@ void main() {
     await mouse.removePointer();
   });
 
-  for (final showGrid in [true, false]) {
-    final layout = showGrid ? 'grid' : 'sidebar';
+  for (final width in [800.0, 300.0]) {
     testWidgets(
-      '$layout recycles a dropped clip after its cover releases the file',
-      (tester) => _testGalleryRecycle(tester, showGrid: showGrid),
-    );
-    testWidgets(
-      '$layout resizing keeps the decoded highlight cover on screen',
-      (tester) => _testGalleryResize(tester, showGrid: showGrid),
+      'a dropped clip is recycled after its cover releases the file at width $width',
+      (tester) => _testGalleryRecycle(tester, width: width),
     );
   }
+  testWidgets(
+    'resizing the gallery keeps the decoded highlight cover on screen',
+    _testGalleryResize,
+  );
 }
 
 Future<void> _testGalleryRecycle(
   WidgetTester tester, {
-  required bool showGrid,
+  required double width,
 }) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = Size(width, 600);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
   final folder = Directory.systemTemp.createTempSync('pam-punk-recycle-');
   addTearDown(() => folder.deleteSync(recursive: true));
   final clip = File.fromUri(folder.uri.resolve('Clip.mp4'))
@@ -318,7 +318,6 @@ Future<void> _testGalleryRecycle(
           releaseLabel: 'Release to recycle',
           child: Scaffold(
             body: HighlightsGallery(
-              showGrid: showGrid,
               controller: controller,
               onOpen: opened.add,
               loadCover: (_) {
@@ -349,19 +348,15 @@ Future<void> _testGalleryRecycle(
   await mouse.addPointer(location: center);
   await tester.pump();
   final volumeControl = find.byType(PreviewVolumeControl);
-  if (showGrid) {
-    expect(volumeControl, findsOneWidget);
-    final seek = tester.getCenter(_findPreviewSeek());
-    await mouse.moveTo(seek);
-    await mouse.down(seek);
-    await mouse.moveBy(const Offset(40, 0));
-    await mouse.up();
-    await tester.pump();
-    expect(preview.seeks, isNotEmpty);
-    expect(bin, findsNothing);
-  } else {
-    expect(volumeControl, findsNothing);
-  }
+  expect(volumeControl, findsOneWidget);
+  final seek = tester.getCenter(_findPreviewSeek());
+  await mouse.moveTo(seek);
+  await mouse.down(seek);
+  await mouse.moveBy(const Offset(40, 0));
+  await mouse.up();
+  await tester.pump();
+  expect(preview.seeks, isNotEmpty);
+  expect(bin, findsNothing);
 
   await mouse.moveTo(center);
   await mouse.down(center);
@@ -382,14 +377,11 @@ Future<void> _testGalleryRecycle(
   expect(recycled, [clip.path]);
   expect(source, findsNothing);
   expect(opened, isEmpty);
-  if (showGrid) expect(preview.recycleReleases, 1);
+  expect(preview.recycleReleases, 1);
   await mouse.removePointer();
 }
 
-Future<void> _testGalleryResize(
-  WidgetTester tester, {
-  required bool showGrid,
-}) async {
+Future<void> _testGalleryResize(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(800, 600);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -416,7 +408,7 @@ Future<void> _testGalleryResize(
   var videoPickerRequests = 0;
   String? openedPath;
   final selection = ValueNotifier<String?>(video.path);
-  final preview = showGrid ? _FakeGalleryHoverPlayback() : null;
+  final preview = _FakeGalleryHoverPlayback();
   addTearDown(selection.dispose);
 
   final image = find.byType(Image);
@@ -435,25 +427,18 @@ Future<void> _testGalleryResize(
           child: child!,
         ),
         home: Scaffold(
-          body: Align(
-            alignment: Alignment.centerRight,
-            child: FractionallySizedBox(
-              widthFactor: showGrid ? 1 : 0.35,
-              child: HighlightsGallery(
-                initialFolder: folder.path,
-                selection: selection,
-                showGrid: showGrid,
-                loadCover: (_) async {
-                  coverRequests++;
-                  return cover;
-                },
-                onOpen: (path) => openedPath = path,
-                onRecycleClip: (_, _) async {},
-                openFolder: (_) async {},
-                onPickVideo: () => videoPickerRequests++,
-                createHoverPlayback: preview == null ? null : () => preview,
-              ),
-            ),
+          body: HighlightsGallery(
+            initialFolder: folder.path,
+            selection: selection,
+            loadCover: (_) async {
+              coverRequests++;
+              return cover;
+            },
+            onOpen: (path) => openedPath = path,
+            onRecycleClip: (_, _) async {},
+            openFolder: (_) async {},
+            onPickVideo: () => videoPickerRequests++,
+            createHoverPlayback: () => preview,
           ),
         ),
       ),
@@ -473,7 +458,7 @@ Future<void> _testGalleryResize(
   expect(decoded, isNotNull);
   expect(coverRequests, 1);
   final openVideo = find.byTooltip('Open video (Ctrl+O)');
-  expect(openVideo, showGrid ? findsOneWidget : findsNothing);
+  expect(openVideo, findsOneWidget);
   final card = find.byKey(ValueKey(video.path));
   final cardShell = find.descendant(
     of: card,
@@ -503,7 +488,16 @@ Future<void> _testGalleryResize(
   expect(restingShell.shape, selectedShell.shape);
   expect(restingShell.color, selectedShell.color);
 
-  for (final width in [801.0, 802.0, 855.0, 480.0, 1280.0, 1920.0, 800.0]) {
+  for (final width in [
+    801.0,
+    802.0,
+    855.0,
+    480.0,
+    300.0,
+    1280.0,
+    1920.0,
+    800.0,
+  ]) {
     tester.view.physicalSize = Size(width, 600);
     await tester.pump();
     expect(
@@ -521,22 +515,21 @@ Future<void> _testGalleryResize(
     expect(thumbnail.fit, BoxFit.cover);
     final imageBounds = tester.getRect(image);
     final cardBounds = tester.getRect(cardShell);
-    if (showGrid && width == 1280) {
+    if (width == 1280) {
       expect(cardBounds.width, closeTo(296 * 1.15, 0.01));
     }
-    if (showGrid && width == 1920) {
+    if (width == 1920) {
       expect(cardBounds.width, closeTo(300 * 1.15, 0.01));
     }
     expect(imageBounds.size.aspectRatio, closeTo(16 / 9, 0.001));
     expect(imageBounds.topLeft, cardBounds.topLeft);
     expect(imageBounds.right, cardBounds.right);
     expect(coverRequests, 1);
+    expect(openVideo, findsOneWidget);
   }
 
-  final explorerButtons = showGrid
-      ? find.text('Open in File Explorer')
-      : find.byTooltip('Open in File Explorer');
-  final tabsToSection = showGrid ? 4 : 3;
+  final explorerButtons = find.text('Open in File Explorer');
+  const tabsToSection = 4;
   for (var step = 0; step < tabsToSection; step++) {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
@@ -551,158 +544,149 @@ Future<void> _testGalleryResize(
   }
   await tester.sendKeyEvent(LogicalKeyboardKey.enter);
   expect(openedPath, video.path);
-  if (showGrid) {
-    final testPlayback = preview!;
-    await tester.tap(openVideo);
-    expect(videoPickerRequests, 1);
+  final testPlayback = preview;
+  await tester.tap(openVideo);
+  expect(videoPickerRequests, 1);
 
-    openedPath = null;
-    final cardSize = tester.getSize(cardShell);
-    final idleTrack = find.descendant(
-      of: card,
-      matching: find.byWidgetPredicate(
-        (widget) =>
-            widget is SizedBox &&
-            widget.height == 2 &&
-            widget.child is ColoredBox,
-      ),
-    );
-    final seekSlider = _findPreviewSeek();
-    final volumeControl = find.byType(PreviewVolumeControl);
-    final volumeSlider = find.descendant(
-      of: volumeControl,
-      matching: find.byType(Slider),
-    );
-    final volumeTooltips = find.descendant(
-      of: volumeControl,
-      matching: find.byType(Tooltip),
-    );
-    Finder volumeAction(String label) => find.descendant(
-      of: volumeControl,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Icon && widget.semanticLabel == label,
-      ),
-    );
-    final mute = volumeAction('Mute preview');
-    final unmute = volumeAction('Unmute preview');
-    expect(idleTrack, findsNothing);
-    expect(seekSlider, findsNothing);
-    expect(volumeControl, findsNothing);
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: tester.getCenter(image));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 160));
-    expect(seekSlider, findsOneWidget);
-    expect(volumeSlider, findsOneWidget);
-    final slider = tester.widget<Slider>(volumeSlider);
-    expect(slider.value, 0);
-    expect(slider.label, isNull);
-    expect(slider.semanticFormatterCallback?.call(50), '50%');
-    expect(volumeTooltips, findsNothing);
-    expect(unmute, findsOneWidget);
-    expect(tester.getSize(cardShell), cardSize);
-    final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
-    expect(scale.scale, closeTo(1.02, 0.002));
-    final track = tester.getRect(seekSlider);
-    expect(track.center.dy, closeTo(tester.getBottomLeft(image).dy, 0.01));
-    final previewRect = tester.getRect(image);
-    final volumeRect = tester.getRect(volumeControl);
-    expect(volumeRect.left - previewRect.left, inInclusiveRange(0, 12));
-    expect(volumeRect.top - previewRect.top, inInclusiveRange(0, 12));
+  openedPath = null;
+  final cardSize = tester.getSize(cardShell);
+  final idleTrack = find.descendant(
+    of: card,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is SizedBox &&
+          widget.height == 2 &&
+          widget.child is ColoredBox,
+    ),
+  );
+  final seekSlider = _findPreviewSeek();
+  final volumeControl = find.byType(PreviewVolumeControl);
+  final volumeSlider = find.descendant(
+    of: volumeControl,
+    matching: find.byType(Slider),
+  );
+  final volumeTooltips = find.descendant(
+    of: volumeControl,
+    matching: find.byType(Tooltip),
+  );
+  Finder volumeAction(String label) => find.descendant(
+    of: volumeControl,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Icon && widget.semanticLabel == label,
+    ),
+  );
+  final mute = volumeAction('Mute preview');
+  final unmute = volumeAction('Unmute preview');
+  expect(idleTrack, findsNothing);
+  expect(seekSlider, findsNothing);
+  expect(volumeControl, findsNothing);
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: tester.getCenter(image));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 160));
+  expect(seekSlider, findsOneWidget);
+  expect(volumeSlider, findsOneWidget);
+  final slider = tester.widget<Slider>(volumeSlider);
+  expect(slider.value, 0);
+  expect(slider.label, isNull);
+  expect(slider.semanticFormatterCallback?.call(50), '50%');
+  expect(volumeTooltips, findsNothing);
+  expect(unmute, findsOneWidget);
+  expect(tester.getSize(cardShell), cardSize);
+  final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
+  expect(scale.scale, closeTo(1.02, 0.002));
+  final track = tester.getRect(seekSlider);
+  expect(track.center.dy, closeTo(tester.getBottomLeft(image).dy, 0.01));
+  final previewRect = tester.getRect(image);
+  final volumeRect = tester.getRect(volumeControl);
+  expect(volumeRect.left - previewRect.left, inInclusiveRange(0, 12));
+  expect(volumeRect.top - previewRect.top, inInclusiveRange(0, 12));
 
-    Future<void> clickPreviewControl(Finder control) async {
-      final center = tester.getCenter(control);
-      await mouse.moveTo(center);
-      await mouse.down(center);
-      await mouse.up();
-      await tester.pump();
-    }
-
-    await clickPreviewControl(volumeSlider);
-    final chosenVolume = testPlayback.audio.value;
-    expect(chosenVolume, closeTo(50, 10));
-    expect(tester.widget<Slider>(volumeSlider).value, chosenVolume);
-    expect(volumeTooltips, findsNothing);
-    await clickPreviewControl(mute);
-    expect(testPlayback.audio.value, 0);
-    await clickPreviewControl(unmute);
-    expect(testPlayback.audio.value, chosenVolume);
-    expect(openedPath, isNull);
-
-    final previewCenter = tester.getCenter(image);
-    await mouse.moveTo(previewCenter);
-    await tester.pump(const Duration(seconds: 1));
-    await mouse.moveBy(const Offset(18, 0));
-    await tester.pump(const Duration(milliseconds: 1999));
-    expect(volumeControl, findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(volumeControl, findsNothing);
-    expect(seekSlider, findsOneWidget);
-    expect(testPlayback.visiblePath.value, video.path);
-    expect(testPlayback.audio.value, chosenVolume);
-
-    await mouse.moveTo(previewCenter);
-    await tester.pump();
-    expect(tester.widget<Slider>(volumeSlider).value, chosenVolume);
-
-    final volumeCenter = tester.getCenter(volumeSlider);
-    await mouse.moveTo(volumeCenter);
-    await mouse.down(volumeCenter);
-    await mouse.moveBy(const Offset(24, 0));
-    await tester.pump(const Duration(seconds: 3));
-    expect(volumeControl, findsOneWidget);
+  Future<void> clickPreviewControl(Finder control) async {
+    final center = tester.getCenter(control);
+    await mouse.moveTo(center);
+    await mouse.down(center);
     await mouse.up();
-    await tester.pump(const Duration(seconds: 2));
-    expect(volumeControl, findsNothing);
-
-    final start = Offset(track.left + track.width * 0.25, track.center.dy);
-    final outside = Offset(track.left + track.width * 0.75, track.bottom + 85);
-    await mouse.moveTo(start);
-    await mouse.down(start);
-    await mouse.moveTo(Offset(outside.dx, start.dy));
-    await mouse.moveTo(outside);
     await tester.pump();
-    expect(
-      seekSlider,
-      findsOneWidget,
-      reason: 'A held drag keeps its preview.',
-    );
-    expect(testPlayback.seeks, isEmpty);
-    await mouse.up();
-    await tester.pumpAndSettle();
-    expect(testPlayback.seeks.single.inMilliseconds, closeTo(7500, 300));
-    expect(openedPath, isNull, reason: 'Scrubbing must not open the editor.');
-    expect(seekSlider, findsNothing);
-    expect(volumeControl, findsNothing);
-    expect(idleTrack, findsNothing);
-    expect(tester.getSize(cardShell), cardSize);
-    await mouse.removePointer();
-
-    tester.view.physicalSize = const Size(800, 230);
-    await tester.pump();
-    final title = find.text('Gameplay recordings');
-    final header = find.ancestor(
-      of: title,
-      matching: find.byType(DecoratedBox),
-    );
-    final grid = find.byType(SliverGrid);
-    final scroll = find.byType(CustomScrollView);
-    expect(scroll, findsOneWidget);
-    expect(find.ancestor(of: title, matching: scroll), findsNothing);
-    expect(
-      tester.getRect(header),
-      Rect.fromLTRB(0, 0, 800, tester.getTopLeft(scroll).dy),
-    );
-    final titleBefore = tester.getRect(title);
-    final openVideoBefore = tester.getRect(openVideo);
-    final gridBefore = tester.getTopLeft(image).dy;
-    await tester.drag(scroll, const Offset(0, -80));
-    await tester.pumpAndSettle();
-    expect(grid, findsOneWidget);
-    expect(tester.getRect(title), titleBefore);
-    expect(tester.getRect(openVideo), openVideoBefore);
-    expect(tester.getTopLeft(image).dy, lessThan(gridBefore));
   }
+
+  await clickPreviewControl(volumeSlider);
+  final chosenVolume = testPlayback.audio.value;
+  expect(chosenVolume, closeTo(50, 10));
+  expect(tester.widget<Slider>(volumeSlider).value, chosenVolume);
+  expect(volumeTooltips, findsNothing);
+  await clickPreviewControl(mute);
+  expect(testPlayback.audio.value, 0);
+  await clickPreviewControl(unmute);
+  expect(testPlayback.audio.value, chosenVolume);
+  expect(openedPath, isNull);
+
+  final previewCenter = tester.getCenter(image);
+  await mouse.moveTo(previewCenter);
+  await tester.pump(const Duration(seconds: 1));
+  await mouse.moveBy(const Offset(18, 0));
+  await tester.pump(const Duration(milliseconds: 1999));
+  expect(volumeControl, findsOneWidget);
+  await tester.pump(const Duration(milliseconds: 1));
+  expect(volumeControl, findsNothing);
+  expect(seekSlider, findsOneWidget);
+  expect(testPlayback.visiblePath.value, video.path);
+  expect(testPlayback.audio.value, chosenVolume);
+
+  await mouse.moveTo(previewCenter);
+  await tester.pump();
+  expect(tester.widget<Slider>(volumeSlider).value, chosenVolume);
+
+  final volumeCenter = tester.getCenter(volumeSlider);
+  await mouse.moveTo(volumeCenter);
+  await mouse.down(volumeCenter);
+  await mouse.moveBy(const Offset(24, 0));
+  await tester.pump(const Duration(seconds: 3));
+  expect(volumeControl, findsOneWidget);
+  await mouse.up();
+  await tester.pump(const Duration(seconds: 2));
+  expect(volumeControl, findsNothing);
+
+  final start = Offset(track.left + track.width * 0.25, track.center.dy);
+  final outside = Offset(track.left + track.width * 0.75, track.bottom + 85);
+  await mouse.moveTo(start);
+  await mouse.down(start);
+  await mouse.moveTo(Offset(outside.dx, start.dy));
+  await mouse.moveTo(outside);
+  await tester.pump();
+  expect(seekSlider, findsOneWidget, reason: 'A held drag keeps its preview.');
+  expect(testPlayback.seeks, isEmpty);
+  await mouse.up();
+  await tester.pumpAndSettle();
+  expect(testPlayback.seeks.single.inMilliseconds, closeTo(7500, 300));
+  expect(openedPath, isNull, reason: 'Scrubbing must not open the editor.');
+  expect(seekSlider, findsNothing);
+  expect(volumeControl, findsNothing);
+  expect(idleTrack, findsNothing);
+  expect(tester.getSize(cardShell), cardSize);
+  await mouse.removePointer();
+
+  tester.view.physicalSize = const Size(800, 230);
+  await tester.pump();
+  final title = find.text('Gameplay recordings');
+  final header = find.ancestor(of: title, matching: find.byType(DecoratedBox));
+  final grid = find.byType(SliverGrid);
+  final scroll = find.byType(CustomScrollView);
+  expect(scroll, findsOneWidget);
+  expect(find.ancestor(of: title, matching: scroll), findsNothing);
+  expect(
+    tester.getRect(header),
+    Rect.fromLTRB(0, 0, 800, tester.getTopLeft(scroll).dy),
+  );
+  final titleBefore = tester.getRect(title);
+  final openVideoBefore = tester.getRect(openVideo);
+  final gridBefore = tester.getTopLeft(image).dy;
+  await tester.drag(scroll, const Offset(0, -80));
+  await tester.pumpAndSettle();
+  expect(grid, findsOneWidget);
+  expect(tester.getRect(title), titleBefore);
+  expect(tester.getRect(openVideo), openVideoBefore);
+  expect(tester.getTopLeft(image).dy, lessThan(gridBefore));
 }
 
 Finder _findPreviewSeek() => find.byWidgetPredicate(

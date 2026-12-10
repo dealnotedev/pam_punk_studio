@@ -114,8 +114,6 @@ extension ThemeExt on ThemeData {
   Color get surfaceTertiary =>
       dark ? const Color(0xFF222443) : const Color(0xFFF7F5FE);
 
-  Color get gallerySurface => dark ? const Color(0xFF15172E) : surfaceSecondary;
-
   Color get galleryCardSurface =>
       dark ? const Color(0xFF1F213E) : surfaceTertiary;
 

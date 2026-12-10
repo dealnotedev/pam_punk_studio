@@ -35,7 +35,9 @@
     }
   },
   "backToGallery": "Back to the gallery",
+  "closeEditor": "Close editor",
   "highlightsTitle": "Gameplay recordings",
+  "highlightsCompactTitle": "Recordings",
   "highlightsKillBadge": "KILL",
   "highlightsDeathBadge": "DEATH",
   "highlightsPreviewPosition": "Preview position",
