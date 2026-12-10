@@ -1,0 +1,9 @@
+Pam Punk Studio bundles libmpv and its dependencies from the
+immuch360/libmpv-builds Windows release libmpv-windows-20261110-1.
+The libmpv binary as distributed by that project is licensed under the GNU
+Lesser General Public License, version 3 or later. The component licenses and
+build manifest are included in this directory.
+
+Release and corresponding source
+https://github.com/immuch360/libmpv-builds/releases/tag/libmpv-windows-20261110-1
+https://github.com/immuch360/libmpv-builds/releases/download/libmpv-windows-20261110-1/libmpv-windows-20261110-1-sources.tar.xz

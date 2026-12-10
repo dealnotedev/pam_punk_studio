@@ -142,6 +142,51 @@ void main() {
     expect(playback.isPlaying, isFalse);
   });
 
+  test('changing playback speed preserves position and play state', () async {
+    final playback = _FakePlayback();
+    final model = _editor(playback);
+    expect(await model.setPlaybackRate(0.25), isNull);
+    expect(playback.rate, 1.0);
+
+    await model.loadClip('clip.mp4');
+    const position = Duration(seconds: 2);
+    playback.tick(position);
+
+    expect(await model.setPlaybackRate(0.5), isNull);
+    expect(playback.rate, 0.5);
+    expect(playback.position, position);
+    expect(playback.isPlaying, isTrue);
+
+    await model.togglePlayback();
+    expect(await model.setPlaybackRate(2.0), isNull);
+    expect(playback.rate, 2.0);
+    expect(playback.position, position);
+    expect(playback.isPlaying, isFalse);
+  });
+
+  test(
+    'a speed change between two quick toggles preserves both presses',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+
+      final paused = Completer<void>();
+      playback.pauseGate = paused.future;
+      final pause = model.togglePlayback();
+      await pumpEventQueue();
+      final rate = model.setPlaybackRate(2.0);
+      final resume = model.togglePlayback();
+      await pumpEventQueue();
+      paused.complete();
+      await Future.wait([pause, rate, resume]);
+
+      expect(playback.calls, ['pause', 'rate 2.0', 'play']);
+      expect(playback.rate, 2.0);
+      expect(playback.isPlaying, isTrue);
+    },
+  );
+
   test('thumbnails arriving from a previous clip are ignored', () async {
     final firstFrames = Completer<List<Uint8List?>>();
     final secondFrames = Completer<List<Uint8List?>>();
@@ -280,7 +325,9 @@ EditorViewModel _editor(
 final class _FakePlayback implements EditorPlayback {
   final calls = <String>[];
   final _positions = StreamController<Duration>.broadcast();
+  Future<void>? pauseGate;
   Future<void>? seekGate;
+  double rate = 1;
 
   @override
   Duration position = Duration.zero;
@@ -306,6 +353,9 @@ final class _FakePlayback implements EditorPlayback {
   @override
   Future<void> pause() async {
     calls.add('pause');
+    final gate = pauseGate;
+    pauseGate = null;
+    if (gate != null) await gate;
     isPlaying = false;
   }
 
@@ -322,6 +372,12 @@ final class _FakePlayback implements EditorPlayback {
     seekGate = null;
     await gate;
     position = target;
+  }
+
+  @override
+  Future<void> setRate(double value) async {
+    calls.add('rate $value');
+    rate = value;
   }
 
   @override

@@ -53,7 +53,19 @@
   },
   "previewUnavailable": "Preview unavailable. You can still trim and export the video.",
   "clipEditor": "Clip editor",
-  "clipPreview": "Preview",
+  "previewPlaybackSpeed": "Playback speed",
+  "previewPlaybackSpeedMultiplier": "{rate}×",
+  "@previewPlaybackSpeedMultiplier": {
+    "placeholders": {
+      "rate": { "type": "String" }
+    }
+  },
+  "previewPlaybackSpeedChangeFailed": "Could not change the playback speed. {details}",
+  "@previewPlaybackSpeedChangeFailed": {
+    "placeholders": {
+      "details": { "type": "String" }
+    }
+  },
   "clipTimeline": "Timeline",
   "sourceVideoFormat": "Source · {format}",
   "@sourceVideoFormat": {

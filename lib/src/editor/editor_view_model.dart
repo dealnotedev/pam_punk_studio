@@ -18,6 +18,7 @@ abstract interface class EditorPlayback {
   Future<void> pause();
   Future<void> play();
   Future<void> seek(Duration position);
+  Future<void> setRate(double rate);
   Future<void> setVolume(double volume);
 }
 
@@ -93,6 +94,7 @@ final class EditorViewModel {
   bool _playPastOutPoint = false;
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
+  Future<void> _playbackWork = Future.value();
   final _frameLoads = <Future<void>, String>{};
 
   Observable<EditorState> get state => _state;
@@ -111,6 +113,7 @@ final class EditorViewModel {
     _publish();
 
     try {
+      await _playbackWork;
       await _seekWork;
       if (_disposed) return;
       if (_playback.isPlaying) await _playback.pause();
@@ -144,6 +147,7 @@ final class EditorViewModel {
     _requestedSeek = null;
     _replaceClip(null);
     try {
+      await _playbackWork;
       await _seekWork;
       if (!_disposed) await _playback.stop();
       return null;
@@ -175,6 +179,7 @@ final class EditorViewModel {
       if (selected) {
         _requestedSeek = null;
         _clipRevision++;
+        await _playbackWork;
         await _seekWork;
         if (_disposed) return false;
         wasPlaying = _playback.isPlaying;
@@ -356,8 +361,7 @@ final class EditorViewModel {
   }
 
   Future<void> togglePlayback() async {
-    if (!_canPreview) return;
-    try {
+    final error = await _queuePlaybackCommand(() async {
       await _seekWork;
       if (!_canPreview) return;
       if (_playback.isPlaying) {
@@ -372,9 +376,8 @@ final class EditorViewModel {
       } else {
         await _playback.play();
       }
-    } catch (error) {
-      if (!_disposed) _setPreviewError(error);
-    }
+    });
+    if (!_disposed && error != null) _setPreviewError(error);
   }
 
   Future<Object?> setVolume(double volume) async {
@@ -388,10 +391,30 @@ final class EditorViewModel {
     }
   }
 
+  Future<Object?> setPlaybackRate(double rate) =>
+      _queuePlaybackCommand(() => _playback.setRate(rate));
+
+  Future<Object?> _queuePlaybackCommand(Future<void> Function() command) async {
+    if (!_canPreview) return null;
+    // A toggle must read the player's state after earlier commands finish.
+    final result = _playbackWork.then((_) async {
+      if (!_canPreview) return null;
+      try {
+        await command();
+        return null;
+      } catch (error) {
+        return error;
+      }
+    });
+    _playbackWork = result.then((_) {});
+    return result;
+  }
+
   Future<Object?> toggleMute() =>
       setVolume(_playback.volume <= 0 ? _lastAudibleVolume : 0);
 
   Future<void> prepareForExport() async {
+    await _playbackWork;
     await _seekWork;
     if (!_disposed && _playback.isPlaying) await _playback.pause();
   }

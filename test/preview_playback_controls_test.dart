@@ -1,14 +1,64 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/editor/preview_playback_controls.dart';
+import 'package:pam_punk_studio/src/editor/preview_speed_control.dart';
 
 const _surfaceKey = ValueKey('video surface');
 const _halfFade = Duration(milliseconds: 75);
 const _fade = Duration(milliseconds: 150);
 
 void main() {
+  testWidgets('Playback speeds are directly selectable in the preview', (
+    tester,
+  ) async {
+    final speed = ValueNotifier(1.0);
+    addTearDown(speed.dispose);
+    var videoTaps = 0;
+    await _mountPreview(
+      tester,
+      playing: true,
+      onVideoTap: () => videoTaps++,
+      overlay: ValueListenableBuilder<double>(
+        valueListenable: speed,
+        builder: (context, rate, _) => PreviewSpeedControl(
+          rate: rate,
+          onChanged: (value) => speed.value = value,
+          background: const Color(0xDC15132D),
+          foreground: const Color(0xFFF5F4FF),
+        ),
+      ),
+    );
+    List<bool> selected() =>
+        tester.widget<ToggleButtons>(find.byType(ToggleButtons)).isSelected;
+
+    for (final label in ['0.25×', '0.5×', '1×', '1.5×', '2×']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+    expect(selected(), [false, false, true, false, false]);
+
+    await tester.tap(find.text('1.5×'));
+    await tester.pump();
+    expect(speed.value, 1.5);
+    expect(selected(), [false, false, false, true, false]);
+    expect(videoTaps, 0);
+
+    Focus.of(tester.element(find.text('0.25×'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(speed.value, 0.25);
+    expect(selected(), [true, false, false, false, false]);
+    expect(
+      tester
+          .widget<PreviewPlaybackControls>(find.byType(PreviewPlaybackControls))
+          .playing,
+      isTrue,
+    );
+  });
+
   testWidgets('Pause fades after pointer inactivity or leaving the preview', (
     tester,
   ) async {
@@ -145,6 +195,7 @@ Future<void> _mountPreview(
   WidgetTester tester, {
   required bool playing,
   VoidCallback? onVideoTap,
+  Widget? overlay,
 }) {
   final playback = ValueNotifier(playing);
   addTearDown(playback.dispose);
@@ -161,22 +212,35 @@ Future<void> _mountPreview(
             height: 300,
             child: ValueListenableBuilder<bool>(
               valueListenable: playback,
-              builder: (context, value, child) => PreviewPlaybackControls(
-                playing: value,
-                onTogglePlayback: togglePlayback,
-                iconSize: 26,
-                padding: 12,
-                background: const Color(0xDC15132D),
-                foreground: const Color(0xFFF5F4FF),
-                child: child!,
-              ),
-              child: GestureDetector(
-                key: _surfaceKey,
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  onVideoTap?.call();
-                  togglePlayback();
+              builder: (context, value, child) => CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.space):
+                      togglePlayback,
                 },
+                child: PreviewPlaybackControls(
+                  playing: value,
+                  onTogglePlayback: togglePlayback,
+                  iconSize: 26,
+                  padding: 12,
+                  background: const Color(0xDC15132D),
+                  foreground: const Color(0xFFF5F4FF),
+                  child: child!,
+                ),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    key: _surfaceKey,
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      onVideoTap?.call();
+                      togglePlayback();
+                    },
+                  ),
+                  if (overlay != null)
+                    PositionedDirectional(top: 10, start: 10, child: overlay),
+                ],
               ),
             ),
           ),

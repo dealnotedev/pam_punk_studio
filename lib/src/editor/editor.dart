@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -34,6 +35,7 @@ import 'clip_timeline.dart';
 import 'clip_workspace.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
+import 'preview_speed_control.dart';
 import 'trim_controls.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
@@ -295,6 +297,16 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  Future<void> _changePreviewSpeed(double rate) async {
+    final error = await _viewModel.setPlaybackRate(rate);
+    if (mounted && error != null) {
+      final l10n = context.l10n;
+      _notify(
+        l10n.previewPlaybackSpeedChangeFailed(localizedFailure(error, l10n)),
+      );
+    }
+  }
+
   Future<void> _export() async {
     final engine = _engine;
     if (_busy || _viewModel.state.current.video == null || engine == null) {
@@ -499,15 +511,24 @@ class _ClipEditorState extends State<ClipEditor> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final gap = constraints.maxHeight < 420 ? 8.0 : 12.0;
+        // Leave room for the speed and volume rows in a short preview.
+        final minimumPreviewHeight =
+            PreviewSpeedControl.heightFor(MediaQuery.textScalerOf(context)) +
+            28 +
+            16;
+        final minimumPlayerHeight = _viewModel.state.current.error == null
+            ? minimumPreviewHeight
+            : minimumPreviewHeight * 4 / 3;
+        final panelHeightBudget =
+            ((constraints.maxHeight - minimumPlayerHeight - 2 * gap) / 0.85)
+                .clamp(0.0, constraints.maxHeight);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: _playerPane(video)),
             SizedBox(height: gap),
             ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: constraints.maxHeight * 0.45,
-              ),
+              constraints: BoxConstraints(maxHeight: panelHeightBudget * 0.45),
               child: SingleChildScrollView(
                 primary: false,
                 child: _playbackPane(video),
@@ -515,9 +536,7 @@ class _ClipEditorState extends State<ClipEditor> {
             ),
             SizedBox(height: gap),
             ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: constraints.maxHeight * 0.40,
-              ),
+              constraints: BoxConstraints(maxHeight: panelHeightBudget * 0.40),
               child: SingleChildScrollView(
                 primary: false,
                 child: _exportPanel(video),
@@ -748,20 +767,19 @@ class _ClipEditorState extends State<ClipEditor> {
         final playbackIconSize = compact ? 20.0 : 26.0;
         final playbackPadding = compact ? 7.0 : 12.0;
         final textScaler = MediaQuery.textScalerOf(context);
-        final showPreviewLabel =
-            constraints.maxHeight >= textScaler.scale(30) + 70;
         final headingInset = compact ? 4.0 : 10.0;
-        final headingHeight = textScaler.scale(11) * 1.2 + 8;
+        final headingHeight = PreviewSpeedControl.heightFor(textScaler);
         final playbackRadius = playbackIconSize / 2 + playbackPadding;
-        // Restrict the chip to the right of the controls when they share a row.
-        final sourceSharesPlaybackRow =
+        // Leave space in the middle when the play button shares this row.
+        final headingSharesPlaybackRow =
             headingInset + headingHeight + 4 >
             constraints.maxHeight / 2 - playbackRadius;
-        final sourceMaxWidth = sourceSharesPlaybackRow
-            ? (constraints.maxWidth / 2 - playbackRadius - 20)
-                  .clamp(0.0, double.infinity)
-                  .toDouble()
-            : double.infinity;
+        final headingMaxWidth = math.max(
+          0.0,
+          constraints.maxWidth / 2 -
+              20 -
+              (headingSharesPlaybackRow ? playbackRadius : 0),
+        );
         final preview = Stack(
           fit: StackFit.expand,
           children: [
@@ -771,42 +789,45 @@ class _ClipEditorState extends State<ClipEditor> {
               onTap: _canEdit ? _viewModel.togglePlayback : null,
               child: Video(controller: _controller, controls: NoVideoControls),
             ),
-            if (showPreviewLabel || sourceFormat != null)
+            PositionedDirectional(
+              top: headingInset,
+              start: 10,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: headingMaxWidth),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: StreamBuilder<double>(
+                    stream: _player.stream.rate,
+                    initialData: _player.state.rate,
+                    builder: (context, snapshot) => PreviewSpeedControl(
+                      rate: snapshot.data ?? _player.state.rate,
+                      onChanged: _canEdit ? _changePreviewSpeed : null,
+                      background: overlay,
+                      foreground: foreground,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (sourceFormat != null)
               PositionedDirectional(
                 top: headingInset,
-                start: 10,
                 end: 16,
-                child: Wrap(
-                  alignment: showPreviewLabel
-                      ? WrapAlignment.spaceBetween
-                      : WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    if (showPreviewLabel)
-                      chip(
-                        Text(
-                          l10n.clipPreview.toUpperCase(),
-                          style: chipStyle.copyWith(letterSpacing: 0.7),
-                        ),
+                child: Semantics(
+                  label: l10n.sourceVideoFormat(sourceFormat),
+                  excludeSemantics: true,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: headingMaxWidth),
+                    child: chip(
+                      Text(
+                        sourceFormat,
+                        style: chipStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    if (sourceFormat != null)
-                      Semantics(
-                        label: l10n.sourceVideoFormat(sourceFormat),
-                        excludeSemantics: true,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: sourceMaxWidth),
-                          child: chip(
-                            Text(
-                              sourceFormat,
-                              style: chipStyle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                    ),
+                  ),
                 ),
               ),
             if (constraints.maxHeight >= textScaler.scale(14) + 24)
@@ -1075,6 +1096,9 @@ final class _MediaKitEditorPlayback implements EditorPlayback {
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+
+  @override
+  Future<void> setRate(double rate) => _player.setRate(rate);
 
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume);
