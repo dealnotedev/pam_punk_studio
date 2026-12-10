@@ -11,6 +11,54 @@ import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 void main() {
+  testWidgets('formats clip times using the system clock preference', (
+    tester,
+  ) async {
+    const folder = r'D:\Recordings\OBS';
+    final controller = _StaticGalleryController()
+      ..value = GameplayRecordingScan(
+        folders: [
+          GameplayRecordingFolder(
+            path: folder,
+            kinds: const [GameplayRecordingSourceKind.obs],
+            clips: [
+              (
+                path: '$folder\\Recording.mp4',
+                name: 'Recording.mp4',
+                game: '',
+                modified: DateTime(2026, 1, 2, 17, 5),
+                size: 1,
+              ),
+            ],
+          ),
+        ],
+        hasUnreadableFolders: false,
+      );
+    addTearDown(controller.dispose);
+    for (final (use24HourFormat, expectedTime) in [
+      (false, '5:05 PM'),
+      (true, '17:05'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(alwaysUse24HourFormat: use24HourFormat),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: HighlightsGallery(controller: controller, onOpen: (_) {}),
+          ),
+        ),
+      );
+      expect(find.textContaining(expectedTime), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final showGrid in [true, false]) {
     final layout = showGrid ? 'grid' : 'sidebar';
     testWidgets('collapses each video section independently in the $layout', (

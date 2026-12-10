@@ -985,9 +985,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final l10n = context.l10n;
     final localizations = MaterialLocalizations.of(context);
     final date = localizations.formatShortDate(clip.modified);
-    final time = localizations.formatTimeOfDay(
-      TimeOfDay.fromDateTime(clip.modified),
-    );
+    final time = TimeOfDay.fromDateTime(clip.modified).format(context);
     final recordedAt = l10n.highlightsRecordedAt(date, time);
     final subtitle = clip.game.isEmpty
         ? recordedAt
