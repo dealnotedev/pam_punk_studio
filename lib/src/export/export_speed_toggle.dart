@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
@@ -58,7 +59,7 @@ class ExportSpeedToggle extends StatelessWidget {
                   child: _SpeedOption(
                     selected: value == ExportSpeed.fast,
                     compact: compact,
-                    icon: Icons.speed_rounded,
+                    icon: PunkGlyph.speed,
                     label: l10n.exportSpeedFast,
                     tooltip:
                         fastUnavailableReason ?? l10n.exportSpeedFastTooltip,
@@ -72,7 +73,7 @@ class ExportSpeedToggle extends StatelessWidget {
                   child: _SpeedOption(
                     selected: value == ExportSpeed.quality,
                     compact: compact,
-                    icon: Icons.diamond_outlined,
+                    icon: PunkGlyph.diamond,
                     label: l10n.exportSpeedQuality,
                     tooltip: l10n.exportSpeedQualityTooltip,
                     onTap: onChanged != null
@@ -101,7 +102,7 @@ class _SpeedOption extends StatelessWidget {
 
   final bool selected;
   final bool compact;
-  final IconData icon;
+  final PunkGlyph icon;
   final String label;
   final String tooltip;
   final VoidCallback? onTap;
@@ -122,7 +123,7 @@ class _SpeedOption extends StatelessWidget {
         : selected
         ? theme.textColorPrimary
         : theme.textColorSecondary;
-    final iconWidget = Icon(
+    final iconWidget = PunkIcon(
       icon,
       size: 15,
       color: selected && enabled ? tint : foreground,

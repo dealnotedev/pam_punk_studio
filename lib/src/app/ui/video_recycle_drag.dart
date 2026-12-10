@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import 'themes.dart';
 
@@ -669,8 +670,8 @@ class _RecycleTarget extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.only(top: 27, left: 1),
                         child: Center(
-                          child: Icon(
-                            Icons.recycling_rounded,
+                          child: PunkIcon(
+                            PunkGlyph.recycle,
                             size: 19,
                             color: Color.lerp(
                               theme.textColorPrimary,
@@ -740,7 +741,7 @@ class _RecycleBinPainter extends CustomPainter {
       ..color = outline
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4
-      ..strokeJoin = StrokeJoin.round;
+      ..strokeJoin = StrokeJoin.bevel;
     canvas.drawPath(
       face,
       Paint()
@@ -749,12 +750,11 @@ class _RecycleBinPainter extends CustomPainter {
         ).createShader(const Rect.fromLTWH(13, 28, 47, 32)),
     );
     canvas.drawPath(face, edge);
-    final opening = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(12, 24, 49, 10),
-      const Radius.circular(4),
-    );
-    canvas.drawRRect(opening, Paint()..color = interior);
-    canvas.drawRRect(opening, edge);
+    final opening = const BeveledRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(4)),
+    ).getOuterPath(const Rect.fromLTWH(12, 24, 49, 10));
+    canvas.drawPath(opening, Paint()..color = interior);
+    canvas.drawPath(opening, edge);
 
     canvas.translate(13 - 2 * openness, 26 - 2 * openness);
     canvas.rotate(-0.46 * openness);

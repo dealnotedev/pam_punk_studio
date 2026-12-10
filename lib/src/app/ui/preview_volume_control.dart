@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
 import 'ripple_icon.dart';
@@ -42,8 +43,8 @@ class PreviewVolumeControl extends StatelessWidget {
             borderRadius: BorderRadius.circular(6),
             hoverColor: foreground.withValues(alpha: 0.16),
             onTap: onToggleMute,
-            iconWidget: Icon(
-              muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+            iconWidget: PunkIcon(
+              muted ? PunkGlyph.volumeOff : PunkGlyph.volumeOn,
               color: foreground,
               size: 16,
               semanticLabel: muteLabel,

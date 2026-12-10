@@ -2,13 +2,14 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/desktop_header.dart';
 
+import 'punk_glyph_finder.dart';
+
 void main() {
-  testWidgets('window controls use Material Icons and follow native events', (
-    tester,
-  ) async {
+  testWidgets('window control glyphs follow native events', (tester) async {
     const channel = MethodChannel('window_manager');
     final messenger = tester.binding.defaultBinaryMessenger;
     final methods = <String>[];
@@ -43,9 +44,9 @@ void main() {
       isNot(TextDecoration.underline),
     );
 
-    void expectIcon(Finder control, IconData icon) {
+    void expectIcon(Finder control, PunkGlyph icon) {
       expect(
-        find.descendant(of: control, matching: find.byIcon(icon)),
+        find.descendant(of: control, matching: findPunkGlyph(icon)),
         findsOneWidget,
       );
     }
@@ -61,9 +62,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    expectIcon(minimize, Icons.remove);
-    expectIcon(maximize, Icons.open_in_full);
-    expectIcon(close, Icons.close);
+    expectIcon(minimize, PunkGlyph.minimize);
+    expectIcon(maximize, PunkGlyph.maximize);
+    expectIcon(close, PunkGlyph.close);
     expect(restore, findsNothing);
     expect(
       tester.semantics.simulatedAccessibilityTraversal(),
@@ -77,12 +78,12 @@ void main() {
     await tester.tap(minimize);
     await tester.tap(maximize);
     await sendWindowEvent('maximize');
-    expectIcon(restore, Icons.filter_none);
+    expectIcon(restore, PunkGlyph.restore);
     expect(maximize, findsNothing);
 
     await tester.tap(restore);
     await sendWindowEvent('unmaximize');
-    expectIcon(maximize, Icons.open_in_full);
+    expectIcon(maximize, PunkGlyph.maximize);
     expect(restore, findsNothing);
 
     await tester.tap(close);
@@ -146,7 +147,7 @@ void main() {
 
     expectExportFolderBesideTitle();
     expect(exportLabel, findsOneWidget);
-    expect(find.byIcon(Icons.folder_open_outlined), findsOneWidget);
+    expect(findPunkGlyph(PunkGlyph.folderOpen), findsOneWidget);
     final exportSurface = find.descendant(
       of: exportFolder,
       matching: find.byType(Material),

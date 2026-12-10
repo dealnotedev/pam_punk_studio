@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import 'themes.dart';
 
@@ -13,7 +14,7 @@ class ListenerMenuItem<T> {
   final T value;
   final String label;
   final bool? checked;
-  final IconData? icon;
+  final PunkGlyph? icon;
 }
 
 class ListenerMenu<T> extends StatelessWidget {
@@ -29,7 +30,7 @@ class ListenerMenu<T> extends StatelessWidget {
   final List<ListenerMenuItem<T>> items;
   final ValueChanged<T>? onSelected;
   final String? label;
-  final IconData? icon;
+  final PunkGlyph? icon;
   final String? tooltip;
 
   @override
@@ -37,6 +38,7 @@ class ListenerMenu<T> extends StatelessWidget {
     final theme = Theme.of(context);
     final enabled = onSelected != null && items.isNotEmpty;
     final label = this.label;
+    final icon = this.icon;
     final radius = BorderRadius.circular(8);
     final color = label == null ? theme.textColorPrimary : theme.accentColor;
     return PopupMenuButton<T>(
@@ -65,8 +67,8 @@ class ListenerMenu<T> extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (item.icon != null) ...[
-                    Icon(item.icon, size: 16, color: theme.textColorPrimary),
+                  if (item.icon case final icon?) ...[
+                    PunkIcon(icon, size: 16, color: theme.textColorPrimary),
                     const SizedBox(width: 8),
                   ],
                   Flexible(
@@ -83,8 +85,8 @@ class ListenerMenu<T> extends StatelessWidget {
                     SizedBox.square(
                       dimension: 16,
                       child: item.checked!
-                          ? Icon(
-                              Icons.check,
+                          ? PunkIcon(
+                              PunkGlyph.check,
                               size: 16,
                               color: theme.textColorSecondary,
                             )
@@ -108,7 +110,7 @@ class ListenerMenu<T> extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (icon != null) Icon(icon, size: 16, color: color),
+                if (icon != null) PunkIcon(icon, size: 16, color: color),
                 if (label != null) ...[
                   if (icon != null) const SizedBox(width: 6),
                   Flexible(
@@ -123,7 +125,7 @@ class ListenerMenu<T> extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Icon(Icons.expand_more, size: 14, color: color),
+                  PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
                 ],
               ],
             ),

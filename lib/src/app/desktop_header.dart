@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/l10n.dart';
@@ -101,8 +102,8 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
             ),
             child: SizedBox.square(
               dimension: 25,
-              child: Icon(
-                Icons.bolt_rounded,
+              child: PunkIcon(
+                PunkGlyph.lightning,
                 size: 20,
                 color: theme.colorScheme.secondary,
               ),
@@ -171,8 +172,8 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                 const SizedBox(width: 5),
                 RippleIcon(
                   size: 16,
-                  iconWidget: Icon(
-                    Icons.remove,
+                  iconWidget: PunkIcon(
+                    PunkGlyph.minimize,
                     size: 16,
                     color: theme.textColorPrimary,
                   ),
@@ -182,8 +183,8 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                 ),
                 RippleIcon(
                   size: 16,
-                  iconWidget: Icon(
-                    _maximized ? Icons.filter_none : Icons.open_in_full,
+                  iconWidget: PunkIcon(
+                    _maximized ? PunkGlyph.restore : PunkGlyph.maximize,
                     size: _maximized ? 15 : 16,
                     color: theme.textColorPrimary,
                   ),
@@ -197,8 +198,8 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                 ),
                 RippleIcon(
                   size: 16,
-                  iconWidget: Icon(
-                    Icons.close,
+                  iconWidget: PunkIcon(
+                    PunkGlyph.close,
                     size: 16,
                     color: theme.textColorPrimary,
                   ),
@@ -276,7 +277,7 @@ class _ExportFolderButton extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.folder_open_outlined, size: 16, color: tint),
+                    PunkIcon(PunkGlyph.folderOpen, size: 16, color: tint),
                     if (showLabel) ...[
                       const SizedBox(width: 7),
                       Text(

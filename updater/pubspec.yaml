@@ -18,6 +18,8 @@ dependencies:
   flutter_markdown_plus: ^1.0.12
   intl: ^0.20.3
   material_ui: ^1.13.0
+  pam_punk_icons:
+    path: ../packages/pam_punk_icons
   path: ^1.9.1
   win32: ^6.4.0
 
@@ -28,4 +30,3 @@ dev_dependencies:
 
 flutter:
   generate: true
-  uses-material-design: true

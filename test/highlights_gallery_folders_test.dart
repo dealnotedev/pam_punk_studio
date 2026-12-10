@@ -3,12 +3,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/ripple_icon.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+
+import 'punk_glyph_finder.dart';
 
 void main() {
   testWidgets('formats clip times using the system clock preference', (
@@ -128,13 +131,13 @@ void main() {
         ),
       );
 
-      Finder sectionButton(IconData icon) => find.ancestor(
-        of: find.byIcon(icon),
+      Finder sectionButton(PunkGlyph icon) => find.ancestor(
+        of: findPunkGlyph(icon),
         matching: find.byType(RippleIcon),
       );
 
-      final collapse = sectionButton(Icons.keyboard_arrow_down_rounded);
-      final expand = sectionButton(Icons.keyboard_arrow_right_rounded);
+      final collapse = sectionButton(PunkGlyph.chevronDown);
+      final expand = sectionButton(PunkGlyph.chevronRight);
       final obsTitle = find.text('OBS Studio');
       final obsPathText = find.text(obsPath);
       final nvidiaTitle = find.text('NVIDIA Highlights');
@@ -145,7 +148,7 @@ void main() {
       expect(expand, findsNothing);
       expect(
         find.ancestor(
-          of: find.byIcon(Icons.keyboard_arrow_down_rounded),
+          of: findPunkGlyph(PunkGlyph.chevronDown),
           matching: find.byType(Tooltip),
         ),
         findsNothing,
@@ -163,7 +166,7 @@ void main() {
       expect(expand, findsOneWidget);
       expect(
         find.ancestor(
-          of: find.byIcon(Icons.keyboard_arrow_right_rounded),
+          of: findPunkGlyph(PunkGlyph.chevronRight),
           matching: find.byType(Tooltip),
         ),
         findsNothing,

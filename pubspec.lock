@@ -430,6 +430,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.1.0"
+  pam_punk_icons:
+    dependency: "direct main"
+    description:
+      path: "packages/pam_punk_icons"
+      relative: true
+    source: path
+    version: "1.0.0"
   path:
     dependency: transitive
     description:

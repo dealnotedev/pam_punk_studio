@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -628,8 +629,8 @@ class _ClipEditorState extends State<ClipEditor> {
           background: theme.surfaceTertiary,
           tooltip: split ? null : l10n.backToGallery,
           onTap: _canEdit ? _returnToGallery : null,
-          iconWidget: Icon(
-            split ? Icons.close_rounded : Icons.arrow_back_rounded,
+          iconWidget: PunkIcon(
+            split ? PunkGlyph.close : PunkGlyph.arrowBack,
             semanticLabel: split ? l10n.closeEditor : null,
             size: 19,
             color: theme.textColorPrimary,
@@ -725,8 +726,8 @@ class _ClipEditorState extends State<ClipEditor> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.warning_amber_rounded,
+            PunkIcon(
+              PunkGlyph.warning,
               size: 26,
               color: theme.textColorSecondary,
             ),
@@ -1068,8 +1069,8 @@ class _ClipEditorState extends State<ClipEditor> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.file_download_outlined,
+                PunkIcon(
+                  PunkGlyph.download,
                   color: theme.accentColor,
                   size: 44,
                 ),

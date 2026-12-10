@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
 import '../ui/buttons.dart';
@@ -70,8 +71,8 @@ class _UpdateNoticeState extends State<UpdateNotice> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Row(
           children: [
-            Icon(
-              Icons.system_update_alt_rounded,
+            PunkIcon(
+              PunkGlyph.update,
               size: 20,
               color: theme.colorScheme.secondary,
             ),
@@ -115,8 +116,8 @@ class _UpdateNoticeState extends State<UpdateNotice> {
               tooltip: l10n.updateDismiss,
               size: 16,
               borderRadius: BorderRadius.circular(8),
-              iconWidget: Icon(
-                Icons.close,
+              iconWidget: PunkIcon(
+                PunkGlyph.close,
                 size: 16,
                 color: theme.textColorPrimary,
               ),

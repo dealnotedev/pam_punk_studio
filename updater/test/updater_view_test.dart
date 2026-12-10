@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio_updater/core/app_version.dart';
 import 'package:pam_punk_studio_updater/core/release_client.dart';
 import 'package:pam_punk_studio_updater/l10n/generated/updater_localizations.dart';
@@ -24,9 +25,6 @@ void main() {
         )..addFont(font.readAsBytes().then(ByteData.sublistView))).load();
       }
     }
-    await (FontLoader(
-      'MaterialIcons',
-    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
 
   testWidgets(
@@ -42,8 +40,8 @@ void main() {
         version: const AppVersion(0, 2, 0),
         notes:
             '## Windows updater\n\nInstall new versions from Pam Punk Studio.\n\n'
-            '- Downloads include the Windows app and its bundled tools.\n'
-            '- Existing highlight covers are kept across updates.',
+            '- [x] Downloads include the Windows app and its bundled tools.\n'
+            '- [ ] Existing highlight covers are kept across updates.',
         download: Uri.https('github.com', '/update.zip'),
         size: 48 * 1024 * 1024,
       );
@@ -62,6 +60,13 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('PAM PUNK STUDIO'), findsOneWidget);
       expect(find.text('Windows updater', findRichText: true), findsOneWidget);
+      expect(find.byType(Icon), findsNothing);
+      expect(
+        tester
+            .widgetList<PunkIcon>(find.byType(PunkIcon))
+            .map((icon) => icon.glyph),
+        containsAll([PunkGlyph.checkbox, PunkGlyph.checkboxChecked]),
+      );
       expect(
         find.textContaining('Finish any exports before installing'),
         findsOneWidget,

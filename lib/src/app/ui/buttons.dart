@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import 'themes.dart';
 
@@ -18,8 +19,8 @@ class CustomButton extends StatelessWidget {
 
   final String text;
   final CustomButtonStyle style;
-  final IconData? prefixIcon;
-  final IconData? suffixIcon;
+  final PunkGlyph? prefixIcon;
+  final PunkGlyph? suffixIcon;
   final String? tooltip;
   final bool loading;
   final ThemeData? theme;
@@ -29,6 +30,8 @@ class CustomButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = this.theme ?? Theme.of(context);
+    final prefixIcon = this.prefixIcon;
+    final suffixIcon = this.suffixIcon;
     final Color color;
     final Color textColor;
     final ShapeBorder shape;
@@ -90,7 +93,7 @@ class CustomButton extends StatelessWidget {
                   ),
                 )
               else if (prefixIcon != null)
-                Icon(prefixIcon, size: 16, color: foreground),
+                PunkIcon(prefixIcon, size: 16, color: foreground),
               if (text.isNotEmpty) ...[
                 if (loading || prefixIcon != null) const SizedBox(width: 8),
                 Flexible(
@@ -108,7 +111,7 @@ class CustomButton extends StatelessWidget {
               if (suffixIcon != null) ...[
                 if (text.isNotEmpty || loading || prefixIcon != null)
                   const SizedBox(width: 8),
-                Icon(suffixIcon, size: 16, color: foreground),
+                PunkIcon(suffixIcon, size: 16, color: foreground),
               ],
             ],
           ),

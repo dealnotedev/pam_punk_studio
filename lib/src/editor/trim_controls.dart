@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
@@ -91,12 +92,10 @@ class TrimControls extends StatelessWidget {
           button(
             label: l10n.setStart,
             tooltip: l10n.setStartHere,
-            icon: CustomPaint(
-              size: const Size.square(17),
-              painter: _TrimMarker(
-                isStart: true,
-                color: onSetStart == null ? theme.textColorDisabled : accent,
-              ),
+            icon: PunkIcon(
+              PunkGlyph.trimStart,
+              size: 17,
+              color: onSetStart == null ? theme.textColorDisabled : accent,
             ),
             onPressed: onSetStart,
           ),
@@ -104,19 +103,17 @@ class TrimControls extends StatelessWidget {
           button(
             label: l10n.setEnd,
             tooltip: l10n.setEndHere,
-            icon: CustomPaint(
-              size: const Size.square(17),
-              painter: _TrimMarker(
-                isStart: false,
-                color: onSetEnd == null ? theme.textColorDisabled : accent,
-              ),
+            icon: PunkIcon(
+              PunkGlyph.trimEnd,
+              size: 17,
+              color: onSetEnd == null ? theme.textColorDisabled : accent,
             ),
             onPressed: onSetEnd,
           ),
           button(
             label: l10n.resetTrim,
             tooltip: l10n.wholeClip,
-            icon: const Icon(Icons.restart_alt_rounded, size: 17),
+            icon: const PunkIcon(PunkGlyph.reset, size: 17),
             onPressed: onReset,
             style: buttonStyle.copyWith(
               backgroundColor: WidgetStatePropertyAll(theme.surfaceTertiary),
@@ -126,42 +123,4 @@ class TrimControls extends StatelessWidget {
       ),
     );
   }
-}
-
-class _TrimMarker extends CustomPainter {
-  const _TrimMarker({required this.isStart, required this.color});
-
-  final bool isStart;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    double x(double offset) => isStart ? offset : size.width - offset;
-    final center = size.height / 2;
-    canvas.drawLine(
-      Offset(x(3.5), center),
-      Offset(x(13), center),
-      Paint()
-        ..color = color.withValues(alpha: 0.48)
-        ..strokeWidth = 1.5,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(x(7), center - 5)
-        ..lineTo(x(3.5), center - 5)
-        ..lineTo(x(3.5), center + 5)
-        ..lineTo(x(7), center + 5),
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..strokeJoin = StrokeJoin.round
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(Offset(x(13), center), 1.75, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_TrimMarker oldDelegate) =>
-      oldDelegate.isStart != isStart || oldDelegate.color != color;
 }

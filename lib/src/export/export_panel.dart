@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
@@ -89,8 +90,8 @@ class ExportPanel extends StatelessWidget {
                           children: [
                             Padding(
                               padding: const EdgeInsets.only(top: 1),
-                              child: Icon(
-                                Icons.info_outline_rounded,
+                              child: PunkIcon(
+                                PunkGlyph.info,
                                 size: 14,
                                 color: theme.textColorSecondary,
                               ),
@@ -127,7 +128,7 @@ class ExportPanel extends StatelessWidget {
                           onTap: plan != null && !starting ? onExport : null,
                           loading: starting,
                           tooltip: starting ? l10n.exportCheckingGpu : null,
-                          prefixIcon: Icons.bolt_rounded,
+                          prefixIcon: PunkGlyph.lightning,
                           text: l10n.exportClip,
                         ),
                       ),

@@ -1,9 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/export/export_speed_toggle.dart';
+
+import 'punk_glyph_finder.dart';
 
 void main() {
   testWidgets('the toggle selects GPU or CPU encoding', (tester) async {
@@ -149,7 +152,7 @@ void main() {
     expect(find.bySemanticsLabel('Quality'), findsOneWidget);
     expect(tester.getSize(find.byType(ExportSpeedToggle)).width, lessThan(80));
 
-    await tester.tap(find.byIcon(Icons.diamond_outlined));
+    await tester.tap(findPunkGlyph(PunkGlyph.diamond));
     await tester.pump();
     expect(changes, [ExportSpeed.quality]);
   });

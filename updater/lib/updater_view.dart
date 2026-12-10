@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import 'core/update_failure.dart';
 import 'l10n/failure_message.dart';
@@ -124,8 +125,8 @@ class UpdaterView extends StatelessWidget {
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Icon(
-                          Icons.arrow_forward_rounded,
+                        child: PunkIcon(
+                          PunkGlyph.arrowForward,
                           size: 18,
                           color: theme.textColorSecondary,
                         ),
@@ -224,7 +225,7 @@ class _BrandHeader extends StatelessWidget {
             ),
             child: SizedBox.square(
               dimension: 36,
-              child: Icon(Icons.bolt_rounded, color: cyan, size: 26),
+              child: PunkIcon(PunkGlyph.lightning, color: cyan, size: 26),
             ),
           ),
           const SizedBox(width: 12),
@@ -303,8 +304,8 @@ class _NotesPanelState extends State<_NotesPanel> {
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.description_outlined,
+                PunkIcon(
+                  PunkGlyph.document,
                   size: 16,
                   color: theme.textColorSecondary,
                 ),
@@ -421,12 +422,12 @@ class _Status extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
+              PunkIcon(
                 error
-                    ? Icons.info_outline_rounded
+                    ? PunkGlyph.error
                     : completed
-                    ? Icons.check_circle_outline_rounded
-                    : Icons.downloading_rounded,
+                    ? PunkGlyph.success
+                    : PunkGlyph.downloading,
                 size: 16,
                 color: statusColor,
               ),

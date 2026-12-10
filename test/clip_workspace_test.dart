@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/workspace_toolbar.dart';
 import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
@@ -9,6 +10,8 @@ import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+
+import 'punk_glyph_finder.dart';
 
 void main() {
   testWidgets('the gallery pauses automatic scans while hidden or inactive', (
@@ -187,7 +190,7 @@ void main() {
       expect(tester.getSize(gallery).width, 1200);
       expect(fullTitle, findsOneWidget);
       expect(find.text('Archived clip.mp4'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
+      await tester.tap(findPunkGlyph(PunkGlyph.chevronDown).first);
       await tester.pumpAndSettle();
       expect(find.text('Archived clip.mp4'), findsNothing);
 
@@ -276,7 +279,7 @@ void main() {
       expect(highlighted, findsNothing);
       scrollPosition.jumpTo(0);
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.keyboard_arrow_right_rounded), findsOneWidget);
+      expect(findPunkGlyph(PunkGlyph.chevronRight), findsOneWidget);
       expect(find.text('Archived clip.mp4'), findsNothing);
     },
   );

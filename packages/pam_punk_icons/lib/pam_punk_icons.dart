@@ -1,0 +1,445 @@
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+enum PunkGlyph {
+  arrowBack,
+  arrowForward,
+  check,
+  checkbox,
+  checkboxChecked,
+  chevronDown,
+  chevronRight,
+  close,
+  crosshair,
+  diamond,
+  document,
+  download,
+  downloading,
+  error,
+  exitFullscreen,
+  folderOpen,
+  info,
+  lightning,
+  maximize,
+  minimize,
+  movie,
+  openVideo,
+  pause,
+  play,
+  recycle,
+  refresh,
+  reset,
+  restore,
+  skipBack,
+  skipForward,
+  skull,
+  speed,
+  success,
+  trimEnd,
+  trimStart,
+  update,
+  videoCamera,
+  videoLibrary,
+  volumeLow,
+  volumeOff,
+  volumeOn,
+  warning,
+}
+
+class PunkIcon extends StatelessWidget {
+  const PunkIcon(
+    this.glyph, {
+    super.key,
+    this.size,
+    this.color,
+    this.semanticLabel,
+  });
+
+  final PunkGlyph glyph;
+  final double? size;
+  final Color? color;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = IconTheme.of(context);
+    final iconSize = size ?? theme.size ?? 24;
+    final diameter = theme.applyTextScaling ?? false
+        ? MediaQuery.textScalerOf(context).scale(iconSize)
+        : iconSize;
+    final tint = color ?? theme.color!;
+    final opacity = theme.opacity ?? 1;
+    final mirror = switch (glyph) {
+      PunkGlyph.arrowBack ||
+      PunkGlyph.arrowForward ||
+      PunkGlyph.openVideo => Directionality.of(context) == TextDirection.rtl,
+      _ => false,
+    };
+
+    return Semantics(
+      label: semanticLabel,
+      child: CustomPaint(
+        size: Size.square(diameter),
+        painter: _PunkIconPainter(
+          glyph,
+          diameter,
+          tint.withValues(alpha: tint.a * opacity),
+          mirror,
+        ),
+      ),
+    );
+  }
+}
+
+class _PunkIconPainter extends CustomPainter {
+  const _PunkIconPainter(this.glyph, this.diameter, this.color, this.mirror);
+
+  final PunkGlyph glyph;
+  final double diameter;
+  final Color color;
+  final bool mirror;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = math.min(diameter, size.shortestSide);
+    if (side <= 0) return;
+
+    canvas.save();
+    canvas.translate((size.width - side) / 2, (size.height - side) / 2);
+    canvas.scale(side / 24);
+    if (mirror) {
+      canvas.translate(24, 0);
+      canvas.scale(-1, 1);
+    }
+    _drawGlyph(_GlyphCanvas(canvas, color), glyph);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_PunkIconPainter oldDelegate) =>
+      oldDelegate.glyph != glyph ||
+      oldDelegate.diameter != diameter ||
+      oldDelegate.color != color ||
+      oldDelegate.mirror != mirror;
+}
+
+class _GlyphCanvas {
+  _GlyphCanvas(this.canvas, Color color)
+    : _stroke = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.9
+        ..strokeJoin = StrokeJoin.bevel
+        ..strokeCap = StrokeCap.square,
+      _fill = Paint()..color = color;
+
+  final Canvas canvas;
+  final Paint _stroke;
+  final Paint _fill;
+
+  void line(List<(double, double)> points) =>
+      canvas.drawPath(_path(points), _stroke);
+
+  void outline(List<(double, double)> points) =>
+      canvas.drawPath(_path(points)..close(), _stroke);
+
+  void fill(List<(double, double)> points) =>
+      canvas.drawPath(_path(points)..close(), _fill);
+
+  void bar(double left, double top, double width, double height) =>
+      canvas.drawRect(Rect.fromLTWH(left, top, width, height), _fill);
+
+  Path _path(List<(double, double)> points) {
+    final (firstX, firstY) = points.first;
+    final path = Path()..moveTo(firstX, firstY);
+    for (final (x, y) in points.skip(1)) {
+      path.lineTo(x, y);
+    }
+    return path;
+  }
+
+  void beveledBox(
+    double left,
+    double top,
+    double right,
+    double bottom,
+    double cut,
+  ) {
+    outline([
+      (left, top),
+      (right - cut, top),
+      (right, top + cut),
+      (right, bottom),
+      (left + cut, bottom),
+      (left, bottom - cut),
+    ]);
+  }
+
+  void statusFrame() {
+    outline([
+      (3, 6),
+      (6, 3),
+      (18, 3),
+      (21, 6),
+      (21, 18),
+      (18, 21),
+      (6, 21),
+      (3, 18),
+    ]);
+  }
+
+  void checkMark() => line([(8, 12.5), (10.7, 15.2), (16, 9.3)]);
+
+  void exclamation({double offset = 0}) {
+    bar(11, 7.5 + offset, 2, 5.5);
+    bar(11, 15 + offset, 2, 2);
+  }
+
+  void page() {
+    outline([(5, 3), (14, 3), (19, 8), (19, 21), (7, 21), (5, 19)]);
+    line([(14, 3), (14, 8), (19, 8)]);
+  }
+
+  void downArrow(double top, double bottom) {
+    line([(12, top), (12, bottom)]);
+    line([(8, bottom - 4), (12, bottom), (16, bottom - 4)]);
+  }
+
+  void downloadTray() => line([(4, 16), (4, 19), (6, 21), (20, 21), (20, 16)]);
+
+  void speaker() =>
+      outline([(3, 9), (7, 9), (11, 5), (11, 19), (7, 15), (3, 15)]);
+
+  void volumeWave() => line([(14, 9), (16, 11), (16, 13), (14, 15)]);
+
+  void trimMarker() {
+    fill([(11, 3), (19, 3), (19, 21), (11, 21), (14, 17.5), (14, 6.5)]);
+    bar(5, 10.5, 3, 3);
+  }
+
+  void skipTrack() {
+    fill([(5, 5), (6.8, 5), (16, 11.2), (16, 12.8), (6.8, 19), (5, 19)]);
+    bar(17.5, 5, 2, 14);
+  }
+
+  void mirrored(void Function() draw) {
+    canvas.save();
+    canvas.translate(24, 0);
+    canvas.scale(-1, 1);
+    draw();
+    canvas.restore();
+  }
+}
+
+// The 24-unit grid uses square terminals and the diagonal cuts of Chakra Petch.
+void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
+  switch (glyph) {
+    case PunkGlyph.arrowBack:
+      draw.line([(5, 12), (19.5, 12)]);
+      draw.line([(11, 6), (5, 12), (11, 18)]);
+    case PunkGlyph.arrowForward:
+      draw.line([(4.5, 12), (19, 12)]);
+      draw.line([(13, 6), (19, 12), (13, 18)]);
+    case PunkGlyph.check:
+      draw.line([(4.5, 12.5), (9.5, 17.5), (19.5, 7)]);
+    case PunkGlyph.checkbox:
+      draw.beveledBox(3.5, 3.5, 20.5, 20.5, 2.5);
+    case PunkGlyph.checkboxChecked:
+      draw.beveledBox(3.5, 3.5, 20.5, 20.5, 2.5);
+      draw.checkMark();
+    case PunkGlyph.chevronDown:
+      draw.line([(5.5, 9.5), (11, 15), (13, 15), (18.5, 9.5)]);
+    case PunkGlyph.chevronRight:
+      draw.line([(9.5, 5.5), (15, 11), (15, 13), (9.5, 18.5)]);
+    case PunkGlyph.close:
+      draw.line([(6, 6), (18, 18)]);
+      draw.line([(6, 18), (18, 6)]);
+    case PunkGlyph.crosshair:
+      draw.outline([
+        (4.5, 8),
+        (8, 4.5),
+        (16, 4.5),
+        (19.5, 8),
+        (19.5, 16),
+        (16, 19.5),
+        (8, 19.5),
+        (4.5, 16),
+      ]);
+      draw.line([(12, 2), (12, 7)]);
+      draw.line([(12, 17), (12, 22)]);
+      draw.line([(2, 12), (7, 12)]);
+      draw.line([(17, 12), (22, 12)]);
+      draw.bar(11, 11, 2, 2);
+    case PunkGlyph.diamond:
+      draw.outline([(3, 9), (6.5, 4), (17.5, 4), (21, 9), (12, 21)]);
+      draw.line([(3, 9), (21, 9)]);
+      draw.line([(9.5, 4), (8, 9), (12, 21), (16, 9), (14.5, 4)]);
+    case PunkGlyph.document:
+      draw.page();
+      draw.bar(8, 11, 5, 1.8);
+      draw.bar(8, 15, 8, 1.8);
+    case PunkGlyph.download:
+      draw.downArrow(3, 15);
+      draw.downloadTray();
+    case PunkGlyph.downloading:
+      draw.downArrow(5, 15);
+      draw.line([(5, 9), (5, 6), (8, 3), (16, 3), (19, 6), (19, 9)]);
+      draw.line([(5, 15), (5, 18), (8, 21), (16, 21), (19, 18), (19, 15)]);
+    case PunkGlyph.error:
+      draw.statusFrame();
+      draw.exclamation();
+    case PunkGlyph.exitFullscreen:
+      draw.line([(4, 9), (9, 9), (9, 4)]);
+      draw.line([(15, 4), (15, 9), (20, 9)]);
+      draw.line([(4, 15), (9, 15), (9, 20)]);
+      draw.line([(15, 20), (15, 15), (20, 15)]);
+    case PunkGlyph.folderOpen:
+      draw.line([(3, 19.5), (3, 5), (9, 5), (11, 7), (19, 7), (19, 10.5)]);
+      draw.outline([(3, 19.5), (6.5, 10.5), (22, 10.5), (19, 19.5)]);
+    case PunkGlyph.info:
+      draw.statusFrame();
+      draw.bar(11, 7, 2, 2);
+      draw.bar(11, 11, 2, 6);
+    case PunkGlyph.lightning:
+      draw.fill([
+        (11, 2),
+        (19, 2),
+        (14, 9),
+        (20, 9),
+        (8.5, 22),
+        (10, 13.5),
+        (4, 13.5),
+      ]);
+    case PunkGlyph.maximize:
+      draw.beveledBox(5, 5, 19, 19, 2.5);
+    case PunkGlyph.minimize:
+      draw.line([(5.5, 16), (18.5, 16)]);
+    case PunkGlyph.movie:
+      draw.outline([(3, 10), (19, 10), (21, 12), (21, 20), (5, 20), (3, 18)]);
+      draw.outline([(3, 10), (3, 6.5), (19, 3), (20, 7), (6, 10)]);
+      draw.line([(7, 5.7), (9.5, 9.3)]);
+      draw.line([(13, 4.3), (15.5, 7.9)]);
+    case PunkGlyph.openVideo:
+      draw.line([(11, 5), (18, 5), (21, 8), (21, 19), (11, 19)]);
+      draw.line([(3, 12), (15, 12)]);
+      draw.line([(11, 8), (15, 12), (11, 16)]);
+    case PunkGlyph.pause:
+      draw.fill([(6, 4), (10.5, 4), (10.5, 18.5), (9, 20), (6, 20)]);
+      draw.fill([(14, 4), (18.5, 4), (18.5, 18.5), (17, 20), (14, 20)]);
+    case PunkGlyph.play:
+      draw.fill([
+        (6.5, 3.5),
+        (8.2, 3.5),
+        (20, 11.2),
+        (20, 12.8),
+        (8.2, 20.5),
+        (6.5, 20.5),
+      ]);
+    case PunkGlyph.recycle:
+      draw.line([(7, 8), (10, 3.5), (13.5, 3.5), (17.5, 9.5)]);
+      draw.line([(13.5, 8.5), (17.5, 9.5), (18.5, 5.5)]);
+      draw.line([(18.5, 12.5), (21, 16.5), (19.5, 19.5), (12, 19.5)]);
+      draw.line([(14.5, 16.5), (12, 19.5), (14.5, 22)]);
+      draw.line([(8, 19.5), (4.5, 19.5), (3, 16.5), (6.5, 10.5)]);
+      draw.line([(7.5, 14.5), (6.5, 10.5), (2.5, 11.5)]);
+    case PunkGlyph.refresh:
+      draw.line([(4, 9), (4, 7), (8, 3.5), (16, 3.5), (20, 7.5), (20, 9)]);
+      draw.line([(16, 7), (20, 10.5), (22, 6.5)]);
+      draw.line([
+        (20, 15),
+        (20, 17),
+        (16, 20.5),
+        (8, 20.5),
+        (4, 16.5),
+        (4, 15),
+      ]);
+      draw.line([(8, 17), (4, 13.5), (2, 17.5)]);
+    case PunkGlyph.reset:
+      draw.line([(4, 5), (4, 10), (9, 10)]);
+      draw.line([
+        (4, 10),
+        (10, 4),
+        (16, 4),
+        (20, 8),
+        (20, 16),
+        (16, 20),
+        (9, 20),
+        (5, 16),
+      ]);
+    case PunkGlyph.restore:
+      draw.beveledBox(4, 8, 16, 20, 2);
+      draw.line([(8, 4), (18, 4), (20, 6), (20, 16)]);
+    case PunkGlyph.skipBack:
+      draw.mirrored(draw.skipTrack);
+    case PunkGlyph.skipForward:
+      draw.skipTrack();
+    case PunkGlyph.skull:
+      draw.outline([
+        (3.5, 7),
+        (7, 3.5),
+        (17, 3.5),
+        (20.5, 7),
+        (20.5, 14),
+        (17, 16.5),
+        (17, 21),
+        (7, 21),
+        (7, 16.5),
+        (3.5, 14),
+      ]);
+      draw.fill([(6.5, 9), (10, 9), (10, 12.5), (8, 12.5), (6.5, 11)]);
+      draw.fill([(14, 9), (17.5, 9), (17.5, 11), (16, 12.5), (14, 12.5)]);
+      draw.bar(11, 16.5, 2, 4.5);
+    case PunkGlyph.speed:
+      draw.outline([
+        (3, 18.5),
+        (3, 12),
+        (8, 6.5),
+        (16, 6.5),
+        (21, 12),
+        (21, 18.5),
+      ]);
+      draw.line([(12, 15.5), (16.5, 11)]);
+      draw.bar(11, 14.5, 2, 2);
+    case PunkGlyph.success:
+      draw.statusFrame();
+      draw.checkMark();
+    case PunkGlyph.trimEnd:
+      draw.trimMarker();
+    case PunkGlyph.trimStart:
+      draw.mirrored(draw.trimMarker);
+    case PunkGlyph.update:
+      draw.line([(3, 5), (7, 5)]);
+      draw.line([(17, 5), (19, 5), (21, 7), (21, 18), (3, 18), (3, 5)]);
+      draw.downArrow(3, 13);
+      draw.bar(8, 20, 8, 1.8);
+    case PunkGlyph.videoCamera:
+      draw.beveledBox(3, 6, 15, 18, 2);
+      draw.line([(15, 10), (21, 7), (21, 17), (15, 14)]);
+    case PunkGlyph.videoLibrary:
+      draw.line([(3, 8), (3, 18), (5, 20), (18, 20)]);
+      draw.beveledBox(7, 4, 21, 16, 2);
+      draw.fill([(12, 6.5), (16.7, 9.5), (16.7, 10.5), (12, 13.5)]);
+    case PunkGlyph.volumeLow:
+      draw.speaker();
+      draw.volumeWave();
+    case PunkGlyph.volumeOff:
+      draw.speaker();
+      draw.line([(15, 9.5), (20, 14.5)]);
+      draw.line([(15, 14.5), (20, 9.5)]);
+    case PunkGlyph.volumeOn:
+      draw.speaker();
+      draw.volumeWave();
+      draw.line([(17.5, 6), (20.5, 9.5), (20.5, 14.5), (17.5, 18)]);
+    case PunkGlyph.warning:
+      draw.outline([
+        (10.5, 4),
+        (13.5, 4),
+        (21.5, 18),
+        (20.5, 20),
+        (3.5, 20),
+        (2.5, 18),
+      ]);
+      draw.exclamation(offset: 1.5);
+  }
+}

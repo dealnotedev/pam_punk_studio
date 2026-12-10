@@ -2,9 +2,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/editor/preview_playback_controls.dart';
 import 'package:pam_punk_studio/src/editor/preview_speed_control.dart';
+
+import 'punk_glyph_finder.dart';
 
 const _surfaceKey = ValueKey('video surface');
 const _halfFade = Duration(milliseconds: 75);
@@ -63,7 +66,7 @@ void main() {
     tester,
   ) async {
     await _mountPreview(tester, playing: true);
-    final pause = find.byIcon(Icons.pause_rounded);
+    final pause = findPunkGlyph(PunkGlyph.pause);
     expect(_buttonOpacity(tester), 0);
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -120,7 +123,7 @@ void main() {
   ) async {
     var videoTaps = 0;
     await _mountPreview(tester, playing: false, onVideoTap: () => videoTaps++);
-    final play = find.byIcon(Icons.play_arrow_rounded);
+    final play = findPunkGlyph(PunkGlyph.play);
     expect(play, findsOneWidget);
     expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
     expect(find.byType(Tooltip), findsNothing);
@@ -151,7 +154,7 @@ void main() {
     await tester.tapAt(tester.getCenter(surface));
     await tester.pump();
     expect(videoTaps, 1);
-    final pause = find.byIcon(Icons.pause_rounded);
+    final pause = findPunkGlyph(PunkGlyph.pause);
     expect(pause, findsOneWidget);
     await tester.tapAt(inside);
     await tester.pump();
@@ -176,8 +179,8 @@ void main() {
     await tester.pump();
     await tester.pump(_halfFade);
     expect(_buttonOpacity(tester), allOf(greaterThan(0), lessThan(1)));
-    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.pause_rounded), findsNothing);
+    expect(findPunkGlyph(PunkGlyph.play), findsOneWidget);
+    expect(findPunkGlyph(PunkGlyph.pause), findsNothing);
     await tester.pump(_halfFade);
     expect(_buttonOpacity(tester), 0);
   });

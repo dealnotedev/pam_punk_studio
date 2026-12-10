@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
@@ -16,6 +17,8 @@ import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+
+import 'punk_glyph_finder.dart';
 
 void main() {
   final binding = _GallerySemanticsBinding();
@@ -623,7 +626,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     );
     final folderIcon = find.descendant(
       of: folderButton,
-      matching: find.byIcon(Icons.folder_open_outlined),
+      matching: findPunkGlyph(PunkGlyph.folderOpen),
     );
     expect(folderIcon, compact ? findsNothing : findsOneWidget);
   }
@@ -633,7 +636,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
   }
-  final sectionArrow = find.byIcon(Icons.keyboard_arrow_down_rounded);
+  final sectionArrow = findPunkGlyph(PunkGlyph.chevronDown);
   expect(Focus.of(tester.element(sectionArrow)).hasPrimaryFocus, isTrue);
 
   await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -672,7 +675,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   Finder volumeAction(String label) => find.descendant(
     of: volumeControl,
     matching: find.byWidgetPredicate(
-      (widget) => widget is Icon && widget.semanticLabel == label,
+      (widget) => widget is PunkIcon && widget.semanticLabel == label,
     ),
   );
   final mute = volumeAction('Mute preview');

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderSliverGrid;
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
@@ -515,8 +516,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   Widget _buildCover(BuildContext context, GameplayRecordingClip clip) {
     final theme = Theme.of(context);
     final placeholder = Center(
-      child: Icon(
-        Icons.movie_outlined,
+      child: PunkIcon(
+        PunkGlyph.movie,
         size: 28,
         color: theme.textColorSecondary,
       ),
@@ -670,8 +671,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           final compactTitle = constraints.maxWidth < 330;
           return Row(
             children: [
-              Icon(
-                Icons.video_library_outlined,
+              PunkIcon(
+                PunkGlyph.videoCamera,
                 size: 18,
                 color: theme.colorScheme.secondary,
               ),
@@ -701,7 +702,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                     text: l10n.openVideo,
                     tooltip: l10n.openVideoTooltip,
                     style: CustomButtonStyle.secondary,
-                    prefixIcon: Icons.video_file_outlined,
+                    prefixIcon: PunkGlyph.openVideo,
                     onTap: openVideo,
                   )
                 else
@@ -711,8 +712,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                     padding: 6,
                     borderRadius: BorderRadius.circular(8),
                     onTap: openVideo,
-                    iconWidget: Icon(
-                      Icons.video_file_outlined,
+                    iconWidget: PunkIcon(
+                      PunkGlyph.openVideo,
                       size: 16,
                       color: theme.textColorPrimary,
                     ),
@@ -727,8 +728,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 onTap: widget.enabled && !_initialScan && !_choosingFolder
                     ? _chooseFolder
                     : null,
-                iconWidget: Icon(
-                  Icons.folder_open_outlined,
+                iconWidget: PunkIcon(
+                  PunkGlyph.folderOpen,
                   size: 16,
                   color: theme.textColorPrimary,
                 ),
@@ -741,8 +742,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 onTap: _initialScan
                     ? null
                     : () => unawaited(_controller.refresh(discover: true)),
-                iconWidget: Icon(
-                  Icons.refresh,
+                iconWidget: PunkIcon(
+                  PunkGlyph.refresh,
                   size: 16,
                   color: theme.textColorPrimary,
                 ),
@@ -852,10 +853,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               borderRadius: BorderRadius.circular(7),
               background: theme.surfaceTertiary,
               onTap: () => _toggleFolder(folder.path),
-              iconWidget: Icon(
-                expanded
-                    ? Icons.keyboard_arrow_down_rounded
-                    : Icons.keyboard_arrow_right_rounded,
+              iconWidget: PunkIcon(
+                expanded ? PunkGlyph.chevronDown : PunkGlyph.chevronRight,
                 size: 19,
                 color: theme.textColorPrimary,
               ),
@@ -899,7 +898,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   ? count.toString()
                   : l10n.highlightsFolderVideoCount(count),
               style: CustomButtonStyle.secondary,
-              prefixIcon: compactButton ? null : Icons.folder_open_outlined,
+              prefixIcon: compactButton ? null : PunkGlyph.folderOpen,
               onTap: action,
             ),
           ),
@@ -1013,8 +1012,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ? theme.colorScheme.error
         : theme.textColorSecondary;
     final icon = _hasUnreadableFolders
-        ? Icons.warning_amber_rounded
-        : Icons.video_library_outlined;
+        ? PunkGlyph.warning
+        : PunkGlyph.videoLibrary;
     final style = TextStyle(fontSize: 13, color: color);
     return Center(
       child: Padding(
@@ -1050,7 +1049,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             CustomButton(
               text: l10n.highlightsAddFolder,
               style: CustomButtonStyle.secondary,
-              prefixIcon: Icons.folder_open_outlined,
+              prefixIcon: PunkGlyph.folderOpen,
               onTap: widget.enabled && !_choosingFolder ? _chooseFolder : null,
             ),
           ],
@@ -1313,13 +1312,11 @@ class _HighlightEventBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isKill)
-              const Icon(Icons.gps_fixed_rounded, size: 14, color: ink)
-            else
-              const CustomPaint(
-                size: Size.square(14),
-                painter: _SkullIcon(ink),
-              ),
+            PunkIcon(
+              isKill ? PunkGlyph.crosshair : PunkGlyph.skull,
+              size: 14,
+              color: ink,
+            ),
             const SizedBox(width: 5),
             Text(
               isKill ? l10n.highlightsKillBadge : l10n.highlightsDeathBadge,
@@ -1336,40 +1333,6 @@ class _HighlightEventBadge extends StatelessWidget {
       ),
     );
   }
-}
-
-class _SkullIcon extends CustomPainter {
-  const _SkullIcon(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.scale(size.width / 16, size.height / 16);
-    final skull = Path()
-      ..fillType = PathFillType.evenOdd
-      ..moveTo(8, 1)
-      ..cubicTo(4.2, 1, 1.5, 3.6, 1.5, 7)
-      ..cubicTo(1.5, 9.6, 3.2, 11.5, 5.2, 12)
-      ..lineTo(5.2, 15)
-      ..lineTo(10.8, 15)
-      ..lineTo(10.8, 12)
-      ..cubicTo(12.8, 11.5, 14.5, 9.6, 14.5, 7)
-      ..cubicTo(14.5, 3.6, 11.8, 1, 8, 1)
-      ..close()
-      ..addOval(Rect.fromCircle(center: const Offset(5.2, 7.4), radius: 1.5))
-      ..addOval(Rect.fromCircle(center: const Offset(10.8, 7.4), radius: 1.5))
-      ..addRRect(
-        RRect.fromRectXY(const Rect.fromLTWH(7.25, 10.25, 1.5, 2), 0.7, 0.7),
-      );
-    canvas.drawPath(skull, Paint()..color = color);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _SkullIcon oldDelegate) =>
-      color != oldDelegate.color;
 }
 
 class _HoverHighlightCard extends StatefulWidget {
@@ -1563,7 +1526,7 @@ class _PreviewScrubber extends StatelessWidget {
 class _GalleryEmblem extends StatelessWidget {
   const _GalleryEmblem({required this.icon, required this.tint});
 
-  final IconData icon;
+  final PunkGlyph icon;
   final Color tint;
 
   @override
@@ -1611,7 +1574,7 @@ class _GalleryEmblem extends StatelessWidget {
                   side: BorderSide(color: tint.withValues(alpha: 0.78)),
                 ),
               ),
-              child: Icon(icon, size: 28, color: tint),
+              child: PunkIcon(icon, size: 28, color: tint),
             ),
           ),
         ],

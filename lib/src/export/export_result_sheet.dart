@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
@@ -222,10 +223,10 @@ class _ExportSheetState extends State<_ExportSheet> {
     final theme = Theme.of(context);
     final filename = output?.uri.pathSegments.last ?? _session.sourceName;
     final (title, icon, color) = _encoding
-        ? (l10n.encodingVideo, Icons.bolt_rounded, theme.accentColor)
+        ? (l10n.encodingVideo, PunkGlyph.lightning, theme.accentColor)
         : output != null
-        ? (l10n.exportComplete, Icons.check_circle_outline, theme.positiveColor)
-        : (l10n.exportFailed, Icons.error_outline, theme.colorScheme.error);
+        ? (l10n.exportComplete, PunkGlyph.success, theme.positiveColor)
+        : (l10n.exportFailed, PunkGlyph.error, theme.colorScheme.error);
     return Row(
       children: [
         DecoratedBox(
@@ -240,7 +241,7 @@ class _ExportSheetState extends State<_ExportSheet> {
           ),
           child: SizedBox.square(
             dimension: 38,
-            child: Icon(icon, color: color),
+            child: PunkIcon(icon, color: color),
           ),
         ),
         const SizedBox(width: 12),
@@ -276,8 +277,8 @@ class _ExportSheetState extends State<_ExportSheet> {
           padding: 11,
           background: theme.surfaceTertiary,
           borderRadius: BorderRadius.circular(6),
-          iconWidget: Icon(
-            Icons.close,
+          iconWidget: PunkIcon(
+            PunkGlyph.close,
             size: 18,
             color: theme.textColorPrimary,
           ),
@@ -336,8 +337,8 @@ class _ExportSheetState extends State<_ExportSheet> {
               liveRegion: true,
               child: Row(
                 children: [
-                  Icon(
-                    Icons.info_outline_rounded,
+                  PunkIcon(
+                    PunkGlyph.info,
                     size: 16,
                     color: theme.textColorSecondary,
                   ),
@@ -384,7 +385,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             if (output != null)
               CustomButton(
                 style: CustomButtonStyle.primary,
-                prefixIcon: Icons.folder_open_outlined,
+                prefixIcon: PunkGlyph.folderOpen,
                 text: l10n.showInExplorer,
                 loading: _revealing,
                 onTap: _revealing ? null : () => _reveal(output),
@@ -554,8 +555,8 @@ class _ExportPreviewState extends State<_ExportPreview> {
                       borderRadius: BorderRadius.circular(12),
                       hoverColor: _foreground.withValues(alpha: 0.16),
                       onTap: _player.playOrPause,
-                      iconWidget: Icon(
-                        playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      iconWidget: PunkIcon(
+                        playing ? PunkGlyph.pause : PunkGlyph.play,
                         color: _foreground,
                         size: 24,
                         semanticLabel: playing

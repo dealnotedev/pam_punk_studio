@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/ripple_icon.dart';
@@ -87,8 +88,8 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
       background: widget.background,
       hoverColor: widget.foreground.withValues(alpha: 0.16),
       onTap: widget.onTogglePlayback,
-      iconWidget: Icon(
-        _buttonShowsPause ? Icons.pause_rounded : Icons.play_arrow_rounded,
+      iconWidget: PunkIcon(
+        _buttonShowsPause ? PunkGlyph.pause : PunkGlyph.play,
         color: widget.foreground,
         size: widget.iconSize,
         semanticLabel: _buttonShowsPause

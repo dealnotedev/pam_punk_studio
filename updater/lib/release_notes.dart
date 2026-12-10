@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:win32/win32.dart';
 
 import 'l10n/generated/updater_localizations.dart';
@@ -75,6 +76,14 @@ class ReleaseNotes extends StatelessWidget {
       selectable: true,
       fitContent: false,
       onTapLink: (_, href, _) => unawaited(_follow(context, href)),
+      checkboxBuilder: (checked) => Padding(
+        padding: const EdgeInsetsDirectional.only(end: 4),
+        child: PunkIcon(
+          checked ? PunkGlyph.checkboxChecked : PunkGlyph.checkbox,
+          size: 14,
+          color: theme.accentColor,
+        ),
+      ),
       imageBuilder: (uri, title, alt) {
         final fallback = Text(alt ?? title ?? '', style: text);
         if (uri.scheme != 'https' || !_webUrl(uri)) return fallback;
