@@ -93,6 +93,65 @@ void main() {
   });
 
   testWidgets(
+    'preview audio applies before playback and survives new players',
+    (tester) async {
+      final audio = GalleryPreviewAudio();
+      addTearDown(audio.dispose);
+      final session = _FakeHoverSession();
+      final preview = GalleryHoverPlayback.withSession(
+        () => session,
+        audio: audio,
+      );
+
+      preview.enter('first.mp4');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(session.playVolumes, [0.0]);
+      session.positions.add(const Duration(milliseconds: 16));
+      await tester.pump();
+      expect(preview.visiblePath.value, 'first.mp4');
+
+      audio.toggleMute();
+      await tester.pump();
+      expect(session.volume, 100);
+
+      audio.toggleMute();
+      await tester.pump();
+      expect(session.volume, 0);
+
+      audio.setVolume(42);
+      await tester.pump();
+      expect(session.volume, 42);
+
+      audio.toggleMute();
+      await tester.pump();
+      expect(session.volume, 0);
+
+      audio.toggleMute();
+      await tester.pump();
+      expect(session.volume, 42);
+
+      preview.enter('second.mp4');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(session.playVolumes, [0.0, 42.0]);
+
+      preview.dispose();
+      await tester.pump();
+
+      final nextSession = _FakeHoverSession();
+      final reopened = GalleryHoverPlayback.withSession(
+        () => nextSession,
+        audio: audio,
+      );
+      reopened.enter('third.mp4');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(nextSession.playVolumes, [42.0]);
+
+      reopened.dispose();
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
     'recycling waits for the pending preview and releases the player',
     (tester) async {
       final opening = Completer<void>();
@@ -163,7 +222,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('switching clips discards a seek queued behind an active one', (
+  testWidgets('switching clips skips updates queued for a hidden preview', (
     tester,
   ) async {
     final session = _FakeHoverSession()
@@ -179,6 +238,7 @@ void main() {
     preview.seek('first.mp4', const Duration(seconds: 2));
     await tester.pump();
     preview.seek('first.mp4', const Duration(seconds: 8));
+    preview.audio.setVolume(35);
     preview.enter('second.mp4');
     expect(preview.progress.value.position, Duration.zero);
     await tester.pump(const Duration(milliseconds: 250));
@@ -191,6 +251,10 @@ void main() {
     expect(session.seeks, [
       (path: 'first.mp4', position: const Duration(seconds: 2)),
     ]);
+    expect(session.volumeChanges, [
+      (path: 'first.mp4', volume: 0.0),
+      (path: 'second.mp4', volume: 35.0),
+    ]);
 
     preview.dispose();
     await tester.pump();
@@ -200,9 +264,12 @@ void main() {
 class _FakeHoverSession implements GalleryHoverSession {
   final calls = <String>[];
   final seeks = <({String? path, Duration position})>[];
+  final volumeChanges = <({String? path, double volume})>[];
+  final playVolumes = <double>[];
   final positions = StreamController<Duration>.broadcast(sync: true);
   final durationEvents = StreamController<Duration>.broadcast(sync: true);
   String? currentPath;
+  double volume = 100;
   Completer<void>? openGate;
   Completer<void>? seekGate;
   Completer<void>? disposeGate;
@@ -233,7 +300,16 @@ class _FakeHoverSession implements GalleryHoverSession {
   }
 
   @override
-  Future<void> play() async => calls.add('play');
+  Future<void> setVolume(double value) async {
+    volume = value;
+    volumeChanges.add((path: currentPath, volume: value));
+  }
+
+  @override
+  Future<void> play() async {
+    calls.add('play');
+    playVolumes.add(volume);
+  }
 
   @override
   Future<void> seek(Duration position) async {

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
 import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
@@ -254,6 +255,11 @@ void main() {
       badgeRect.center.dx,
       greaterThan(previewRect.left + previewRect.width * 0.7),
     );
+    final volume = find.descendant(
+      of: card(hunter),
+      matching: find.byType(PreviewVolumeControl),
+    );
+    expect(tester.getRect(volume).right, lessThan(badgeRect.left));
 
     await mouse.moveTo(badgeRect.center);
     await mouse.down(badgeRect.center);
@@ -342,8 +348,10 @@ Future<void> _testGalleryRecycle(
   final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
   await mouse.addPointer(location: center);
   await tester.pump();
+  final volumeControl = find.byType(PreviewVolumeControl);
   if (showGrid) {
-    final seek = tester.getCenter(find.byType(Slider));
+    expect(volumeControl, findsOneWidget);
+    final seek = tester.getCenter(_findPreviewSeek());
     await mouse.moveTo(seek);
     await mouse.down(seek);
     await mouse.moveBy(const Offset(40, 0));
@@ -351,6 +359,8 @@ Future<void> _testGalleryRecycle(
     await tester.pump();
     expect(preview.seeks, isNotEmpty);
     expect(bin, findsNothing);
+  } else {
+    expect(volumeControl, findsNothing);
   }
 
   await mouse.moveTo(center);
@@ -358,6 +368,7 @@ Future<void> _testGalleryRecycle(
   await mouse.moveBy(const Offset(42, 10));
   await tester.pump();
   expect(bin, findsOneWidget);
+  expect(volumeControl, findsNothing);
   await mouse.moveTo(tester.getCenter(bin));
   await mouse.up();
   await tester.pump();
@@ -556,19 +567,94 @@ Future<void> _testGalleryResize(
             widget.child is ColoredBox,
       ),
     );
+    final seekSlider = _findPreviewSeek();
+    final volumeControl = find.byType(PreviewVolumeControl);
+    final volumeSlider = find.descendant(
+      of: volumeControl,
+      matching: find.byType(Slider),
+    );
+    final volumeTooltips = find.descendant(
+      of: volumeControl,
+      matching: find.byType(Tooltip),
+    );
+    Finder volumeAction(String label) => find.descendant(
+      of: volumeControl,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Icon && widget.semanticLabel == label,
+      ),
+    );
+    final mute = volumeAction('Mute preview');
+    final unmute = volumeAction('Unmute preview');
     expect(idleTrack, findsNothing);
-    expect(find.byType(Slider), findsNothing);
+    expect(seekSlider, findsNothing);
+    expect(volumeControl, findsNothing);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(image));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
-    final slider = find.byType(Slider);
-    expect(slider, findsOneWidget);
+    expect(seekSlider, findsOneWidget);
+    expect(volumeSlider, findsOneWidget);
+    final slider = tester.widget<Slider>(volumeSlider);
+    expect(slider.value, 0);
+    expect(slider.label, isNull);
+    expect(slider.semanticFormatterCallback?.call(50), '50%');
+    expect(volumeTooltips, findsNothing);
+    expect(unmute, findsOneWidget);
     expect(tester.getSize(cardShell), cardSize);
     final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
     expect(scale.scale, closeTo(1.02, 0.002));
-    final track = tester.getRect(slider);
+    final track = tester.getRect(seekSlider);
     expect(track.center.dy, closeTo(tester.getBottomLeft(image).dy, 0.01));
+    final previewRect = tester.getRect(image);
+    final volumeRect = tester.getRect(volumeControl);
+    expect(volumeRect.left - previewRect.left, inInclusiveRange(0, 12));
+    expect(volumeRect.top - previewRect.top, inInclusiveRange(0, 12));
+
+    Future<void> clickPreviewControl(Finder control) async {
+      final center = tester.getCenter(control);
+      await mouse.moveTo(center);
+      await mouse.down(center);
+      await mouse.up();
+      await tester.pump();
+    }
+
+    await clickPreviewControl(volumeSlider);
+    final chosenVolume = testPlayback.audio.value;
+    expect(chosenVolume, closeTo(50, 10));
+    expect(tester.widget<Slider>(volumeSlider).value, chosenVolume);
+    expect(volumeTooltips, findsNothing);
+    await clickPreviewControl(mute);
+    expect(testPlayback.audio.value, 0);
+    await clickPreviewControl(unmute);
+    expect(testPlayback.audio.value, chosenVolume);
+    expect(openedPath, isNull);
+
+    final previewCenter = tester.getCenter(image);
+    await mouse.moveTo(previewCenter);
+    await tester.pump(const Duration(seconds: 1));
+    await mouse.moveBy(const Offset(18, 0));
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(volumeControl, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(volumeControl, findsNothing);
+    expect(seekSlider, findsOneWidget);
+    expect(testPlayback.visiblePath.value, video.path);
+    expect(testPlayback.audio.value, chosenVolume);
+
+    await mouse.moveTo(previewCenter);
+    await tester.pump();
+    expect(tester.widget<Slider>(volumeSlider).value, chosenVolume);
+
+    final volumeCenter = tester.getCenter(volumeSlider);
+    await mouse.moveTo(volumeCenter);
+    await mouse.down(volumeCenter);
+    await mouse.moveBy(const Offset(24, 0));
+    await tester.pump(const Duration(seconds: 3));
+    expect(volumeControl, findsOneWidget);
+    await mouse.up();
+    await tester.pump(const Duration(seconds: 2));
+    expect(volumeControl, findsNothing);
+
     final start = Offset(track.left + track.width * 0.25, track.center.dy);
     final outside = Offset(track.left + track.width * 0.75, track.bottom + 85);
     await mouse.moveTo(start);
@@ -576,13 +662,18 @@ Future<void> _testGalleryResize(
     await mouse.moveTo(Offset(outside.dx, start.dy));
     await mouse.moveTo(outside);
     await tester.pump();
-    expect(slider, findsOneWidget, reason: 'A held drag keeps its preview.');
+    expect(
+      seekSlider,
+      findsOneWidget,
+      reason: 'A held drag keeps its preview.',
+    );
     expect(testPlayback.seeks, isEmpty);
     await mouse.up();
     await tester.pumpAndSettle();
     expect(testPlayback.seeks.single.inMilliseconds, closeTo(7500, 300));
     expect(openedPath, isNull, reason: 'Scrubbing must not open the editor.');
-    expect(slider, findsNothing);
+    expect(seekSlider, findsNothing);
+    expect(volumeControl, findsNothing);
     expect(idleTrack, findsNothing);
     expect(tester.getSize(cardShell), cardSize);
     await mouse.removePointer();
@@ -614,11 +705,18 @@ Future<void> _testGalleryResize(
   }
 }
 
+Finder _findPreviewSeek() => find.byWidgetPredicate(
+  (widget) => widget is Slider && widget.label == 'Preview position',
+);
+
 class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   static const frameKey = ValueKey('gallery-test-preview-frame');
 
   @override
   final ValueNotifier<String?> visiblePath = ValueNotifier(null);
+
+  @override
+  final audio = GalleryPreviewAudio();
 
   @override
   final ValueNotifier<({Duration position, Duration duration})> progress =
@@ -657,6 +755,7 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
 
   @override
   void dispose() {
+    audio.dispose();
     visiblePath.dispose();
     progress.dispose();
   }

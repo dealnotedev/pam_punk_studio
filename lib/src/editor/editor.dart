@@ -15,6 +15,7 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
+import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
@@ -23,6 +24,7 @@ import '../export/export_panel.dart';
 import '../export/export_result_sheet.dart';
 import '../export/export_session.dart';
 import '../export/export_speed_toggle.dart';
+import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
@@ -31,7 +33,6 @@ import '../platform/windows/windows_recycle_bin.dart';
 import 'clip_timeline.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
-import 'preview_volume_control.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
@@ -53,6 +54,7 @@ class ClipEditor extends StatefulWidget {
 class _ClipEditorState extends State<ClipEditor> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _selectedClip = ValueNotifier<String?>(null);
+  final _galleryPreviewAudio = GalleryPreviewAudio();
   final _recordingGallery = HighlightsGalleryController(
     library: RecordingLibrary(
       exportDirectory: VideoEngine.exportDirectory,
@@ -148,6 +150,7 @@ class _ClipEditorState extends State<ClipEditor> {
       scheduleMicrotask(() => unawaited(session.cancel()));
     }
     _selectedClip.dispose();
+    _galleryPreviewAudio.dispose();
     _recordingGallery.dispose();
     _lifecycle.dispose();
     unawaited(_editorUpdates.cancel());
@@ -459,6 +462,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final gallery = HighlightsGallery(
       enabled: enabled,
       showGrid: showGrid,
+      previewAudio: showGrid ? _galleryPreviewAudio : null,
       homeNotice: showGrid && error != null ? _errorPanel(error) : null,
       selection: _selectedClip,
       loadCover: loadCover,

@@ -5,11 +5,32 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+class GalleryPreviewAudio extends ValueNotifier<double> {
+  GalleryPreviewAudio() : super(0);
+
+  double _lastAudibleVolume = 100;
+
+  void setVolume(double volume) {
+    final level = volume.clamp(0.0, 100.0);
+    if (level > 0) _lastAudibleVolume = level;
+    value = level;
+  }
+
+  void toggleMute() => setVolume(value == 0 ? _lastAudibleVolume : 0);
+}
+
 class GalleryHoverPlayback {
-  GalleryHoverPlayback() : _createSession = _MediaKitGalleryHoverSession.new;
+  GalleryHoverPlayback({GalleryPreviewAudio? audio})
+    : this.withSession(_MediaKitGalleryHoverSession.new, audio: audio);
 
   @visibleForTesting
-  GalleryHoverPlayback.withSession(this._createSession);
+  GalleryHoverPlayback.withSession(
+    this._createSession, {
+    GalleryPreviewAudio? audio,
+  }) : audio = audio ?? GalleryPreviewAudio(),
+       _ownsAudio = audio == null {
+    this.audio.addListener(_queueVolumeChange);
+  }
 
   static const _hoverDelay = Duration(milliseconds: 180);
   static const _frameTimeout = Duration(seconds: 4);
@@ -18,6 +39,8 @@ class GalleryHoverPlayback {
     duration: Duration.zero,
   );
 
+  final GalleryPreviewAudio audio;
+  final bool _ownsAudio;
   final GalleryHoverSession Function() _createSession;
   final _visiblePath = ValueNotifier<String?>(null);
   final _progress = ValueNotifier(_emptyProgress);
@@ -32,6 +55,7 @@ class GalleryHoverPlayback {
   ({int request, Duration position})? _queuedSeek;
   int _request = 0;
   bool _hasMedia = false;
+  bool _volumeChangeQueued = false;
   bool _disposed = false;
 
   ValueListenable<String?> get visiblePath => _visiblePath;
@@ -84,6 +108,8 @@ class GalleryHoverPlayback {
     _request++;
     _requestedPath = null;
     _clearSignals();
+    audio.removeListener(_queueVolumeChange);
+    if (_ownsAudio) audio.dispose();
     _visiblePath.dispose();
     _progress.dispose();
     _enqueue(_release);
@@ -125,6 +151,8 @@ class GalleryHoverPlayback {
         if (_isCurrent(request)) clear();
       });
       await session.open(path);
+      if (!_isCurrent(request)) return;
+      await session.setVolume(audio.value);
       if (!_isCurrent(request)) return;
 
       _duration = session.durations.listen((duration) {
@@ -183,6 +211,24 @@ class GalleryHoverPlayback {
     return position;
   }
 
+  void _queueVolumeChange() {
+    if (_volumeChangeQueued || _session == null || _requestedPath == null) {
+      return;
+    }
+    _volumeChangeQueued = true;
+    final request = _request;
+    _enqueue(() async {
+      _volumeChangeQueued = false;
+      final session = _session;
+      if (!_isCurrent(request) || session == null || !_hasMedia) return;
+      try {
+        await session.setVolume(audio.value);
+      } catch (error) {
+        debugPrint('Could not change the gallery preview volume: $error');
+      }
+    });
+  }
+
   Future<void> _applySeek(int request) async {
     final queued = _queuedSeek;
     if (!_isCurrent(request) || queued == null || queued.request != request) {
@@ -231,6 +277,7 @@ abstract interface class GalleryHoverSession {
   Stream<String> get errors;
   Future<void> get firstFrame;
   Future<void> open(String path);
+  Future<void> setVolume(double volume);
   Future<void> play();
   Future<void> seek(Duration position);
   Future<void> stop();
@@ -267,10 +314,12 @@ class _MediaKitGalleryHoverSession implements GalleryHoverSession {
   @override
   Future<void> open(String path) async {
     await _controller.platform.future;
-    await _player.setVolume(0);
     await _player.setPlaylistMode(PlaylistMode.single);
     await _player.open(Media(path), play: false);
   }
+
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
 
   @override
   Future<void> play() => _player.play();

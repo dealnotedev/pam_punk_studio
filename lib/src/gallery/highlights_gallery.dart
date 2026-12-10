@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
@@ -34,6 +35,7 @@ class HighlightsGallery extends StatefulWidget {
     this.showGrid = false,
     this.enabled = true,
     this.controller,
+    this.previewAudio,
     this.discoverSources,
     this.openFolder,
     this.createHoverPlayback,
@@ -59,6 +61,7 @@ class HighlightsGallery extends StatefulWidget {
   final bool showGrid;
   final bool enabled;
   final HighlightsGalleryController? controller;
+  final GalleryPreviewAudio? previewAudio;
   @visibleForTesting
   final Future<List<GameplayRecordingSource>> Function()? discoverSources;
   @visibleForTesting
@@ -128,7 +131,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   bool _scrolling = false;
   bool _hoverClearScheduled = false;
   String? _recyclingPath;
-  String? _scrubbingPath;
+  String? _adjustingPreviewPath;
   GalleryHoverPlayback? _hover;
 
   bool get _initialScan => _visibleScan == null;
@@ -250,7 +253,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   }
 
   void _clearHover() {
-    _scrubbingPath = null;
+    _adjustingPreviewPath = null;
     _hover?.clear();
   }
 
@@ -500,7 +503,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                           columns: columns,
                           hover: _hover ??=
                               widget.createHoverPlayback?.call() ??
-                              GalleryHoverPlayback(),
+                              GalleryHoverPlayback(audio: widget.previewAudio),
                         ),
                     ],
                   ),
@@ -1064,27 +1067,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             widget.onOpen(clip.path);
           }
         : null;
-    void trackScrubbing(bool active) {
+    void trackPreviewAdjustment(bool active) {
       if (active) {
-        _scrubbingPath = clip.path;
-      } else if (_scrubbingPath == clip.path) {
-        _scrubbingPath = null;
+        _adjustingPreviewPath = clip.path;
+      } else if (_adjustingPreviewPath == clip.path) {
+        _adjustingPreviewPath = null;
       }
     }
 
-    final seekBar = hover == null
-        ? null
-        : ValueListenableBuilder<String?>(
-            valueListenable: hover.visiblePath,
-            builder: (context, playingPath, _) =>
-                allowHover && playingPath == clip.path
-                ? _PreviewScrubber(
-                    path: clip.path,
-                    playback: hover,
-                    onScrubChanged: trackScrubbing,
-                  )
-                : const SizedBox.shrink(),
-          );
     final tapSurface = Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -1097,7 +1087,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         hoverColor: Colors.transparent,
       ),
     );
-    Widget decorate(String? path, Widget child) {
+    Widget decorate(String? path, Widget child, Listenable? pointerActivity) {
       final selected = _samePath(clip.path, path);
       return Semantics(
         button: true,
@@ -1124,13 +1114,38 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                       )
                     : tapSurface,
               ),
-              if (seekBar != null)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: captionHeight - _seekHitHeight / 2,
-                  height: _seekHitHeight,
-                  child: seekBar,
+              if (hover != null && allowHover && pointerActivity != null)
+                Positioned.fill(
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: hover.visiblePath,
+                    builder: (context, playingPath, _) =>
+                        playingPath != clip.path
+                        ? const SizedBox.shrink()
+                        : Stack(
+                            children: [
+                              PositionedDirectional(
+                                top: 8,
+                                start: 8,
+                                child: _GalleryPreviewVolume(
+                                  audio: hover.audio,
+                                  pointerActivity: pointerActivity,
+                                  onAdjustmentChanged: trackPreviewAdjustment,
+                                ),
+                              ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: captionHeight - _seekHitHeight / 2,
+                                height: _seekHitHeight,
+                                child: _PreviewScrubber(
+                                  path: clip.path,
+                                  playback: hover,
+                                  onScrubChanged: trackPreviewAdjustment,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
                 ),
               if (selected)
                 Positioned(
@@ -1148,19 +1163,24 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       );
     }
 
-    final selection = widget.selection;
-    final card = selection == null
-        ? decorate(widget.selectedPath, content)
-        : ValueListenableBuilder<String?>(
-            valueListenable: selection,
-            child: content,
-            builder: (context, path, child) => decorate(path, child!),
-          );
+    Widget buildCard([Listenable? pointerActivity]) {
+      final selection = widget.selection;
+      return selection == null
+          ? decorate(widget.selectedPath, content, pointerActivity)
+          : ValueListenableBuilder<String?>(
+              valueListenable: selection,
+              child: content,
+              builder: (context, path, child) =>
+                  decorate(path, child!, pointerActivity),
+            );
+    }
+
     bool startHover() {
       if (!_hoverAllowed ||
           _recyclingPath != null ||
           _scrolling ||
-          (_scrubbingPath != null && _scrubbingPath != clip.path)) {
+          (_adjustingPreviewPath != null &&
+              _adjustingPreviewPath != clip.path)) {
         return false;
       }
       hover?.enter(clip.path);
@@ -1170,14 +1190,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return KeyedSubtree(
       key: ValueKey(clip.path),
       child: hover == null
-          ? card
+          ? buildCard()
           : _HoverHighlightCard(
               enabled: allowHover,
               scale: hoverScale,
               onHover: startHover,
               onExit: () => hover.leave(clip.path),
-              isScrubbing: () => _scrubbingPath == clip.path,
-              child: card,
+              isAdjustingPreview: () => _adjustingPreviewPath == clip.path,
+              builder: buildCard,
             ),
     );
   }
@@ -1273,22 +1293,23 @@ class _HoverHighlightCard extends StatefulWidget {
     required this.scale,
     required this.onHover,
     required this.onExit,
-    required this.isScrubbing,
-    required this.child,
+    required this.isAdjustingPreview,
+    required this.builder,
   });
 
   final bool enabled;
   final double scale;
   final bool Function() onHover;
   final VoidCallback onExit;
-  final bool Function() isScrubbing;
-  final Widget child;
+  final bool Function() isAdjustingPreview;
+  final Widget Function(Listenable pointerActivity) builder;
 
   @override
   State<_HoverHighlightCard> createState() => _HoverHighlightCardState();
 }
 
 class _HoverHighlightCardState extends State<_HoverHighlightCard> {
+  final _pointerActivity = ValueNotifier(0);
   bool _hovering = false;
   bool _pointerInside = false;
 
@@ -1298,9 +1319,16 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
     if (!widget.enabled) _hovering = false;
   }
 
+  @override
+  void dispose() {
+    _pointerActivity.dispose();
+    super.dispose();
+  }
+
   void _hover() {
     _pointerInside = true;
     if (!widget.enabled || !widget.onHover()) return;
+    _pointerActivity.value++;
     if (!_hovering) setState(() => _hovering = true);
   }
 
@@ -1317,14 +1345,14 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
       onHover: (_) => _hover(),
       onExit: (_) {
         _pointerInside = false;
-        if (!widget.isScrubbing()) _endHover();
+        if (!widget.isAdjustingPreview()) _endHover();
       },
-      child: NotificationListener<_PreviewScrubEnded>(
+      child: NotificationListener<_PreviewAdjustmentEnded>(
         onNotification: (_) {
           if (!_pointerInside) {
-            // Let the released seek reach the controller before leaving the card.
+            // Let the slider apply its final value before leaving the card.
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !_pointerInside && !widget.isScrubbing()) {
+              if (mounted && !_pointerInside && !widget.isAdjustingPreview()) {
                 _endHover();
               }
             });
@@ -1337,7 +1365,7 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
               ? Duration.zero
               : const Duration(milliseconds: 150),
           curve: Curves.easeOutCubic,
-          child: widget.child,
+          child: widget.builder(_pointerActivity),
         ),
       ),
     );
@@ -1361,7 +1389,80 @@ class _IdlePreviewTrack extends StatelessWidget {
   );
 }
 
-class _PreviewScrubEnded extends Notification {}
+class _PreviewAdjustmentEnded extends Notification {}
+
+class _GalleryPreviewVolume extends StatefulWidget {
+  const _GalleryPreviewVolume({
+    required this.audio,
+    required this.pointerActivity,
+    required this.onAdjustmentChanged,
+  });
+
+  final GalleryPreviewAudio audio;
+  final Listenable pointerActivity;
+  final ValueChanged<bool> onAdjustmentChanged;
+
+  @override
+  State<_GalleryPreviewVolume> createState() => _GalleryPreviewVolumeState();
+}
+
+class _GalleryPreviewVolumeState extends State<_GalleryPreviewVolume> {
+  static const _hideDelay = Duration(seconds: 2);
+
+  Timer? _hideTimer;
+  bool _visible = true;
+  bool _adjusting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.pointerActivity.addListener(_showTemporarily);
+    _showTemporarily();
+  }
+
+  @override
+  void dispose() {
+    widget.pointerActivity.removeListener(_showTemporarily);
+    _hideTimer?.cancel();
+    if (_adjusting) widget.onAdjustmentChanged(false);
+    super.dispose();
+  }
+
+  void _showTemporarily() {
+    _hideTimer?.cancel();
+    if (!_visible) setState(() => _visible = true);
+    if (!_adjusting) {
+      _hideTimer = Timer(_hideDelay, () => setState(() => _visible = false));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    return ValueListenableBuilder<double>(
+      valueListenable: widget.audio,
+      builder: (context, volume, _) => PreviewVolumeControl(
+        value: volume,
+        showTooltips: false,
+        onChanged: widget.audio.setVolume,
+        onToggleMute: widget.audio.toggleMute,
+        onChangeStart: (_) {
+          _adjusting = true;
+          _hideTimer?.cancel();
+          widget.onAdjustmentChanged(true);
+        },
+        onChangeEnd: (_) {
+          _adjusting = false;
+          _showTemporarily();
+          widget.onAdjustmentChanged(false);
+          _PreviewAdjustmentEnded().dispatch(context);
+        },
+        background: const Color(0xDC15132D),
+        foreground: const Color(0xFFF5F4FF),
+      ),
+    );
+  }
+}
 
 class _PreviewScrubber extends StatefulWidget {
   const _PreviewScrubber({
@@ -1440,7 +1541,7 @@ class _PreviewScrubberState extends State<_PreviewScrubber> {
                 widget.path,
                 Duration(microseconds: value.round()),
               );
-              _PreviewScrubEnded().dispatch(context);
+              _PreviewAdjustmentEnded().dispatch(context);
             },
           ),
         );
