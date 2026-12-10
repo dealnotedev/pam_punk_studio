@@ -135,6 +135,7 @@ void main() {
       final nvidiaTitle = find.text('NVIDIA Highlights');
       final obsClip = find.text(obsRecording);
       final nvidiaClip = find.text(nvidiaRecording);
+      final folderCounts = find.text('1 video');
       expect(collapse, findsNWidgets(2));
       expect(expand, findsNothing);
       expect(
@@ -146,6 +147,7 @@ void main() {
       );
       expect(obsClip, findsOneWidget);
       expect(nvidiaClip, findsOneWidget);
+      expect(folderCounts, findsNWidgets(2));
       final toggleRight = tester.getRect(collapse.first).right;
       expect(toggleRight, lessThan(tester.getTopLeft(obsTitle).dx));
       expect(toggleRight, lessThan(tester.getTopLeft(obsPathText).dx));
@@ -165,6 +167,7 @@ void main() {
       expect(obsPathText, findsOneWidget);
       expect(obsClip, findsNothing);
       expect(nvidiaClip, findsOneWidget);
+      expect(folderCounts, findsNWidgets(2));
       expect(tester.getTopLeft(nvidiaTitle).dy, lessThan(expandedNvidiaTop));
 
       showGallery.value = false;
@@ -248,8 +251,14 @@ void main() {
     expect(find.text(publicPath), findsOneWidget);
     expect(find.text(externalPath), findsOneWidget);
 
+    final folderCounts = find.text('0 videos');
+    expect(folderCounts, findsNWidgets(3));
+    expect(
+      find.bySemanticsLabel(RegExp('Open in File Explorer')),
+      findsNWidgets(3),
+    );
     expect(find.byTooltip('Open in File Explorer'), findsNothing);
-    await tester.tap(find.text('Open in File Explorer').first);
+    await tester.tap(folderCounts.first);
     expect(openedPath, obsPath);
     await tester.pumpWidget(const SizedBox());
   });
@@ -315,7 +324,8 @@ void main() {
       final obsClip = find.text('OBS recording.mp4');
       final oldHighlight = find.text('First highlight.mp4');
       final newHighlight = find.text('Latest highlight.mp4');
-      final explorer = find.text('Open in File Explorer');
+      final singleVideo = find.text('1 video');
+      final twoVideos = find.text('2 videos');
       final openedFolders = <String>[];
       late Completer<List<GameplayRecordingSource>> refresh;
       late HighlightsGalleryController controller;
@@ -354,7 +364,8 @@ void main() {
         expect(obsTitle, findsNothing);
         expect(newHighlight, findsNothing);
         expect(obsClip, findsNothing);
-        expect(explorer, findsNothing);
+        expect(singleVideo, findsNothing);
+        expect(twoVideos, findsNothing);
 
         discovery.complete(sources);
         for (
@@ -387,9 +398,10 @@ void main() {
       expect(top(oldHighlight), lessThan(top(obsTitle)));
       expect(top(obsTitle), lessThan(top(obsClip)));
 
-      expect(explorer, findsNWidgets(2));
-      await tester.tap(explorer.first);
-      await tester.tap(explorer.last);
+      expect(singleVideo, findsOneWidget);
+      expect(twoVideos, findsOneWidget);
+      await tester.tap(twoVideos);
+      await tester.tap(singleVideo);
       expect(openedFolders, [nvidia.path, obs.path]);
 
       final updatedObsClip = find.text('New OBS recording.mp4');
@@ -427,7 +439,8 @@ void main() {
       expect(top(obsClip), lessThan(top(nvidiaTitle)));
       expect(find.text('Xbox Game Bar'), findsNothing);
       expect(find.text('Outplayed'), findsNothing);
-      expect(explorer, findsNWidgets(2));
+      expect(singleVideo, findsNothing);
+      expect(twoVideos, findsNWidgets(2));
 
       tester.view.physicalSize = const Size(500, 650);
       await tester.pump();
@@ -452,6 +465,7 @@ void main() {
       position.jumpTo(0);
       await tester.pumpAndSettle();
       expect(newestHighlight, findsOneWidget);
+      expect(find.text('3 videos'), findsOneWidget);
       expect(top(nvidiaTitle), lessThan(top(newestHighlight)));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

@@ -257,6 +257,14 @@
   "highlightsCollapseSection": "Collapse section",
   "highlightsExpandSection": "Expand section",
   "highlightsOpenFolder": "Open in File Explorer",
+  "highlightsFolderVideoCount": "{count, plural, one{{count} video} other{{count} videos}}",
+  "@highlightsFolderVideoCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "highlightsOpenFolderError": "Could not open the folder in File Explorer.",
   "highlightsPathUser": "User",
   "highlightsUnreadableFolders": "Some folders could not be read.",

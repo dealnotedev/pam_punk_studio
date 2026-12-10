@@ -129,7 +129,7 @@ void main() {
     expect(find.text('Gameplay recordings'), findsOneWidget);
     expect(empty, findsOneWidget);
     expect(find.text(folder.path), findsNothing);
-    expect(find.text('Open in File Explorer'), findsNothing);
+    expect(find.text('0 videos'), findsNothing);
     expect(find.byTooltip('Open in File Explorer'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -543,6 +543,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   expect(decoded, isNotNull);
   expect(coverRequests, 1);
   final openVideo = find.byTooltip('Open video (Ctrl+O)');
+  final explorerButton = find.text('1 video');
   expect(openVideo, findsOneWidget);
   final card = find.byKey(ValueKey(video.path));
   final cardShell = find.descendant(
@@ -611,9 +612,9 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     expect(imageBounds.right, cardBounds.right);
     expect(coverRequests, 1);
     expect(openVideo, findsOneWidget);
+    expect(explorerButton, findsOneWidget);
   }
 
-  final explorerButtons = find.text('Open in File Explorer');
   const tabsToSection = 4;
   for (var step = 0; step < tabsToSection; step++) {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -622,11 +623,12 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   final sectionArrow = find.byIcon(Icons.keyboard_arrow_down_rounded);
   expect(Focus.of(tester.element(sectionArrow)).hasPrimaryFocus, isTrue);
 
-  final tabsToClip = explorerButtons.evaluate().length + 1;
-  for (var step = 0; step < tabsToClip; step++) {
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
-  }
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.pump();
+  expect(Focus.of(tester.element(explorerButton)).hasPrimaryFocus, isTrue);
+
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.pump();
   await tester.sendKeyEvent(LogicalKeyboardKey.enter);
   expect(openedPath, video.path);
   final testPlayback = preview;

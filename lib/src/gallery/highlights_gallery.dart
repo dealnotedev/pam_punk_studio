@@ -829,87 +829,69 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final showLabel =
-              constraints.maxWidth >= 420 &&
-              MediaQuery.textScalerOf(context).scale(12) <= 18;
-          return Row(
-            children: [
-              Semantics(
-                label: expanded
-                    ? l10n.highlightsCollapseSection
-                    : l10n.highlightsExpandSection,
-                expanded: expanded,
-                child: RippleIcon(
-                  size: 19,
-                  padding: 9,
-                  borderRadius: BorderRadius.circular(7),
-                  background: theme.surfaceTertiary,
-                  onTap: () => _toggleFolder(folder.path),
-                  iconWidget: Icon(
-                    expanded
-                        ? Icons.keyboard_arrow_down_rounded
-                        : Icons.keyboard_arrow_right_rounded,
-                    size: 19,
-                    color: theme.textColorPrimary,
+      child: Row(
+        children: [
+          Semantics(
+            label: expanded
+                ? l10n.highlightsCollapseSection
+                : l10n.highlightsExpandSection,
+            expanded: expanded,
+            child: RippleIcon(
+              size: 19,
+              padding: 9,
+              borderRadius: BorderRadius.circular(7),
+              background: theme.surfaceTertiary,
+              onTap: () => _toggleFolder(folder.path),
+              iconWidget: Icon(
+                expanded
+                    ? Icons.keyboard_arrow_down_rounded
+                    : Icons.keyboard_arrow_right_rounded,
+                size: 19,
+                color: theme.textColorPrimary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: theme.textColorPrimary,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: theme.textColorPrimary,
-                        ),
-                      ),
-                    ),
-                    Text.rich(
-                      pathSpan,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: theme.textColorSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (showLabel)
-                CustomButton(
-                  text: l10n.highlightsOpenFolder,
-                  style: CustomButtonStyle.secondary,
-                  prefixIcon: Icons.folder_open_outlined,
-                  onTap: action,
-                )
-              else
-                RippleIcon(
-                  tooltip: l10n.highlightsOpenFolder,
-                  size: 16,
-                  padding: 6,
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: action,
-                  iconWidget: Icon(
-                    Icons.folder_open_outlined,
-                    size: 16,
-                    color: theme.textColorPrimary,
+                Text.rich(
+                  pathSpan,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.textColorSecondary,
                   ),
                 ),
-            ],
-          );
-        },
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Semantics(
+            label: l10n.highlightsOpenFolder,
+            child: CustomButton(
+              text: l10n.highlightsFolderVideoCount(folder.clips.length),
+              style: CustomButtonStyle.secondary,
+              prefixIcon: Icons.folder_open_outlined,
+              onTap: action,
+            ),
+          ),
+        ],
       ),
     );
   }
