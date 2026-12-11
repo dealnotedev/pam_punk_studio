@@ -11,39 +11,40 @@ class ClipRatingBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const ink = Color(0xFF20172A);
     return IgnorePointer(
       child: Semantics(
         label: context.l10n.clipRatingValueLabel(rating),
         excludeSemantics: true,
         child: DecoratedBox(
-          decoration: const ShapeDecoration(
-            color: Color(0xE515132D),
-            shape: BeveledRectangleBorder(
+          decoration: ShapeDecoration(
+            color: clipRatingColor(Themes.dark, rating),
+            shape: const BeveledRectangleBorder(
               borderRadius: BorderRadius.only(
-                topRight: Radius.circular(6),
-                bottomLeft: Radius.circular(6),
+                topLeft: Radius.circular(4),
+                bottomRight: Radius.circular(6),
               ),
-              side: BorderSide(color: Color(0x66F5F4FF)),
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            padding: const EdgeInsets.fromLTRB(5, 4, 6, 4),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ClipRatingStar(
-                  color: clipRatingColor(Themes.dark, rating),
-                  size: 12,
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  '$rating',
-                  style: const TextStyle(
-                    color: Color(0xFFF5F4FF),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    height: 1,
+                const ClipRatingStar(color: ink, size: 12),
+                const SizedBox(width: 2),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 15),
+                  child: Text(
+                    '$rating',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: ink,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                      height: 1,
+                    ),
                   ),
                 ),
               ],
