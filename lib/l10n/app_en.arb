@@ -309,6 +309,11 @@
     }
   },
   "highlightsOpenFolderError": "Could not open the folder in File Explorer.",
+  "highlightsRemoveFolder": "Remove folder from gallery",
+  "highlightsRemoveFolderError": "Could not remove the folder from the gallery.",
+  "highlightsFolderRemoved": "Folder removed from gallery.",
+  "highlightsUndoRemoveFolder": "Undo",
+  "highlightsRestoreFolderError": "Could not restore the folder to the gallery.",
   "highlightsPathUser": "User",
   "highlightsUnreadableFolders": "Some folders could not be read.",
   "highlightsAddFolderHint": "Add a folder with recordings.",

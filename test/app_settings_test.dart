@@ -1,0 +1,124 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/app/app_settings.dart';
+import 'package:pam_punk_studio/src/export/export_speed.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
+
+void main() {
+  test(
+    'loads settings once and serializes changes across preferences',
+    () async {
+      final preferences = _Preferences({
+        'export_speed': 'quality',
+        'recording_folders': ['Added'],
+        'hidden_recording_folders': ['Hidden'],
+      });
+      _usePreferences(preferences);
+
+      final settings = await AppSettings.load();
+      expect(preferences.reads, 1);
+      expect(settings.exportSpeed.value, ExportSpeed.quality);
+      expect(settings.recordingFolders, ['Added']);
+      expect(settings.hiddenRecordingFolders, {'Hidden'});
+
+      final speedSaved = settings.setExportSpeed(ExportSpeed.fast);
+      final foldersSaved = settings.setHiddenRecordingFolders({'Other'});
+      expect(settings.exportSpeed.value, ExportSpeed.fast);
+      await preferences.speedWriteStarted.future;
+      expect(preferences.writes, ['export_speed']);
+      expect(settings.hiddenRecordingFolders, {'Hidden'});
+
+      preferences.allowSpeedWrite.complete();
+      await Future.wait([speedSaved, foldersSaved, settings.pendingWrite]);
+      expect(preferences.writes, ['export_speed', 'hidden_recording_folders']);
+      expect(settings.hiddenRecordingFolders, {'Other'});
+      expect(preferences.reads, 1);
+
+      final restarted = await AppSettings.load();
+      expect(restarted.exportSpeed.value, ExportSpeed.fast);
+      expect(restarted.recordingFolders, ['Added']);
+      expect(restarted.hiddenRecordingFolders, {'Other'});
+    },
+  );
+
+  test(
+    'retries a failed load without losing the session speed choice',
+    () async {
+      final preferences = _Preferences({
+        'export_speed': 'fast',
+        'hidden_recording_folders': ['Hidden'],
+      })..failRead = true;
+      _usePreferences(preferences);
+
+      final settings = await AppSettings.load();
+      expect(settings.foldersReady, isFalse);
+      expect(settings.exportSpeed.value, ExportSpeed.fast);
+      await settings.setExportSpeed(ExportSpeed.quality);
+      expect(preferences.writes, isEmpty);
+
+      preferences.failRead = false;
+      preferences.allowSpeedWrite.complete();
+      expect(await Future.wait([settings.retryLoad(), settings.retryLoad()]), [
+        true,
+        true,
+      ]);
+      await settings.pendingWrite;
+      expect(preferences.reads, 2);
+      expect(settings.foldersReady, isTrue);
+      expect(settings.hiddenRecordingFolders, {'Hidden'});
+      expect(settings.exportSpeed.value, ExportSpeed.quality);
+      expect(preferences.writes, ['export_speed']);
+    },
+  );
+}
+
+void _usePreferences(SharedPreferencesAsyncPlatform preferences) {
+  final previous = SharedPreferencesAsyncPlatform.instance;
+  SharedPreferencesAsyncPlatform.instance = preferences;
+  addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+}
+
+final class _Preferences extends InMemorySharedPreferencesAsync {
+  _Preferences(super.data) : super.withData();
+
+  bool failRead = false;
+  int reads = 0;
+  final writes = <String>[];
+  final speedWriteStarted = Completer<void>();
+  final allowSpeedWrite = Completer<void>();
+
+  @override
+  Future<Map<String, Object>> getPreferences(
+    GetPreferencesParameters parameters,
+    SharedPreferencesOptions options,
+  ) async {
+    reads++;
+    if (failRead) throw StateError('Could not read preferences.');
+    return super.getPreferences(parameters, options);
+  }
+
+  @override
+  Future<bool> setString(
+    String key,
+    String value,
+    SharedPreferencesOptions options,
+  ) async {
+    writes.add(key);
+    speedWriteStarted.complete();
+    await allowSpeedWrite.future;
+    return super.setString(key, value, options);
+  }
+
+  @override
+  Future<bool> setStringList(
+    String key,
+    List<String> value,
+    SharedPreferencesOptions options,
+  ) {
+    writes.add(key);
+    return super.setStringList(key, value, options);
+  }
+}

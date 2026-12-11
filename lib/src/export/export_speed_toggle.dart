@@ -3,15 +3,9 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
+import 'export_speed.dart';
 
-/// How exports trade encoding speed for detail.
-enum ExportSpeed {
-  /// Encode with a hardware HEVC encoder when one is available.
-  fast,
-
-  /// Encode with x265 on the CPU.
-  quality,
-}
+export 'export_speed.dart';
 
 /// Chooses between GPU encoding and x265 on the CPU.
 class ExportSpeedToggle extends StatelessWidget {

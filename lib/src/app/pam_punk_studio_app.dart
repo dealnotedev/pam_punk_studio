@@ -9,6 +9,7 @@ import '../../l10n/l10n.dart';
 import '../editor/editor.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_explorer.dart';
+import 'app_settings.dart';
 import 'desktop_header.dart';
 import 'ui/localized_failure.dart';
 import 'ui/themes.dart';
@@ -19,6 +20,7 @@ import 'updates/update_service.dart';
 Future<void> runPamPunkStudio(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  final pendingSettings = AppSettings.load();
 
   var customFrame = false;
   if (Platform.isWindows) {
@@ -40,6 +42,7 @@ Future<void> runPamPunkStudio(List<String> args) async {
 
   runApp(
     PamPunkStudioApp(
+      settings: await pendingSettings,
       source: args.firstOrNull,
       customFrame: customFrame,
       updateService: Platform.isWindows ? const UpdateService() : null,
@@ -50,11 +53,13 @@ Future<void> runPamPunkStudio(List<String> args) async {
 class PamPunkStudioApp extends StatelessWidget {
   const PamPunkStudioApp({
     super.key,
+    required this.settings,
     this.source,
     this.customFrame = false,
     this.updateService,
   });
 
+  final AppSettings settings;
   final String? source;
   final bool customFrame;
   final UpdateService? updateService;
@@ -77,7 +82,11 @@ class PamPunkStudioApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final editor = ClipEditor(initialSource: source);
+    final editor = ClipEditor(
+      key: ObjectKey(settings),
+      settings: settings,
+      initialSource: source,
+    );
     final service = updateService;
     return MaterialApp(
       debugShowCheckedModeBanner: false,

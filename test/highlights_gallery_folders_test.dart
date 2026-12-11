@@ -278,7 +278,7 @@ void main() {
   });
 
   testWidgets(
-    'shows recording folders together and refreshes without jumping',
+    'shows, refreshes, and undoes removing recording folders while scrolled',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(500, 1600);
@@ -481,6 +481,65 @@ void main() {
       expect(newestHighlight, findsOneWidget);
       expect(find.text('3 videos'), findsOneWidget);
       expect(top(nvidiaTitle), lessThan(top(newestHighlight)));
+
+      final obsSection = find.byKey(ValueKey(obs.path), skipOffstage: false);
+      final removeObs = find.descendant(
+        of: obsSection,
+        matching: find.byTooltip(
+          'Remove folder from gallery',
+          skipOffstage: false,
+        ),
+        skipOffstage: false,
+      );
+      await tester.scrollUntilVisible(removeObs.hitTestable(), 200);
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(removeObs.hitTestable(), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(removeObs);
+        for (
+          var attempt = 0;
+          attempt < 50 && obsSection.evaluate().isNotEmpty;
+          attempt++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      });
+      expect(obsSection, findsNothing);
+      expect(
+        find.byKey(ValueKey(nvidia.path), skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(position.pixels, greaterThan(0));
+      expect(
+        File.fromUri(obs.uri.resolve('New OBS recording.mp4')).existsSync(),
+        isTrue,
+      );
+
+      await tester.pumpAndSettle();
+      expect(find.text('Folder removed from gallery.'), findsOneWidget);
+      final undo = find.widgetWithText(SnackBarAction, 'Undo');
+      expect(undo, findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(undo);
+        for (
+          var attempt = 0;
+          attempt < 100 && obsSection.evaluate().isEmpty;
+          attempt++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      });
+      expect(obsSection, findsOneWidget);
+      expect(
+        controller.value!.folders
+            .singleWhere((folder) => folder.path == obs.path)
+            .kinds,
+        [GameplayRecordingSourceKind.obs],
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

@@ -549,6 +549,11 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   final openVideo = find.byTooltip('Open video (Ctrl+O)');
   final explorerButton = find.text('1 video');
   final compactExplorerButton = find.text('1');
+  final removeFolderButton = find.byTooltip('Remove folder from gallery');
+  final removeFolderIcon = find.descendant(
+    of: removeFolderButton,
+    matching: findPunkGlyph(PunkGlyph.close),
+  );
   expect(openVideo, findsOneWidget);
   final card = find.byKey(ValueKey(video.path));
   final cardShell = find.descendant(
@@ -620,6 +625,8 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     final compact = width == 300;
     expect(explorerButton, compact ? findsNothing : findsOneWidget);
     expect(compactExplorerButton, compact ? findsOneWidget : findsNothing);
+    expect(removeFolderButton, compact ? findsNothing : findsOneWidget);
+    expect(removeFolderIcon, compact ? findsNothing : findsOneWidget);
     final folderButton = find.ancestor(
       of: compact ? compactExplorerButton : explorerButton,
       matching: find.byType(CustomButton),
@@ -629,6 +636,12 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
       matching: findPunkGlyph(PunkGlyph.folderOpen),
     );
     expect(folderIcon, compact ? findsNothing : findsOneWidget);
+    if (!compact) {
+      expect(
+        tester.getRect(removeFolderButton).left,
+        greaterThan(tester.getRect(folderButton).right),
+      );
+    }
   }
 
   const tabsToSection = 4;
@@ -642,6 +655,10 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   await tester.sendKeyEvent(LogicalKeyboardKey.tab);
   await tester.pump();
   expect(Focus.of(tester.element(explorerButton)).hasPrimaryFocus, isTrue);
+
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.pump();
+  expect(Focus.of(tester.element(removeFolderIcon)).hasPrimaryFocus, isTrue);
 
   await tester.sendKeyEvent(LogicalKeyboardKey.tab);
   await tester.pump();

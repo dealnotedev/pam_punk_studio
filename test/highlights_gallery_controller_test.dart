@@ -153,6 +153,60 @@ void main() {
   });
 
   test(
+    'removing a folder replaces an in-flight scan and stops its watch',
+    () async {
+      final folder = createRecordings('recordings');
+      final discoveries = [_source(folder)];
+      final pendingDiscovery = Completer<List<GameplayRecordingSource>>();
+      final discoveryStarted = Completer<void>();
+      final events = StreamController<FileSystemEvent>.broadcast();
+      addTearDown(events.close);
+      var discoveryCount = 0;
+      final controller = HighlightsGalleryController(
+        library: RecordingLibrary(
+          discoverSources: () async {
+            discoveryCount++;
+            if (discoveryCount != 2) return discoveries;
+            discoveryStarted.complete();
+            return pendingDiscovery.future;
+          },
+          now: () => now,
+        ),
+        watchDirectory: (_) => events.stream,
+        now: () => now,
+      );
+      addTearDown(controller.dispose);
+      final initial = _nextScan(controller);
+      controller.start();
+      final clip = (await initial).folders.single.clips.single;
+      expect(events.hasListener, isTrue);
+
+      final published = <String?>[];
+      controller.addListener(
+        () => published.add(controller.publishingRemovedFolderPath),
+      );
+      final refresh = controller.refresh(discover: true);
+      await discoveryStarted.future;
+      await controller.removeFolder(folder.path);
+      expect(published, [folder.path]);
+      expect(controller.value!.folders, isEmpty);
+      expect(controller.publishingRemovedFolderPath, isNull);
+
+      pendingDiscovery.complete(discoveries);
+      await refresh;
+      expect(discoveryCount, 3);
+      expect(controller.value!.folders, isEmpty);
+      expect(published, hasLength(1));
+      expect(events.hasListener, isFalse);
+      expect(File(clip.path).existsSync(), isTrue);
+
+      await controller.addFolder(folder.path);
+      expect(controller.value!.folders.single.clips, [clip]);
+      expect(events.hasListener, isTrue);
+    },
+  );
+
+  test(
     'disposing during discovery prevents a pending scan from publishing',
     () async {
       final folder = createRecordings('recordings');

@@ -11,10 +11,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
+import '../app/app_settings.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
@@ -26,7 +26,7 @@ import '../export/encoding_plan.dart';
 import '../export/export_panel.dart';
 import '../export/export_result_sheet.dart';
 import '../export/export_session.dart';
-import '../export/export_speed_toggle.dart';
+import '../export/export_speed.dart';
 import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
@@ -55,8 +55,9 @@ Duration _displayPosition(Duration position, Duration duration) {
 }
 
 class ClipEditor extends StatefulWidget {
-  const ClipEditor({super.key, this.initialSource});
+  const ClipEditor({super.key, required this.settings, this.initialSource});
 
+  final AppSettings settings;
   final String? initialSource;
 
   @override
@@ -73,10 +74,11 @@ class _ClipEditorState extends State<ClipEditor> {
     saveTags: _catalogStore.saveTags,
   );
   final _galleryPreviewAudio = GalleryPreviewAudio();
-  final _recordingGallery = HighlightsGalleryController(
+  late final _settings = widget.settings;
+  late final _recordingGallery = HighlightsGalleryController(
     library: RecordingLibrary(
       exportDirectory: VideoEngine.exportDirectory,
-      persistFolders: true,
+      settings: _settings,
     ),
   );
   late final Player _player;
@@ -85,13 +87,9 @@ class _ClipEditorState extends State<ClipEditor> {
   late final StreamSubscription<EditorState> _editorUpdates;
   late final AppLifecycleListener _lifecycle;
 
-  static const _exportSpeedKey = 'export_speed';
-
   VideoEngine? _engine;
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
-  ExportSpeed _exportSpeed = ExportSpeed.fast;
-  bool _exportSpeedChosen = false;
   bool _startingExport = false;
   Completer<void>? _gpuDetectionWait;
   bool _exiting = false;
@@ -106,7 +104,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool get _canEdit => _viewModel.state.current.video != null && !_busy;
   bool get _gpuUnavailable => _hardware != null && _hardware?.encoder == null;
   ExportSpeed get _effectiveExportSpeed =>
-      _gpuUnavailable ? ExportSpeed.quality : _exportSpeed;
+      _gpuUnavailable ? ExportSpeed.quality : _settings.exportSpeed.value;
   bool get _gpuDetectionPending =>
       _effectiveExportSpeed == ExportSpeed.fast && _hardware == null;
 
@@ -121,6 +119,7 @@ class _ClipEditorState extends State<ClipEditor> {
   @override
   void initState() {
     super.initState();
+    _settings.exportSpeed.addListener(_onExportSpeedChanged);
     _player = Player();
     _controller = VideoController(_player);
     _viewModel = EditorViewModel(
@@ -164,11 +163,10 @@ class _ClipEditorState extends State<ClipEditor> {
       onExitRequested: () async {
         _exiting = true;
         await _exportSession?.cancel();
-        await _catalog.pendingWrite;
+        await Future.wait([_catalog.pendingWrite, _settings.pendingWrite]);
         return AppExitResponse.exit;
       },
     );
-    unawaited(_loadExportSpeed());
     unawaited(_loadCatalogRatings());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
@@ -182,6 +180,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   @override
   void dispose() {
+    _settings.exportSpeed.removeListener(_onExportSpeedChanged);
     final session = _exportSession;
     if (session != null) {
       // Notify the dialog outside the widget tree's disposal phase.
@@ -251,38 +250,19 @@ class _ClipEditorState extends State<ClipEditor> {
     if (mounted) setState(() => _hardware = hardware);
   }
 
-  Future<void> _loadExportSpeed() async {
-    try {
-      final name = await SharedPreferencesAsync().getString(_exportSpeedKey);
-      final speed = ExportSpeed.values.asNameMap()[name];
-      if (speed != null && mounted && !_exportSpeedChosen) {
-        _applyExportSpeed(speed);
-      }
-    } catch (_) {
-      // Exports use the default speed if preferences are unavailable.
-    }
-  }
-
-  void _setExportSpeed(ExportSpeed speed) {
-    final shouldSave = !_exportSpeedChosen || speed != _exportSpeed;
-    _exportSpeedChosen = true;
-    _applyExportSpeed(speed);
-    if (shouldSave) unawaited(_saveExportSpeed(speed));
-  }
-
-  void _applyExportSpeed(ExportSpeed speed) {
-    if (speed != _exportSpeed) setState(() => _exportSpeed = speed);
+  void _onExportSpeedChanged() {
+    setState(() {});
     // Quality needs no GPU encoder, so a pending export can start right away.
-    if (speed == ExportSpeed.quality) {
+    if (_settings.exportSpeed.value == ExportSpeed.quality) {
       final wait = _gpuDetectionWait;
       _gpuDetectionWait = null;
       wait?.complete();
     }
   }
 
-  Future<void> _saveExportSpeed(ExportSpeed speed) async {
+  Future<void> _setExportSpeed(ExportSpeed speed) async {
     try {
-      await SharedPreferencesAsync().setString(_exportSpeedKey, speed.name);
+      await _settings.setExportSpeed(speed);
     } catch (_) {
       // The choice still applies to this session if it cannot be saved.
     }

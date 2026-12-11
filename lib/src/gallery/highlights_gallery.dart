@@ -259,12 +259,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (previous == null) _controller.start();
   }
 
-  void _showLatestScan() {
+  void _showLatestScan({bool force = false}) {
     var next = _controller.value;
-    if (!_initialScan && (_scrolling || _belowTop)) {
-      final recycledPath = _controller.publishingRecycledPath;
-      if (recycledPath == null) return;
-      next = _visibleScan!.withoutClip(recycledPath);
+    if (!force && !_initialScan && (_scrolling || _belowTop)) {
+      next = switch ((
+        _controller.publishingRemovedFolderPath,
+        _controller.publishingRecycledPath,
+      )) {
+        (final folder?, _) => _visibleScan!.withoutFolder(folder),
+        (_, final clip?) => _visibleScan!.withoutClip(clip),
+        _ => _visibleScan,
+      };
     }
     if (next == _visibleScan) return;
     _clearHover();
@@ -418,8 +423,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         initialDirectory: folders?.firstOrNull?.path,
       );
       if (!mounted || selected == null) return;
-      await _controller.addFolder(selected);
-      if (!mounted) return;
+      final controller = _controller;
+      await controller.addFolder(selected);
+      if (!mounted || controller != _controller) return;
+      _showLatestScan(force: true);
       widget.onFolderChanged?.call(selected);
     } catch (_) {
       if (!mounted) return;
@@ -446,6 +453,52 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     } catch (_) {
       if (!mounted) return;
       final message = context.l10n.highlightsOpenFolderError;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _removeFolder(String path) async {
+    _clearHover();
+    final controller = _controller;
+    final RecordingFolderRemoval? removal;
+    try {
+      removal = await controller.removeFolder(path);
+    } catch (_) {
+      if (!mounted || controller != _controller) return;
+      final message = context.l10n.highlightsRemoveFolderError;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    final removedFolder = removal;
+    if (!mounted || controller != _controller || removedFolder == null) return;
+
+    final l10n = context.l10n;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.highlightsFolderRemoved),
+        duration: const Duration(seconds: 5),
+        persist: false,
+        action: SnackBarAction(
+          label: l10n.highlightsUndoRemoveFolder,
+          onPressed: () => unawaited(_restoreFolder(controller, removedFolder)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _restoreFolder(
+    HighlightsGalleryController controller,
+    RecordingFolderRemoval removal,
+  ) async {
+    if (!mounted || controller != _controller) return;
+    try {
+      await controller.restoreFolder(removal);
+      if (mounted && controller == _controller) _showLatestScan(force: true);
+    } catch (_) {
+      if (!mounted || controller != _controller) return;
+      final message = context.l10n.highlightsRestoreFolderError;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     }
@@ -745,7 +798,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 borderRadius: BorderRadius.circular(8),
                 onTap: _initialScan
                     ? null
-                    : () => unawaited(_controller.refresh(discover: true)),
+                    : () => unawaited(_controller.refreshFromUser()),
                 iconWidget: PunkIcon(
                   PunkGlyph.refresh,
                   size: 16,
@@ -906,6 +959,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               onTap: action,
             ),
           ),
+          if (!compactButton) ...[
+            const SizedBox(width: 6),
+            CustomButton(
+              text: '',
+              tooltip: l10n.highlightsRemoveFolder,
+              style: CustomButtonStyle.secondary,
+              prefixIcon: PunkGlyph.close,
+              padding: const EdgeInsets.all(7),
+              onTap: widget.enabled
+                  ? () => unawaited(_removeFolder(folder.path))
+                  : null,
+            ),
+          ],
         ],
       ),
     );

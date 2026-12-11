@@ -48,9 +48,13 @@ class HighlightsGalleryController
   bool _disposed = false;
   int _recycleRevision = 0;
   String? _publishingRecycledPath;
+  String? _publishingRemovedFolderPath;
 
   /// The deleted path during its synchronous notification to visible galleries.
   String? get publishingRecycledPath => _publishingRecycledPath;
+
+  /// The folder path during its synchronous removal notification.
+  String? get publishingRemovedFolderPath => _publishingRemovedFolderPath;
 
   bool get _automatic => _started && _active && !_disposed;
 
@@ -300,6 +304,39 @@ class HighlightsGalleryController
   Future<void> addFolder(String path) async {
     if (_disposed) return;
     if (await _library.addFolder(path)) await refresh(discover: true);
+  }
+
+  Future<void> refreshFromUser() async {
+    if (_disposed) return;
+    await _library.retrySettings();
+    await refresh(discover: true);
+  }
+
+  Future<RecordingFolderRemoval?> removeFolder(String path) async {
+    if (_disposed) return null;
+    final removed = await _library.removeFolder(path);
+    if (removed == null || _disposed) return null;
+
+    // Replace any scan that may have started before the exclusion was saved.
+    _background(refresh(discover: true));
+    _publishingRemovedFolderPath = path;
+    try {
+      final next = value?.withoutFolder(path);
+      if (identical(next, value)) {
+        // A scrolling gallery may still be displaying an older scan.
+        notifyListeners();
+      } else {
+        value = next;
+      }
+    } finally {
+      _publishingRemovedFolderPath = null;
+    }
+    return removed;
+  }
+
+  Future<void> restoreFolder(RecordingFolderRemoval removal) async {
+    if (_disposed) return;
+    if (await _library.restoreFolder(removal)) await refresh(discover: true);
   }
 
   void removeRecycledClip(String path) {

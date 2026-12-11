@@ -1,13 +1,17 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart'
+    show GetPreferencesParameters;
 
 const _recordingFoldersKey = 'recording_folders';
+const _hiddenFoldersKey = 'hidden_recording_folders';
 
 void main() {
   final now = DateTime.utc(2026, 1, 15, 12);
@@ -251,13 +255,13 @@ void main() {
       _usePreferences(InMemorySharedPreferencesAsync.empty());
       final preferences = SharedPreferencesAsync();
       await preferences.setStringList(_recordingFoldersKey, [saved.path]);
-      RecordingLibrary openLibrary() => RecordingLibrary(
-        persistFolders: true,
+      Future<RecordingLibrary> openLibrary() async => RecordingLibrary(
+        settings: await AppSettings.load(),
         discoverSources: () async => [],
         now: () => now,
       );
 
-      final library = openLibrary();
+      final library = await openLibrary();
       expect(
         await Future.wait([
           library.addFolder(first.path),
@@ -280,13 +284,14 @@ void main() {
         second.path,
       ]);
 
-      final restarted = await openLibrary().scan();
+      final restarted = await openLibrary();
+      final restartedScan = await restarted.scan();
       expect(
-        restarted.folders.map((folder) => folder.path),
+        restartedScan.folders.map((folder) => folder.path),
         unorderedEquals([saved.path, first.path, second.path]),
       );
       expect(
-        restarted.folders.every(
+        restartedScan.folders.every(
           (folder) => folder.kinds.single == GameplayRecordingSourceKind.custom,
         ),
         isTrue,
@@ -305,7 +310,7 @@ void main() {
       _clip(configured, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
       final library = RecordingLibrary(
         initialFolder: configured.path,
-        persistFolders: true,
+        settings: await AppSettings.load(),
         now: () => now,
       );
 
@@ -320,13 +325,213 @@ void main() {
     },
   );
 
+  test(
+    'keeps a shared recording path hidden until it is added again',
+    () async {
+      final previous = _directory(root, 'Old recordings');
+      final current = _directory(root, 'New recordings');
+      final old = now.subtract(const Duration(seconds: 10));
+      _clip(previous, 'original.mp4', old);
+      _clip(current, 'recent.mp4', old);
+      _usePreferences(InMemorySharedPreferencesAsync.empty());
+      var obsFolder = previous;
+      Future<RecordingLibrary> openLibrary() async => RecordingLibrary(
+        settings: await AppSettings.load(),
+        now: () => now,
+        discoverSources: () async => [
+          _source(previous, GameplayRecordingSourceKind.nvidiaGallery),
+          _source(obsFolder, GameplayRecordingSourceKind.obs),
+        ],
+      );
+
+      final library = await openLibrary();
+      expect(await library.addFolder(previous.path), isTrue);
+      final initial = await library.scan();
+      expect(initial.folders.single.kinds, [
+        GameplayRecordingSourceKind.nvidiaGallery,
+        GameplayRecordingSourceKind.obs,
+        GameplayRecordingSourceKind.custom,
+      ]);
+
+      final alternatePath = Platform.isWindows
+          ? previous.path.toUpperCase().replaceAll(r'\', '/')
+          : '${previous.path}/';
+      expect(
+        await Future.wait([
+          library.removeFolder(previous.path),
+          library.removeFolder(alternatePath),
+        ]),
+        [isA<RecordingFolderRemoval>(), isNull],
+      );
+      expect((await library.scan(discover: true)).folders, isEmpty);
+      expect(library.watchRoots, isEmpty);
+
+      obsFolder = current;
+      final restarted = await openLibrary();
+      expect((await restarted.scan()).folders.single.path, current.path);
+      expect(await restarted.addFolder(alternatePath), isTrue);
+      final restored = await openLibrary();
+      expect(
+        (await restored.scan()).folders.map((folder) => folder.path),
+        unorderedEquals([previous.path, current.path]),
+      );
+      expect(
+        await SharedPreferencesAsync().getStringList(_recordingFoldersKey),
+        [previous.path],
+      );
+    },
+  );
+
+  test('undo restores the original automatic source across restarts', () async {
+    final recordings = _directory(root, 'Recordings');
+    _clip(recordings, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
+    _usePreferences(InMemorySharedPreferencesAsync.empty());
+    Future<RecordingLibrary> openLibrary() async => RecordingLibrary(
+      settings: await AppSettings.load(),
+      now: () => now,
+      discoverSources: () async => [
+        _source(recordings, GameplayRecordingSourceKind.obs),
+      ],
+    );
+
+    final library = await openLibrary();
+    await library.scan();
+    final removal = (await library.removeFolder(recordings.path))!;
+    final hidden = await openLibrary();
+    expect((await hidden.scan()).folders, isEmpty);
+
+    expect(await library.restoreFolder(removal), isTrue);
+    final restored = await openLibrary();
+    expect((await restored.scan()).folders.single.kinds, [
+      GameplayRecordingSourceKind.obs,
+    ]);
+    expect(await library.restoreFolder(removal), isFalse);
+  });
+
+  test('undo applies only to the current removal of a folder', () async {
+    final recordings = _directory(root, 'Recordings');
+    _clip(recordings, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
+    final library = RecordingLibrary(
+      discoverSources: () async => [],
+      now: () => now,
+    );
+    await library.addFolder(recordings.path);
+    final first = (await library.removeFolder(recordings.path))!;
+    await library.addFolder(recordings.path);
+    final second = (await library.removeFolder(recordings.path))!;
+
+    expect(await library.restoreFolder(first), isFalse);
+    expect((await library.scan()).folders, isEmpty);
+    expect(await library.restoreFolder(second), isTrue);
+    expect((await library.scan()).folders.single.kinds, [
+      GameplayRecordingSourceKind.custom,
+    ]);
+  });
+
+  test('skips hidden subfolders in full scans and directory deltas', () async {
+    final recordings = _directory(root, 'Recordings');
+    final games = _directory(recordings, 'Games');
+    final hidden = _directory(games, 'Highlights');
+    final child = _directory(hidden, 'Separate source');
+    final old = now.subtract(const Duration(seconds: 10));
+    _clip(recordings, 'parent.mp4', old);
+    _clip(hidden, 'hidden.mp4', old);
+    _clip(child, 'child.mp4', old);
+    final library = RecordingLibrary(
+      now: () => now,
+      discoverSources: () async => [
+        _source(recordings, GameplayRecordingSourceKind.obs),
+        _source(hidden, GameplayRecordingSourceKind.nvidiaGallery),
+        _source(child, GameplayRecordingSourceKind.geforceNow),
+      ],
+    );
+    expect((await library.scan()).folders, hasLength(3));
+    expect(
+      await library.removeFolder(hidden.path),
+      isA<RecordingFolderRemoval>(),
+    );
+
+    final reconciled = await library.scanChanges({});
+    expect(
+      reconciled.folders.expand(
+        (folder) => folder.clips.map((clip) => clip.name),
+      ),
+      unorderedEquals(['parent.mp4', 'child.mp4']),
+    );
+    expect(library.watchRoots, unorderedEquals([recordings.path, child.path]));
+
+    _clip(games, 'new-game.mp4', old);
+    _clip(hidden, 'new-hidden.mp4', old);
+    _clip(child, 'new-child.mp4', old);
+    final delta = await library.scanChanges({
+      recordings.path: {games.path, _file(hidden, 'new-hidden.mp4').path},
+      child.path: {_file(child, 'new-child.mp4').path},
+    });
+    expect(
+      delta.folders.expand((folder) => folder.clips.map((clip) => clip.name)),
+      unorderedEquals([
+        'new-game.mp4',
+        'parent.mp4',
+        'new-child.mp4',
+        'child.mp4',
+      ]),
+    );
+  });
+
+  test('a failed folder preference change can be retried safely', () async {
+    final recordings = _directory(root, 'Recordings');
+    _clip(recordings, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
+    final preferences = _FailingPreferences()..failSaves = false;
+    _usePreferences(preferences);
+    Future<RecordingLibrary> openLibrary() async => RecordingLibrary(
+      settings: await AppSettings.load(),
+      now: () => now,
+      discoverSources: () async => [
+        _source(recordings, GameplayRecordingSourceKind.obs),
+      ],
+    );
+
+    final library = await openLibrary();
+    await library.scan();
+    preferences.failingKey = _hiddenFoldersKey;
+    await expectLater(library.removeFolder(recordings.path), throwsStateError);
+    expect((await library.scan()).folders.single.path, recordings.path);
+
+    preferences.failingKey = null;
+    final removal = (await library.removeFolder(recordings.path))!;
+    preferences.failingKey = _hiddenFoldersKey;
+    await expectLater(library.restoreFolder(removal), throwsStateError);
+    await expectLater(library.addFolder(recordings.path), throwsStateError);
+    expect((await library.scan()).folders, isEmpty);
+    expect(preferences.reads, 1);
+
+    preferences.failReads = true;
+    final restarted = await openLibrary();
+    final failedRead = await restarted.scan();
+    expect(failedRead.folders, isEmpty);
+    expect(failedRead.hasUnreadableFolders, isTrue);
+
+    preferences.failReads = false;
+    expect((await restarted.scan(discover: true)).hasUnreadableFolders, isTrue);
+    expect(preferences.reads, 2);
+    await restarted.retrySettings();
+    final reloaded = await restarted.scan();
+    expect(reloaded.folders, isEmpty);
+    expect(reloaded.hasUnreadableFolders, isFalse);
+    expect(preferences.reads, 3);
+
+    preferences.failingKey = null;
+    expect(await restarted.addFolder(recordings.path), isTrue);
+    expect((await restarted.scan()).folders.single.path, recordings.path);
+  });
+
   test('a failed save leaves the folder absent and permits a retry', () async {
     final recordings = _directory(root, 'Recordings');
     _clip(recordings, 'clip.mp4', now.subtract(const Duration(seconds: 10)));
     final preferences = _FailingPreferences();
     _usePreferences(preferences);
     final library = RecordingLibrary(
-      persistFolders: true,
+      settings: await AppSettings.load(),
       discoverSources: () async => [],
       now: () => now,
     );
@@ -357,6 +562,19 @@ final class _FailingPreferences extends InMemorySharedPreferencesAsync {
   _FailingPreferences() : super.empty();
 
   bool failSaves = true;
+  bool failReads = false;
+  String? failingKey;
+  int reads = 0;
+
+  @override
+  Future<Map<String, Object>> getPreferences(
+    GetPreferencesParameters parameters,
+    SharedPreferencesOptions options,
+  ) async {
+    reads++;
+    if (failReads) throw StateError('Could not read preferences');
+    return super.getPreferences(parameters, options);
+  }
 
   @override
   Future<bool> setStringList(
@@ -364,7 +582,9 @@ final class _FailingPreferences extends InMemorySharedPreferencesAsync {
     List<String> value,
     SharedPreferencesOptions options,
   ) async {
-    if (failSaves) throw StateError('Could not save preferences');
+    if (failSaves || key == failingKey) {
+      throw StateError('Could not save preferences');
+    }
     return super.setStringList(key, value, options);
   }
 }

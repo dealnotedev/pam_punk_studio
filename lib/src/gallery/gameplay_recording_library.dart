@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app/app_settings.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 
 const gameplayRecordingVideoExtensions = [
@@ -59,6 +59,16 @@ class GameplayRecordingScan {
   final List<GameplayRecordingFolder> folders;
   final bool hasUnreadableFolders;
 
+  GameplayRecordingScan withoutFolder(String path) {
+    if (!folders.any((folder) => folder.path == path)) return this;
+    return GameplayRecordingScan(
+      folders: List.unmodifiable(
+        folders.where((folder) => folder.path != path),
+      ),
+      hasUnreadableFolders: hasUnreadableFolders,
+    );
+  }
+
   GameplayRecordingScan withoutClip(String path) {
     if (!folders.any(
       (folder) => folder.clips.any((clip) => clip.path == path),
@@ -87,15 +97,23 @@ class GameplayRecordingScan {
   }
 }
 
-/// Discovers and scans recording folders and stores manually added folders.
+/// Identifies one successful removal so it can be undone once.
+final class RecordingFolderRemoval {
+  RecordingFolderRemoval._(this._key);
+
+  final String _key;
+}
+
+/// Discovers and scans recording folders and stores additions and exclusions.
 class RecordingLibrary {
   RecordingLibrary({
     String? initialFolder,
     Future<List<GameplayRecordingSource>> Function()? discoverSources,
     this._exportDirectory,
-    this._persistFolders = false,
+    AppSettings? settings,
     DateTime Function()? now,
   }) : _initialFolder = initialFolder,
+       _settings = settings ?? AppSettings.inMemory(),
        _discoverSources =
            discoverSources ??
            (initialFolder == null
@@ -103,22 +121,24 @@ class RecordingLibrary {
                : _noSources),
        _now = now ?? DateTime.now;
 
-  static const _recordingFoldersKey = 'recording_folders';
   static const _recordingCooldown = Duration(seconds: 4);
   static const _emptyScan = GameplayRecordingScan(
     folders: [],
     hasUnreadableFolders: false,
   );
+  static const _unreadableScan = GameplayRecordingScan(
+    folders: [],
+    hasUnreadableFolders: true,
+  );
 
   final String? _initialFolder;
+  final AppSettings _settings;
   final Future<List<GameplayRecordingSource>> Function() _discoverSources;
   final Directory? _exportDirectory;
-  final bool _persistFolders;
   final DateTime Function() _now;
-  late final _preferences = SharedPreferencesAsync();
+  final _removals = <String, RecordingFolderRemoval>{};
 
-  Future<List<String>>? _manualFolders;
-  Future<void> _pendingAddition = Future<void>.value();
+  Future<void> _pendingFolderChange = Future<void>.value();
   List<GameplayRecordingSource>? _sources;
   Future<void>? _discovery;
   bool _discoveryFailed = false;
@@ -127,6 +147,14 @@ class RecordingLibrary {
 
   /// Existing roots include empty folders, which can receive new recordings.
   List<String> get watchRoots => _index?.watchRoots ?? const [];
+
+  List<String> get _manualFolders {
+    final folders = _settings.recordingFolders;
+    final initialFolder = _initialFolder;
+    return initialFolder == null || folders.contains(initialFolder)
+        ? folders
+        : [...folders, initialFolder];
+  }
 
   DateTime? get nextRecordingCheck {
     final index = _index;
@@ -148,17 +176,14 @@ class RecordingLibrary {
     bool Function()? isCancelled,
   }) async {
     if (isCancelled?.call() ?? false) return _emptyScan;
-    final manualFolders = await _getManualFolders().onError<Object>(
-      (_, _) => [?_initialFolder],
-    );
-    if (isCancelled?.call() ?? false) return _emptyScan;
+    if (!_settings.foldersReady) return _unreadableScan;
     await _ensureSources(discover: discover);
     if (isCancelled?.call() ?? false) return _emptyScan;
 
     final index = await _indexRecordingFolders(
       [
         ..._sources!,
-        for (final path in manualFolders)
+        for (final path in _manualFolders)
           GameplayRecordingSource(
             path: path,
             kind: GameplayRecordingSourceKind.custom,
@@ -166,6 +191,7 @@ class RecordingLibrary {
       ],
       cutoff: _now().subtract(_recordingCooldown),
       excludedDirectory: _exportDirectory,
+      hiddenFolders: _settings.hiddenRecordingFolders,
       isCancelled: isCancelled,
     );
     if (isCancelled?.call() ?? false) return _lastScan;
@@ -216,52 +242,78 @@ class RecordingLibrary {
     );
   }
 
-  /// Adds and saves a manual folder. Duplicate paths are ignored.
-  Future<bool> addFolder(String path) {
-    final addition = _pendingAddition.then((_) => _addFolder(path));
-    _pendingAddition = addition.then<void>(
+  /// Adds and saves a manual folder, clearing any exclusion for the same path.
+  Future<bool> addFolder(String path) => _changeFolders(() => _addFolder(path));
+
+  /// Excludes a folder from the gallery by its canonical directory path.
+  Future<RecordingFolderRemoval?> removeFolder(String path) =>
+      _changeFolders(() => _removeFolder(path));
+
+  /// Reverses a removal and preserves the folder's original sources.
+  Future<bool> restoreFolder(RecordingFolderRemoval removal) =>
+      _changeFolders(() async {
+        final key = removal._key;
+        if (!identical(_removals[key], removal)) return false;
+        await _clearExclusion(key);
+        return true;
+      });
+
+  /// A user-requested refresh can recover from a startup settings read failure.
+  Future<void> retrySettings() async {
+    if (!_settings.foldersReady) await _settings.retryLoad();
+  }
+
+  Future<T> _changeFolders<T>(Future<T> Function() change) {
+    final pending = _pendingFolderChange.then((_) => change());
+    _pendingFolderChange = pending.then<void>(
       (_) {},
       onError: (Object _, StackTrace _) {},
     );
-    return addition;
-  }
-
-  Future<List<String>> _getManualFolders() async {
-    final pending = _manualFolders ??= _loadManualFolders();
-    try {
-      return await pending;
-    } catch (_) {
-      if (identical(_manualFolders, pending)) _manualFolders = null;
-      rethrow;
-    }
-  }
-
-  Future<List<String>> _loadManualFolders() async {
-    try {
-      final saved = _persistFolders
-          ? await _preferences.getStringList(_recordingFoldersKey)
-          : null;
-      return [...?saved?.where((path) => path.isNotEmpty), ?_initialFolder];
-    } on TypeError {
-      return [?_initialFolder];
-    }
+    return pending;
   }
 
   Future<bool> _addFolder(String path) async {
     if (path.isEmpty) return false;
-    final folders = await _getManualFolders();
-    final key = _directoryKey(Directory(path).absolute.path);
-    if (folders.any(
-      (folder) => _directoryKey(Directory(folder).absolute.path) == key,
-    )) {
-      return false;
+    final folders = _manualFolders;
+    final key = await _canonicalDirectoryKey(Directory(path).absolute);
+    final wasHidden = _settings.hiddenRecordingFolders.contains(key);
+    var alreadyAdded = false;
+    for (final folder in folders) {
+      if (await _canonicalDirectoryKey(Directory(folder).absolute) == key) {
+        alreadyAdded = true;
+        break;
+      }
     }
-    final updated = [...folders, path];
-    if (_persistFolders) {
-      await _preferences.setStringList(_recordingFoldersKey, updated);
+    if (alreadyAdded && !wasHidden) return false;
+    if (!alreadyAdded) {
+      await _settings.setRecordingFolders([...folders, path]);
+      _index = null;
     }
-    _manualFolders = Future.value(updated);
+    // Save the manual entry first so a failed restore still leaves it hidden.
+    if (wasHidden) await _clearExclusion(key);
     return true;
+  }
+
+  Future<RecordingFolderRemoval?> _removeFolder(String path) async {
+    if (path.isEmpty) return null;
+    final hiddenFolders = _settings.hiddenRecordingFolders;
+    final key =
+        _index?.folders[path]?.root.canonicalKey ??
+        await _canonicalDirectoryKey(Directory(path).absolute);
+    if (hiddenFolders.contains(key)) return null;
+    await _saveHiddenFolders({...hiddenFolders, key});
+    return _removals[key] = RecordingFolderRemoval._(key);
+  }
+
+  Future<void> _clearExclusion(String key) async {
+    final hidden = {..._settings.hiddenRecordingFolders}..remove(key);
+    await _saveHiddenFolders(hidden);
+    _removals.remove(key);
+  }
+
+  Future<void> _saveHiddenFolders(Set<String> folders) async {
+    await _settings.setHiddenRecordingFolders(folders);
+    _index = null;
   }
 
   Future<void> _ensureSources({required bool discover}) async {
@@ -298,16 +350,21 @@ typedef _RecordingRoot = ({
 });
 
 final class _RecordingIndex {
-  _RecordingIndex(this.folders, this.excludedKey, this.hasUnreadableRoots);
+  _RecordingIndex(
+    this.folders,
+    String? excludedKey,
+    Set<String> hiddenFolders,
+    this.hasUnreadableRoots,
+  ) : skippedDirectories = {
+        for (final folder in folders.values) folder.root.canonicalKey,
+        ...hiddenFolders,
+        ?excludedKey,
+      };
 
   final Map<String, _IndexedRecordingFolder> folders;
-  final String? excludedKey;
   final bool hasUnreadableRoots;
+  final Set<String> skippedDirectories;
   late final watchRoots = List<String>.unmodifiable(folders.keys);
-  late final skippedDirectories = {
-    for (final folder in folders.values) folder.root.canonicalKey,
-    ?excludedKey,
-  };
 }
 
 final class _IndexedRecordingFolder {
@@ -360,6 +417,7 @@ final class _IndexedRecordingFolder {
 Future<_RecordingIndex> _indexRecordingFolders(
   List<GameplayRecordingSource> sources, {
   required DateTime cutoff,
+  required Set<String> hiddenFolders,
   Directory? excludedDirectory,
   bool Function()? isCancelled,
 }) async {
@@ -378,6 +436,7 @@ Future<_RecordingIndex> _indexRecordingFolders(
     try {
       if (!await root.exists()) continue;
       final canonicalKey = await _canonicalDirectoryKey(root);
+      if (hiddenFolders.contains(canonicalKey)) continue;
       if (excludedPrefix != null &&
           (canonicalKey == excludedKey ||
               canonicalKey.startsWith(excludedPrefix))) {
@@ -399,6 +458,7 @@ Future<_RecordingIndex> _indexRecordingFolders(
         root.directory.path: _IndexedRecordingFolder(root),
     },
     excludedKey,
+    hiddenFolders,
     hasUnreadableFolders,
   );
   await Future.wait([
