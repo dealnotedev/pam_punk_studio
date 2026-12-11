@@ -485,7 +485,7 @@ void main() {
       final obsSection = find.byKey(ValueKey(obs.path), skipOffstage: false);
       final removeObs = find.descendant(
         of: obsSection,
-        matching: find.byTooltip(
+        matching: find.bySemanticsLabel(
           'Remove folder from gallery',
           skipOffstage: false,
         ),

@@ -549,7 +549,9 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   final openVideo = find.byTooltip('Open video (Ctrl+O)');
   final explorerButton = find.text('1 video');
   final compactExplorerButton = find.text('1');
-  final removeFolderButton = find.byTooltip('Remove folder from gallery');
+  final removeFolderButton = find.bySemanticsLabel(
+    'Remove folder from gallery',
+  );
   final removeFolderIcon = find.descendant(
     of: removeFolderButton,
     matching: findPunkGlyph(PunkGlyph.close),
@@ -625,6 +627,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     final compact = width == 300;
     expect(explorerButton, compact ? findsNothing : findsOneWidget);
     expect(compactExplorerButton, compact ? findsOneWidget : findsNothing);
+    expect(find.byTooltip('Remove folder from gallery'), findsNothing);
     expect(removeFolderButton, compact ? findsNothing : findsOneWidget);
     expect(removeFolderIcon, compact ? findsNothing : findsOneWidget);
     final folderButton = find.ancestor(

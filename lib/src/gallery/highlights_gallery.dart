@@ -961,15 +961,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           ),
           if (!compactButton) ...[
             const SizedBox(width: 6),
-            CustomButton(
-              text: '',
-              tooltip: l10n.highlightsRemoveFolder,
-              style: CustomButtonStyle.secondary,
-              prefixIcon: PunkGlyph.close,
-              padding: const EdgeInsets.all(7),
-              onTap: widget.enabled
-                  ? () => unawaited(_removeFolder(folder.path))
-                  : null,
+            Semantics(
+              label: l10n.highlightsRemoveFolder,
+              child: CustomButton(
+                text: '',
+                style: CustomButtonStyle.secondary,
+                prefixIcon: PunkGlyph.close,
+                padding: const EdgeInsets.all(7),
+                onTap: widget.enabled
+                    ? () => unawaited(_removeFolder(folder.path))
+                    : null,
+              ),
             ),
           ],
         ],
