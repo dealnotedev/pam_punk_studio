@@ -122,7 +122,7 @@ void main() {
     expect(find.text('Maximize'), findsOneWidget);
     await mouse.removePointer();
 
-    final title = find.text('PAM PUNK STUDIO');
+    final title = find.text('PAM PUNK');
     const dragOffset = Offset(35, 0);
     await tester.dragFrom(tester.getCenter(title), dragOffset);
     await tester.drag(header, dragOffset);

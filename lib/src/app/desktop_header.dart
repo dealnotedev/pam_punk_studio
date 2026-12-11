@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../l10n/l10n.dart';
 import 'ui/ripple_icon.dart';
 import 'ui/themes.dart';
+import 'ui/trim_range_wordmark.dart';
 
 class DesktopFrame extends StatelessWidget {
   const DesktopFrame({
@@ -87,45 +88,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
     final iconRadius = BorderRadius.circular(8);
     final title = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: theme.colorScheme.secondary.withValues(alpha: 0.13),
-              shape: const BeveledRectangleBorder(
-                borderRadius: BorderRadius.only(
-                  topRight: Radius.circular(8),
-                  bottomLeft: Radius.circular(8),
-                ),
-              ),
-            ),
-            child: SizedBox.square(
-              dimension: 25,
-              child: PunkIcon(
-                PunkGlyph.lightning,
-                size: 20,
-                color: theme.colorScheme.secondary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              l10n.appTitle.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: theme.textColorPrimary,
-                fontSize: 16,
-                letterSpacing: 0.45,
-                fontWeight: FontWeight.w800,
-                fontStyle: FontStyle.italic,
-              ),
-            ),
-          ),
-        ],
-      ),
+      child: TrimRangeWordmark(title: l10n.appTitle),
     );
     final toolbar = Container(
       height: 42,

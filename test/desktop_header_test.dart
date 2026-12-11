@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/desktop_header.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/app/ui/trim_range_wordmark.dart';
 
 import 'punk_glyph_finder.dart';
 
@@ -34,7 +36,9 @@ void main() {
     final maximize = find.byTooltip('Maximize');
     final restore = find.byTooltip('Restore down');
     final close = find.byTooltip('Close');
-    final title = find.text('PAM PUNK STUDIO');
+    final title = find.byType(TrimRangeWordmark);
+    expect(tester.getSize(find.byType(DesktopHeader)).height, 42);
+    expect(title, findsOneWidget);
     expect(
       find.ancestor(of: title, matching: find.byType(Material)),
       findsOneWidget,
@@ -42,6 +46,10 @@ void main() {
     expect(
       DefaultTextStyle.of(tester.element(title)).style.decoration,
       isNot(TextDecoration.underline),
+    );
+    expect(
+      find.bySemanticsLabel(RegExp(r'^Pam Punk Studio$', caseSensitive: false)),
+      findsOneWidget,
     );
 
     void expectIcon(Finder control, PunkGlyph icon) {
@@ -96,6 +104,45 @@ void main() {
     ]);
   });
 
+  testWidgets('the wordmark frames the name in both themes', (tester) async {
+    for (final theme in [Themes.light, Themes.dark]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) =>
+              DesktopFrame(customFrame: false, child: child!),
+          home: const SizedBox.expand(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final wordmark = find.byType(TrimRangeWordmark);
+      final trimRange = find.descendant(
+        of: wordmark,
+        matching: find.byType(CustomPaint),
+      );
+      expect(trimRange, findsOneWidget);
+      final range = tester.getRect(trimRange);
+      final name = tester.getRect(find.text('PAM PUNK'));
+      final studio = tester.getRect(find.text('STUDIO'));
+      expect(range.left, lessThan(name.left));
+      expect(range.right, greaterThan(name.right));
+      expect(range.bottom, greaterThan(name.bottom));
+      expect(studio.left, greaterThan(range.right));
+
+      final scheme = theme.colorScheme;
+      expect(
+        trimRange,
+        paints
+          ..path(color: scheme.primary, style: PaintingStyle.stroke)
+          ..line(color: scheme.primary.withValues(alpha: 0.65))
+          ..path(color: scheme.secondary, style: PaintingStyle.fill),
+      );
+    }
+  });
+
   testWidgets('the export folder action highlights and works above a dialog', (
     tester,
   ) async {
@@ -135,9 +182,10 @@ void main() {
           widget.message == 'Open export folder in File Explorer',
     );
     final exportLabel = find.text('Exported videos');
-    final title = find.text('PAM PUNK STUDIO');
+    final title = find.byType(TrimRangeWordmark);
 
     void expectExportFolderBesideTitle() {
+      expect(tester.getSize(find.byType(DesktopHeader)).height, 42);
       expect(
         tester.getTopLeft(exportFolder).dx - tester.getTopRight(title).dx,
         closeTo(16, 1),
