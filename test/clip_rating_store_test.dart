@@ -60,7 +60,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 2);
+      expect(await database.getVersion(), 3);
       final row = (await database.query('clips')).single;
       expect(row, {
         'id': isA<int>(),
@@ -79,6 +79,7 @@ void main() {
         'video_codec': 'h264',
         'has_audio': 1,
         'rotation_degrees': 90,
+        'recycled_at_us': null,
       });
     },
   );
@@ -294,15 +295,184 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 2);
+      expect(await upgraded.getVersion(), 3);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
       expect(saved['duration_us'], 26000025);
       expect(saved['video_codec'], 'h264');
+      expect(saved['recycled_at_us'], isNull);
       expect((await upgraded.query('clip_tags')).single['clip_id'], 12);
     },
   );
+
+  test('upgrading a version two catalog preserves its annotations', () async {
+    final source = await ClipRatingSource.fromVideo(
+      await createVideo('legacy.mp4'),
+    );
+    sqfliteFfiInit();
+    final legacy = await databaseFactoryFfi.openDatabase(
+      databasePath,
+      options: OpenDatabaseOptions(
+        version: 2,
+        onCreate: (db, _) async {
+          await db.execute(_versionOneClipsSchema);
+          await db.execute('''
+            CREATE TABLE tags (
+              id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+              name_key TEXT NOT NULL UNIQUE
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE clip_tags (
+              clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+              tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+              position INTEGER NOT NULL,
+              PRIMARY KEY (clip_id, tag_id), UNIQUE (clip_id, position)
+            )
+          ''');
+        },
+      ),
+    );
+    try {
+      await legacy.insert('clips', {
+        'id': 17,
+        'path': source.path,
+        'path_key': source.pathKey,
+        'size_bytes': source.sizeBytes,
+        'modified_at_us': source.modifiedAt.microsecondsSinceEpoch,
+        'rating': 8,
+        'duration_us': 26000025,
+        'has_audio': 1,
+        'rotation_degrees': 90,
+      });
+      await legacy.insert('tags', {
+        'id': 4,
+        'name': 'Archive',
+        'name_key': 'archive',
+      });
+      await legacy.insert('clip_tags', {
+        'clip_id': 17,
+        'tag_id': 4,
+        'position': 0,
+      });
+    } finally {
+      await legacy.close();
+    }
+
+    final store = openStore();
+    await store.ensureOpen();
+    expect(store.annotatedClips.value.single, (
+      id: 17,
+      path: source.path,
+      key: source.fileKey,
+      rating: 8,
+      tags: store.tags.value[source.fileKey]!,
+      recycledAt: null,
+    ));
+    expect(store.tags.value[source.fileKey], ['Archive']);
+    await store.markRecycled(source.fileKey);
+    expect(store.annotatedClips.value.single.recycledAt, isNotNull);
+  });
+
+  test('recycle markers survive reopening and clear on restoration', () async {
+    final tagged = await ClipRatingSource.fromVideo(
+      await createVideo('tagged.mp4'),
+    );
+    final unrated = await ClipRatingSource.fromVideo(
+      await createVideo('empty.mp4'),
+    );
+    final store = openStore();
+    await store.saveTags(tagged, ['Archive']);
+    await store.toggleRating(unrated, 6);
+    await store.toggleRating(unrated, 6);
+    await store.markRecycled(tagged.fileKey);
+    final recycled = store.annotatedClips.value.single;
+    expect(recycled.key, tagged.fileKey);
+    expect(recycled.recycledAt, isNotNull);
+    await store.close();
+
+    final reopened = openStore();
+    await reopened.ensureOpen();
+    expect(
+      reopened.annotatedClips.value.single.recycledAt,
+      recycled.recycledAt,
+    );
+    expect(reopened.annotatedClips.value.single.tags, ['Archive']);
+    await reopened.clearRecycled(recycled);
+    expect(reopened.annotatedClips.value.single.recycledAt, isNull);
+  });
+
+  test('relink moves annotations and retains the same catalog ID', () async {
+    final oldFile = await ClipRatingSource.fromVideo(
+      await createVideo('old.mp4'),
+    );
+    final newFile = await ClipRatingSource.fromVideo(
+      await createVideo('new.mp4'),
+    );
+    final store = openStore();
+    await store.toggleRating(oldFile, 7);
+    await store.saveTags(oldFile, ['Archive', 'Favorites']);
+    final original = store.annotatedClips.value.single;
+    await store.toggleRating(newFile, 3);
+    await store.toggleRating(newFile, 3);
+
+    await store.relink(original, newFile);
+    final relinked = store.annotatedClips.value.single;
+    expect(relinked.id, original.id);
+    expect(relinked.key, newFile.fileKey);
+    expect(relinked.path, newFile.path);
+    expect(relinked.recycledAt, isNull);
+    expect(store.ratings.value, {newFile.fileKey: 7});
+    expect(store.ratedClipPaths(), {newFile.fileKey: newFile.path});
+    expect(store.tags.value, {
+      newFile.fileKey: ['Archive', 'Favorites'],
+    });
+    expect((await store.readMetadata(oldFile)).rating, isNull);
+    await expectLater(store.removeFromCatalog(original), throwsStateError);
+    expect((await store.readMetadata(newFile)).tags, ['Archive', 'Favorites']);
+  });
+
+  test('relink protects existing annotations at the destination', () async {
+    final oldFile = await ClipRatingSource.fromVideo(
+      await createVideo('old.mp4'),
+    );
+    final newFile = await ClipRatingSource.fromVideo(
+      await createVideo('new.mp4'),
+    );
+    final store = openStore();
+    await store.toggleRating(oldFile, 7);
+    final original = store.annotatedClips.value.single;
+    await store.saveTags(newFile, ['Existing']);
+
+    await expectLater(
+      store.relink(original, newFile),
+      throwsA(isA<CatalogRelinkConflict>()),
+    );
+    expect((await store.readMetadata(oldFile)).rating, 7);
+    expect((await store.readMetadata(newFile)).tags, ['Existing']);
+  });
+
+  test('removing a catalog entry retains the file and reusable tags', () async {
+    final source = await ClipRatingSource.fromVideo(
+      await createVideo('clip.mp4'),
+    );
+    final store = openStore();
+    await store.toggleRating(source, 7);
+    await store.saveTags(source, ['Archive']);
+
+    await store.removeFromCatalog(store.annotatedClips.value.single);
+    expect(store.annotatedClips.value, isEmpty);
+    expect(store.ratings.value, isEmpty);
+    expect(store.tags.value, isEmpty);
+    final metadata = await store.readMetadata(source);
+    expect(metadata.rating, isNull);
+    expect(metadata.tags, isEmpty);
+    expect(await File(source.path).exists(), isTrue);
+    expect(await store.readTagSuggestions(), [
+      (name: 'Archive', usageCount: 0),
+    ]);
+  });
 }
 
 const _versionOneClipsSchema = '''

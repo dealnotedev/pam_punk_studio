@@ -28,6 +28,7 @@ class HighlightsGalleryController
   final Duration _reconciliationInterval;
   final Duration _fallbackInterval;
   final _watchers = <String, StreamSubscription<FileSystemEvent>>{};
+  final _scanUpdates = ValueNotifier(0);
   Map<String, Set<String>> _pendingChanges = {};
   int _pendingPathCount = 0;
   Timer? _debounceTimer;
@@ -55,6 +56,9 @@ class HighlightsGalleryController
 
   /// The folder path during its synchronous removal notification.
   String? get publishingRemovedFolderPath => _publishingRemovedFolderPath;
+
+  /// Includes complete scans that leave the visible recording list unchanged.
+  Listenable get scanUpdates => _scanUpdates;
 
   bool get _automatic => _started && _active && !_disposed;
 
@@ -142,7 +146,9 @@ class HighlightsGalleryController
           _scheduleWatchRetry();
         }
         _scheduleRecordingCheck();
-        if (!_sameScan(value, next)) value = next;
+        final changed = !_sameScan(value, next);
+        if (changed) value = next;
+        if (!_disposed && (full || changed)) _scanUpdates.value++;
       }
     } catch (_) {
       if (!_disposed) {
@@ -400,6 +406,7 @@ class HighlightsGalleryController
   @override
   void dispose() {
     _disposed = true;
+    _scanUpdates.dispose();
     _cancelAutomaticTimers();
     for (final path in _watchers.keys.toList()) {
       _cancelWatch(path);

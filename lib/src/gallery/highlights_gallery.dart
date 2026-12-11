@@ -19,6 +19,7 @@ import '../app/ui/themes.dart';
 import '../app/ui/video_recycle_drag.dart';
 import '../app/ui/workspace_toolbar.dart';
 import '../catalog/clip_file_key.dart';
+import '../catalog/clip_rating_store.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
@@ -27,6 +28,7 @@ import 'clip_rating_badge.dart';
 import 'gallery_hover_playback.dart';
 import 'gameplay_recording_library.dart';
 import 'highlights_gallery_controller.dart';
+import 'missing_clips_section.dart';
 import 'rated_clip_sort_toggle.dart';
 
 class HighlightsGallery extends StatefulWidget {
@@ -42,6 +44,12 @@ class HighlightsGallery extends StatefulWidget {
     this.ratings,
     this.ratedClipPaths,
     this.tags,
+    this.missingClips,
+    this.onLocateMissingClip,
+    this.onSearchMissingClip,
+    this.onRemoveMissingClip,
+    this.busyMissingClipId,
+    this.showMissingClipActions = true,
     this.onPickVideo,
     this.homeNotice,
     this.enabled = true,
@@ -75,6 +83,12 @@ class HighlightsGallery extends StatefulWidget {
   final Map<ClipFileKey, String> Function()? ratedClipPaths;
 
   final ValueListenable<Map<ClipFileKey, List<String>>>? tags;
+  final ValueListenable<List<CatalogClip>>? missingClips;
+  final ValueChanged<CatalogClip>? onLocateMissingClip;
+  final ValueChanged<CatalogClip>? onSearchMissingClip;
+  final ValueChanged<CatalogClip>? onRemoveMissingClip;
+  final int? busyMissingClipId;
+  final bool showMissingClipActions;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
   final bool enabled;
@@ -305,7 +319,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     setState(() => _replaceVisibleScan(next, recycledPath: recycledPath));
   }
 
-  void _replaceVisibleScan(GameplayRecordingScan? scan, {String? recycledPath}) {
+  void _replaceVisibleScan(
+    GameplayRecordingScan? scan, {
+    String? recycledPath,
+  }) {
     _visibleScan = scan;
     final folders = {
       for (final folder in scan?.folders ?? const <GameplayRecordingFolder>[])
@@ -328,7 +345,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       return;
     }
 
-    final paths = widget.ratedClipPaths?.call() ?? const <ClipFileKey, String>{};
+    final paths =
+        widget.ratedClipPaths?.call() ?? const <ClipFileKey, String>{};
     final scanned = <ClipFileKey, GameplayRecordingClip>{};
     final scannedPaths = <String>{};
     for (final folder in _visibleScan?.folders ?? const []) {
@@ -709,6 +727,16 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return _covers[clip] = cover;
   }
 
+  Future<File?>? _cachedMissingCover(CatalogClip clip) {
+    for (final entry in _covers.entries) {
+      final source = entry.key;
+      if (clipFileKey(source.path, source.size, source.modified) == clip.key) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
   Future<void> _recycleClip(_GalleryCardLocation card) async {
     final recycle = widget.onRecycleClip;
     if (recycle == null || _recyclingPath != null || !widget.enabled) return;
@@ -863,6 +891,25 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         sliver: SliverToBoxAdapter(child: notice),
                       ),
                     if (warning != null) SliverToBoxAdapter(child: warning),
+                    if (widget.missingClips case final missingClips?)
+                      ValueListenableBuilder<List<CatalogClip>>(
+                        valueListenable: missingClips,
+                        builder: (context, clips, _) => MissingClipsSection(
+                          clips: clips,
+                          cachedCover: _cachedMissingCover,
+                          showActions: widget.showMissingClipActions,
+                          onLocate: widget.enabled
+                              ? widget.onLocateMissingClip
+                              : null,
+                          onSearch: widget.enabled
+                              ? widget.onSearchMissingClip
+                              : null,
+                          onRemove: widget.enabled
+                              ? widget.onRemoveMissingClip
+                              : null,
+                          busyClipId: widget.busyMissingClipId,
+                        ),
+                      ),
                     if (_ratedClips.isNotEmpty)
                       _buildRatedSection(
                         context,
@@ -987,9 +1034,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 size: 16,
                 padding: 6,
                 borderRadius: BorderRadius.circular(8),
-                onTap: _initialScan
-                    ? null
-                    : () => unawaited(_refreshGallery()),
+                onTap: _initialScan ? null : () => unawaited(_refreshGallery()),
                 iconWidget: PunkIcon(
                   PunkGlyph.refresh,
                   size: 16,

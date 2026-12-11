@@ -9,6 +9,21 @@ import 'clip_tags.dart';
 
 typedef ClipCatalogMetadata = ({int? rating, List<String> tags});
 
+typedef CatalogClip = ({
+  int id,
+  String path,
+  ClipFileKey key,
+  int? rating,
+  List<String> tags,
+  DateTime? recycledAt,
+});
+
+class CatalogRelinkConflict implements Exception {
+  const CatalogRelinkConflict(this.path);
+
+  final String path;
+}
+
 /// The file version and video properties captured when the clip was opened.
 class ClipRatingSource {
   ClipRatingSource({
@@ -49,6 +64,8 @@ class ClipRatingStore {
   final _ratings = ValueNotifier<Map<ClipFileKey, int>>(const {});
   Map<ClipFileKey, String> _ratedClipPaths = const {};
   final _tags = ValueNotifier<Map<ClipFileKey, List<String>>>(const {});
+  final _annotatedClips = ValueNotifier<List<CatalogClip>>(const []);
+  final _clipsByKey = <ClipFileKey, CatalogClip>{};
   Database? _database;
   Future<void> _pending = Future<void>.value();
   Future<void>? _closing;
@@ -63,6 +80,11 @@ class ClipRatingStore {
 
   /// A snapshot of the persisted tags in display order, keyed by file version.
   ValueListenable<Map<ClipFileKey, List<String>>> get tags => _tags;
+
+  /// Rated or tagged clips, including those sent to the Recycle Bin.
+  ValueListenable<List<CatalogClip>> get annotatedClips => _annotatedClips;
+
+  Future<void> get pendingWrite => _pending;
 
   Future<void> ensureOpen() => _useDatabase((_) async {});
 
@@ -81,7 +103,7 @@ class ClipRatingStore {
           WHERE clips.path_key = ? AND clips.size_bytes = ?
             AND clips.modified_at_us = ?
           ORDER BY clip_tags.position
-        ''', _sourceKey(source));
+        ''', _keyArguments(source.fileKey));
         return (
           rating: rows.firstOrNull?['rating'] as int?,
           tags: _tagNames(rows),
@@ -109,37 +131,18 @@ class ClipRatingStore {
   Future<int?> toggleRating(ClipRatingSource source, int stars) async {
     RangeError.checkValueInInterval(stars, 1, 10, 'stars');
     return _useDatabase((db) async {
-      final rating = await db.transaction((txn) async {
-        final row = await _findClip(txn, source);
+      final clip = await db.transaction((txn) async {
+        final row = await _findClip(txn, source.fileKey);
         final rating = row?['rating'] == stars ? null : stars;
         final values = _videoProperties(source)..['rating'] = rating;
-        if (row == null) {
-          await txn.insert('clips', values);
-        } else {
-          await txn.update(
-            'clips',
-            values,
-            where: 'id = ?',
-            whereArgs: [row['id']],
-          );
+        final id = row?['id'] as int? ?? await txn.insert('clips', values);
+        if (row != null) {
+          await txn.update('clips', values, where: 'id = ?', whereArgs: [id]);
         }
-        return rating;
+        return _readAnnotation(txn, id);
       });
-      final key = source.fileKey;
-      if (_ratings.value[key] != rating) {
-        final updatedRatings = Map<ClipFileKey, int>.of(_ratings.value);
-        final updatedPaths = Map<ClipFileKey, String>.of(_ratedClipPaths);
-        if (rating == null) {
-          updatedRatings.remove(key);
-          updatedPaths.remove(key);
-        } else {
-          updatedRatings[key] = rating;
-          updatedPaths[key] = source.path;
-        }
-        _ratedClipPaths = Map.unmodifiable(updatedPaths);
-        _ratings.value = Map.unmodifiable(updatedRatings);
-      }
-      return rating;
+      _replaceAnnotation(source.fileKey, clip);
+      return clip?.rating;
     });
   }
 
@@ -147,9 +150,9 @@ class ClipRatingStore {
   Future<List<String>> saveTags(ClipRatingSource source, List<String> tags) {
     final names = normalizeClipTags(tags);
     return _useDatabase((db) async {
-      final saved = await db.transaction((txn) async {
-        final row = await _findClip(txn, source);
-        if (row == null && names.isEmpty) return const <String>[];
+      final clip = await db.transaction((txn) async {
+        final row = await _findClip(txn, source.fileKey);
+        if (row == null && names.isEmpty) return null;
         final clipId =
             row?['id'] as int? ??
             await txn.insert('clips', _videoProperties(source));
@@ -177,37 +180,183 @@ class ClipRatingStore {
           );
         }
         await batch.commit(noResult: true);
-        final rows = await txn.rawQuery(
-          '''
-          SELECT tags.name FROM clip_tags
-          JOIN tags ON tags.id = clip_tags.tag_id
-          WHERE clip_tags.clip_id = ? ORDER BY clip_tags.position
-        ''',
-          [clipId],
-        );
-        return _tagNames(rows);
+        return _readAnnotation(txn, clipId);
       });
-      final key = source.fileKey;
-      if (!listEquals(_tags.value[key] ?? const [], saved)) {
-        final updatedTags = Map<ClipFileKey, List<String>>.of(_tags.value);
-        if (saved.isEmpty) {
-          updatedTags.remove(key);
-        } else {
-          updatedTags[key] = saved;
-        }
-        _tags.value = Map.unmodifiable(updatedTags);
-      }
-      return saved;
+      _replaceAnnotation(source.fileKey, clip);
+      return clip?.tags ?? const [];
     });
+  }
+
+  /// Records a successful Recycle Bin move for this file version.
+  Future<void> markRecycled(ClipFileKey key) => _useDatabase((db) async {
+    final clip = await db.transaction((txn) async {
+      final row = await _findClip(txn, key);
+      if (row == null) return null;
+      final id = row['id'] as int;
+      await txn.update(
+        'clips',
+        {'recycled_at_us': DateTime.now().microsecondsSinceEpoch},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      return _readAnnotation(txn, id);
+    });
+    _replaceAnnotation(key, clip);
+  });
+
+  /// Clears the marker observed before verifying that the file was restored.
+  Future<void> clearRecycled(CatalogClip clip) => _useDatabase((db) async {
+    if (clip.recycledAt == null) return;
+    final restored = await db.transaction((txn) async {
+      final count = await txn.update(
+        'clips',
+        {'recycled_at_us': null},
+        where: _clipMatch(clip),
+        whereArgs: _clipArguments(clip),
+      );
+      return count == 0 ? null : _readAnnotation(txn, clip.id);
+    });
+    if (restored != null) _replaceAnnotation(clip.key, restored);
+  });
+
+  /// Attaches this clip's annotations to a replacement file version.
+  Future<void> relink(CatalogClip clip, ClipRatingSource source) =>
+      _useDatabase((db) async {
+        final relinked = await db.transaction((txn) async {
+          final destination = await _findClip(txn, source.fileKey);
+          if (destination case {'id': final int id} when id != clip.id) {
+            if (await _readAnnotation(txn, id) != null) {
+              throw CatalogRelinkConflict(source.path);
+            }
+            await txn.delete('clips', where: 'id = ?', whereArgs: [id]);
+          }
+          final count = await txn.update(
+            'clips',
+            _videoProperties(source)..['recycled_at_us'] = null,
+            where: _clipMatch(clip),
+            whereArgs: _clipArguments(clip),
+          );
+          if (count == 0) throw StateError('The catalog entry has changed.');
+          return _readAnnotation(txn, clip.id);
+        });
+        _replaceAnnotation(clip.key, relinked);
+      });
+
+  /// Removes the catalog record and its tag links.
+  Future<void> removeFromCatalog(CatalogClip clip) => _useDatabase((db) async {
+    final count = await db.delete(
+      'clips',
+      where: _clipMatch(clip),
+      whereArgs: _clipArguments(clip),
+    );
+    if (count == 0) throw StateError('The catalog entry has changed.');
+    _replaceAnnotation(clip.key, null);
+  });
+
+  void _replaceAnnotation(ClipFileKey key, CatalogClip? clip) {
+    final previous = _clipsByKey[key];
+    if (clip != null &&
+        previous != null &&
+        listEquals(clip.tags, previous.tags)) {
+      clip = (
+        id: clip.id,
+        path: clip.path,
+        key: clip.key,
+        rating: clip.rating,
+        tags: previous.tags,
+        recycledAt: clip.recycledAt,
+      );
+    }
+    if (previous == clip) return;
+    if (clip == null || clip.key != key) _clipsByKey.remove(key);
+    if (clip != null) _clipsByKey[clip.key] = clip;
+    _publishAnnotations();
+  }
+
+  void _publishAnnotations() {
+    final clips = _clipsByKey.values;
+    final ratings = <ClipFileKey, int>{};
+    final paths = <ClipFileKey, String>{};
+    final tags = <ClipFileKey, List<String>>{};
+    for (final clip in clips) {
+      if (clip.rating case final int rating) {
+        ratings[clip.key] = rating;
+        paths[clip.key] = clip.path;
+      }
+      if (clip.tags.isNotEmpty) tags[clip.key] = clip.tags;
+    }
+    _ratedClipPaths = Map.unmodifiable(paths);
+    if (!mapEquals(_ratings.value, ratings)) {
+      _ratings.value = Map.unmodifiable(ratings);
+    }
+    if (!mapEquals(_tags.value, tags)) _tags.value = Map.unmodifiable(tags);
+    _annotatedClips.value = List.unmodifiable(clips);
+  }
+
+  static Future<CatalogClip?> _readAnnotation(
+    DatabaseExecutor database,
+    int id,
+  ) async => (await _readAnnotations(database, id: id)).firstOrNull;
+
+  static Future<List<CatalogClip>> _readAnnotations(
+    DatabaseExecutor database, {
+    int? id,
+  }) async {
+    final rows = await database.rawQuery(
+      '''
+      SELECT clips.id, clips.path, clips.path_key, clips.size_bytes,
+        clips.modified_at_us, clips.rating, clips.recycled_at_us, tags.name
+      FROM clips
+      LEFT JOIN clip_tags ON clip_tags.clip_id = clips.id
+      LEFT JOIN tags ON tags.id = clip_tags.tag_id
+      WHERE (clips.rating IS NOT NULL OR clip_tags.clip_id IS NOT NULL)
+        ${id == null ? '' : 'AND clips.id = ?'}
+      ORDER BY clips.id, clip_tags.position
+    ''',
+      [?id],
+    );
+    final byClip = <int, List<Map<String, Object?>>>{};
+    for (final row in rows) {
+      byClip.putIfAbsent(row['id'] as int, () => []).add(row);
+    }
+    return [for (final group in byClip.values) _annotationFromRows(group)];
+  }
+
+  static CatalogClip _annotationFromRows(List<Map<String, Object?>> rows) {
+    final first = rows.first;
+    final recycledAtUs = first['recycled_at_us'] as int?;
+    return (
+      id: first['id'] as int,
+      path: first['path'] as String,
+      key: _fileKeyFromRow(first),
+      rating: first['rating'] as int?,
+      tags: _tagNames(rows),
+      recycledAt: recycledAtUs == null
+          ? null
+          : DateTime.fromMicrosecondsSinceEpoch(recycledAtUs, isUtc: true),
+    );
   }
 
   static List<String> _tagNames(List<Map<String, Object?>> rows) =>
       List.unmodifiable(rows.map((row) => row['name']).whereType<String>());
 
-  static List<Object> _sourceKey(ClipRatingSource source) => [
-    source.fileKey.pathKey,
-    source.fileKey.sizeBytes,
-    source.fileKey.modifiedAtUs,
+  static const _keyMatch =
+      'path_key = ? AND size_bytes = ? AND modified_at_us = ?';
+
+  static String _clipMatch(CatalogClip clip) =>
+      'id = ? AND $_keyMatch AND '
+      '${clip.recycledAt == null ? 'recycled_at_us IS NULL' : 'recycled_at_us = ?'}';
+
+  static List<Object> _keyArguments(ClipFileKey key) => [
+    key.pathKey,
+    key.sizeBytes,
+    key.modifiedAtUs,
+  ];
+
+  static List<Object> _clipArguments(CatalogClip clip) => [
+    clip.id,
+    ..._keyArguments(clip.key),
+    ?clip.recycledAt?.microsecondsSinceEpoch,
   ];
 
   static ClipFileKey _fileKeyFromRow(Map<String, Object?> row) => (
@@ -238,13 +387,13 @@ class ClipRatingStore {
 
   Future<Map<String, Object?>?> _findClip(
     DatabaseExecutor database,
-    ClipRatingSource source,
+    ClipFileKey key,
   ) async {
     final rows = await database.query(
       'clips',
       columns: ['id', 'rating'],
-      where: 'path_key = ? AND size_bytes = ? AND modified_at_us = ?',
-      whereArgs: _sourceKey(source),
+      where: _keyMatch,
+      whereArgs: _keyArguments(key),
     );
     return rows.firstOrNull;
   }
@@ -269,6 +418,7 @@ class ClipRatingStore {
       _database = null;
       _ratings.dispose();
       _tags.dispose();
+      _annotatedClips.dispose();
     }
   });
 
@@ -277,7 +427,7 @@ class ClipRatingStore {
     final database = await (_factory ?? _defaultFactory).openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
@@ -288,6 +438,11 @@ class ClipRatingStore {
         ),
         onUpgrade: (db, oldVersion, _) async {
           if (oldVersion < 2) await _createTagsSchema(db);
+          if (oldVersion < 3) {
+            await db.execute(
+              'ALTER TABLE clips ADD COLUMN recycled_at_us INTEGER',
+            );
+          }
         },
         onCreate: (db, _) async {
           await db.execute('''
@@ -310,6 +465,7 @@ class ClipRatingStore {
             video_codec TEXT,
             has_audio INTEGER NOT NULL CHECK (has_audio IN (0, 1)),
             rotation_degrees INTEGER NOT NULL,
+            recycled_at_us INTEGER,
             UNIQUE (path_key, size_bytes, modified_at_us)
           )
           ''');
@@ -318,35 +474,10 @@ class ClipRatingStore {
       ),
     );
     try {
-      final ratingRows = await database.query(
-        'clips',
-        columns: ['path', 'path_key', 'size_bytes', 'modified_at_us', 'rating'],
-        where: 'rating IS NOT NULL',
-      );
-      final tagRows = await database.rawQuery('''
-        SELECT clips.path_key, clips.size_bytes, clips.modified_at_us, tags.name
-        FROM clip_tags
-        JOIN clips ON clips.id = clip_tags.clip_id
-        JOIN tags ON tags.id = clip_tags.tag_id
-        ORDER BY clip_tags.clip_id, clip_tags.position
-      ''');
-      final tags = <ClipFileKey, List<String>>{};
-      for (final row in tagRows) {
-        final names = tags.putIfAbsent(_fileKeyFromRow(row), () => []);
-        names.add(row['name'] as String);
+      for (final clip in await _readAnnotations(database)) {
+        _clipsByKey[clip.key] = clip;
       }
-      _ratedClipPaths = Map.unmodifiable({
-        for (final row in ratingRows)
-          _fileKeyFromRow(row): row['path'] as String,
-      });
-      _ratings.value = Map.unmodifiable({
-        for (final row in ratingRows)
-          _fileKeyFromRow(row): row['rating'] as int,
-      });
-      _tags.value = Map.unmodifiable({
-        for (final entry in tags.entries)
-          entry.key: List<String>.unmodifiable(entry.value),
-      });
+      _publishAnnotations();
       return database;
     } catch (_) {
       await database.close();

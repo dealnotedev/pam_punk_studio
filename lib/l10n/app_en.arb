@@ -299,6 +299,43 @@
   "highlightsAddFolderError": "Could not add the clips folder.",
   "highlightsCollapseSection": "Collapse section",
   "highlightsExpandSection": "Expand section",
+  "highlightsMissingClips": "Missing clips",
+  "highlightsLocateMissingClip": "Locate file",
+  "highlightsLocateMissingClipTooltip": "Choose the video file to relink this clip.",
+  "highlightsFindMissingClipInFolder": "Find in…",
+  "highlightsFindMissingClipInFolderTooltip": "Search a folder and its subfolders for this video.",
+  "highlightsSearchMissingClipFolder": "Search folder",
+  "highlightsSearchMissingClipNoMatches": "No matching video found in that folder.",
+  "highlightsSearchMissingClipError": "Could not search that folder. Choose another folder and try again.",
+  "highlightsSearchMissingClipChoose": "Choose a matching file",
+  "highlightsSearchMissingClipSameFile": "Same name, size, and modification time",
+  "highlightsSearchMissingClipSameName": "Same name and size",
+  "highlightsSearchMissingClipSameTime": "Same size and modification time",
+  "highlightsSearchMissingClipChanged": "The matching file changed. Search again.",
+  "highlightsRemoveMissingClip": "Remove from catalog",
+  "highlightsRemoveMissingClipTooltip": "Remove this catalog entry and its saved rating and tags.",
+  "highlightsRemoveMissingClipTitle": "Remove missing clip?",
+  "highlightsRemoveMissingClipPrompt": "Remove {fileName} and its saved rating and tags from the catalog?",
+  "@highlightsRemoveMissingClipPrompt": {
+    "placeholders": {
+      "fileName": { "type": "String" }
+    }
+  },
+  "highlightsMissingClipUpdating": "Updating catalog entry",
+  "highlightsMissingClipRelinked": "Clip relinked.",
+  "highlightsMissingClipRelinkError": "Could not relink the clip. Choose a readable video file and try again.",
+  "highlightsMissingClipRelinkConflict": "The selected video already has a catalog entry.",
+  "highlightsMissingClipRemoved": "Clip removed from the catalog.",
+  "highlightsMissingClipRemoveError": "Could not remove the clip from the catalog. Try again.",
+  "highlightsCopyMissingFolderPath": "Copy folder path {path}",
+  "@highlightsCopyMissingFolderPath": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "highlightsMissingFolderPathCopied": "Folder path copied.",
+  "highlightsMissingFolderPathCopyError": "Could not copy the folder path.",
+  "highlightsRecycleCatalogError": "Video moved to the Recycle Bin. Its catalog entry could not be updated.",
   "highlightsRatedClips": "Rated clips",
   "highlightsRatedSort": "Sort rated clips",
   "highlightsSort": "Sort",

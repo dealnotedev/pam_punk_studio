@@ -12,6 +12,7 @@ enum PunkGlyph {
   chevronDown,
   chevronRight,
   close,
+  copy,
   crosshair,
   diamond,
   document,
@@ -260,6 +261,9 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
     case PunkGlyph.close:
       draw.line([(6, 6), (18, 18)]);
       draw.line([(6, 18), (18, 6)]);
+    case PunkGlyph.copy:
+      draw.line([(4, 16), (4, 5), (6, 3), (15, 3)]);
+      draw.beveledBox(8, 7, 20, 21, 2);
     case PunkGlyph.crosshair:
       draw.outline([
         (4.5, 8),

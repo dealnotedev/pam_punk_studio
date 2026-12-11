@@ -57,8 +57,12 @@ final class ClipCatalogController extends ValueNotifier<ClipCatalogState> {
   }
 
   Future<void> retry() async {
+    if (value.loadFailed) await reload();
+  }
+
+  Future<void> reload() async {
     final video = _video;
-    if (_disposed || video == null || !value.loadFailed) return;
+    if (_disposed || video == null) return;
     await _load(video);
   }
 

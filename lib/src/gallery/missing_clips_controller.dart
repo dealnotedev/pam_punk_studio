@@ -1,0 +1,101 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../catalog/clip_file_key.dart';
+import '../catalog/clip_rating_store.dart';
+import 'missing_clip_files.dart';
+
+class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
+  MissingClipsController({
+    required this._annotatedClips,
+    required this._scanUpdates,
+    required this._clearRecycled,
+  }) : super(const []) {
+    _annotatedClips.addListener(_catalogChanged);
+    _scanUpdates.addListener(refresh);
+    refresh();
+  }
+
+  final ValueListenable<List<CatalogClip>> _annotatedClips;
+  final Listenable _scanUpdates;
+  final Future<void> Function(CatalogClip) _clearRecycled;
+  final _recycling = <ClipFileKey>{};
+  Future<void>? _check;
+  bool _requested = false;
+  bool _disposed = false;
+
+  void beginRecycle(ClipFileKey key) {
+    _recycling.add(key);
+    _publish([
+      for (final clip in value)
+        if (clip.key != key) clip,
+    ]);
+  }
+
+  void finishRecycle(ClipFileKey key) {
+    _recycling.remove(key);
+    refresh();
+  }
+
+  void refresh() {
+    if (_disposed) return;
+    _requested = true;
+    _check ??= Future<void>.microtask(_checkFiles);
+  }
+
+  void _catalogChanged() {
+    if (value.isNotEmpty) {
+      final current = {
+        for (final clip in _annotatedClips.value) clip.key: clip,
+      };
+      _publish([
+        for (final old in value)
+          if (current[old.key] case final clip?)
+            if (clip.recycledAt == null) clip,
+      ]);
+    }
+    refresh();
+  }
+
+  Future<void> _checkFiles() async {
+    try {
+      while (_requested && !_disposed) {
+        _requested = false;
+        final clips = _annotatedClips.value;
+        final result = await checkMissingClipFiles(clips);
+        if (_disposed) return;
+        if (!identical(clips, _annotatedClips.value)) continue;
+        _publish([
+          for (final clip in result.missing)
+            if (!_recycling.contains(clip.key)) clip,
+        ]);
+        for (final clip in result.restored) {
+          if (_disposed) return;
+          if (_recycling.contains(clip.key)) continue;
+          try {
+            await _clearRecycled(clip);
+          } catch (error) {
+            debugPrint(
+              'Could not update a restored clip in the catalog: $error',
+            );
+          }
+        }
+      }
+    } finally {
+      _check = null;
+    }
+  }
+
+  void _publish(List<CatalogClip> clips) {
+    if (!listEquals(value, clips)) value = List.unmodifiable(clips);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _annotatedClips.removeListener(_catalogChanged);
+    _scanUpdates.removeListener(refresh);
+    super.dispose();
+  }
+}

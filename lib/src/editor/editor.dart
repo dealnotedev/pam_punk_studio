@@ -21,6 +21,7 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../app/ui/workspace_toolbar.dart';
+import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_panel.dart';
@@ -31,6 +32,9 @@ import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
+import '../gallery/missing_clip_search.dart';
+import '../gallery/missing_clip_search_dialog.dart';
+import '../gallery/missing_clips_controller.dart';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_recycle_bin.dart';
@@ -47,6 +51,8 @@ import 'timeline_timecodes.dart';
 import 'trim_controls.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
+
+typedef _RelinkTarget = ({String path, ClipFileKey? expectedKey});
 
 Duration _displayPosition(Duration position, Duration duration) {
   if (position.isNegative) return Duration.zero;
@@ -81,6 +87,11 @@ class _ClipEditorState extends State<ClipEditor> {
       settings: _settings,
     ),
   );
+  late final _missingClips = MissingClipsController(
+    annotatedClips: _catalogStore.annotatedClips,
+    scanUpdates: _recordingGallery.scanUpdates,
+    clearRecycled: _catalogStore.clearRecycled,
+  );
   late final Player _player;
   late final VideoController _controller;
   late final EditorViewModel _viewModel;
@@ -94,12 +105,15 @@ class _ClipEditorState extends State<ClipEditor> {
   Completer<void>? _gpuDetectionWait;
   bool _exiting = false;
   bool _dragging = false;
+  Future<bool>? _pendingRecycle;
+  int? _busyMissingClipId;
 
   bool get _exporting => _exportSession != null;
   bool get _busy =>
       _viewModel.state.current.loading ||
       _exporting ||
       _startingExport ||
+      _busyMissingClipId != null ||
       _exiting;
   bool get _canEdit => _viewModel.state.current.video != null && !_busy;
   bool get _gpuUnavailable => _hardware != null && _hardware?.encoder == null;
@@ -160,10 +174,19 @@ class _ClipEditorState extends State<ClipEditor> {
       setState(() {});
     });
     _lifecycle = AppLifecycleListener(
+      onResume: _missingClips.refresh,
       onExitRequested: () async {
         _exiting = true;
         await _exportSession?.cancel();
-        await Future.wait([_catalog.pendingWrite, _settings.pendingWrite]);
+        await _pendingRecycle?.then<void>(
+          (_) {},
+          onError: (Object _, StackTrace _) {},
+        );
+        await Future.wait([
+          _catalog.pendingWrite,
+          _catalogStore.pendingWrite,
+          _settings.pendingWrite,
+        ]);
         return AppExitResponse.exit;
       },
     );
@@ -188,6 +211,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     _selectedClip.dispose();
     _catalog.dispose();
+    _missingClips.dispose();
     unawaited(_closeCatalogStore());
     _galleryPreviewAudio.dispose();
     _recordingGallery.dispose();
@@ -286,15 +310,154 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _pickVideo() async {
     if (_busy) return;
-    final source = await openFile(
-      acceptedTypeGroups: [
-        XTypeGroup(
-          label: context.l10n.videoFileType,
-          extensions: HighlightsGallery.videoExtensions,
-        ),
-      ],
-    );
+    final source = await _selectVideoFile();
     if (source != null && mounted) await _load(source.path);
+  }
+
+  Future<XFile?> _selectVideoFile({String? confirmButtonText}) => openFile(
+    confirmButtonText: confirmButtonText,
+    acceptedTypeGroups: [
+      XTypeGroup(
+        label: context.l10n.videoFileType,
+        extensions: HighlightsGallery.videoExtensions,
+      ),
+    ],
+  );
+
+  Future<void> _locateMissingClip(CatalogClip clip) =>
+      _relinkMissingClip(clip, () async {
+        final file = await _selectVideoFile(
+          confirmButtonText: context.l10n.highlightsLocateMissingClip,
+        );
+        return file == null ? null : (path: file.path, expectedKey: null);
+      });
+
+  Future<void> _searchMissingClip(CatalogClip clip) => _relinkMissingClip(
+    clip,
+    () async {
+      final match = await _findMissingClipInFolder(clip);
+      return match == null ? null : (path: match.path, expectedKey: match.key);
+    },
+  );
+
+  Future<MissingClipMatch?> _findMissingClipInFolder(CatalogClip clip) async {
+    final l10n = context.l10n;
+    try {
+      final folder = await getDirectoryPath(
+        confirmButtonText: l10n.highlightsSearchMissingClipFolder,
+      );
+      if (folder == null || !mounted || _exiting) return null;
+      final directory = Directory(folder);
+      final matches = await searchMissingClipFolder(
+        directory,
+        clip,
+        isCancelled: () => !mounted || _exiting,
+      );
+      if (!mounted || _exiting) return null;
+      if (matches.isEmpty) {
+        _notify(l10n.highlightsSearchMissingClipNoMatches);
+        return null;
+      }
+      final strongMatches = matches
+          .where((match) => match.sameName && match.sameModifiedTime)
+          .toList(growable: false);
+      if (strongMatches.length == 1) return strongMatches.single;
+      return await chooseMissingClipMatch(context, directory, matches);
+    } catch (error) {
+      debugPrint('Could not search for a missing clip: $error');
+      if (mounted && !_exiting) _notify(l10n.highlightsSearchMissingClipError);
+      return null;
+    }
+  }
+
+  Future<void> _relinkMissingClip(
+    CatalogClip clip,
+    Future<_RelinkTarget?> Function() selectTarget,
+  ) => _updateMissingClip(clip, () async {
+    final l10n = context.l10n;
+    try {
+      final target = await selectTarget();
+      if (target == null || !mounted || _exiting) return;
+      final engine = await _loadEngine();
+      final source = await ClipRatingSource.fromVideo(
+        await engine.probe(target.path),
+      );
+      if (!mounted || _exiting) return;
+      if (target.expectedKey case final expected?
+          when expected != source.fileKey) {
+        _notify(l10n.highlightsSearchMissingClipChanged);
+        return;
+      }
+      await _catalogStore.relink(clip, source);
+      if (!mounted || _exiting) return;
+      await _reloadSelectedCatalog({clip.key.pathKey, source.pathKey});
+      if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRelinked);
+    } on CatalogRelinkConflict {
+      if (mounted && !_exiting) {
+        _notify(l10n.highlightsMissingClipRelinkConflict);
+      }
+    } catch (error) {
+      debugPrint('Could not relink a missing clip: $error');
+      if (mounted && !_exiting) {
+        _notify(l10n.highlightsMissingClipRelinkError);
+      }
+    } finally {
+      if (mounted && !_exiting) _missingClips.refresh();
+    }
+  });
+
+  Future<void> _removeMissingClip(
+    CatalogClip clip,
+  ) => _updateMissingClip(clip, () async {
+    final l10n = context.l10n;
+    final name = File(clip.path).uri.pathSegments.last;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.highlightsRemoveMissingClipTitle),
+        content: Text(l10n.highlightsRemoveMissingClipPrompt(name)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.highlightsRemoveMissingClip),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _exiting) return;
+    try {
+      await _catalogStore.removeFromCatalog(clip);
+      if (!mounted || _exiting) return;
+      await _reloadSelectedCatalog({clip.key.pathKey});
+      if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoved);
+    } catch (error) {
+      debugPrint('Could not remove a missing clip from the catalog: $error');
+      if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoveError);
+    }
+  });
+
+  Future<void> _updateMissingClip(
+    CatalogClip clip,
+    Future<void> Function() update,
+  ) async {
+    if (_busy) return;
+    setState(() => _busyMissingClipId = clip.id);
+    try {
+      await update();
+    } finally {
+      if (mounted) setState(() => _busyMissingClipId = null);
+    }
+  }
+
+  Future<void> _reloadSelectedCatalog(Set<String> pathKeys) async {
+    final path = _viewModel.state.current.video?.path;
+    if (path != null && pathKeys.contains(clipPathKey(path))) {
+      await _catalog.reload();
+    }
   }
 
   Future<void> _load(String path) async {
@@ -320,20 +483,49 @@ class _ClipEditorState extends State<ClipEditor> {
   }) async {
     if (_busy) return;
     final filename = File(path).uri.pathSegments.last;
+    var catalogUpdateFailed = false;
     try {
       final recycled = await _viewModel.recycleClip(path, () async {
         await releasePreview();
         if (!mounted || _exiting) {
           throw StateError('The editor is closed.');
         }
-        await recycleVideoFile(path);
-        _recordingGallery.removeRecycledClip(path);
+        final stat = await File(path).stat();
+        if (!mounted || _exiting) throw StateError('The editor is closed.');
+        final key = clipFileKey(path, stat.size, stat.modified);
+        _missingClips.beginRecycle(key);
+        final pending = _pendingRecycle = _moveClipToRecycleBin(path, key);
+        try {
+          catalogUpdateFailed = !await pending;
+        } finally {
+          _pendingRecycle = null;
+          if (mounted) _missingClips.finishRecycle(key);
+        }
       }, replacementPath: replacementPath);
-      if (mounted && recycled) _notify(context.l10n.videoRecycled(filename));
+      if (mounted && !_exiting && recycled) {
+        final l10n = context.l10n;
+        _notify(
+          catalogUpdateFailed
+              ? l10n.highlightsRecycleCatalogError
+              : l10n.videoRecycled(filename),
+        );
+      }
     } catch (error) {
       if (!mounted || _exiting) return;
       final l10n = context.l10n;
       _notify(l10n.videoRecycleFailed(filename, localizedFailure(error, l10n)));
+    }
+  }
+
+  Future<bool> _moveClipToRecycleBin(String path, ClipFileKey key) async {
+    await recycleVideoFile(path);
+    if (mounted) _recordingGallery.removeRecycledClip(path);
+    try {
+      await _catalogStore.markRecycled(key);
+      return true;
+    } catch (error) {
+      debugPrint('Could not mark the recycled clip in the catalog: $error');
+      return false;
     }
   }
 
@@ -463,6 +655,7 @@ class _ClipEditorState extends State<ClipEditor> {
                   gallery: HighlightsGallery(
                     enabled: !_busy,
                     showRatedSort: !showEditor,
+                    showMissingClipActions: !showEditor,
                     previewAudio: _galleryPreviewAudio,
                     homeNotice: !showEditor && error != null
                         ? _errorPanel(error)
@@ -472,6 +665,14 @@ class _ClipEditorState extends State<ClipEditor> {
                     ratings: _catalogStore.ratings,
                     ratedClipPaths: _catalogStore.ratedClipPaths,
                     tags: _catalogStore.tags,
+                    missingClips: _missingClips,
+                    onLocateMissingClip: (clip) =>
+                        unawaited(_locateMissingClip(clip)),
+                    onSearchMissingClip: (clip) =>
+                        unawaited(_searchMissingClip(clip)),
+                    onRemoveMissingClip: (clip) =>
+                        unawaited(_removeMissingClip(clip)),
+                    busyMissingClipId: _busyMissingClipId,
                     controller: _recordingGallery,
                     onRecycleClip: Platform.isWindows && !_busy
                         ? _recycleVideo
