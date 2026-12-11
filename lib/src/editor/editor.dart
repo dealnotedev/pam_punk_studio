@@ -470,6 +470,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     selection: _selectedClip,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
+                    ratedClipPaths: _catalogStore.ratedClipPaths,
                     tags: _catalogStore.tags,
                     controller: _recordingGallery,
                     onRecycleClip: Platform.isWindows && !_busy

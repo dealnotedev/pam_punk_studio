@@ -47,6 +47,7 @@ class ClipRatingStore {
   final DatabaseFactory? _factory;
   final String? _databasePath;
   final _ratings = ValueNotifier<Map<ClipFileKey, int>>(const {});
+  Map<ClipFileKey, String> _ratedClipPaths = const {};
   final _tags = ValueNotifier<Map<ClipFileKey, List<String>>>(const {});
   Database? _database;
   Future<void> _pending = Future<void>.value();
@@ -56,6 +57,9 @@ class ClipRatingStore {
 
   /// A snapshot of the persisted ratings, keyed by file version.
   ValueListenable<Map<ClipFileKey, int>> get ratings => _ratings;
+
+  /// Original file paths for the current [ratings] snapshot.
+  Map<ClipFileKey, String> ratedClipPaths() => _ratedClipPaths;
 
   /// A snapshot of the persisted tags in display order, keyed by file version.
   ValueListenable<Map<ClipFileKey, List<String>>> get tags => _tags;
@@ -124,11 +128,15 @@ class ClipRatingStore {
       final key = source.fileKey;
       if (_ratings.value[key] != rating) {
         final updatedRatings = Map<ClipFileKey, int>.of(_ratings.value);
+        final updatedPaths = Map<ClipFileKey, String>.of(_ratedClipPaths);
         if (rating == null) {
           updatedRatings.remove(key);
+          updatedPaths.remove(key);
         } else {
           updatedRatings[key] = rating;
+          updatedPaths[key] = source.path;
         }
+        _ratedClipPaths = Map.unmodifiable(updatedPaths);
         _ratings.value = Map.unmodifiable(updatedRatings);
       }
       return rating;
@@ -312,7 +320,7 @@ class ClipRatingStore {
     try {
       final ratingRows = await database.query(
         'clips',
-        columns: ['path_key', 'size_bytes', 'modified_at_us', 'rating'],
+        columns: ['path', 'path_key', 'size_bytes', 'modified_at_us', 'rating'],
         where: 'rating IS NOT NULL',
       );
       final tagRows = await database.rawQuery('''
@@ -327,6 +335,10 @@ class ClipRatingStore {
         final names = tags.putIfAbsent(_fileKeyFromRow(row), () => []);
         names.add(row['name'] as String);
       }
+      _ratedClipPaths = Map.unmodifiable({
+        for (final row in ratingRows)
+          _fileKeyFromRow(row): row['path'] as String,
+      });
       _ratings.value = Map.unmodifiable({
         for (final row in ratingRows)
           _fileKeyFromRow(row): row['rating'] as int,

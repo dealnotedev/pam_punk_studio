@@ -528,7 +528,10 @@ Future<void> _refreshPaths(
         final clip =
             type == FileSystemEntityType.file &&
                 acceptsGameplayRecordingVideo(entry.path)
-            ? await _readClip(entry, _gameName(folder, entry.parent))
+            ? await readGameplayRecordingClip(
+                entry,
+                game: _gameName(folder, entry.parent),
+              )
             : null;
         if (isCancelled?.call() ?? false) return;
         folder.updateClip(key, clip, cutoff);
@@ -571,7 +574,7 @@ Future<void> _scanDirectory(
           continue;
         }
         try {
-          final clip = await _readClip(entry, game);
+          final clip = await readGameplayRecordingClip(entry, game: game);
           if (clip != null) {
             final name = Platform.isWindows
                 ? clip.name.toLowerCase()
@@ -588,7 +591,10 @@ Future<void> _scanDirectory(
   }
 }
 
-Future<GameplayRecordingClip?> _readClip(File file, String game) async {
+Future<GameplayRecordingClip?> readGameplayRecordingClip(
+  File file, {
+  String game = '',
+}) async {
   final stat = await file.stat();
   if (stat.type != FileSystemEntityType.file || stat.size == 0) return null;
   final path = Platform.isWindows ? file.path.replaceAll('/', r'\') : file.path;

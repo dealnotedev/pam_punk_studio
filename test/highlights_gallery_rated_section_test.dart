@@ -1,12 +1,18 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/gallery/rated_clip_sort_toggle.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 const _folder = r'D:\Recordings\OBS';
@@ -75,6 +81,155 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'keeps rated clips from removed folders after reopening the gallery',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1500, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final root = Directory.systemTemp.createTempSync('rated-gallery-test-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final folder = Directory.fromUri(root.uri.resolve('recordings/'))
+        ..createSync();
+      final clip = File.fromUri(folder.uri.resolve('Rated recording.mp4'))
+        ..writeAsBytesSync([1, 2, 3])
+        ..setLastModifiedSync(DateTime(2025));
+      File.fromUri(folder.uri.resolve('Unrated recording.mp4'))
+        ..writeAsBytesSync([4, 5, 6])
+        ..setLastModifiedSync(DateTime(2025));
+      final settings = AppSettings.inMemory();
+      final databasePath = File.fromUri(root.uri.resolve('catalog.sqlite'))
+          .path;
+      final opened = <String>[];
+
+      HighlightsGalleryController createController() {
+        final controller = HighlightsGalleryController(
+          library: RecordingLibrary(
+            settings: settings,
+            discoverSources: () async => [
+              GameplayRecordingSource(
+                path: folder.path,
+                kind: GameplayRecordingSourceKind.obs,
+              ),
+            ],
+          ),
+        );
+        addTearDown(controller.dispose);
+        return controller;
+      }
+
+      ClipRatingStore openStore() {
+        final store = ClipRatingStore(databasePath: databasePath);
+        addTearDown(store.close);
+        return store;
+      }
+
+      Future<void> mount(
+        HighlightsGalleryController controller,
+        ClipRatingStore store,
+      ) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: HighlightsGallery(
+                controller: controller,
+                onOpen: opened.add,
+                ratings: store.ratings,
+                ratedClipPaths: store.ratedClipPaths,
+              ),
+            ),
+          ),
+        );
+      }
+
+      Future<void> pumpUntil(bool Function() isReady) async {
+        for (var attempt = 0; attempt < 50 && !isReady(); attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      }
+
+      late final HighlightsGalleryController controller;
+      late final ClipRatingStore store;
+      await tester.runAsync(() async {
+        controller = createController();
+        store = openStore();
+        final source = await ClipRatingSource.fromVideo(
+          VideoInfo(
+            path: clip.path,
+            duration: const Duration(seconds: 20),
+            hasAudio: true,
+          ),
+        );
+        await store.toggleRating(source, 9);
+        await controller.refresh();
+        await mount(controller, store);
+      });
+      await tester.pumpAndSettle();
+
+      final rated = find.text('Rated recording.mp4');
+      final ratedHeading = find.text('Rated clips');
+      final unrated = find.text('Unrated recording.mp4');
+      final folderHeading = find.text('OBS Studio');
+      final expand = find.bySemanticsLabel('Expand section');
+      final remove = find.bySemanticsLabel('Remove folder from gallery');
+      final badge = find.descendant(
+        of: find.byType(ClipRatingBadge),
+        matching: find.text('9'),
+      );
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(rated, findsNWidgets(2));
+      expect(unrated, findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(remove);
+        await pumpUntil(() => folderHeading.evaluate().isEmpty);
+      });
+      await tester.pumpAndSettle();
+      expect(folderHeading, findsNothing);
+      expect(unrated, findsNothing);
+      expect(rated, findsOneWidget);
+      expect(badge, findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      late final ClipRatingStore reopenedStore;
+      await tester.runAsync(() async {
+        final reopenedController = createController();
+        reopenedStore = openStore();
+        await store.close();
+        await reopenedStore.ensureOpen();
+        await reopenedController.refresh();
+        await mount(reopenedController, reopenedStore);
+        await pumpUntil(() => ratedHeading.evaluate().isNotEmpty);
+      });
+      await tester.pumpAndSettle();
+      expect(ratedHeading, findsOneWidget);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+
+      expect(folderHeading, findsNothing);
+      expect(unrated, findsNothing);
+      expect(rated, findsOneWidget);
+      expect(badge, findsOneWidget);
+      await tester.tapAt(tester.getCenter(rated));
+      expect(opened, [clip.path]);
+
+      clip.writeAsBytesSync([5, 6, 7, 8]);
+      await tester.runAsync(() async {
+        await tester.tap(find.byTooltip('Refresh clips'));
+        await pumpUntil(() => ratedHeading.evaluate().isEmpty);
+      });
+      expect(ratedHeading, findsNothing);
+      expect(reopenedStore.ratings.value.values, [9]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('sorts rated clips independently of the recording folder', (
     tester,

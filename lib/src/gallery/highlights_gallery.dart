@@ -40,6 +40,7 @@ class HighlightsGallery extends StatefulWidget {
     this.onFolderChanged,
     this.loadCover,
     this.ratings,
+    this.ratedClipPaths,
     this.tags,
     this.onPickVideo,
     this.homeNotice,
@@ -69,6 +70,10 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<String>? onFolderChanged;
   final Future<File?> Function(String path)? loadCover;
   final ValueListenable<Map<ClipFileKey, int>>? ratings;
+
+  /// Supplies original paths from the same catalog snapshot as [ratings].
+  final Map<ClipFileKey, String> Function()? ratedClipPaths;
+
   final ValueListenable<Map<ClipFileKey, List<String>>>? tags;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
@@ -144,6 +149,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   GameplayRecordingScan? _visibleScan;
   Set<String> _collapsedFolders = const {};
   List<GameplayRecordingClip> _ratedClips = const [];
+  int _ratedRevision = 0;
   RatedClipSort _ratedSort = RatedClipSort.highestRated;
   bool _ratedExpanded = false;
   _GalleryCardLocation? _openedCard;
@@ -195,6 +201,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (oldWidget.ratings != widget.ratings) {
       oldWidget.ratings?.removeListener(_onRatingsChanged);
       widget.ratings?.addListener(_onRatingsChanged);
+    }
+    if (oldWidget.ratings != widget.ratings ||
+        oldWidget.ratedClipPaths != widget.ratedClipPaths) {
       _updateRatedClips();
     }
     if (oldWidget.initialFolder != widget.initialFolder) {
@@ -283,29 +292,27 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   void _showLatestScan({bool force = false}) {
     var next = _controller.value;
+    final recycledPath = _controller.publishingRecycledPath;
     if (!force && !_initialScan && (_scrolling || _belowTop)) {
-      next = switch ((
-        _controller.publishingRemovedFolderPath,
-        _controller.publishingRecycledPath,
-      )) {
+      next = switch ((_controller.publishingRemovedFolderPath, recycledPath)) {
         (final folder?, _) => _visibleScan!.withoutFolder(folder),
         (_, final clip?) => _visibleScan!.withoutClip(clip),
         _ => _visibleScan,
       };
     }
-    if (next == _visibleScan) return;
+    if (next == _visibleScan && recycledPath == null) return;
     _clearHover();
-    setState(() => _replaceVisibleScan(next));
+    setState(() => _replaceVisibleScan(next, recycledPath: recycledPath));
   }
 
-  void _replaceVisibleScan(GameplayRecordingScan? scan) {
+  void _replaceVisibleScan(GameplayRecordingScan? scan, {String? recycledPath}) {
     _visibleScan = scan;
     final folders = {
       for (final folder in scan?.folders ?? const <GameplayRecordingFolder>[])
         folder.path,
     };
     _folderGrids.removeWhere((path, _) => !folders.contains(path));
-    _updateRatedClips();
+    _updateRatedClips(recycledPath: recycledPath);
   }
 
   void _onRatingsChanged() {
@@ -313,24 +320,93 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     setState(_updateRatedClips);
   }
 
-  void _updateRatedClips() {
+  void _updateRatedClips({String? recycledPath}) {
+    final revision = ++_ratedRevision;
     final scores = widget.ratings?.value;
     if (scores == null || scores.isEmpty) {
       _ratedClips = const [];
       return;
     }
 
-    final seen = <ClipFileKey>{};
-    final rated = <({GameplayRecordingClip clip, int rating})>[];
+    final paths = widget.ratedClipPaths?.call() ?? const <ClipFileKey, String>{};
+    final scanned = <ClipFileKey, GameplayRecordingClip>{};
+    final scannedPaths = <String>{};
     for (final folder in _visibleScan?.folders ?? const []) {
       for (final clip in folder.clips) {
+        if (_samePath(clip.path, recycledPath)) continue;
         final key = clipFileKey(clip.path, clip.size, clip.modified);
-        final rating = scores[key];
-        if (rating != null && seen.add(key)) {
-          rated.add((clip: clip, rating: rating));
-        }
+        if (scores.containsKey(key)) scanned.putIfAbsent(key, () => clip);
+        if (paths.isNotEmpty) scannedPaths.add(key.pathKey);
       }
     }
+
+    final detached = {
+      for (final entry in paths.entries)
+        if (!scannedPaths.contains(entry.key.pathKey) &&
+            scores.containsKey(entry.key) &&
+            !_samePath(entry.value, recycledPath))
+          entry.key: entry.value,
+    };
+    final previous = <ClipFileKey, GameplayRecordingClip>{};
+    for (final clip in _ratedClips) {
+      final key = clipFileKey(clip.path, clip.size, clip.modified);
+      if (detached.containsKey(key)) previous[key] = clip;
+    }
+    // Keep previously visible clips in place while rechecking files on disk.
+    _ratedClips = _sortRatedClips({...scanned, ...previous}, scores);
+    if (detached.isNotEmpty) {
+      unawaited(
+        _checkDetachedClips(revision, scanned, detached, previous, scores),
+      );
+    }
+  }
+
+  Future<void> _checkDetachedClips(
+    int revision,
+    Map<ClipFileKey, GameplayRecordingClip> scanned,
+    Map<ClipFileKey, String> paths,
+    Map<ClipFileKey, GameplayRecordingClip> previous,
+    Map<ClipFileKey, int> scores,
+  ) async {
+    final clips = await Future.wait([
+      for (final MapEntry(key: key, value: path) in paths.entries)
+        _readRatedClip(key, path),
+    ]);
+    if (!mounted || revision != _ratedRevision) return;
+    for (final clip in clips.nonNulls) {
+      final key = clipFileKey(clip.path, clip.size, clip.modified);
+      scanned[key] = previous[key] ?? clip;
+    }
+    final rated = _sortRatedClips(scanned, scores);
+    if (listEquals(rated, _ratedClips)) return;
+    if (_hoveredCard?.grid == _ratedGrid) _clearHover();
+    setState(() => _ratedClips = rated);
+  }
+
+  static Future<GameplayRecordingClip?> _readRatedClip(
+    ClipFileKey key,
+    String path,
+  ) async {
+    try {
+      final clip = await readGameplayRecordingClip(File(path));
+      if (clip != null &&
+          clipFileKey(clip.path, clip.size, clip.modified) == key) {
+        return clip;
+      }
+    } on FileSystemException {
+      // The original file may be offline.
+    }
+    return null;
+  }
+
+  List<GameplayRecordingClip> _sortRatedClips(
+    Map<ClipFileKey, GameplayRecordingClip> clips,
+    Map<ClipFileKey, int> scores,
+  ) {
+    final rated = [
+      for (final entry in clips.entries)
+        (clip: entry.value, rating: scores[entry.key]!),
+    ];
     rated.sort((a, b) {
       final order = switch (_ratedSort) {
         RatedClipSort.highestRated => b.rating.compareTo(a.rating),
@@ -344,7 +420,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       final byDate = b.clip.modified.compareTo(a.clip.modified);
       return byDate != 0 ? byDate : a.clip.path.compareTo(b.clip.path);
     });
-    _ratedClips = [for (final entry in rated) entry.clip];
+    return [for (final entry in rated) entry.clip];
   }
 
   void _showLatestScanAfterFrame() {
@@ -365,7 +441,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) _clearHover();
     _updateControllerActivity();
-    setState(() {});
+    setState(() {
+      if (state == AppLifecycleState.resumed) _updateRatedClips();
+    });
   }
 
   void _updateScrollForLayout(double width, {required bool visible}) {
@@ -593,6 +671,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  Future<void> _refreshGallery() async {
+    await _controller.refreshFromUser();
+    if (mounted) _onRatingsChanged();
   }
 
   Future<File?>? _coverFor(GameplayRecordingClip clip) {
@@ -906,7 +989,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 borderRadius: BorderRadius.circular(8),
                 onTap: _initialScan
                     ? null
-                    : () => unawaited(_controller.refreshFromUser()),
+                    : () => unawaited(_refreshGallery()),
                 iconWidget: PunkIcon(
                   PunkGlyph.refresh,
                   size: 16,
