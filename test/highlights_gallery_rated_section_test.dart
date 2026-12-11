@@ -1,0 +1,260 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+
+const _folder = r'D:\Recordings\OBS';
+
+final _older = _clip('Bravo.mp4', 1);
+final _newer = _clip('Alpha.mp4', 2);
+final _latest = _clip('Charlie.mp4', 3);
+final _folderClips = [_latest, _newer, _older];
+
+void main() {
+  testWidgets('keeps a collapsed rated section above the recording folders', (
+    tester,
+  ) async {
+    final ratings = await _pumpGallery(tester, {
+      _fileKey(_older): 9,
+      clipFileKey(_latest.path, _latest.size + 1, _latest.modified): 10,
+    });
+    final ratedHeading = find.text('Rated clips');
+    final folderHeading = find.text('OBS Studio');
+    final older = find.text(_older.name);
+    final newer = find.text(_newer.name);
+    final unrated = find.text(_latest.name);
+
+    expect(ratedHeading, findsOneWidget);
+    expect(
+      tester.getTopLeft(ratedHeading).dy,
+      lessThan(tester.getTopLeft(folderHeading).dy),
+    );
+    expect(older, findsOneWidget);
+    expect(newer, findsOneWidget);
+    expect(unrated, findsOneWidget);
+    expect(find.text('No rated clips yet'), findsNothing);
+    expect(find.text('Rating'), findsNothing);
+
+    await tester.tap(ratedHeading);
+    await tester.pumpAndSettle();
+    expect(older, findsNWidgets(2));
+    expect(newer, findsOneWidget);
+    expect(unrated, findsOneWidget);
+
+    ratings.value = {_fileKey(_newer): 8};
+    await tester.pumpAndSettle();
+    expect(older, findsOneWidget);
+    expect(newer, findsNWidgets(2));
+    expect(unrated, findsOneWidget);
+
+    ratings.value = {};
+    await tester.pumpAndSettle();
+    expect(ratedHeading, findsOneWidget);
+    expect(newer, findsOneWidget);
+    expect(find.text('No rated clips yet'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('shows the rated section when the scan finds no folders', (
+    tester,
+  ) async {
+    await _pumpGallery(tester, {_fileKey(_older): 9}, hasFolders: false);
+    final ratedHeading = find.text('Rated clips');
+    final emptyState = find.text('No rated clips yet');
+    expect(ratedHeading, findsOneWidget);
+    expect(emptyState, findsNothing);
+
+    await tester.tap(ratedHeading);
+    await tester.pumpAndSettle();
+    expect(emptyState, findsOneWidget);
+    expect(find.text(_older.name), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sorts rated clips independently of the recording folder', (
+    tester,
+  ) async {
+    await _pumpGallery(tester, {
+      _fileKey(_older): 9,
+      _fileKey(_newer): 7,
+      _fileKey(_latest): 8,
+    });
+    await tester.tap(find.text('Rated clips'));
+    await tester.pumpAndSettle();
+
+    List<String> displayedNames({required bool ratedSection}) {
+      final positions = <(String, double)>[];
+      for (final clip in _folderClips) {
+        final titles = find.text(clip.name);
+        expect(titles, findsNWidgets(2));
+        final title = ratedSection ? titles.first : titles.last;
+        positions.add((clip.name, tester.getTopLeft(title).dx));
+      }
+      positions.sort((a, b) => a.$2.compareTo(b.$2));
+      return [for (final (name, _) in positions) name];
+    }
+
+    void expectOrder(List<GameplayRecordingClip> ratedOrder) {
+      expect(displayedNames(ratedSection: true), [
+        for (final clip in ratedOrder) clip.name,
+      ]);
+      expect(displayedNames(ratedSection: false), [
+        for (final clip in _folderClips) clip.name,
+      ]);
+    }
+
+    Future<void> sortBy(String label) async {
+      final option = find.text(label).hitTestable();
+      expect(option, findsOneWidget);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+    }
+
+    expectOrder([_older, _latest, _newer]);
+    for (final description in ['Highest rated', 'Name']) {
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Tooltip && widget.message == description,
+        ),
+        findsOneWidget,
+      );
+    }
+    await sortBy('Newest');
+    expectOrder([_latest, _newer, _older]);
+    await sortBy('Oldest');
+    expectOrder([_older, _newer, _latest]);
+    await sortBy('A–Z');
+    expectOrder([_newer, _older, _latest]);
+    await sortBy('Rating');
+    expectOrder([_older, _latest, _newer]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sort options stay reachable in a narrow gallery', (
+    tester,
+  ) async {
+    var playbackShortcuts = 0;
+    await _pumpGallery(
+      tester,
+      {_fileKey(_older): 9, _fileKey(_newer): 8},
+      size: const Size(300, 1000),
+      textScaler: const TextScaler.linear(1.5),
+      onPlaybackShortcut: () => playbackShortcuts++,
+    );
+
+    await tester.tap(find.text('Rated clips'));
+    await tester.pumpAndSettle();
+
+    for (final label in ['Rating', 'Newest', 'Oldest', 'A–Z']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+    expect(find.bySemanticsLabel('Sort rated clips'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('Rating')),
+      isSemantics(
+        label: 'Highest rated',
+        isButton: true,
+        isSelected: true,
+        isInMutuallyExclusiveGroup: true,
+      ),
+    );
+
+    Focus.of(tester.element(find.text('Newest'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+
+    expect(playbackShortcuts, 0);
+    expect(
+      tester.getSemantics(find.text('Newest')),
+      isSemantics(isSelected: true, isFocused: true),
+    );
+    expect(
+      tester.getTopLeft(find.text(_newer.name).first).dy,
+      lessThan(tester.getTopLeft(find.text(_older.name).first).dy),
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+GameplayRecordingClip _clip(String name, int day) => (
+  path: '$_folder\\$name',
+  name: name,
+  game: 'Arena',
+  modified: DateTime(2026, 1, day),
+  size: 100,
+);
+
+ClipFileKey _fileKey(GameplayRecordingClip clip) =>
+    clipFileKey(clip.path, clip.size, clip.modified);
+
+Future<ValueNotifier<Map<ClipFileKey, int>>> _pumpGallery(
+  WidgetTester tester,
+  Map<ClipFileKey, int> initialRatings, {
+  bool hasFolders = true,
+  Size size = const Size(1500, 1000),
+  TextScaler textScaler = TextScaler.noScaling,
+  VoidCallback? onPlaybackShortcut,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  final controller = _StaticGalleryController()
+    ..value = GameplayRecordingScan(
+      folders: [
+        if (hasFolders)
+          GameplayRecordingFolder(
+            path: _folder,
+            kinds: const [GameplayRecordingSourceKind.obs],
+            clips: _folderClips,
+          ),
+      ],
+      hasUnreadableFolders: false,
+    );
+  final ratings = ValueNotifier(initialRatings);
+  addTearDown(controller.dispose);
+  addTearDown(ratings.dispose);
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.space):
+                ?onPlaybackShortcut,
+          },
+          child: HighlightsGallery(
+            controller: controller,
+            onOpen: (_) {},
+            ratings: ratings,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return ratings;
+}
+
+class _StaticGalleryController extends HighlightsGalleryController {
+  _StaticGalleryController() : super(library: RecordingLibrary());
+
+  @override
+  void start() {}
+}
