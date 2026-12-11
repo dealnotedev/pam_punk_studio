@@ -13,6 +13,9 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
 import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/gallery/clip_cover_badge.dart';
+import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
@@ -231,7 +234,7 @@ void main() {
     },
   );
 
-  testWidgets('Hunt event stickers remain over hover video and allow clicks', (
+  testWidgets('cover badges and tags hide while the hover video is visible', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -255,6 +258,20 @@ void main() {
     final hunter = clip('16.41.11.01', 'Hunter killed');
     final player = clip('16.41.22.02', 'Player downed');
     final unknown = clip('16.41.33.03', 'Unknown event');
+    ClipFileKey keyFor(File source) {
+      final stat = source.statSync();
+      return clipFileKey(source.path, stat.size, stat.modified);
+    }
+
+    const hunterTag = 'Clean shot';
+    const playerTag = 'Final round';
+    final ratings = ValueNotifier({keyFor(hunter): 7, keyFor(player): 10});
+    final tags = ValueNotifier({
+      keyFor(hunter): [hunterTag],
+      keyFor(player): [playerTag],
+    });
+    addTearDown(ratings.dispose);
+    addTearDown(tags.dispose);
     Finder card(File source) => find.byKey(ValueKey(source.path));
     Finder sticker(File source) => find.descendant(
       of: card(source),
@@ -263,7 +280,13 @@ void main() {
             widget is Text && (widget.data == 'KILL' || widget.data == 'DEATH'),
       ),
     );
-    final preview = _FakeGalleryHoverPlayback();
+    Finder rating(File source) => find.descendant(
+      of: card(source),
+      matching: find.byType(ClipRatingBadge),
+    );
+    Finder badgeFor(Finder child) =>
+        find.ancestor(of: child, matching: find.byType(ClipCoverBadge));
+    final preview = _FakeGalleryHoverPlayback(showOnEnter: false);
     String? openedPath;
     await tester.runAsync(() async {
       await tester.pumpWidget(
@@ -278,6 +301,8 @@ void main() {
             body: HighlightsGallery(
               initialFolder: root.path,
               onOpen: (path) => openedPath = path,
+              ratings: ratings,
+              tags: tags,
               createHoverPlayback: () => preview,
             ),
           ),
@@ -306,41 +331,62 @@ void main() {
     expect(card(unknown), findsOneWidget);
     expect(sticker(unknown), findsNothing);
 
-    final badge = sticker(hunter);
+    final event = sticker(hunter);
+    final eventBounds = tester.getRect(badgeFor(event));
+    final ratingBounds = tester.getRect(rating(hunter));
+    expect(eventBounds.height, ClipCoverBadge.iconSize + 6);
+    expect(eventBounds.height, ratingBounds.height);
+    expect(ratingBounds.width, lessThan(eventBounds.width));
+    expect(eventBounds.top, ratingBounds.top);
+    expect(eventBounds.right, lessThan(ratingBounds.left));
+    expect(ratingBounds.top, lessThan(tester.getCenter(card(hunter)).dy));
+    expect(ratingBounds.left, greaterThan(tester.getCenter(card(hunter)).dx));
+    final deathSize = tester.getSize(badgeFor(sticker(player)));
+    final playerRatingSize = tester.getSize(rating(player));
+    expect(deathSize.height, playerRatingSize.height);
+    expect(playerRatingSize.width, lessThan(deathSize.width));
+    expect(find.text(hunterTag), findsOneWidget);
+    expect(find.text(playerTag), findsOneWidget);
+
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: tester.getCenter(badge));
+    await mouse.addPointer(location: eventBounds.center);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
     final frame = find.descendant(
       of: card(hunter),
       matching: find.byKey(_FakeGalleryHoverPlayback.frameKey),
     );
+    expect(frame, findsNothing);
+    expect(event, findsOneWidget);
+    expect(rating(hunter), findsOneWidget);
+    expect(find.text(hunterTag), findsOneWidget);
+
+    final clickPosition = tester.getCenter(event);
+    preview.visiblePath.value = hunter.path;
+    await tester.pump();
+
     expect(frame, findsOneWidget);
-    expect(badge, findsOneWidget);
-    final previewRect = tester.getRect(frame);
-    final badgeRect = tester.getRect(badge);
-    expect(previewRect.contains(badgeRect.center), isTrue);
-    expect(
-      badgeRect.center.dy,
-      lessThan(previewRect.top + previewRect.height / 4),
-    );
-    expect(
-      badgeRect.center.dx,
-      greaterThan(previewRect.left + previewRect.width * 0.7),
-    );
+    expect(event, findsNothing);
+    expect(rating(hunter), findsNothing);
+    expect(find.text(hunterTag), findsNothing);
+    expect(sticker(player), findsOneWidget);
+    expect(rating(player), findsOneWidget);
+    expect(find.text(playerTag), findsOneWidget);
     final volume = find.descendant(
       of: card(hunter),
       matching: find.byType(PreviewVolumeControl),
     );
-    expect(tester.getRect(volume).right, lessThan(badgeRect.left));
+    expect(volume, findsOneWidget);
 
-    await mouse.moveTo(badgeRect.center);
-    await mouse.down(badgeRect.center);
+    await mouse.moveTo(clickPosition);
+    await mouse.down(clickPosition);
     await mouse.up();
     await tester.pump();
     expect(openedPath, hunter.path);
     expect(frame, findsNothing);
-    expect(badge, findsOneWidget);
+    expect(event, findsOneWidget);
+    expect(rating(hunter), findsOneWidget);
+    expect(find.text(hunterTag), findsOneWidget);
     await mouse.removePointer();
   });
 
@@ -902,7 +948,11 @@ class _TraversalUpdateBuilder extends Fake
 }
 
 class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
+  _FakeGalleryHoverPlayback({this.showOnEnter = true});
+
   static const frameKey = ValueKey('gallery-test-preview-frame');
+
+  final bool showOnEnter;
 
   @override
   final ValueNotifier<String?> visiblePath = ValueNotifier(null);
@@ -921,7 +971,9 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   int recycleReleases = 0;
 
   @override
-  void enter(String path) => visiblePath.value = path;
+  void enter(String path) {
+    if (showOnEnter) visiblePath.value = path;
+  }
 
   @override
   void leave(String path) {

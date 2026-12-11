@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
-import '../app/ui/themes.dart';
+import '../app/ui/clip_tag_chip.dart';
 
 class ClipTagBar extends StatelessWidget {
   const ClipTagBar({super.key, required this.tags, required this.onEdit});
@@ -11,16 +11,6 @@ class ClipTagBar extends StatelessWidget {
   final List<String> tags;
   final VoidCallback? onEdit;
 
-  static const _corners = BorderRadius.only(
-    topRight: Radius.circular(7),
-    bottomLeft: Radius.circular(7),
-  );
-  static const _chipPadding = EdgeInsets.symmetric(horizontal: 8, vertical: 2);
-  static const _labelStyle = TextStyle(
-    fontSize: 12,
-    height: 1.35,
-    fontWeight: FontWeight.w600,
-  );
   static const _gap = SizedBox(width: 6);
 
   @override
@@ -47,7 +37,7 @@ class ClipTagBar extends StatelessWidget {
                       if (index > 0) _gap,
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 190),
-                        child: _buildChip(context, tag),
+                        child: ClipTagChip(label: tag),
                       ),
                     ],
                   ],
@@ -61,55 +51,12 @@ class ClipTagBar extends StatelessWidget {
           shortcuts: const {
             SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
           },
-          child: _buildChip(
-            context,
-            tags.isEmpty ? l10n.clipTagsAdd : l10n.clipTagsEdit,
-            editable: true,
+          child: ClipTagChip.action(
+            label: tags.isEmpty ? l10n.clipTagsAdd : l10n.clipTagsEdit,
+            onTap: onEdit,
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildChip(
-    BuildContext context,
-    String label, {
-    bool editable = false,
-  }) {
-    final theme = Theme.of(context);
-    final labelColor = !editable
-        ? theme.textColorPrimary
-        : onEdit == null
-        ? theme.textColorDisabled
-        : theme.accentColor;
-    final shape = BeveledRectangleBorder(
-      borderRadius: _corners,
-      side: BorderSide(
-        color: editable ? labelColor.withValues(alpha: 0.6) : theme.border,
-      ),
-    );
-    final style = DefaultTextStyle.of(context).style.merge(_labelStyle);
-    final text = Padding(
-      padding: _chipPadding,
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: style.copyWith(color: labelColor),
-        strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-      ),
-    );
-    return Material(
-      color: editable ? theme.accentSubtle : theme.surfaceTertiary,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: editable
-          ? Semantics(
-              button: true,
-              enabled: onEdit != null,
-              child: InkWell(customBorder: shape, onTap: onEdit, child: text),
-            )
-          : text,
     );
   }
 }

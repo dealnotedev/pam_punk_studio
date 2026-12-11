@@ -12,12 +12,18 @@ import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.
 import 'punk_glyph_finder.dart';
 
 void main() {
-  testWidgets('clip covers follow ratings for the current file version', (
+  testWidgets('covers follow ratings and tags for the current file version', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(300, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     const folderPath = r'D:\Recordings\OBS';
     const clipName = 'Recording.mp4';
     const clipPath = '$folderPath\\$clipName';
+    const currentTag = 'Main objective';
+    const secondTag = 'Late extraction';
     const size = 200;
     final modified = DateTime(2026, 1, 2, 17, 5);
     final key = clipFileKey(clipPath, size, modified);
@@ -52,8 +58,13 @@ void main() {
       oldSize: 4,
       oldDate: 6,
     });
+    final tags = ValueNotifier<Map<ClipFileKey, List<String>>>({
+      oldSize: ['Previous size'],
+      oldDate: ['Previous date'],
+    });
     addTearDown(controller.dispose);
     addTearDown(ratings.dispose);
+    addTearDown(tags.dispose);
     final opened = <String>[];
 
     await tester.pumpWidget(
@@ -65,6 +76,7 @@ void main() {
             controller: controller,
             onOpen: opened.add,
             ratings: ratings,
+            tags: tags,
           ),
         ),
       ),
@@ -72,8 +84,14 @@ void main() {
 
     final badge = find.byType(ClipRatingBadge);
     expect(badge, findsNothing);
+    expect(find.text('Previous size'), findsNothing);
+    expect(find.text('Previous date'), findsNothing);
 
     ratings.value = {...ratings.value, key: 7};
+    tags.value = {
+      ...tags.value,
+      key: [currentTag],
+    };
     await tester.pump();
     expect(
       find.descendant(of: badge, matching: find.text('7')),
@@ -94,9 +112,28 @@ void main() {
     final coverBounds = tester.getRect(cover);
     final badgeBounds = tester.getRect(badge);
     expect(badgeBounds.left, greaterThan(coverBounds.center.dx));
-    expect(badgeBounds.top, greaterThan(coverBounds.center.dy));
+    expect(badgeBounds.top, greaterThanOrEqualTo(coverBounds.top));
     expect(badgeBounds.right, lessThanOrEqualTo(coverBounds.right));
-    expect(badgeBounds.bottom, lessThanOrEqualTo(coverBounds.bottom));
+    expect(badgeBounds.bottom, lessThan(coverBounds.center.dy));
+
+    final tag = find.text(currentTag);
+    final singleTagBounds = tester.getRect(tag);
+    expect(singleTagBounds.left, greaterThanOrEqualTo(coverBounds.left));
+    expect(singleTagBounds.left, lessThan(coverBounds.center.dx));
+    expect(singleTagBounds.top, greaterThan(coverBounds.center.dy));
+    expect(singleTagBounds.bottom, lessThanOrEqualTo(coverBounds.bottom));
+
+    tags.value = {
+      ...tags.value,
+      key: [currentTag, secondTag],
+    };
+    await tester.pump();
+
+    final addedTagBounds = tester.getRect(find.text(secondTag));
+    final wrappedTagBounds = tester.getRect(tag);
+    expect(addedTagBounds.left, closeTo(wrappedTagBounds.left, 0.01));
+    expect(addedTagBounds.bottom, lessThan(wrappedTagBounds.top));
+    expect(wrappedTagBounds.bottom, closeTo(singleTagBounds.bottom, 0.01));
 
     await tester.tapAt(badgeBounds.center);
     expect(opened, [clipPath]);
@@ -110,16 +147,27 @@ void main() {
     expect(find.descendant(of: badge, matching: find.text('7')), findsNothing);
 
     ratings.value = {};
+    tags.value = {
+      oldSize: ['Previous size'],
+      oldDate: ['Previous date'],
+    };
     await tester.pump();
     expect(badge, findsNothing);
+    expect(tag, findsNothing);
+    expect(find.text(secondTag), findsNothing);
 
     ratings.value = {key: 7};
+    tags.value = {
+      key: [currentTag],
+    };
     await tester.pump();
     expect(badge, findsOneWidget);
+    expect(tag, findsOneWidget);
     controller.value = scan(modified.add(const Duration(minutes: 1)));
     await tester.pump();
     expect(find.text(clipName), findsOneWidget);
     expect(badge, findsNothing);
+    expect(tag, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

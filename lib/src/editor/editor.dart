@@ -462,6 +462,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ClipWorkspace(
                   gallery: HighlightsGallery(
                     enabled: !_busy,
+                    showRatedSort: !showEditor,
                     previewAudio: _galleryPreviewAudio,
                     homeNotice: !showEditor && error != null
                         ? _errorPanel(error)
@@ -469,6 +470,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     selection: _selectedClip,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
+                    tags: _catalogStore.tags,
                     controller: _recordingGallery,
                     onRecycleClip: Platform.isWindows && !_busy
                         ? _recycleVideo

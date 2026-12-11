@@ -83,20 +83,27 @@ void main() {
     },
   );
 
-  test('a changed file at the same path has a separate rating', () async {
+  test('a changed file at the same path has separate metadata', () async {
     final video = await createVideo('clip.mp4');
     final original = await ClipRatingSource.fromVideo(video);
     final store = openStore();
     expect(await store.toggleRating(original, 4), 4);
+    await store.saveTags(original, ['Original']);
 
     await File(video.path).writeAsBytes([4, 5, 6, 7]);
     final replacement = await ClipRatingSource.fromVideo(video);
     expect((await store.readMetadata(replacement)).rating, isNull);
+    expect(store.tags.value[replacement.fileKey], isNull);
     expect(await store.toggleRating(replacement, 10), 10);
+    await store.saveTags(replacement, ['Replacement']);
     expect((await store.readMetadata(original)).rating, 4);
     expect(store.ratings.value, {original.fileKey: 4, replacement.fileKey: 10});
     expect(await store.toggleRating(replacement, 10), isNull);
     expect(store.ratings.value, {original.fileKey: 4});
+    expect(store.tags.value, {
+      original.fileKey: ['Original'],
+      replacement.fileKey: ['Replacement'],
+    });
   });
 
   test(
@@ -179,6 +186,18 @@ void main() {
     await store.close();
 
     final reopened = openStore();
+    final tags = reopened.tags;
+    final snapshots = <Map<ClipFileKey, List<String>>>[];
+    tags.addListener(() => snapshots.add(tags.value));
+    expect(tags.value, isEmpty);
+    await reopened.ensureOpen();
+    expect(tags.value, {
+      source.fileKey: ['Clutch', "It's ranked"],
+      other.fileKey: ['Clutch'],
+    });
+    expect(() => tags.value.clear(), throwsUnsupportedError);
+    expect(() => tags.value[source.fileKey]!.clear(), throwsUnsupportedError);
+
     final saved = await reopened.readMetadata(source);
     expect(saved.rating, 8);
     expect(saved.tags, ['Clutch', "It's ranked"]);
@@ -190,11 +209,25 @@ void main() {
       "It's ranked",
       'Clutch',
     ]);
+    await reopened.saveTags(source, ["It's ranked", 'CLUTCH']);
     expect(await reopened.saveTags(source, []), isEmpty);
     final cleared = await reopened.readMetadata(source);
     expect(cleared.rating, 8);
     expect(cleared.tags, isEmpty);
     expect((await reopened.readMetadata(other)).tags, ['Clutch']);
+    expect(snapshots, [
+      {
+        source.fileKey: ['Clutch', "It's ranked"],
+        other.fileKey: ['Clutch'],
+      },
+      {
+        source.fileKey: ["It's ranked", 'Clutch'],
+        other.fileKey: ['Clutch'],
+      },
+      {
+        other.fileKey: ['Clutch'],
+      },
+    ]);
   });
 
   test('tag suggestions count each clip and retain unused names', () async {

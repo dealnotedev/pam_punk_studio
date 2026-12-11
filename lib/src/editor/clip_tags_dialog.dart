@@ -7,6 +7,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/clip_tag_chip.dart';
 import '../app/ui/themes.dart';
 import '../catalog/clip_tags.dart';
 
@@ -294,25 +295,11 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
                 runSpacing: 4,
                 children: [
                   for (final tag in _selected.values)
-                    InputChip(
+                    ClipTagChip.removable(
                       key: ValueKey(clipTagKey(tag)),
-                      label: Text(
-                        tag,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      labelStyle: TextStyle(color: theme.textColorPrimary),
-                      backgroundColor: theme.accentSubtle,
-                      isEnabled: !_saving,
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      deleteIcon: PunkIcon(
-                        PunkGlyph.close,
-                        size: 14,
-                        color: theme.textColorSecondary,
-                      ),
-                      deleteButtonTooltipMessage: l10n.clipTagsRemove(tag),
-                      onDeleted: _saving ? null : () => _setTag(tag, false),
+                      label: tag,
+                      removeLabel: l10n.clipTagsRemove(tag),
+                      onRemove: _saving ? null : () => _setTag(tag, false),
                     ),
                 ],
               ),

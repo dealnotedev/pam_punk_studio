@@ -2,9 +2,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/clip_tag_bar.dart';
+import 'package:pam_punk_studio/src/editor/clip_tags_dialog.dart';
 
 void main() {
   testWidgets('Tag and edit frames follow the same text and padding height', (
@@ -112,6 +114,80 @@ void main() {
     expect(tester.getCenter(action), actionPosition);
     await tester.tap(action);
     expect(edits, 1);
+  });
+
+  testWidgets('Tag chips keep their shape and color in the edit dialog', (
+    tester,
+  ) async {
+    const action = 'Action';
+    const night = 'Night';
+    await tester.pumpWidget(
+      _TagBarHost(
+        width: 280,
+        child: Builder(
+          builder: (context) => ClipTagBar(
+            tags: const [action, night],
+            onEdit: () => showClipTagsDialog(
+              context,
+              tags: const ['  NIGHT  ', action],
+              loadSuggestions: () async => const [],
+              onSave: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Material frame(Finder label) => tester.widget<Material>(
+      find
+          .ancestor(
+            of: label,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Material && widget.shape is BeveledRectangleBorder,
+            ),
+          )
+          .first,
+    );
+
+    final actionFrame = frame(find.text(action));
+    final nightFrame = frame(find.text(night));
+    expect(actionFrame.color, isNot(nightFrame.color));
+
+    await tester.tap(find.text('Edit tags'));
+    await tester.pumpAndSettle();
+    final dialogAction = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.text(action),
+    );
+    final dialogNight = find.text('NIGHT');
+    expect(frame(dialogAction).color, actionFrame.color);
+    expect(frame(dialogAction).shape, actionFrame.shape);
+    expect(frame(dialogNight).color, nightFrame.color);
+    expect(frame(dialogNight).shape, nightFrame.shape);
+
+    expect(find.byTooltip('Remove NIGHT'), findsNothing);
+    final removeButton = find.bySemanticsLabel('Remove NIGHT');
+    final closeIcon = find.descendant(
+      of: removeButton,
+      matching: find.byType(PunkIcon),
+    );
+    expect(
+      tester.widget<PunkIcon>(closeIcon).color,
+      tester.widget<Text>(dialogNight).style!.color,
+    );
+    final chipBounds = tester.getRect(find.byWidget(frame(dialogNight)));
+    expect(
+      chipBounds.right - tester.getRect(closeIcon).right,
+      closeTo(5, 0.01),
+    );
+
+    await tester.tap(dialogNight);
+    await tester.pumpAndSettle();
+    expect(dialogNight, findsOneWidget);
+    await tester.tap(removeButton);
+    await tester.pumpAndSettle();
+    expect(dialogNight, findsNothing);
   });
 
   testWidgets('The empty tag action can be activated with Space', (

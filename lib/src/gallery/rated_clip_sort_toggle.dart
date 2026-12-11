@@ -48,7 +48,7 @@ class RatedClipSortToggle extends StatelessWidget {
                   theme,
                   RatedClipSort.highestRated,
                   l10n.highlightsSortRating,
-                  tooltip: l10n.highlightsSortHighestRated,
+                  semanticLabel: l10n.highlightsSortHighestRated,
                 ),
                 _option(theme, RatedClipSort.newest, l10n.highlightsSortNewest),
                 _option(theme, RatedClipSort.oldest, l10n.highlightsSortOldest),
@@ -56,7 +56,7 @@ class RatedClipSortToggle extends StatelessWidget {
                   theme,
                   RatedClipSort.name,
                   l10n.highlightsSortAlphabetical,
-                  tooltip: l10n.highlightsSortName,
+                  semanticLabel: l10n.highlightsSortName,
                 ),
               ],
             ),
@@ -70,13 +70,12 @@ class RatedClipSortToggle extends StatelessWidget {
     ThemeData theme,
     RatedClipSort option,
     String label, {
-    String? tooltip,
+    String? semanticLabel,
   }) {
     final change = onChanged;
     final enabled = change != null;
     final selected = option == value;
     final accent = theme.accentColor;
-    final description = tooltip ?? label;
     final foreground = !enabled
         ? theme.textColorDisabled
         : selected
@@ -97,46 +96,42 @@ class RatedClipSortToggle extends StatelessWidget {
       inMutuallyExclusiveGroup: true,
       selected: selected,
       enabled: enabled,
-      label: description,
-      child: Tooltip(
-        message: description,
-        excludeFromSemantics: true,
-        child: Material(
-          color: selected ? theme.accentSubtle : Colors.transparent,
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            customBorder: shape,
-            hoverColor: accent.withValues(alpha: 0.10),
-            focusColor: accent.withValues(alpha: 0.22),
-            onTap: change == null ? null : () => change(option),
-            child: ExcludeSemantics(
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 28),
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (option == RatedClipSort.highestRated) ...[
-                      ClipRatingStar(
-                        size: 12,
-                        filled: selected,
-                        color: selected && enabled ? accent : foreground,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    Flexible(
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          color: foreground,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
+      label: semanticLabel ?? label,
+      child: Material(
+        color: selected ? theme.accentSubtle : Colors.transparent,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          customBorder: shape,
+          hoverColor: accent.withValues(alpha: 0.10),
+          focusColor: accent.withValues(alpha: 0.22),
+          onTap: change == null ? null : () => change(option),
+          child: ExcludeSemantics(
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 28),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (option == RatedClipSort.highestRated) ...[
+                    ClipRatingStar(
+                      size: 12,
+                      filled: selected,
+                      color: selected && enabled ? accent : foreground,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: foreground,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

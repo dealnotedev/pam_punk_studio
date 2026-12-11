@@ -11,6 +11,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/clip_tag_chip.dart';
 import '../app/ui/preview_seek_bar.dart';
 import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
@@ -21,6 +22,7 @@ import '../catalog/clip_file_key.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
+import 'clip_cover_badge.dart';
 import 'clip_rating_badge.dart';
 import 'gallery_hover_playback.dart';
 import 'gameplay_recording_library.dart';
@@ -38,9 +40,11 @@ class HighlightsGallery extends StatefulWidget {
     this.onFolderChanged,
     this.loadCover,
     this.ratings,
+    this.tags,
     this.onPickVideo,
     this.homeNotice,
     this.enabled = true,
+    this.showRatedSort = true,
     this.controller,
     this.previewAudio,
     this.discoverSources,
@@ -65,9 +69,11 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<String>? onFolderChanged;
   final Future<File?> Function(String path)? loadCover;
   final ValueListenable<Map<ClipFileKey, int>>? ratings;
+  final ValueListenable<Map<ClipFileKey, List<String>>>? tags;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
   final bool enabled;
+  final bool showRatedSort;
   final HighlightsGalleryController? controller;
   final GalleryPreviewAudio? previewAudio;
   @visibleForTesting
@@ -774,7 +780,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         sliver: SliverToBoxAdapter(child: notice),
                       ),
                     if (warning != null) SliverToBoxAdapter(child: warning),
-                    if (!_initialScan && widget.ratings != null)
+                    if (_ratedClips.isNotEmpty)
                       _buildRatedSection(
                         context,
                         constraints.maxWidth - 2 * sideInset,
@@ -919,35 +925,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     double maxWidth, {
     required int columns,
   }) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(child: _buildRatedHeader(context, maxWidth)),
         if (_ratedExpanded)
-          if (_ratedClips.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: _homeGridPadding,
-                child: Text(
-                  l10n.highlightsRatedEmpty,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: theme.textColorSecondary,
-                  ),
-                ),
-              ),
-            )
-          else
-            _buildClipSliver(
-              context,
-              _ratedClips,
-              maxWidth,
-              key: _ratedGrid,
-              columns: columns,
-              clipOffset: 0,
-              hover: _hoverPlayback,
-            ),
+          _buildClipSliver(
+            context,
+            _ratedClips,
+            maxWidth,
+            key: _ratedGrid,
+            columns: columns,
+            clipOffset: 0,
+            hover: _hoverPlayback,
+          ),
       ],
     );
   }
@@ -955,59 +945,42 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   Widget _buildRatedHeader(BuildContext context, double maxWidth) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    const radius = BorderRadius.all(Radius.circular(7));
     final inlineSort =
         maxWidth >= 460 && MediaQuery.textScalerOf(context).scale(12) <= 15;
-    final sortToggle = _ratedExpanded
+    final sortToggle = _ratedExpanded && widget.showRatedSort
         ? RatedClipSortToggle(
             value: _ratedSort,
             onChanged: widget.enabled ? _changeRatedSort : null,
           )
         : null;
-    final heading = Semantics(
-      header: true,
-      expanded: _ratedExpanded,
-      button: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: radius,
-          onTap: () {
-            _clearHover();
-            setState(() => _ratedExpanded = !_ratedExpanded);
-            _showLatestScanAfterFrame();
-          },
-          child: Row(
+    return Padding(
+      padding: _folderHeaderPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Container(
-                width: 37,
-                height: 37,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: theme.surfaceTertiary,
-                  borderRadius: radius,
-                ),
-                child: PunkIcon(
-                  _ratedExpanded
-                      ? PunkGlyph.chevronDown
-                      : PunkGlyph.chevronRight,
-                  size: 19,
-                  color: theme.textColorPrimary,
-                ),
+              _buildSectionToggle(
+                context,
+                expanded: _ratedExpanded,
+                onTap: _toggleRatedSection,
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      l10n.highlightsRatedClips,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: theme.textColorPrimary,
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        l10n.highlightsRatedClips,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: theme.textColorPrimary,
+                        ),
                       ),
                     ),
                     Text(
@@ -1022,19 +995,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-    return Padding(
-      padding: _folderHeaderPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(child: heading),
               if (sortToggle != null && inlineSort) ...[
                 const SizedBox(width: 8),
                 sortToggle,
@@ -1048,6 +1008,12 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ],
       ),
     );
+  }
+
+  void _toggleRatedSection() {
+    _clearHover();
+    setState(() => _ratedExpanded = !_ratedExpanded);
+    _showLatestScanAfterFrame();
   }
 
   void _changeRatedSort(RatedClipSort sort) {
@@ -1147,23 +1113,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       padding: _folderHeaderPadding,
       child: Row(
         children: [
-          Semantics(
-            label: expanded
-                ? l10n.highlightsCollapseSection
-                : l10n.highlightsExpandSection,
+          _buildSectionToggle(
+            context,
             expanded: expanded,
-            child: RippleIcon(
-              size: 19,
-              padding: 9,
-              borderRadius: BorderRadius.circular(7),
-              background: theme.surfaceTertiary,
-              onTap: () => _toggleFolder(folder.path),
-              iconWidget: PunkIcon(
-                expanded ? PunkGlyph.chevronDown : PunkGlyph.chevronRight,
-                size: 19,
-                color: theme.textColorPrimary,
-              ),
-            ),
+            onTap: () => _toggleFolder(folder.path),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1223,6 +1176,33 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildSectionToggle(
+    BuildContext context, {
+    required bool expanded,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    return Semantics(
+      label: expanded
+          ? l10n.highlightsCollapseSection
+          : l10n.highlightsExpandSection,
+      expanded: expanded,
+      child: RippleIcon(
+        size: 19,
+        padding: 9,
+        borderRadius: BorderRadius.circular(7),
+        background: theme.surfaceTertiary,
+        onTap: onTap,
+        iconWidget: PunkIcon(
+          expanded ? PunkGlyph.chevronDown : PunkGlyph.chevronRight,
+          size: 19,
+          color: theme.textColorPrimary,
+        ),
       ),
     );
   }
@@ -1441,9 +1421,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ),
       ],
     );
-    final event = _HighlightEvent.fromFilename(clip.name);
     final canRecycle = widget.enabled && widget.onRecycleClip != null;
     final cover = _buildCover(context, clip);
+    final coverOverlay = _buildCoverOverlay(clip);
     final thumbnail = Stack(
       fit: StackFit.expand,
       children: [
@@ -1451,18 +1431,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         if (allowHover)
           ValueListenableBuilder<String?>(
             valueListenable: hover.visiblePath,
-            builder: (context, playingPath, _) => showsPreview(playingPath)
+            child: coverOverlay,
+            builder: (context, playingPath, child) => showsPreview(playingPath)
                 ? IgnorePointer(child: ClipRect(child: hover.buildVideo()))
-                : const SizedBox.shrink(),
-          ),
-        if (event != null)
-          PositionedDirectional(
-            top: 8,
-            end: 8,
-            child: IgnorePointer(child: _HighlightEventBadge(event: event)),
-          ),
-        if (widget.ratings case final ratings?)
-          _buildRatingBadge(clip, ratings),
+                : child!,
+          )
+        else
+          coverOverlay,
       ],
     );
     final content = Column(
@@ -1622,22 +1597,57 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  Widget _buildRatingBadge(
-    GameplayRecordingClip clip,
-    ValueListenable<Map<ClipFileKey, int>> ratings,
-  ) {
+  Widget _buildCoverOverlay(GameplayRecordingClip clip) {
     final key = clipFileKey(clip.path, clip.size, clip.modified);
-    return PositionedDirectional(
-      end: 8,
-      bottom: 8,
-      child: ValueListenableBuilder<Map<ClipFileKey, int>>(
-        valueListenable: ratings,
-        builder: (context, scores, _) {
-          final rating = scores[key];
-          return rating == null
-              ? const SizedBox.shrink()
-              : ClipRatingBadge(rating: rating);
-        },
+    final event = _HighlightEvent.fromFilename(clip.name);
+
+    Widget badges(int? rating) => Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        if (event != null) _HighlightEventBadge(event: event),
+        if (rating != null) ClipRatingBadge(rating: rating),
+      ],
+    );
+
+    return IgnorePointer(
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.ratings case final ratings?)
+              ValueListenableBuilder<Map<ClipFileKey, int>>(
+                valueListenable: ratings,
+                builder: (context, scores, _) => badges(scores[key]),
+              )
+            else
+              badges(null),
+            if (widget.tags case final tags?)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: ValueListenableBuilder<Map<ClipFileKey, List<String>>>(
+                    valueListenable: tags,
+                    builder: (context, tagIndex, _) => Align(
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        verticalDirection: VerticalDirection.up,
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          for (final tag in tagIndex[key] ?? const <String>[])
+                            ClipTagChip(label: tag),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1653,39 +1663,14 @@ class _HighlightEventBadge extends StatelessWidget {
     final l10n = context.l10n;
     const ink = Color(0xFF171322);
     final isKill = event == _HighlightEvent.kill;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: isKill ? const Color(0xFFD5FF61) : const Color(0xFFFF8C99),
-        shape: const BeveledRectangleBorder(
-          borderRadius: BorderRadius.only(
-            topRight: Radius.circular(6),
-            bottomLeft: Radius.circular(6),
-          ),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PunkIcon(
-              isKill ? PunkGlyph.crosshair : PunkGlyph.skull,
-              size: 14,
-              color: ink,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              isKill ? l10n.highlightsKillBadge : l10n.highlightsDeathBadge,
-              style: const TextStyle(
-                color: ink,
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.4,
-                height: 1,
-              ),
-            ),
-          ],
-        ),
+    return ClipCoverBadge(
+      label: isKill ? l10n.highlightsKillBadge : l10n.highlightsDeathBadge,
+      background: isKill ? const Color(0xFFD5FF61) : const Color(0xFFFF8C99),
+      foreground: ink,
+      icon: PunkIcon(
+        isKill ? PunkGlyph.crosshair : PunkGlyph.skull,
+        size: ClipCoverBadge.iconSize,
+        color: ink,
       ),
     );
   }

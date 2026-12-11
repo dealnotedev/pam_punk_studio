@@ -6,6 +6,7 @@ import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/gallery/rated_clip_sort_toggle.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 const _folder = r'D:\Recordings\OBS';
@@ -37,10 +38,14 @@ void main() {
     expect(older, findsOneWidget);
     expect(newer, findsOneWidget);
     expect(unrated, findsOneWidget);
-    expect(find.text('No rated clips yet'), findsNothing);
     expect(find.text('Rating'), findsNothing);
 
     await tester.tap(ratedHeading);
+    await tester.pumpAndSettle();
+    expect(older, findsOneWidget);
+    expect(find.text('Rating'), findsNothing);
+
+    await tester.tap(find.bySemanticsLabel('Expand section'));
     await tester.pumpAndSettle();
     expect(older, findsNWidgets(2));
     expect(newer, findsOneWidget);
@@ -54,25 +59,18 @@ void main() {
 
     ratings.value = {};
     await tester.pumpAndSettle();
-    expect(ratedHeading, findsOneWidget);
+    expect(ratedHeading, findsNothing);
     expect(newer, findsOneWidget);
-    expect(find.text('No rated clips yet'), findsOneWidget);
+    expect(find.text('Rating'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('shows the rated section when the scan finds no folders', (
+  testWidgets('hides the rated section when the scan finds no matching clips', (
     tester,
   ) async {
     await _pumpGallery(tester, {_fileKey(_older): 9}, hasFolders: false);
-    final ratedHeading = find.text('Rated clips');
-    final emptyState = find.text('No rated clips yet');
-    expect(ratedHeading, findsOneWidget);
-    expect(emptyState, findsNothing);
-
-    await tester.tap(ratedHeading);
-    await tester.pumpAndSettle();
-    expect(emptyState, findsOneWidget);
+    expect(find.text('Rated clips'), findsNothing);
     expect(find.text(_older.name), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -86,7 +84,7 @@ void main() {
       _fileKey(_newer): 7,
       _fileKey(_latest): 8,
     });
-    await tester.tap(find.text('Rated clips'));
+    await tester.tap(find.bySemanticsLabel('Expand section'));
     await tester.pumpAndSettle();
 
     List<String> displayedNames({required bool ratedSection}) {
@@ -118,14 +116,13 @@ void main() {
     }
 
     expectOrder([_older, _latest, _newer]);
-    for (final description in ['Highest rated', 'Name']) {
-      expect(
-        find.byWidgetPredicate(
-          (widget) => widget is Tooltip && widget.message == description,
-        ),
-        findsOneWidget,
-      );
-    }
+    expect(
+      find.descendant(
+        of: find.byType(RatedClipSortToggle),
+        matching: find.byType(Tooltip),
+      ),
+      findsNothing,
+    );
     await sortBy('Newest');
     expectOrder([_latest, _newer, _older]);
     await sortBy('Oldest');
@@ -150,7 +147,7 @@ void main() {
       onPlaybackShortcut: () => playbackShortcuts++,
     );
 
-    await tester.tap(find.text('Rated clips'));
+    await tester.tap(find.bySemanticsLabel('Expand section'));
     await tester.pumpAndSettle();
 
     for (final label in ['Rating', 'Newest', 'Oldest', 'A–Z']) {
@@ -185,6 +182,25 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('shows rated clips without sort controls in the editor pane', (
+    tester,
+  ) async {
+    await _pumpGallery(
+      tester,
+      {_fileKey(_older): 9},
+      size: const Size(300, 1000),
+      showRatedSort: false,
+    );
+
+    await tester.tap(find.bySemanticsLabel('Expand section'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(_older.name), findsNWidgets(2));
+    expect(find.byType(RatedClipSortToggle), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 GameplayRecordingClip _clip(String name, int day) => (
@@ -202,6 +218,7 @@ Future<ValueNotifier<Map<ClipFileKey, int>>> _pumpGallery(
   WidgetTester tester,
   Map<ClipFileKey, int> initialRatings, {
   bool hasFolders = true,
+  bool showRatedSort = true,
   Size size = const Size(1500, 1000),
   TextScaler textScaler = TextScaler.noScaling,
   VoidCallback? onPlaybackShortcut,
@@ -243,6 +260,7 @@ Future<ValueNotifier<Map<ClipFileKey, int>>> _pumpGallery(
             controller: controller,
             onOpen: (_) {},
             ratings: ratings,
+            showRatedSort: showRatedSort,
           ),
         ),
       ),

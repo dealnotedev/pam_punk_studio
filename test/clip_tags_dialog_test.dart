@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/clip_tag_chip.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_tags.dart';
 import 'package:pam_punk_studio/src/editor/clip_tags_dialog.dart';
@@ -24,7 +25,7 @@ void main() {
     await tester.tap(find.text('Open dialog'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.widgetWithText(InputChip, 'Action'), findsOneWidget);
+    expect(find.widgetWithText(ClipTagChip, 'Action'), findsOneWidget);
     expect(find.text('Clutch'), findsNothing);
 
     suggestions.complete(const [
@@ -92,8 +93,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Last Clutch'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(InputChip, 'Clutch'), findsOneWidget);
-      expect(find.widgetWithText(InputChip, 'Last Clutch'), findsOneWidget);
+      expect(find.widgetWithText(ClipTagChip, 'Clutch'), findsOneWidget);
+      expect(find.widgetWithText(ClipTagChip, 'Last Clutch'), findsOneWidget);
       expect(
         tester
             .widget<CheckboxListTile>(
@@ -134,13 +135,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create “Favorite”'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, 'Favorite'), findsOneWidget);
+    expect(find.widgetWithText(ClipTagChip, 'Favorite'), findsOneWidget);
 
     await tester.enterText(input, 'Still searching');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(find.text('Create “Still searching”'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'Still searching'), findsNothing);
+    expect(find.widgetWithText(ClipTagChip, 'Still searching'), findsNothing);
     await tester.tap(find.text('Save tags'));
     await tester.pumpAndSettle();
     expect(saves, [
@@ -169,11 +170,7 @@ void main() {
 
     await _openDialog(tester);
     expect(find.text('Edit tags'), findsOneWidget);
-    await tester.tap(
-      find.byWidgetPredicate(
-        (widget) => widget is Tooltip && widget.message == 'Remove Night',
-      ),
-    );
+    await tester.tap(find.bySemanticsLabel('Remove Night'));
     await tester.enterText(find.byType(TextField), 'Favorite');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create “Favorite”'));
@@ -182,9 +179,9 @@ void main() {
     await tester.tap(find.text('Save tags'));
     await tester.pumpAndSettle();
     expect(find.text('Could not save tags. Try again.'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'Action'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'Favorite'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'Night'), findsNothing);
+    expect(find.widgetWithText(ClipTagChip, 'Action'), findsOneWidget);
+    expect(find.widgetWithText(ClipTagChip, 'Favorite'), findsOneWidget);
+    expect(find.widgetWithText(ClipTagChip, 'Night'), findsNothing);
     expect(saves, [
       ['Action', 'Favorite'],
     ]);
@@ -230,12 +227,12 @@ void main() {
     );
     await _openDialog(tester);
     expect(find.text('Could not load saved tags.'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'Action'), findsOneWidget);
+    expect(find.widgetWithText(ClipTagChip, 'Action'), findsOneWidget);
 
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(find.text('Could not load saved tags.'), findsNothing);
-    expect(find.widgetWithText(InputChip, 'Action'), findsOneWidget);
+    expect(find.widgetWithText(ClipTagChip, 'Action'), findsOneWidget);
     expect(find.widgetWithText(CheckboxListTile, 'Night'), findsOneWidget);
   });
 }

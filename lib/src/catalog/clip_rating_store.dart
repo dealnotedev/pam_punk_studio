@@ -47,6 +47,7 @@ class ClipRatingStore {
   final DatabaseFactory? _factory;
   final String? _databasePath;
   final _ratings = ValueNotifier<Map<ClipFileKey, int>>(const {});
+  final _tags = ValueNotifier<Map<ClipFileKey, List<String>>>(const {});
   Database? _database;
   Future<void> _pending = Future<void>.value();
   Future<void>? _closing;
@@ -55,6 +56,9 @@ class ClipRatingStore {
 
   /// A snapshot of the persisted ratings, keyed by file version.
   ValueListenable<Map<ClipFileKey, int>> get ratings => _ratings;
+
+  /// A snapshot of the persisted tags in display order, keyed by file version.
+  ValueListenable<Map<ClipFileKey, List<String>>> get tags => _tags;
 
   Future<void> ensureOpen() => _useDatabase((_) async {});
 
@@ -134,8 +138,8 @@ class ClipRatingStore {
   /// Replaces only the tags and returns the names saved in display order.
   Future<List<String>> saveTags(ClipRatingSource source, List<String> tags) {
     final names = normalizeClipTags(tags);
-    return _useDatabase(
-      (db) => db.transaction((txn) async {
+    return _useDatabase((db) async {
+      final saved = await db.transaction((txn) async {
         final row = await _findClip(txn, source);
         if (row == null && names.isEmpty) return const <String>[];
         final clipId =
@@ -174,8 +178,19 @@ class ClipRatingStore {
           [clipId],
         );
         return _tagNames(rows);
-      }),
-    );
+      });
+      final key = source.fileKey;
+      if (!listEquals(_tags.value[key] ?? const [], saved)) {
+        final updatedTags = Map<ClipFileKey, List<String>>.of(_tags.value);
+        if (saved.isEmpty) {
+          updatedTags.remove(key);
+        } else {
+          updatedTags[key] = saved;
+        }
+        _tags.value = Map.unmodifiable(updatedTags);
+      }
+      return saved;
+    });
   }
 
   static List<String> _tagNames(List<Map<String, Object?>> rows) =>
@@ -186,6 +201,12 @@ class ClipRatingStore {
     source.fileKey.sizeBytes,
     source.fileKey.modifiedAtUs,
   ];
+
+  static ClipFileKey _fileKeyFromRow(Map<String, Object?> row) => (
+    pathKey: row['path_key'] as String,
+    sizeBytes: row['size_bytes'] as int,
+    modifiedAtUs: row['modified_at_us'] as int,
+  );
 
   static Map<String, Object?> _videoProperties(ClipRatingSource source) {
     final video = source.video;
@@ -239,6 +260,7 @@ class ClipRatingStore {
     } finally {
       _database = null;
       _ratings.dispose();
+      _tags.dispose();
     }
   });
 
@@ -288,18 +310,30 @@ class ClipRatingStore {
       ),
     );
     try {
-      final rows = await database.query(
+      final ratingRows = await database.query(
         'clips',
         columns: ['path_key', 'size_bytes', 'modified_at_us', 'rating'],
         where: 'rating IS NOT NULL',
       );
+      final tagRows = await database.rawQuery('''
+        SELECT clips.path_key, clips.size_bytes, clips.modified_at_us, tags.name
+        FROM clip_tags
+        JOIN clips ON clips.id = clip_tags.clip_id
+        JOIN tags ON tags.id = clip_tags.tag_id
+        ORDER BY clip_tags.clip_id, clip_tags.position
+      ''');
+      final tags = <ClipFileKey, List<String>>{};
+      for (final row in tagRows) {
+        final names = tags.putIfAbsent(_fileKeyFromRow(row), () => []);
+        names.add(row['name'] as String);
+      }
       _ratings.value = Map.unmodifiable({
-        for (final row in rows)
-          (
-            pathKey: row['path_key'] as String,
-            sizeBytes: row['size_bytes'] as int,
-            modifiedAtUs: row['modified_at_us'] as int,
-          ): row['rating'] as int,
+        for (final row in ratingRows)
+          _fileKeyFromRow(row): row['rating'] as int,
+      });
+      _tags.value = Map.unmodifiable({
+        for (final entry in tags.entries)
+          entry.key: List<String>.unmodifiable(entry.value),
       });
       return database;
     } catch (_) {
