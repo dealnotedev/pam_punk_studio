@@ -37,6 +37,7 @@ import '../gallery/missing_clip_search_dialog.dart';
 import '../gallery/missing_clips_controller.dart';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
+import '../platform/windows/windows_image_clipboard.dart';
 import '../platform/windows/windows_recycle_bin.dart';
 import 'clip_catalog_controller.dart';
 import 'clip_rating_control.dart';
@@ -103,6 +104,7 @@ class _ClipEditorState extends State<ClipEditor> {
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
   bool _startingExport = false;
+  bool _copyingFrame = false;
   Completer<void>? _gpuDetectionWait;
   bool _exiting = false;
   bool _dragging = false;
@@ -553,6 +555,22 @@ class _ClipEditorState extends State<ClipEditor> {
       _notify(
         l10n.previewPlaybackSpeedChangeFailed(localizedFailure(error, l10n)),
       );
+    }
+  }
+
+  Future<void> _copyPreviewFrame() async {
+    if (!_canEdit || _player.state.playing || _copyingFrame) return;
+    setState(() => _copyingFrame = true);
+    try {
+      final frame = await _viewModel.capturePausedFrame();
+      if (!mounted || _exiting || frame == null) return;
+      await WindowsImageClipboard.writePng(frame);
+      if (mounted && !_exiting) _notify(context.l10n.previewFrameCopied);
+    } catch (error) {
+      debugPrint('Could not copy the current frame: $error');
+      if (mounted && !_exiting) _notify(context.l10n.previewCopyFrameFailed);
+    } finally {
+      if (mounted && !_exiting) setState(() => _copyingFrame = false);
     }
   }
 
@@ -1088,7 +1106,7 @@ class _ClipEditorState extends State<ClipEditor> {
               20 -
               (headingSharesPlaybackRow ? playbackRadius : 0),
         );
-        final preview = Stack(
+        Widget preview(bool playing) => Stack(
           fit: StackFit.expand,
           children: [
             GestureDetector(
@@ -1174,12 +1192,24 @@ class _ClipEditorState extends State<ClipEditor> {
                     0.0,
                     100.0,
                   );
-                  return PreviewVolumeControl(
-                    value: volume,
-                    onChanged: _canEdit ? _changePreviewVolume : null,
-                    onToggleMute: _canEdit ? _changePreviewVolume : null,
-                    background: overlay,
-                    foreground: foreground,
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PreviewVolumeControl(
+                        value: volume,
+                        onChanged: _canEdit ? _changePreviewVolume : null,
+                        onToggleMute: _canEdit ? _changePreviewVolume : null,
+                        background: overlay,
+                        foreground: foreground,
+                      ),
+                      if (_canEdit)
+                        PreviewCopyFrameButton(
+                          playing: playing,
+                          onCopyFrame: _copyingFrame ? null : _copyPreviewFrame,
+                          background: overlay,
+                          foreground: foreground,
+                        ),
+                    ],
                   );
                 },
               ),
@@ -1196,7 +1226,7 @@ class _ClipEditorState extends State<ClipEditor> {
             padding: playbackPadding,
             background: overlay,
             foreground: foreground,
-            child: preview,
+            child: preview(snapshot.data ?? false),
           ),
         );
       },
@@ -1392,6 +1422,23 @@ final class _MediaKitEditorPlayback implements EditorPlayback {
 
   @override
   double get volume => _player.state.volume;
+
+  @override
+  Future<Uint8List?> captureFrame() async {
+    if (isPlaying) return null;
+    if (_player.platform case final NativePlayer backend) {
+      // mpv reports a settled frame after opening the source or seeking.
+      final wait = Stopwatch()..start();
+      while (await backend.getProperty('seeking') != 'no') {
+        if (isPlaying || wait.elapsed >= const Duration(seconds: 2)) {
+          return null;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+    }
+    if (isPlaying) return null;
+    return _player.screenshot(format: 'image/png');
+  }
 
   @override
   Future<void> open(String path) => _player.open(Media(path), play: true);

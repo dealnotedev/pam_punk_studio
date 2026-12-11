@@ -1,10 +1,49 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/ripple_icon.dart';
+
+class PreviewCopyFrameButton extends StatelessWidget {
+  const PreviewCopyFrameButton({
+    super.key,
+    required this.playing,
+    required this.onCopyFrame,
+    required this.background,
+    required this.foreground,
+  });
+
+  final bool playing;
+  final VoidCallback? onCopyFrame;
+  final Color background;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) {
+    if (playing) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 6),
+      child: Shortcuts(
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        child: RippleIcon(
+          size: 16,
+          padding: 6,
+          borderRadius: BorderRadius.circular(6),
+          background: background,
+          hoverColor: foreground.withValues(alpha: 0.16),
+          tooltip: context.l10n.previewCopyFrame,
+          onTap: onCopyFrame,
+          iconWidget: PunkIcon(PunkGlyph.copy, color: foreground, size: 16),
+        ),
+      ),
+    );
+  }
+}
 
 class PreviewPlaybackControls extends StatefulWidget {
   const PreviewPlaybackControls({

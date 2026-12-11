@@ -184,6 +184,42 @@ void main() {
     await tester.pump(_halfFade);
     expect(_buttonOpacity(tester), 0);
   });
+
+  testWidgets('Copy frame stays available while the preview is paused', (
+    tester,
+  ) async {
+    var copiedFrames = 0;
+    await _mountPreview(
+      tester,
+      playing: false,
+      onCopyFrame: () => copiedFrames++,
+    );
+
+    final copy = find.byTooltip('Copy frame');
+    final surface = find.byKey(_surfaceKey);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(_fade);
+    expect(_buttonOpacity(tester), 0);
+    expect(copy.hitTestable(), findsOneWidget);
+
+    await tester.tap(copy);
+    await tester.pump();
+    expect(copiedFrames, 1);
+    Focus.of(tester.element(findPunkGlyph(PunkGlyph.copy))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(copiedFrames, 2);
+    expect(copy, findsOneWidget);
+
+    await tester.tapAt(tester.getCenter(surface));
+    await tester.pump();
+    expect(copy, findsNothing);
+
+    await tester.tapAt(tester.getCenter(surface));
+    await tester.pump();
+    expect(copy.hitTestable(), findsOneWidget);
+  });
 }
 
 double _buttonOpacity(WidgetTester tester) {
@@ -198,6 +234,7 @@ Future<void> _mountPreview(
   WidgetTester tester, {
   required bool playing,
   VoidCallback? onVideoTap,
+  VoidCallback? onCopyFrame,
   Widget? overlay,
 }) {
   final playback = ValueNotifier(playing);
@@ -227,7 +264,23 @@ Future<void> _mountPreview(
                   padding: 12,
                   background: const Color(0xDC15132D),
                   foreground: const Color(0xFFF5F4FF),
-                  child: child!,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      child!,
+                      if (onCopyFrame != null)
+                        PositionedDirectional(
+                          bottom: 10,
+                          start: 10,
+                          child: PreviewCopyFrameButton(
+                            playing: value,
+                            onCopyFrame: onCopyFrame,
+                            background: const Color(0xDC15132D),
+                            foreground: const Color(0xFFF5F4FF),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               child: Stack(

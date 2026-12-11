@@ -14,6 +14,9 @@ abstract interface class EditorPlayback {
   bool get isPlaying;
   double get volume;
 
+  /// Captures the current paused video frame as a PNG, if available.
+  Future<Uint8List?> captureFrame();
+
   /// Opens the source and starts playback.
   Future<void> open(String path);
   Future<void> stop();
@@ -99,6 +102,7 @@ final class EditorViewModel {
   bool _loading = false;
   bool _disposed = false;
   bool _playPastOutPoint = false;
+  int _seekRevision = 0;
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
   Future<void> _playbackWork = Future.value();
@@ -421,6 +425,7 @@ final class EditorViewModel {
     Duration position, {
     _SeekPlayback playback = _SeekPlayback.pause,
   }) {
+    _seekRevision++;
     if (playback != _SeekPlayback.preserve) _playPastOutPoint = false;
     _requestedSeek = (
       position: position,
@@ -482,6 +487,28 @@ final class EditorViewModel {
       }
     });
     if (!_disposed && error != null) _setPreviewError(error);
+  }
+
+  Future<Uint8List?> capturePausedFrame() async {
+    if (!_canPreview || _playback.isPlaying) return null;
+    Uint8List? frame;
+    final error = await _queuePlaybackCommand(() async {
+      await _seekWork;
+      if (!_canPreview || _playback.isPlaying) return;
+      final seekRevision = _seekRevision;
+      final captured = await _playback.captureFrame();
+      if (!_canPreview ||
+          _playback.isPlaying ||
+          _seekRevision != seekRevision) {
+        return;
+      }
+      if (captured == null || captured.isEmpty) {
+        throw StateError('The paused preview has no frame to copy.');
+      }
+      frame = captured;
+    });
+    if (error != null) throw error;
+    return frame;
   }
 
   Future<Object?> setVolume(double volume) async {

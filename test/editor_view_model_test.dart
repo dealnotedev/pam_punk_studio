@@ -227,6 +227,82 @@ void main() {
   });
 
   test(
+    'frame capture requires a pause and waits for the preview seek',
+    () async {
+      final bytes = Uint8List.fromList([1, 2, 3]);
+      final playback = _FakePlayback()..captureBytes = bytes;
+      final model = _editor(playback);
+      expect(await model.capturePausedFrame(), isNull);
+      await model.loadClip('clip.mp4');
+      expect(await model.capturePausedFrame(), isNull);
+      expect(playback.calls, isEmpty);
+
+      await model.togglePlayback();
+      final seek = Completer<void>();
+      playback.seekGate = seek.future;
+      model.seekPrecisely(const Duration(seconds: 2));
+      final captured = model.capturePausedFrame();
+      await pumpEventQueue();
+      expect(playback.calls, ['pause', 'seek 2000']);
+
+      seek.complete();
+      expect(await captured, same(bytes));
+      expect(playback.calls, ['pause', 'seek 2000', 'capture 2000']);
+      expect(playback.isPlaying, isFalse);
+    },
+  );
+
+  test(
+    'frame capture discards a pending result when loading another clip',
+    () async {
+      final frame = Completer<Uint8List?>();
+      final playback = _FakePlayback()..captureGate = frame.future;
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+      await model.togglePlayback();
+
+      final captured = model.capturePausedFrame();
+      await pumpEventQueue();
+      expect(playback.calls, ['pause', 'capture 0']);
+
+      final loading = model.loadClip('next.mp4');
+      frame.complete(Uint8List.fromList([1, 2, 3]));
+      expect(await captured, isNull);
+      await loading;
+      expect(model.state.current.video?.path, 'next.mp4');
+    },
+  );
+
+  test('an unavailable frame leaves the preview usable', () async {
+    final playback = _FakePlayback();
+    final model = _editor(playback);
+    await model.loadClip('clip.mp4');
+    await model.togglePlayback();
+
+    await expectLater(model.capturePausedFrame(), throwsStateError);
+    expect(model.state.current.previewError, isNull);
+    await model.togglePlayback();
+    expect(playback.isPlaying, isTrue);
+  });
+
+  test('frame capture discards a result after a new seek', () async {
+    final frame = Completer<Uint8List?>();
+    final playback = _FakePlayback()..captureGate = frame.future;
+    final model = _editor(playback);
+    await model.loadClip('clip.mp4');
+    await model.togglePlayback();
+
+    final captured = model.capturePausedFrame();
+    await pumpEventQueue();
+    model.seekPrecisely(const Duration(seconds: 3));
+    await pumpEventQueue();
+    expect(playback.calls, ['pause', 'capture 0', 'seek 3000']);
+
+    frame.complete(Uint8List.fromList([1, 2, 3]));
+    expect(await captured, isNull);
+  });
+
+  test(
     'a speed change between two quick toggles preserves both presses',
     () async {
       final playback = _FakePlayback();
@@ -625,6 +701,8 @@ final class _FakePlayback implements EditorPlayback {
   final _positions = StreamController<Duration>.broadcast();
   Future<void>? pauseGate;
   Future<void>? seekGate;
+  Future<Uint8List?>? captureGate;
+  Uint8List? captureBytes;
   Object? openError;
   double rate = 1;
 
@@ -642,6 +720,13 @@ final class _FakePlayback implements EditorPlayback {
 
   @override
   double volume = 100;
+
+  @override
+  Future<Uint8List?> captureFrame() async {
+    calls.add('capture ${position.inMilliseconds}');
+    final gate = captureGate;
+    return gate == null ? captureBytes : await gate;
+  }
 
   @override
   Future<void> open(String path) async {

@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "image_clipboard.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -26,6 +27,8 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  RegisterImageClipboard(flutter_controller_->engine()->messenger(),
+                         GetHandle());
   studio_update_ = std::make_unique<StudioUpdate>(
       flutter_controller_->engine()->messenger(), GetHandle());
 
