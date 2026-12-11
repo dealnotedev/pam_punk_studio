@@ -14,6 +14,117 @@ import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.
 import 'punk_glyph_finder.dart';
 
 void main() {
+  testWidgets('split toolbars follow the taller pane and reset in one pane', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final editorOpen = ValueNotifier(true);
+    final galleryContentHeight = ValueNotifier(32.0);
+    final editorContentHeight = ValueNotifier(76.0);
+    addTearDown(editorOpen.dispose);
+    addTearDown(galleryContentHeight.dispose);
+    addTearDown(editorContentHeight.dispose);
+    const galleryToolbar = ValueKey('gallery-toolbar');
+    const editorToolbar = ValueKey('editor-toolbar');
+    const galleryControls = ValueKey('gallery-controls');
+    const editorControls = ValueKey('editor-controls');
+
+    Widget pane(
+      Key toolbar,
+      Key controls,
+      ValueNotifier<double> contentHeight,
+    ) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        WorkspaceToolbar(
+          key: toolbar,
+          child: ValueListenableBuilder<double>(
+            valueListenable: contentHeight,
+            builder: (context, height, _) => LayoutBuilder(
+              builder: (context, constraints) => SizedBox(
+                key: controls,
+                width: constraints.maxWidth,
+                height: height,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: editorOpen,
+            child: pane(galleryToolbar, galleryControls, galleryContentHeight),
+            builder: (context, open, gallery) => ClipWorkspace(
+              gallery: gallery!,
+              editorBuilder: open
+                  ? (_) =>
+                        pane(editorToolbar, editorControls, editorContentHeight)
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Rect paintedToolbar(Key key) => tester.getRect(
+      find
+          .descendant(of: find.byKey(key), matching: find.byType(DecoratedBox))
+          .first,
+    );
+
+    void expectSplitToolbars(double height) {
+      final gallery = paintedToolbar(galleryToolbar);
+      final editor = paintedToolbar(editorToolbar);
+      expect(gallery.height, height);
+      expect(editor.height, height);
+      expect(gallery.top, editor.top);
+      expect(gallery.bottom, editor.bottom);
+      expect(gallery.right, editor.left);
+      expect(
+        tester.getCenter(find.byKey(galleryControls)).dy,
+        gallery.center.dy,
+      );
+      expect(tester.getCenter(find.byKey(editorControls)).dy, editor.center.dy);
+    }
+
+    expectSplitToolbars(92);
+
+    editorContentHeight.value = 52;
+    await tester.pumpAndSettle();
+    expectSplitToolbars(68);
+
+    galleryContentHeight.value = 88;
+    await tester.pumpAndSettle();
+    expectSplitToolbars(104);
+
+    tester.view.physicalSize = const Size(760, 640);
+    await tester.pumpAndSettle();
+    expect(find.byKey(galleryToolbar), findsNothing);
+    expect(paintedToolbar(editorToolbar).height, 68);
+
+    tester.view.physicalSize = const Size(1200, 640);
+    await tester.pumpAndSettle();
+    expectSplitToolbars(104);
+
+    galleryContentHeight.value = 32;
+    await tester.pumpAndSettle();
+    expectSplitToolbars(68);
+
+    editorOpen.value = false;
+    await tester.pumpAndSettle();
+    expect(find.byKey(editorToolbar), findsNothing);
+    expect(paintedToolbar(galleryToolbar).height, 64);
+  });
+
   testWidgets('the gallery pauses automatic scans while hidden or inactive', (
     tester,
   ) async {

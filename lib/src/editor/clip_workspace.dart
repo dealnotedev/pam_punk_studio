@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/ui/workspace_toolbar.dart';
+
 class ClipWorkspace extends StatefulWidget {
   const ClipWorkspace({super.key, required this.gallery, this.editorBuilder});
 
@@ -31,20 +33,23 @@ class _ClipWorkspaceState extends State<ClipWorkspace> {
               ? _galleryPaneWidth
               : constraints.maxWidth;
         }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Visibility(
-              visible: showGallery,
-              maintainState: true,
-              child: SizedBox(
-                width: _lastVisibleGalleryWidth ?? constraints.maxWidth,
-                child: widget.gallery,
+        return WorkspaceToolbarGroup(
+          enabled: split,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Visibility(
+                visible: showGallery,
+                maintainState: true,
+                child: SizedBox(
+                  width: _lastVisibleGalleryWidth ?? constraints.maxWidth,
+                  child: widget.gallery,
+                ),
               ),
-            ),
-            if (buildEditor != null)
-              Expanded(child: RepaintBoundary(child: buildEditor(split))),
-          ],
+              if (buildEditor != null)
+                Expanded(child: RepaintBoundary(child: buildEditor(split))),
+            ],
+          ),
         );
       },
     );

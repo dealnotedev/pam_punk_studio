@@ -52,7 +52,28 @@
     }
   },
   "previewUnavailable": "Preview unavailable. You can still trim and export the video.",
-  "clipEditor": "Clip editor",
+  "clipRatingSet": "Rate {stars} out of 10",
+  "@clipRatingSet": {
+    "placeholders": {
+      "stars": { "type": "int" }
+    }
+  },
+  "clipRatingClear": "Clear rating",
+  "clipRatingLoading": "Loading rating",
+  "clipCatalogRetry": "Retry loading clip details",
+  "clipRatingSaveFailed": "Could not save the clip rating. Try again.",
+  "clipTagsAdd": "Add tags",
+  "clipTagsEdit": "Edit tags",
+  "clipTagsEntryLabel": "New tag",
+  "clipTagsAddTag": "Add",
+  "clipTagsRemove": "Remove {tag}",
+  "@clipTagsRemove": {
+    "placeholders": {
+      "tag": { "type": "String" }
+    }
+  },
+  "clipTagsSave": "Save tags",
+  "clipTagsSaveFailed": "Could not save tags. Try again.",
   "previewPlaybackSpeed": "Playback speed",
   "previewPlaybackSpeedMultiplier": "{rate}×",
   "@previewPlaybackSpeedMultiplier": {

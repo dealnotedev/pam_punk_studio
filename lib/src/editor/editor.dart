@@ -21,6 +21,7 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../app/ui/workspace_toolbar.dart';
+import '../catalog/clip_rating_store.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_panel.dart';
 import '../export/export_result_sheet.dart';
@@ -33,6 +34,10 @@ import '../gallery/highlights_gallery_controller.dart';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_recycle_bin.dart';
+import 'clip_catalog_controller.dart';
+import 'clip_rating_control.dart';
+import 'clip_tag_bar.dart';
+import 'clip_tags_dialog.dart';
 import 'clip_timeline.dart';
 import 'clip_workspace.dart';
 import 'editor_view_model.dart';
@@ -60,6 +65,13 @@ class ClipEditor extends StatefulWidget {
 
 class _ClipEditorState extends State<ClipEditor> {
   final _selectedClip = ValueNotifier<String?>(null);
+  final _catalogStore = ClipRatingStore();
+  late final _catalog = ClipCatalogController(
+    prepare: ClipRatingSource.fromVideo,
+    readMetadata: _catalogStore.readMetadata,
+    toggleRating: _catalogStore.toggleRating,
+    saveTags: _catalogStore.saveTags,
+  );
   final _galleryPreviewAudio = GalleryPreviewAudio();
   final _recordingGallery = HighlightsGalleryController(
     library: RecordingLibrary(
@@ -143,13 +155,16 @@ class _ClipEditorState extends State<ClipEditor> {
     );
     _editorUpdates = _viewModel.state.changes.listen((_) {
       if (!mounted) return;
-      _selectedClip.value = _viewModel.state.current.selectedPath;
+      final editorState = _viewModel.state.current;
+      _selectedClip.value = editorState.selectedPath;
+      _catalog.select(editorState.video);
       setState(() {});
     });
     _lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         _exiting = true;
         await _exportSession?.cancel();
+        await _closeCatalogStore();
         return AppExitResponse.exit;
       },
     );
@@ -172,6 +187,8 @@ class _ClipEditorState extends State<ClipEditor> {
       scheduleMicrotask(() => unawaited(session.cancel()));
     }
     _selectedClip.dispose();
+    _catalog.dispose();
+    unawaited(_closeCatalogStore());
     _galleryPreviewAudio.dispose();
     _recordingGallery.dispose();
     _lifecycle.dispose();
@@ -179,6 +196,32 @@ class _ClipEditorState extends State<ClipEditor> {
     _viewModel.dispose();
     unawaited(_player.dispose());
     super.dispose();
+  }
+
+  Future<void> _closeCatalogStore() async {
+    try {
+      await _catalog.pendingWrite;
+      await _catalogStore.close();
+    } catch (error) {
+      debugPrint('Could not close the clip catalog database: $error');
+    }
+  }
+
+  Future<void> _rateClip(int stars) async {
+    if (!_canEdit) return;
+    final saved = await _catalog.rate(stars);
+    if (mounted && !saved) _notify(context.l10n.clipRatingSaveFailed);
+  }
+
+  Future<void> _editClipTags(VideoInfo video) async {
+    if (!_canEdit || !identical(video, _viewModel.state.current.video)) return;
+    final state = _catalog.value;
+    if (state.loading || state.saving || state.loadFailed) return;
+    await showClipTagsDialog(
+      context,
+      tags: state.tags,
+      onSave: (tags) => _catalog.saveTags(video, tags),
+    );
   }
 
   Future<VideoEngine> _loadEngine() async {
@@ -471,7 +514,16 @@ class _ClipEditorState extends State<ClipEditor> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             WorkspaceToolbar(
-              child: _clipHeading(filename, compact: compact, split: split),
+              child: ValueListenableBuilder<ClipCatalogState>(
+                valueListenable: _catalog,
+                builder: (context, state, _) => _clipHeading(
+                  filename,
+                  video: openingPath == null ? video : null,
+                  compact: compact,
+                  split: split,
+                  state: state,
+                ),
+              ),
             ),
             Expanded(
               child: Padding(
@@ -614,12 +666,46 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _clipHeading(
     String filename, {
+    required VideoInfo? video,
     required bool compact,
     required bool split,
+    required ClipCatalogState state,
   }) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final buttonRadius = BorderRadius.circular(7);
+    final title = Semantics(
+      header: true,
+      child: Text(
+        filename,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: theme.textColorPrimary,
+          fontWeight: FontWeight.w800,
+          fontStyle: FontStyle.italic,
+          fontSize: compact ? 15 : 18,
+          height: 1.15,
+        ),
+      ),
+    );
+    final canEditMetadata =
+        _canEdit && !state.loading && !state.saving && !state.loadFailed;
+    final rating = state.loadFailed
+        ? Align(
+            widthFactor: 1,
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: _canEdit ? _catalog.retry : null,
+              child: Text(l10n.clipCatalogRetry),
+            ),
+          )
+        : ClipRatingControl(
+            key: ValueKey(video),
+            rating: state.rating,
+            loading: state.loading,
+            onRate: canEditMetadata ? _rateClip : null,
+          );
     return Row(
       children: [
         RippleIcon(
@@ -638,41 +724,42 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  l10n.clipEditor.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: theme.accentColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1,
-                  ),
+          child: video == null
+              ? title
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final inlineRating =
+                        constraints.maxWidth >= 380 &&
+                        MediaQuery.textScalerOf(context).scale(14) <= 19;
+                    final tags = ClipTagBar(
+                      key: ValueKey(video),
+                      tags: state.tags,
+                      onEdit: canEditMetadata
+                          ? () => unawaited(_editClipTags(video))
+                          : null,
+                    );
+                    final details = Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [title, const SizedBox(height: 2), tags],
+                    );
+                    if (inlineRating) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(child: details),
+                          const SizedBox(width: 12),
+                          rating,
+                        ],
+                      );
+                    }
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [details, rating],
+                    );
+                  },
                 ),
-              ),
-              Semantics(
-                header: true,
-                child: Text(
-                  filename,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: theme.textColorPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontStyle: FontStyle.italic,
-                    fontSize: compact ? 17 : 22,
-                    height: 1.15,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ],
     );
