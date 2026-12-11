@@ -15,7 +15,7 @@ The switch next to **Export clip** chooses the encoder, and the app remembers th
 
 Both modes read source frames with the GPU decoder when one is available. GPU decoding is faster for 4K AV1 recordings, and it can read NVIDIA recordings that the software AV1 decoder rejects.
 
-Use **Exported videos** in the title bar to open `%USERPROFILE%\Videos\Pam Punk Studio`. During export, the crystal and progress meter respond to FFmpeg, and the dialog shows the current settings, pass, estimated percentage, speed, and retries. Reduced motion keeps the effect still between progress updates. Click **Cancel** to stop encoding. The finished export can be played in the dialog or shown in File Explorer.
+Use **Export folder** beside the window controls to open `%USERPROFILE%\Videos\Pam Punk Studio`. During export, the crystal and progress meter respond to FFmpeg, and the dialog shows the current settings, pass, estimated percentage, speed, and retries. Reduced motion keeps the effect still between progress updates. Click **Cancel** to stop encoding. The finished export can be played in the dialog or shown in File Explorer.
 
 ## Build
 

@@ -119,18 +119,29 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
           Row(
             children: [
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(child: IgnorePointer(child: title)),
-                    if (widget.onOpenExports case final onOpenExports?)
-                      _ExportFolderButton(
-                        label: l10n.exportedVideos,
-                        tooltip: l10n.openExportFolderTooltip,
-                        onTap: onOpenExports,
-                      ),
-                  ],
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: title,
+                  ),
                 ),
               ),
+              if (widget.onOpenExports case final onOpenExports?) ...[
+                _ExportFolderButton(
+                  label: l10n.exportFolder,
+                  tooltip: l10n.openExportFolderTooltip,
+                  onTap: onOpenExports,
+                ),
+                if (widget.customFrame)
+                  SizedBox(
+                    height: 16,
+                    child: VerticalDivider(
+                      width: 14,
+                      thickness: 1,
+                      color: theme.border,
+                    ),
+                  ),
+              ],
               if (widget.customFrame) ...[
                 const SizedBox(width: 5),
                 RippleIcon(

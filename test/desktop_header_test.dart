@@ -143,13 +143,19 @@ void main() {
     }
   });
 
-  testWidgets('the export folder action highlights and works above a dialog', (
+  testWidgets('the trailing export folder action works above a dialog', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(800, 600);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
+    const channel = MethodChannel('window_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return call.method == 'isMaximized' ? false : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     var openRequests = 0;
     await tester.pumpWidget(
@@ -157,7 +163,7 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => DesktopFrame(
-          customFrame: false,
+          customFrame: true,
           onOpenExports: () => openRequests++,
           child: child!,
         ),
@@ -181,19 +187,25 @@ void main() {
           widget is Tooltip &&
           widget.message == 'Open export folder in File Explorer',
     );
-    final exportLabel = find.text('Exported videos');
+    final exportLabel = find.text('Export folder');
     final title = find.byType(TrimRangeWordmark);
+    final minimize = find.byTooltip('Minimize');
+    final separator = find.byType(VerticalDivider);
 
-    void expectExportFolderBesideTitle() {
-      expect(tester.getSize(find.byType(DesktopHeader)).height, 42);
-      expect(
-        tester.getTopLeft(exportFolder).dx - tester.getTopRight(title).dx,
-        closeTo(16, 1),
-      );
-      expect(tester.getCenter(exportFolder).dy, tester.getCenter(title).dy);
+    void expectTrailingExportFolder() {
+      final toolbar = tester.getRect(find.byType(DesktopHeader));
+      final export = tester.getRect(exportFolder);
+      final divider = tester.getRect(separator);
+      expect(toolbar.height, 42);
+      expect(export.height, 30);
+      expect(tester.getCenter(title).dx, lessThan(toolbar.center.dx));
+      expect(export.left, greaterThan(toolbar.center.dx));
+      expect(export.right, lessThanOrEqualTo(divider.left));
+      expect(divider.right, lessThanOrEqualTo(tester.getTopLeft(minimize).dx));
+      expect(export.center.dy, tester.getCenter(title).dy);
     }
 
-    expectExportFolderBesideTitle();
+    expectTrailingExportFolder();
     expect(exportLabel, findsOneWidget);
     expect(findPunkGlyph(PunkGlyph.folderOpen), findsOneWidget);
     final exportSurface = find.descendant(
@@ -219,14 +231,12 @@ void main() {
     expect(
       tester.semantics.simulatedAccessibilityTraversal(),
       contains(
-        isSemantics(
-          label: 'Exported videos',
-          isButton: true,
-          hasTapAction: true,
-        ),
+        isSemantics(label: 'Export folder', isButton: true, hasTapAction: true),
       ),
     );
-    await tester.tap(exportLabel);
+    Focus.of(tester.element(exportLabel)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(openRequests, 1);
 
     await tester.tap(find.text('Open dialog'));
@@ -235,7 +245,7 @@ void main() {
 
     tester.view.physicalSize = const Size(480, 420);
     await tester.pumpAndSettle();
-    expectExportFolderBesideTitle();
+    expectTrailingExportFolder();
     expect(exportLabel, findsNothing);
     expect(
       tester.semantics.simulatedAccessibilityTraversal(),

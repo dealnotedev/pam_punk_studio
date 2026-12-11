@@ -273,7 +273,7 @@
   "playExportedVideo": "Play exported video",
   "pauseExportedVideo": "Pause exported video",
   "showInExplorer": "Show in File Explorer",
-  "exportedVideos": "Exported videos",
+  "exportFolder": "Export folder",
   "openExportFolderTooltip": "Open export folder in File Explorer",
   "openExportFolderFailed": "Could not open the export folder. {details}",
   "@openExportFolderFailed": {
