@@ -441,7 +441,6 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
                   ),
                 _tagList(remaining),
               ],
-              const SliverToBoxAdapter(child: SizedBox(height: 4)),
             ],
           ),
         ),
