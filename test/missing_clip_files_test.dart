@@ -32,6 +32,7 @@ void main() {
       id: id,
       path: file.path,
       key: clipFileKey(file.path, stat.size, stat.modified),
+      createdAtUs: null,
       rating: tagOnly ? null : 8,
       tags: tagOnly ? const ['Test tag'] : const <String>[],
       recycledAt: recycledAt,
@@ -49,6 +50,9 @@ void main() {
 
     expect(result.missing, [missingRecord]);
     expect(result.restored, isEmpty);
+    expect(result.creationTimes, {
+      currentRecord: (await available.stat()).changed.microsecondsSinceEpoch,
+    });
   });
 
   test(
@@ -67,6 +71,7 @@ void main() {
 
       expect(result.missing, [movedRecord, replacedRecord]);
       expect(result.restored, isEmpty);
+      expect(result.creationTimes, isEmpty);
     },
   );
 
@@ -109,6 +114,7 @@ void main() {
         id: 1,
         path: path,
         key: clipFileKey(path, 3, DateTime.utc(2026, 12, 11)),
+        createdAtUs: null,
         rating: 8,
         tags: const <String>[],
         recycledAt: null,
@@ -134,16 +140,23 @@ void main() {
       final recordings = HighlightsGalleryController(
         library: RecordingLibrary(initialFolder: recordingFolder.path),
       );
+      final backfilled = Completer<Map<CatalogClip, int>>();
       final missing = MissingClipsController(
         annotatedClips: catalog,
         scanUpdates: recordings.scanUpdates,
         clearRecycled: (_) async {},
+        backfillCreationTimes: (times) async {
+          if (!backfilled.isCompleted) backfilled.complete(times);
+        },
       );
       addTearDown(catalog.dispose);
       addTearDown(recordings.dispose);
       addTearDown(missing.dispose);
 
       await recordings.refresh();
+      expect(await backfilled.future.timeout(const Duration(seconds: 5)), {
+        annotated: (await file.stat()).changed.microsecondsSinceEpoch,
+      });
       final originalScan = recordings.value;
       expect(originalScan!.folders, isEmpty);
       expect(missing.value, isEmpty);

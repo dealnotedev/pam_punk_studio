@@ -18,6 +18,7 @@ void main() {
       id: 1,
       path: original.path,
       key: clipFileKey(original.path, 3, modified),
+      createdAtUs: null,
       rating: 8,
       tags: const <String>[],
       recycledAt: null,

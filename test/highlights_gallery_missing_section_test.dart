@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,6 +36,7 @@ void main() {
       id: 1,
       path: missingPath,
       key: clipFileKey(missingPath, 100, modified),
+      createdAtUs: null,
       rating: null,
       tags: const ['Worth keeping'],
       recycledAt: null,
@@ -223,6 +226,95 @@ void main() {
       semantics.dispose();
     }
   });
+
+  testWidgets('a fresh gallery shows an existing cover for a missing clip', (
+    tester,
+  ) async {
+    final cache = Directory.systemTemp.createTempSync('missing-clip-cover-');
+    final source = File.fromUri(cache.uri.resolve('Lost%20recording.mp4'));
+    final modified = DateTime.utc(2026, 8, 2);
+    final createdAtUs = DateTime.utc(2026, 8, 1).microsecondsSinceEpoch;
+    const size = 100;
+    final id = sha256.convert(
+      utf8.encode(
+        jsonEncode([
+          'cover-v1',
+          source.absolute.uri.normalizePath().toString(),
+          size,
+          modified.microsecondsSinceEpoch,
+          createdAtUs,
+        ]),
+      ),
+    );
+    final cover = File.fromUri(cache.uri.resolve('$id.jpg'));
+    cover.writeAsBytesSync(base64Decode(_coverJpeg));
+    addTearDown(() {
+      cover.deleteSync();
+      cache.deleteSync();
+    });
+
+    final missingClips = ValueNotifier<List<CatalogClip>>([
+      (
+        id: 1,
+        path: source.path,
+        key: clipFileKey(source.path, size, modified),
+        createdAtUs: createdAtUs,
+        rating: 1,
+        tags: const [],
+        recycledAt: null,
+      ),
+    ]);
+    final recordings = _StaticGalleryController()
+      ..value = const GameplayRecordingScan(
+        hasUnreadableFolders: false,
+        folders: [],
+      );
+    addTearDown(missingClips.dispose);
+    addTearDown(recordings.dispose);
+
+    final image = find.descendant(
+      of: find.byType(MissingClipsSection),
+      matching: find.byType(Image),
+    );
+    final decoded = find.descendant(
+      of: image,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RawImage && widget.image != null,
+      ),
+    );
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.dark,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: HighlightsGallery(
+              controller: recordings,
+              missingClips: missingClips,
+              missingCoverCacheDirectory: cache,
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      );
+      for (
+        var attempt = 0;
+        attempt < 100 && decoded.evaluate().isEmpty;
+        attempt++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+
+    expect(source.existsSync(), isFalse);
+    expect(decoded, findsOneWidget);
+    expect(
+      (tester.widget<Image>(image).image as FileImage).file.path,
+      cover.path,
+    );
+  });
 }
 
 class _StaticGalleryController extends HighlightsGalleryController {
@@ -231,3 +323,17 @@ class _StaticGalleryController extends HighlightsGalleryController {
   @override
   void start() {}
 }
+
+const _coverJpeg =
+    '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoM'
+    'DAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsN'
+    'FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAAR'
+    'CAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA'
+    'AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkK'
+    'FhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWG'
+    'h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl'
+    '5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREA'
+    'AgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYk'
+    'NOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOE'
+    'hYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk'
+    '5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==';

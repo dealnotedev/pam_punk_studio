@@ -11,6 +11,7 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
     required this._annotatedClips,
     required this._scanUpdates,
     required this._clearRecycled,
+    required this._backfillCreationTimes,
   }) : super(const []) {
     _annotatedClips.addListener(_catalogChanged);
     _scanUpdates.addListener(refresh);
@@ -20,6 +21,7 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
   final ValueListenable<List<CatalogClip>> _annotatedClips;
   final Listenable _scanUpdates;
   final Future<void> Function(CatalogClip) _clearRecycled;
+  final Future<void> Function(Map<CatalogClip, int>) _backfillCreationTimes;
   final _recycling = <ClipFileKey>{};
   Future<void>? _check;
   bool _requested = false;
@@ -70,6 +72,13 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
           for (final clip in result.missing)
             if (!_recycling.contains(clip.key)) clip,
         ]);
+        if (result.creationTimes.isNotEmpty) {
+          try {
+            await _backfillCreationTimes(result.creationTimes);
+          } catch (error) {
+            debugPrint('Could not save clip creation times: $error');
+          }
+        }
         for (final clip in result.restored) {
           if (_disposed) return;
           if (_recycling.contains(clip.key)) continue;

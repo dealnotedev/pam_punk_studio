@@ -5,10 +5,17 @@ import '../catalog/clip_rating_store.dart';
 
 /// Checks the file versions recorded in the catalog, including paths outside
 /// the gallery's current sources.
-Future<({List<CatalogClip> missing, List<CatalogClip> restored})>
+Future<
+  ({
+    List<CatalogClip> missing,
+    List<CatalogClip> restored,
+    Map<CatalogClip, int> creationTimes,
+  })
+>
 checkMissingClipFiles(List<CatalogClip> clips) async {
   final missing = <CatalogClip>[];
   final restored = <CatalogClip>[];
+  final creationTimes = <CatalogClip, int>{};
   final storageAvailable = <Uri, bool>{};
 
   for (final clip in clips) {
@@ -18,6 +25,9 @@ checkMissingClipFiles(List<CatalogClip> clips) async {
         stat.type == FileSystemEntityType.file &&
         clipFileKey(file.path, stat.size, stat.modified) == clip.key;
     if (matches) {
+      if (clip.createdAtUs == null) {
+        creationTimes[clip] = stat.changed.microsecondsSinceEpoch;
+      }
       if (clip.recycledAt != null) restored.add(clip);
     } else if (clip.recycledAt == null &&
         (stat.type != FileSystemEntityType.notFound ||
@@ -25,7 +35,7 @@ checkMissingClipFiles(List<CatalogClip> clips) async {
       missing.add(clip);
     }
   }
-  return (missing: missing, restored: restored);
+  return (missing: missing, restored: restored, creationTimes: creationTimes);
 }
 
 Future<bool> _isAbsentFromAvailableStorage(

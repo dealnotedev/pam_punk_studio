@@ -91,6 +91,7 @@ class _ClipEditorState extends State<ClipEditor> {
     annotatedClips: _catalogStore.annotatedClips,
     scanUpdates: _recordingGallery.scanUpdates,
     clearRecycled: _catalogStore.clearRecycled,
+    backfillCreationTimes: _catalogStore.backfillCreationTimes,
   );
   late final Player _player;
   late final VideoController _controller;

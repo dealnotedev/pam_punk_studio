@@ -576,19 +576,13 @@ final class VideoEngine {
       final stat = await source.stat();
       if (stat.type != FileSystemEntityType.file || stat.size == 0) return null;
 
-      final id = sha256.convert(
-        utf8.encode(
-          jsonEncode([
-            'cover-v1',
-            source.uri.normalizePath().toString(),
-            stat.size,
-            stat.modified.microsecondsSinceEpoch,
-            stat.changed.microsecondsSinceEpoch,
-          ]),
-        ),
+      final cached = _highlightCoverFile(
+        source,
+        sizeBytes: stat.size,
+        modifiedAtUs: stat.modified.microsecondsSinceEpoch,
+        createdAtUs: stat.changed.microsecondsSinceEpoch,
+        cacheDirectory: cacheDirectory,
       );
-      final directory = (cacheDirectory ?? highlightCacheDirectory).absolute;
-      final cached = File.fromUri(directory.uri.resolve('$id.jpg'));
       if (await _hasCover(cached)) return cached;
 
       return await _pendingCovers.putIfAbsent(cached.path, () async {
@@ -609,6 +603,52 @@ final class VideoEngine {
       }
       rethrow;
     }
+  }
+
+  /// Looks up an existing cover using saved metadata from the source file.
+  static Future<File?> cachedHighlightCover(
+    String path, {
+    required int sizeBytes,
+    required int modifiedAtUs,
+    required int createdAtUs,
+    Directory? cacheDirectory,
+  }) async {
+    try {
+      final cached = _highlightCoverFile(
+        File(path).absolute,
+        sizeBytes: sizeBytes,
+        modifiedAtUs: modifiedAtUs,
+        createdAtUs: createdAtUs,
+        cacheDirectory: cacheDirectory,
+      );
+      return await _hasCover(cached) ? cached : null;
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static File _highlightCoverFile(
+    File source, {
+    required int sizeBytes,
+    required int modifiedAtUs,
+    required int createdAtUs,
+    required Directory? cacheDirectory,
+  }) {
+    final id = sha256.convert(
+      utf8.encode(
+        jsonEncode([
+          'cover-v1',
+          source.uri.normalizePath().toString(),
+          sizeBytes,
+          modifiedAtUs,
+          createdAtUs,
+        ]),
+      ),
+    );
+    final directory = (cacheDirectory ?? highlightCacheDirectory).absolute;
+    return File.fromUri(directory.uri.resolve('$id.jpg'));
   }
 
   Future<File?> _createCover(File source, File cached) async {

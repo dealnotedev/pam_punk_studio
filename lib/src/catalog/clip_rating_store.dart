@@ -13,6 +13,7 @@ typedef CatalogClip = ({
   int id,
   String path,
   ClipFileKey key,
+  int? createdAtUs,
   int? rating,
   List<String> tags,
   DateTime? recycledAt,
@@ -30,12 +31,14 @@ class ClipRatingSource {
     required this.video,
     required this.sizeBytes,
     required this.modifiedAt,
+    required this.createdAt,
   }) : path = absoluteClipPath(video.path);
 
   final VideoInfo video;
   final String path;
   final int sizeBytes;
   final DateTime modifiedAt;
+  final DateTime createdAt;
 
   late final fileKey = clipFileKey(path, sizeBytes, modifiedAt);
 
@@ -51,6 +54,7 @@ class ClipRatingSource {
       video: video,
       sizeBytes: stat.size,
       modifiedAt: stat.modified,
+      createdAt: stat.changed,
     );
   }
 }
@@ -156,6 +160,15 @@ class ClipRatingStore {
         final clipId =
             row?['id'] as int? ??
             await txn.insert('clips', _videoProperties(source));
+        final createdAtUs = source.createdAt.microsecondsSinceEpoch;
+        if (row != null && row['created_at_us'] != createdAtUs) {
+          await txn.update(
+            'clips',
+            {'created_at_us': createdAtUs},
+            where: 'id = ?',
+            whereArgs: [clipId],
+          );
+        }
         await txn.delete(
           'clip_tags',
           where: 'clip_id = ?',
@@ -203,6 +216,32 @@ class ClipRatingStore {
     });
     _replaceAnnotation(key, clip);
   });
+
+  /// Fills creation times for legacy entries whose file versions were verified.
+  Future<void> backfillCreationTimes(Map<CatalogClip, int> creationTimes) =>
+      _useDatabase((db) async {
+        final updated = await db.transaction((txn) async {
+          final annotations = <CatalogClip>[];
+          for (final MapEntry(key: clip, value: createdAtUs)
+              in creationTimes.entries) {
+            final count = await txn.update(
+              'clips',
+              {'created_at_us': createdAtUs},
+              where: 'id = ? AND $_keyMatch AND created_at_us IS NULL',
+              whereArgs: [clip.id, ..._keyArguments(clip.key)],
+            );
+            if (count == 0) continue;
+            if (await _readAnnotation(txn, clip.id) case final saved?) {
+              annotations.add(saved);
+            }
+          }
+          return annotations;
+        });
+        for (final clip in updated) {
+          _updateAnnotation(clip.key, clip);
+        }
+        if (updated.isNotEmpty) _publishAnnotations();
+      });
 
   /// Clears the marker observed before verifying that the file was restored.
   Future<void> clearRecycled(CatalogClip clip) => _useDatabase((db) async {
@@ -254,6 +293,10 @@ class ClipRatingStore {
   });
 
   void _replaceAnnotation(ClipFileKey key, CatalogClip? clip) {
+    if (_updateAnnotation(key, clip)) _publishAnnotations();
+  }
+
+  bool _updateAnnotation(ClipFileKey key, CatalogClip? clip) {
     final previous = _clipsByKey[key];
     if (clip != null &&
         previous != null &&
@@ -262,15 +305,16 @@ class ClipRatingStore {
         id: clip.id,
         path: clip.path,
         key: clip.key,
+        createdAtUs: clip.createdAtUs,
         rating: clip.rating,
         tags: previous.tags,
         recycledAt: clip.recycledAt,
       );
     }
-    if (previous == clip) return;
+    if (previous == clip) return false;
     if (clip == null || clip.key != key) _clipsByKey.remove(key);
     if (clip != null) _clipsByKey[clip.key] = clip;
-    _publishAnnotations();
+    return true;
   }
 
   void _publishAnnotations() {
@@ -305,7 +349,8 @@ class ClipRatingStore {
     final rows = await database.rawQuery(
       '''
       SELECT clips.id, clips.path, clips.path_key, clips.size_bytes,
-        clips.modified_at_us, clips.rating, clips.recycled_at_us, tags.name
+        clips.modified_at_us, clips.created_at_us, clips.rating,
+        clips.recycled_at_us, tags.name
       FROM clips
       LEFT JOIN clip_tags ON clip_tags.clip_id = clips.id
       LEFT JOIN tags ON tags.id = clip_tags.tag_id
@@ -329,6 +374,7 @@ class ClipRatingStore {
       id: first['id'] as int,
       path: first['path'] as String,
       key: _fileKeyFromRow(first),
+      createdAtUs: first['created_at_us'] as int?,
       rating: first['rating'] as int?,
       tags: _tagNames(rows),
       recycledAt: recycledAtUs == null
@@ -372,6 +418,7 @@ class ClipRatingStore {
       'path_key': source.pathKey,
       'size_bytes': source.sizeBytes,
       'modified_at_us': source.modifiedAt.microsecondsSinceEpoch,
+      'created_at_us': source.createdAt.microsecondsSinceEpoch,
       'duration_us': video.duration.inMicroseconds,
       'display_width': video.frameSize?.width,
       'display_height': video.frameSize?.height,
@@ -391,7 +438,7 @@ class ClipRatingStore {
   ) async {
     final rows = await database.query(
       'clips',
-      columns: ['id', 'rating'],
+      columns: ['id', 'rating', 'created_at_us'],
       where: _keyMatch,
       whereArgs: _keyArguments(key),
     );
@@ -427,7 +474,7 @@ class ClipRatingStore {
     final database = await (_factory ?? _defaultFactory).openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
@@ -441,6 +488,11 @@ class ClipRatingStore {
           if (oldVersion < 3) {
             await db.execute(
               'ALTER TABLE clips ADD COLUMN recycled_at_us INTEGER',
+            );
+          }
+          if (oldVersion < 4) {
+            await db.execute(
+              'ALTER TABLE clips ADD COLUMN created_at_us INTEGER',
             );
           }
         },
@@ -466,6 +518,7 @@ class ClipRatingStore {
             has_audio INTEGER NOT NULL CHECK (has_audio IN (0, 1)),
             rotation_degrees INTEGER NOT NULL,
             recycled_at_us INTEGER,
+            created_at_us INTEGER,
             UNIQUE (path_key, size_bytes, modified_at_us)
           )
           ''');

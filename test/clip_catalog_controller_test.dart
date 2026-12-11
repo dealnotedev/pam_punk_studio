@@ -20,6 +20,7 @@ Future<ClipRatingSource> _prepare(VideoInfo video) async => ClipRatingSource(
   video: video,
   sizeBytes: 320,
   modifiedAt: DateTime.utc(2025),
+  createdAt: DateTime.utc(2025),
 );
 
 void main() {

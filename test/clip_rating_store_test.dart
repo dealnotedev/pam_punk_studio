@@ -60,7 +60,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 3);
+      expect(await database.getVersion(), 4);
       final row = (await database.query('clips')).single;
       expect(row, {
         'id': isA<int>(),
@@ -68,6 +68,7 @@ void main() {
         'path_key': source.pathKey,
         'size_bytes': 3,
         'modified_at_us': source.modifiedAt.microsecondsSinceEpoch,
+        'created_at_us': source.createdAt.microsecondsSinceEpoch,
         'rating': null,
         'duration_us': 26000025,
         'display_width': 1080,
@@ -295,7 +296,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 3);
+      expect(await upgraded.getVersion(), 4);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
@@ -306,24 +307,28 @@ void main() {
     },
   );
 
-  test('upgrading a version two catalog preserves its annotations', () async {
-    final source = await ClipRatingSource.fromVideo(
-      await createVideo('legacy.mp4'),
-    );
-    sqfliteFfiInit();
-    final legacy = await databaseFactoryFfi.openDatabase(
-      databasePath,
-      options: OpenDatabaseOptions(
-        version: 2,
-        onCreate: (db, _) async {
-          await db.execute(_versionOneClipsSchema);
-          await db.execute('''
+  for (final version in [2, 3]) {
+    test(
+      'upgrading a version $version catalog preserves its annotations',
+      () async {
+        final source = await ClipRatingSource.fromVideo(
+          await createVideo('legacy.mp4'),
+        );
+        final recycledAt = version == 3 ? DateTime.utc(2026, 12, 10) : null;
+        sqfliteFfiInit();
+        final legacy = await databaseFactoryFfi.openDatabase(
+          databasePath,
+          options: OpenDatabaseOptions(
+            version: version,
+            onCreate: (db, _) async {
+              await db.execute(_versionOneClipsSchema);
+              await db.execute('''
             CREATE TABLE tags (
               id INTEGER PRIMARY KEY, name TEXT NOT NULL,
               name_key TEXT NOT NULL UNIQUE
             )
           ''');
-          await db.execute('''
+              await db.execute('''
             CREATE TABLE clip_tags (
               clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
               tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
@@ -331,49 +336,71 @@ void main() {
               PRIMARY KEY (clip_id, tag_id), UNIQUE (clip_id, position)
             )
           ''');
-        },
-      ),
-    );
-    try {
-      await legacy.insert('clips', {
-        'id': 17,
-        'path': source.path,
-        'path_key': source.pathKey,
-        'size_bytes': source.sizeBytes,
-        'modified_at_us': source.modifiedAt.microsecondsSinceEpoch,
-        'rating': 8,
-        'duration_us': 26000025,
-        'has_audio': 1,
-        'rotation_degrees': 90,
-      });
-      await legacy.insert('tags', {
-        'id': 4,
-        'name': 'Archive',
-        'name_key': 'archive',
-      });
-      await legacy.insert('clip_tags', {
-        'clip_id': 17,
-        'tag_id': 4,
-        'position': 0,
-      });
-    } finally {
-      await legacy.close();
-    }
+              if (version == 3) {
+                await db.execute(
+                  'ALTER TABLE clips ADD COLUMN recycled_at_us INTEGER',
+                );
+              }
+            },
+          ),
+        );
+        try {
+          await legacy.insert('clips', {
+            'id': 17,
+            'path': source.path,
+            'path_key': source.pathKey,
+            'size_bytes': source.sizeBytes,
+            'modified_at_us': source.modifiedAt.microsecondsSinceEpoch,
+            'rating': 8,
+            if (recycledAt != null)
+              'recycled_at_us': recycledAt.microsecondsSinceEpoch,
+            'duration_us': 26000025,
+            'has_audio': 1,
+            'rotation_degrees': 90,
+          });
+          await legacy.insert('tags', {
+            'id': 4,
+            'name': 'Archive',
+            'name_key': 'archive',
+          });
+          await legacy.insert('clip_tags', {
+            'clip_id': 17,
+            'tag_id': 4,
+            'position': 0,
+          });
+        } finally {
+          await legacy.close();
+        }
 
-    final store = openStore();
-    await store.ensureOpen();
-    expect(store.annotatedClips.value.single, (
-      id: 17,
-      path: source.path,
-      key: source.fileKey,
-      rating: 8,
-      tags: store.tags.value[source.fileKey]!,
-      recycledAt: null,
-    ));
-    expect(store.tags.value[source.fileKey], ['Archive']);
-    await store.markRecycled(source.fileKey);
-    expect(store.annotatedClips.value.single.recycledAt, isNotNull);
-  });
+        final store = openStore();
+        await store.ensureOpen();
+        final migrated = store.annotatedClips.value.single;
+        expect(migrated, (
+          id: 17,
+          path: source.path,
+          key: source.fileKey,
+          rating: 8,
+          tags: store.tags.value[source.fileKey]!,
+          recycledAt: recycledAt,
+          createdAtUs: null,
+        ));
+        expect(store.tags.value[source.fileKey], ['Archive']);
+
+        final createdAtUs = source.createdAt.microsecondsSinceEpoch;
+        await store.backfillCreationTimes({migrated: createdAtUs});
+        expect(store.annotatedClips.value.single.createdAtUs, createdAtUs);
+        await store.close();
+
+        final reopened = openStore();
+        await reopened.ensureOpen();
+        final saved = reopened.annotatedClips.value.single;
+        expect(saved.createdAtUs, createdAtUs);
+        expect(saved.rating, migrated.rating);
+        expect(saved.tags, migrated.tags);
+        expect(saved.recycledAt, recycledAt);
+      },
+    );
+  }
 
   test('recycle markers survive reopening and clear on restoration', () async {
     final tagged = await ClipRatingSource.fromVideo(
@@ -404,8 +431,13 @@ void main() {
   });
 
   test('relink moves annotations and retains the same catalog ID', () async {
-    final oldFile = await ClipRatingSource.fromVideo(
-      await createVideo('old.mp4'),
+    final oldVideo = await createVideo('old.mp4');
+    final oldStat = await File(oldVideo.path).stat();
+    final oldFile = ClipRatingSource(
+      video: oldVideo,
+      sizeBytes: oldStat.size,
+      modifiedAt: oldStat.modified,
+      createdAt: DateTime.utc(2000),
     );
     final newFile = await ClipRatingSource.fromVideo(
       await createVideo('new.mp4'),
@@ -423,6 +455,7 @@ void main() {
     expect(relinked.key, newFile.fileKey);
     expect(relinked.path, newFile.path);
     expect(relinked.recycledAt, isNull);
+    expect(relinked.createdAtUs, newFile.createdAt.microsecondsSinceEpoch);
     expect(store.ratings.value, {newFile.fileKey: 7});
     expect(store.ratedClipPaths(), {newFile.fileKey: newFile.path});
     expect(store.tags.value, {

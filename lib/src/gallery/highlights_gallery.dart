@@ -59,6 +59,7 @@ class HighlightsGallery extends StatefulWidget {
     this.discoverSources,
     this.openFolder,
     this.createHoverPlayback,
+    this.missingCoverCacheDirectory,
   });
 
   static const videoExtensions = gameplayRecordingVideoExtensions;
@@ -95,6 +96,8 @@ class HighlightsGallery extends StatefulWidget {
   final bool showRatedSort;
   final HighlightsGalleryController? controller;
   final GalleryPreviewAudio? previewAudio;
+  @visibleForTesting
+  final Directory? missingCoverCacheDirectory;
   @visibleForTesting
   final Future<List<GameplayRecordingSource>> Function()? discoverSources;
   @visibleForTesting
@@ -728,13 +731,27 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   }
 
   Future<File?>? _cachedMissingCover(CatalogClip clip) {
+    Future<File?>? inMemory;
     for (final entry in _covers.entries) {
       final source = entry.key;
       if (clipFileKey(source.path, source.size, source.modified) == clip.key) {
-        return entry.value;
+        inMemory = entry.value;
+        break;
       }
     }
-    return null;
+    final createdAtUs = clip.createdAtUs;
+    if (createdAtUs == null) return inMemory;
+
+    Future<File?> loadFromDisk() => VideoEngine.cachedHighlightCover(
+      clip.path,
+      sizeBytes: clip.key.sizeBytes,
+      modifiedAtUs: clip.key.modifiedAtUs,
+      createdAtUs: createdAtUs,
+      cacheDirectory: widget.missingCoverCacheDirectory,
+    );
+
+    return inMemory?.then<File?>((cover) => cover ?? loadFromDisk()) ??
+        loadFromDisk();
   }
 
   Future<void> _recycleClip(_GalleryCardLocation card) async {
