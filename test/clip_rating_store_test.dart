@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -93,7 +94,54 @@ void main() {
     expect((await store.readMetadata(replacement)).rating, isNull);
     expect(await store.toggleRating(replacement, 10), 10);
     expect((await store.readMetadata(original)).rating, 4);
+    expect(store.ratings.value, {original.fileKey: 4, replacement.fileKey: 10});
+    expect(await store.toggleRating(replacement, 10), isNull);
+    expect(store.ratings.value, {original.fileKey: 4});
   });
+
+  test(
+    'the rating index loads on startup and publishes committed changes',
+    () async {
+      final rated = await ClipRatingSource.fromVideo(
+        await createVideo('rated.mp4'),
+      );
+      final unrated = await ClipRatingSource.fromVideo(
+        await createVideo('unrated.mp4'),
+      );
+      final store = openStore();
+      await store.toggleRating(rated, 5);
+      await store.saveTags(unrated, ['Archive']);
+      await store.close();
+
+      final reopened = openStore();
+      final ratings = reopened.ratings;
+      final snapshots = <Map<ClipFileKey, int>>[];
+      ratings.addListener(() => snapshots.add(ratings.value));
+
+      expect(ratings.value, isEmpty);
+      await reopened.ensureOpen();
+      final key = clipFileKey(
+        rated.video.path,
+        rated.sizeBytes,
+        rated.modifiedAt,
+      );
+      expect(ratings.value, {key: 5});
+      expect(() => ratings.value.clear(), throwsUnsupportedError);
+      await reopened.ensureOpen();
+      expect(snapshots, [
+        {key: 5},
+      ]);
+
+      expect(await reopened.toggleRating(rated, 7), 7);
+      expect(await reopened.toggleRating(rated, 7), isNull);
+      await reopened.close();
+      expect(snapshots, [
+        {key: 5},
+        {key: 7},
+        <ClipFileKey, int>{},
+      ]);
+    },
+  );
 
   test('pending clicks toggle in order and finish before close', () async {
     final source = await ClipRatingSource.fromVideo(

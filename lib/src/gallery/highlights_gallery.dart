@@ -17,9 +17,11 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/video_recycle_drag.dart';
 import '../app/ui/workspace_toolbar.dart';
+import '../catalog/clip_file_key.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
+import 'clip_rating_badge.dart';
 import 'gallery_hover_playback.dart';
 import 'gameplay_recording_library.dart';
 import 'highlights_gallery_controller.dart';
@@ -34,6 +36,7 @@ class HighlightsGallery extends StatefulWidget {
     this.initialFolder,
     this.onFolderChanged,
     this.loadCover,
+    this.ratings,
     this.onPickVideo,
     this.homeNotice,
     this.enabled = true,
@@ -60,6 +63,7 @@ class HighlightsGallery extends StatefulWidget {
   final String? initialFolder;
   final ValueChanged<String>? onFolderChanged;
   final Future<File?> Function(String path)? loadCover;
+  final ValueListenable<Map<ClipFileKey, int>>? ratings;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
   final bool enabled;
@@ -1136,6 +1140,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             end: 8,
             child: IgnorePointer(child: _HighlightEventBadge(event: event)),
           ),
+        if (widget.ratings case final ratings?)
+          _buildRatingBadge(clip, ratings),
       ],
     );
     final content = Column(
@@ -1282,6 +1288,26 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         onExit: () => hover.leave(clip.path),
         isAdjustingPreview: () => _adjustingPreviewPath == clip.path,
         builder: buildCard,
+      ),
+    );
+  }
+
+  Widget _buildRatingBadge(
+    GameplayRecordingClip clip,
+    ValueListenable<Map<ClipFileKey, int>> ratings,
+  ) {
+    final key = clipFileKey(clip.path, clip.size, clip.modified);
+    return PositionedDirectional(
+      end: 8,
+      bottom: 8,
+      child: ValueListenableBuilder<Map<ClipFileKey, int>>(
+        valueListenable: ratings,
+        builder: (context, scores, _) {
+          final rating = scores[key];
+          return rating == null
+              ? const SizedBox.shrink()
+              : ClipRatingBadge(rating: rating);
+        },
       ),
     );
   }

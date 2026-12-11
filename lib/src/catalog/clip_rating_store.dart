@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../media/video_engine.dart';
+import 'clip_file_key.dart';
 import 'clip_tags.dart';
 
 typedef ClipCatalogMetadata = ({int? rating, List<String> tags});
@@ -13,14 +15,16 @@ class ClipRatingSource {
     required this.video,
     required this.sizeBytes,
     required this.modifiedAt,
-  }) : path = File(video.path).absolute.uri.normalizePath().toFilePath();
+  }) : path = absoluteClipPath(video.path);
 
   final VideoInfo video;
   final String path;
   final int sizeBytes;
   final DateTime modifiedAt;
 
-  String get pathKey => Platform.isWindows ? path.toLowerCase() : path;
+  late final fileKey = clipFileKey(path, sizeBytes, modifiedAt);
+
+  String get pathKey => fileKey.pathKey;
 
   static Future<ClipRatingSource> fromVideo(VideoInfo video) async {
     final file = File(video.path).absolute;
@@ -42,11 +46,17 @@ class ClipRatingStore {
 
   final DatabaseFactory? _factory;
   final String? _databasePath;
+  final _ratings = ValueNotifier<Map<ClipFileKey, int>>(const {});
   Database? _database;
   Future<void> _pending = Future<void>.value();
   Future<void>? _closing;
 
   static final _defaultFactory = _initializeFactory();
+
+  /// A snapshot of the persisted ratings, keyed by file version.
+  ValueListenable<Map<ClipFileKey, int>> get ratings => _ratings;
+
+  Future<void> ensureOpen() => _useDatabase((_) async {});
 
   static DatabaseFactory _initializeFactory() {
     sqfliteFfiInit();
@@ -73,8 +83,8 @@ class ClipRatingStore {
   /// Returns the new rating after the transaction has committed.
   Future<int?> toggleRating(ClipRatingSource source, int stars) async {
     RangeError.checkValueInInterval(stars, 1, 10, 'stars');
-    return _useDatabase(
-      (db) => db.transaction((txn) async {
+    return _useDatabase((db) async {
+      final rating = await db.transaction((txn) async {
         final row = await _findClip(txn, source);
         final rating = row?['rating'] == stars ? null : stars;
         final values = _videoProperties(source)..['rating'] = rating;
@@ -89,8 +99,19 @@ class ClipRatingStore {
           );
         }
         return rating;
-      }),
-    );
+      });
+      final key = source.fileKey;
+      if (_ratings.value[key] != rating) {
+        final updatedRatings = Map<ClipFileKey, int>.of(_ratings.value);
+        if (rating == null) {
+          updatedRatings.remove(key);
+        } else {
+          updatedRatings[key] = rating;
+        }
+        _ratings.value = Map.unmodifiable(updatedRatings);
+      }
+      return rating;
+    });
   }
 
   /// Replaces only the tags and returns the names saved in display order.
@@ -144,9 +165,9 @@ class ClipRatingStore {
       List.unmodifiable(rows.map((row) => row['name']).whereType<String>());
 
   static List<Object> _sourceKey(ClipRatingSource source) => [
-    source.pathKey,
-    source.sizeBytes,
-    source.modifiedAt.microsecondsSinceEpoch,
+    source.fileKey.pathKey,
+    source.fileKey.sizeBytes,
+    source.fileKey.modifiedAtUs,
   ];
 
   static Map<String, Object?> _videoProperties(ClipRatingSource source) {
@@ -196,13 +217,17 @@ class ClipRatingStore {
   }
 
   Future<void> close() => _closing ??= _pending.then((_) async {
-    await _database?.close();
-    _database = null;
+    try {
+      await _database?.close();
+    } finally {
+      _database = null;
+      _ratings.dispose();
+    }
   });
 
   Future<Database> _open() async {
     final path = _databasePath ?? await _defaultDatabasePath();
-    return (_factory ?? _defaultFactory).openDatabase(
+    final database = await (_factory ?? _defaultFactory).openDatabase(
       path,
       options: OpenDatabaseOptions(
         version: 2,
@@ -245,6 +270,25 @@ class ClipRatingStore {
         },
       ),
     );
+    try {
+      final rows = await database.query(
+        'clips',
+        columns: ['path_key', 'size_bytes', 'modified_at_us', 'rating'],
+        where: 'rating IS NOT NULL',
+      );
+      _ratings.value = Map.unmodifiable({
+        for (final row in rows)
+          (
+            pathKey: row['path_key'] as String,
+            sizeBytes: row['size_bytes'] as int,
+            modifiedAtUs: row['modified_at_us'] as int,
+          ): row['rating'] as int,
+      });
+      return database;
+    } catch (_) {
+      await database.close();
+      rethrow;
+    }
   }
 
   static Future<void> _createTagsSchema(Database db) async {

@@ -1,9 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
+import '../app/ui/clip_rating_star.dart';
 import '../app/ui/themes.dart';
 
 class ClipRatingControl extends StatefulWidget {
@@ -38,19 +37,6 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
     setState(() => _hoveredStars = stars);
   }
 
-  Color _ratingColor(ThemeData theme, int stars) {
-    final coral = theme.dark
-        ? const Color(0xFFFF8088)
-        : const Color(0xFFAD3545);
-    final amber = theme.dark
-        ? const Color(0xFFFFCC66)
-        : const Color(0xFF875A00);
-    if (stars <= 5) {
-      return Color.lerp(coral, amber, (stars - 1) / 4)!;
-    }
-    return Color.lerp(amber, theme.positiveColor, (stars - 5) / 5)!;
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -58,7 +44,7 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
     final filledStars = hovered ?? widget.rating ?? 0;
     final fillColor = !_enabled || filledStars == 0
         ? theme.textColorDisabled
-        : _ratingColor(theme, filledStars);
+        : clipRatingColor(theme, filledStars);
     return Semantics(
       label: widget.loading ? context.l10n.clipRatingLoading : null,
       child: FittedBox(
@@ -121,55 +107,11 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
             width: 16,
             height: 32,
             child: Center(
-              child: CustomPaint(
-                size: const Size.square(16),
-                painter: _StarPainter(color: color, filled: filled),
-              ),
+              child: ClipRatingStar(color: color, filled: filled),
             ),
           ),
         ),
       ),
     );
   }
-}
-
-class _StarPainter extends CustomPainter {
-  const _StarPainter({required this.color, required this.filled});
-
-  static final _star = _makePath();
-
-  final Color color;
-  final bool filled;
-
-  static Path _makePath() {
-    final path = Path();
-    for (var index = 0; index < 10; index++) {
-      final angle = index * math.pi / 5 - math.pi / 2;
-      final radius = index.isEven ? 7.2 : 3.45;
-      final x = 8 + math.cos(angle) * radius;
-      final y = 8 + math.sin(angle) * radius;
-      if (index == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-    }
-    return path..close();
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawPath(
-      _star,
-      Paint()
-        ..color = color
-        ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 1.15,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _StarPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.filled != filled;
 }

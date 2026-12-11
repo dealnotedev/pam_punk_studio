@@ -59,6 +59,12 @@
     }
   },
   "clipRatingClear": "Clear rating",
+  "clipRatingValueLabel": "Rated {stars} out of 10",
+  "@clipRatingValueLabel": {
+    "placeholders": {
+      "stars": { "type": "int" }
+    }
+  },
   "clipRatingLoading": "Loading rating",
   "clipCatalogRetry": "Retry loading clip details",
   "clipRatingSaveFailed": "Could not save the clip rating. Try again.",

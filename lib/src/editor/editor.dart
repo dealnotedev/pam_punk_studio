@@ -164,11 +164,12 @@ class _ClipEditorState extends State<ClipEditor> {
       onExitRequested: () async {
         _exiting = true;
         await _exportSession?.cancel();
-        await _closeCatalogStore();
+        await _catalog.pendingWrite;
         return AppExitResponse.exit;
       },
     );
     unawaited(_loadExportSpeed());
+    unawaited(_loadCatalogRatings());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -204,6 +205,16 @@ class _ClipEditorState extends State<ClipEditor> {
       await _catalogStore.close();
     } catch (error) {
       debugPrint('Could not close the clip catalog database: $error');
+    }
+  }
+
+  Future<void> _loadCatalogRatings() async {
+    try {
+      await _catalogStore.ensureOpen();
+    } catch (error) {
+      if (mounted && !_exiting) {
+        debugPrint('Could not load clip catalog ratings: $error');
+      }
     }
   }
 
@@ -476,6 +487,7 @@ class _ClipEditorState extends State<ClipEditor> {
                         : null,
                     selection: _selectedClip,
                     loadCover: _engine?.highlightCover,
+                    ratings: _catalogStore.ratings,
                     controller: _recordingGallery,
                     onRecycleClip: Platform.isWindows && !_busy
                         ? _recycleVideo
