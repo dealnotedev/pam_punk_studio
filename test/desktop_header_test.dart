@@ -143,6 +143,111 @@ void main() {
     }
   });
 
+  testWidgets(
+    'the wordmark brackets collide once per hover and respect reduced motion',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.dark,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) =>
+              DesktopFrame(customFrame: false, child: child!),
+          home: const SizedBox.expand(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final wordmark = find.byType(TrimRangeWordmark);
+      final trimRange = find.descendant(
+        of: wordmark,
+        matching: find.byType(CustomPaint),
+      );
+      final range = tester.getSize(trimRange);
+      final scheme = Themes.dark.colorScheme;
+      final hoverTarget = tester.getCenter(wordmark);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(0, 100));
+
+      (Rect, Rect) bracketBounds() {
+        final bounds = <Rect>[];
+        bool recordBracket(Symbol method, List<dynamic> arguments) {
+          if (method != #drawPath ||
+              (arguments[1] as Paint).style != PaintingStyle.stroke) {
+            return false;
+          }
+          bounds.add((arguments[0] as Path).getBounds());
+          return true;
+        }
+
+        expect(
+          trimRange,
+          paints
+            ..something(recordBracket)
+            ..something(recordBracket),
+        );
+        return (bounds[0], bounds[1]);
+      }
+
+      Future<void> hoverWordmark() async {
+        await mouse.moveTo(hoverTarget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 170));
+      }
+
+      final idle = bracketBounds();
+      await hoverWordmark();
+      final (left, right) = bracketBounds();
+      expect(left.left, greaterThan(idle.$1.left));
+      expect(right.right, lessThan(idle.$2.right));
+      expect(left.left + right.right, closeTo(range.width, 0.01));
+      expect(left.right, lessThan(right.left));
+
+      await tester.pump(const Duration(milliseconds: 54));
+      final (leftAtImpact, rightAtImpact) = bracketBounds();
+      expect(leftAtImpact.right, closeTo(range.width / 2, 0.01));
+      expect(rightAtImpact.left, closeTo(range.width / 2, 0.01));
+      expect(leftAtImpact.height, lessThan(left.height));
+      expect(rightAtImpact.height, leftAtImpact.height);
+      expect(
+        trimRange,
+        paints
+          ..line(color: scheme.primary.withValues(alpha: 0.65))
+          ..path(color: scheme.secondary)
+          ..path(
+            color: scheme.secondary,
+            includes: [range.center(Offset.zero)],
+          ),
+      );
+
+      await tester.pump(const Duration(milliseconds: 95));
+      final (leftAfterImpact, rightAfterImpact) = bracketBounds();
+      expect(leftAfterImpact.right, lessThan(rightAfterImpact.left));
+      await tester.pumpAndSettle();
+      expect(bracketBounds(), idle);
+      await mouse.moveBy(const Offset(3, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(bracketBounds(), idle);
+
+      await mouse.moveTo(const Offset(0, 100));
+      await hoverWordmark();
+      expect(bracketBounds(), (left, right));
+
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pump();
+      expect(bracketBounds(), idle);
+      await mouse.moveTo(const Offset(0, 100));
+      await hoverWordmark();
+      expect(bracketBounds(), idle);
+      await mouse.removePointer();
+    },
+  );
+
   testWidgets('the trailing export folder action works above a dialog', (
     tester,
   ) async {

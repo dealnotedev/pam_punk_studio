@@ -119,11 +119,9 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
           Row(
             children: [
               Expanded(
-                child: IgnorePointer(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: title,
-                  ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: title,
                 ),
               ),
               if (widget.onOpenExports case final onOpenExports?) ...[
