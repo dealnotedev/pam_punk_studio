@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 enum PunkGlyph {
+  add,
   arrowBack,
   arrowForward,
   check,
@@ -31,6 +32,7 @@ enum PunkGlyph {
   refresh,
   reset,
   restore,
+  search,
   skipBack,
   skipForward,
   skull,
@@ -235,6 +237,9 @@ class _GlyphCanvas {
 // The 24-unit grid uses square terminals and the diagonal cuts of Chakra Petch.
 void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
   switch (glyph) {
+    case PunkGlyph.add:
+      draw.line([(5, 12), (19, 12)]);
+      draw.line([(12, 5), (12, 19)]);
     case PunkGlyph.arrowBack:
       draw.line([(5, 12), (19.5, 12)]);
       draw.line([(11, 6), (5, 12), (11, 18)]);
@@ -370,6 +375,18 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
     case PunkGlyph.restore:
       draw.beveledBox(4, 8, 16, 20, 2);
       draw.line([(8, 4), (18, 4), (20, 6), (20, 16)]);
+    case PunkGlyph.search:
+      draw.outline([
+        (4, 8),
+        (8, 4),
+        (13, 4),
+        (17, 8),
+        (17, 13),
+        (13, 17),
+        (8, 17),
+        (4, 13),
+      ]);
+      draw.line([(15, 15), (20, 20)]);
     case PunkGlyph.skipBack:
       draw.mirrored(draw.skipTrack);
     case PunkGlyph.skipForward:

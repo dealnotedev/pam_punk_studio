@@ -1,3 +1,5 @@
+typedef ClipTagSuggestion = ({String name, int usageCount});
+
 String clipTagKey(String tag) => tag.trim().toLowerCase();
 
 List<String> normalizeClipTags(Iterable<String> tags) {

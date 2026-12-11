@@ -70,8 +70,24 @@
   "clipRatingSaveFailed": "Could not save the clip rating. Try again.",
   "clipTagsAdd": "Add tags",
   "clipTagsEdit": "Edit tags",
-  "clipTagsEntryLabel": "New tag",
-  "clipTagsAddTag": "Add",
+  "clipTagsSelected": "Tags on this video",
+  "clipTagsNoneSelected": "No tags on this video",
+  "clipTagsEntryLabel": "Find or create a tag",
+  "clipTagsClearSearch": "Clear search",
+  "clipTagsFrequent": "Frequently used",
+  "clipTagsAll": "All tags",
+  "clipTagsMore": "More tags",
+  "clipTagsNoneSaved": "No saved tags yet",
+  "clipTagsNoMatches": "No matching tags",
+  "clipTagsLoading": "Loading saved tags",
+  "clipTagsLoadFailed": "Could not load saved tags.",
+  "clipTagsRetry": "Retry",
+  "clipTagsCreate": "Create “{tag}”",
+  "@clipTagsCreate": {
+    "placeholders": {
+      "tag": { "type": "String" }
+    }
+  },
   "clipTagsRemove": "Remove {tag}",
   "@clipTagsRemove": {
     "placeholders": {

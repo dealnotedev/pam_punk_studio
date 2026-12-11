@@ -80,6 +80,23 @@ class ClipRatingStore {
         );
       });
 
+  /// Lists reusable tags by clip count, including tags with no current clips.
+  Future<List<ClipTagSuggestion>> readTagSuggestions() => _useDatabase((
+    db,
+  ) async {
+    final rows = await db.rawQuery('''
+          SELECT tags.name, COUNT(clip_tags.clip_id) AS usage_count
+          FROM tags
+          LEFT JOIN clip_tags ON clip_tags.tag_id = tags.id
+          GROUP BY tags.id
+          ORDER BY usage_count DESC, tags.name_key
+        ''');
+    return List.unmodifiable([
+      for (final row in rows)
+        (name: row['name'] as String, usageCount: row['usage_count'] as int),
+    ]);
+  });
+
   /// Returns the new rating after the transaction has committed.
   Future<int?> toggleRating(ClipRatingSource source, int stars) async {
     RangeError.checkValueInInterval(stars, 1, 10, 'stars');

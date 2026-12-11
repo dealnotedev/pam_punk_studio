@@ -231,6 +231,7 @@ class _ClipEditorState extends State<ClipEditor> {
     await showClipTagsDialog(
       context,
       tags: state.tags,
+      loadSuggestions: _catalogStore.readTagSuggestions,
       onSave: (tags) => _catalog.saveTags(video, tags),
     );
   }

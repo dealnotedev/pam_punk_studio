@@ -197,6 +197,27 @@ void main() {
     expect((await reopened.readMetadata(other)).tags, ['Clutch']);
   });
 
+  test('tag suggestions count each clip and retain unused names', () async {
+    final clip = await ClipRatingSource.fromVideo(await createVideo('one.mp4'));
+    final other = await ClipRatingSource.fromVideo(
+      await createVideo('two.mp4'),
+    );
+    final store = openStore();
+    expect(await store.readTagSuggestions(), isEmpty);
+
+    await store.saveTags(clip, ['Zebra', 'clutch', 'CLUTCH', 'Archive']);
+    await store.saveTags(other, ['CLUTCH', 'beta']);
+    await store.saveTags(clip, ['Zebra', 'clutch']);
+    await store.close();
+
+    expect(await openStore().readTagSuggestions(), [
+      (name: 'clutch', usageCount: 2),
+      (name: 'beta', usageCount: 1),
+      (name: 'Zebra', usageCount: 1),
+      (name: 'Archive', usageCount: 0),
+    ]);
+  });
+
   test(
     'upgrading a version one catalog preserves the original rated clip',
     () async {
