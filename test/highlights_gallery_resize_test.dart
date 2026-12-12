@@ -255,7 +255,7 @@ void main() {
           ..writeAsBytesSync([1])
           ..setLastModifiedSync(modified);
 
-    final hunter = clip('16.41.11.01', 'Hunter killed');
+    final hunter = clip('16.41.11.01', 'противник убит');
     final player = clip('16.41.22.02', 'Player downed');
     final unknown = clip('16.41.33.03', 'Unknown event');
     ClipFileKey keyFor(File source) {

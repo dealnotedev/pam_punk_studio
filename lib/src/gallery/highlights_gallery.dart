@@ -27,6 +27,7 @@ import 'clip_cover_badge.dart';
 import 'clip_rating_badge.dart';
 import 'gallery_hover_playback.dart';
 import 'gameplay_recording_library.dart';
+import 'highlight_event.dart';
 import 'highlights_gallery_controller.dart';
 import 'missing_clips_section.dart';
 import 'rated_clip_sort_toggle.dart';
@@ -107,25 +108,6 @@ class HighlightsGallery extends StatefulWidget {
 
   @override
   State<HighlightsGallery> createState() => _HighlightsGalleryState();
-}
-
-enum _HighlightEvent {
-  kill,
-  death;
-
-  static final _nvidiaHuntFilename = RegExp(
-    r'^hunt\s+showdown(?:\s+1896)?\s+.+\.(hunter killed|player downed)\.dvr\.[^.]+$',
-    caseSensitive: false,
-  );
-
-  static _HighlightEvent? fromFilename(String name) {
-    final label = _nvidiaHuntFilename.firstMatch(name)?.group(1);
-    return switch (label?.toLowerCase()) {
-      'hunter killed' => kill,
-      'player downed' => death,
-      _ => null,
-    };
-  }
 }
 
 typedef _GalleryCardLocation = ({GlobalKey grid, String path});
@@ -1744,7 +1726,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   Widget _buildCoverOverlay(GameplayRecordingClip clip) {
     final key = clipFileKey(clip.path, clip.size, clip.modified);
-    final event = _HighlightEvent.fromFilename(clip.name);
+    final event = HighlightEvent.fromFilename(clip.name);
 
     Widget badges(int? rating) => Wrap(
       alignment: WrapAlignment.end,
@@ -1801,13 +1783,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 class _HighlightEventBadge extends StatelessWidget {
   const _HighlightEventBadge({required this.event});
 
-  final _HighlightEvent event;
+  final HighlightEvent event;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     const ink = Color(0xFF171322);
-    final isKill = event == _HighlightEvent.kill;
+    final isKill = event == HighlightEvent.kill;
     return ClipCoverBadge(
       label: isKill ? l10n.highlightsKillBadge : l10n.highlightsDeathBadge,
       background: isKill ? const Color(0xFFD5FF61) : const Color(0xFFFF8C99),

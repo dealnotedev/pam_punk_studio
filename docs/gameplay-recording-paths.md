@@ -19,6 +19,12 @@ Under `HKCU\Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS`, the values 
 
 For the **NVIDIA Highlights** shortcut, check `<tempDirectory>\Highlights` and the default paths listed above. NVIDIA documents `%TEMP%\Highlights` as the temporary location for GeForce Experience highlights. Clips were also found in the `Highlights` subfolder of the tested NVIDIA App installation. A custom temporary folder still needs verification. Read the **NVIDIA Gallery** folder from `currentDirectoryV2` or `DefaultPathW`. If both settings are absent, use `Videos\NVIDIA` as a fallback when it exists. Under the `Temp` folder, search only the `Highlights` subfolder. [GeForce Experience Highlights guide](https://www.nvidia.com/en-us/geforce/news/playerunknowns-battlegrounds-pubg-shadowplay-highlights-guide/)
 
+#### Hunt: Showdown event badges
+
+The gallery reads the event immediately before `.DVR` in a Hunt: Showdown or Hunt: Showdown 1896 filename. For example, `Hunt  Showdown 2026.12.04 - 16.41.11.01.Hunter killed.DVR.mp4` gets a **KILL** badge. Unknown events get no badge.
+
+The [event parser](../lib/src/gallery/highlight_event.dart) recognizes **KILL** and **DEATH** in English, French, German, Polish, Portuguese, Russian, Simplified Chinese, Spanish and Turkish. Clips in different languages can share a folder. The labels come from the `HUNTER_KILLED` and `PLAYER_DOWNED` entries in `%LOCALAPPDATA%\NVIDIA Corporation\NVIDIA Overlay\Highlights\hunt_showdown\config.json`. The parser includes these labels so it also works on computers without NVIDIA Overlay.
+
 ### OBS Studio
 
 For a standard installation, read `%APPDATA%\obs-studio\basic\profiles\*\basic.ini`. The path for each profile depends on its recording settings. [Path selection in the OBS source code](https://github.com/obsproject/obs-studio/blob/33.0.1/frontend/widgets/OBSBasic_OutputHandler.cpp#L86-L125) · [Default settings](https://github.com/obsproject/obs-studio/blob/33.0.1/frontend/widgets/OBSBasic.cpp)
