@@ -2,7 +2,7 @@
 
 Windows x64 Release build study measured on December 8, 2026. The December 9 update covers the compact runtime and the Fast and Quality export modes at `980103e`.
 
-The Windows x64 FFmpeg package with GPU support measured **50.38 MiB**, including licenses and its build manifest. The previous Gyan directory measured **329.19 MiB**, a difference of **278.80 MiB** in the unpacked FFmpeg directory. The new profile includes the hardware detection probes, NVENC, Quick Sync, AMF, and the x265 path used by Quality mode and Fast fallback. [FFmpeg installation in CMake](../windows/CMakeLists.txt#L82) · [Build profile](../windows/ffmpeg/build-runtime.sh) · [Export modes](../README.md#L7)
+The Windows x64 FFmpeg package with GPU support measured **50.38 MiB**, including licenses and its build manifest. The previous Gyan directory measured **329.19 MiB**, a difference of **278.80 MiB** in the unpacked FFmpeg directory. The new profile includes the hardware detection probes, NVENC, Quick Sync, AMF, and the x265 path used by Quality mode and Fast fallback. [FFmpeg installation in CMake](../windows/CMakeLists.txt#L82) · [Build profile](../windows/ffmpeg/build-runtime.sh) · [Export modes](../README.md#share-a-highlight)
 
 ## Windows build and installed files
 
@@ -108,7 +108,7 @@ The measured files were `ffmpeg.exe`, `ffprobe.exe`, and the DLLs in their verif
 - Open current NVIDIA Highlights and OBS recordings, generate their covers and timeline frames, and export them. The minimum comparison set includes H.264/AAC, HEVC/AAC, AV1 with software decoding, WebM with VP9/Opus, MOV with PCM audio or rotation, and one sample each for AVI, WMV, MPEG-PS, MPEG-TS, and FLV. Include a clip without audio, a clip with a nonstandard sample aspect ratio, a clip with attached cover art, a variable-frame-rate clip, and a path containing spaces or Cyrillic characters. [Stream and parameter selection](../lib/src/media/video_engine.dart#L437)
 - Test encoder and decoder detection on NVIDIA, Intel, and AMD, including a host that falls back to software. Check GPU decoding for AV1, CUDA scaling with and without padding, rotated sources using CPU filters, bitrate retries, and fallback from Fast to Quality. [Hardware probe test cases](../test/hardware_detection_test.dart) · [Export test cases](../test/export_session_test.dart)
 - Check capped CRF, both x265 passes with shared statistics, a retry that reuses the first-pass statistics, and cancellation. Verify the `hvc1` tag, trimmed duration, audio sync, progress reporting, and a file size below 20,000,000 bytes. [Export and retry handling](../lib/src/media/video_engine.dart#L748)
-- Install the candidate archive on a clean Windows x64 machine without MSYS2 or a system-wide FFmpeg installation. Verify both tools in `ffmpeg/bin`, all DLLs, and playback through Media Kit. Use the same measurement method for the unpacked Release build and the final archive. Measure export times for the same clips. [Moving the Release build](../README.md#L28) · [Building FFmpeg for Windows](https://ffmpeg.org/platform.html#Windows)
+- Install the candidate archive on a clean Windows x64 machine without MSYS2 or a system-wide FFmpeg installation. Verify both tools in `ffmpeg/bin`, all DLLs, and playback through Media Kit. Use the same measurement method for the unpacked Release build and the final archive. Measure export times for the same clips. [Moving the Release build](../README.md#build) · [Building FFmpeg for Windows](https://ffmpeg.org/platform.html#Windows)
 
 ## Distribution
 
