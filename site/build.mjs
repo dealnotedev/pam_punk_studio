@@ -35,7 +35,6 @@ for (const entry of await readdir(new URL('.', import.meta.url), { withFileTypes
 
 for (const [id, title, description] of pages) {
   const home = id === 'overview';
-  const draft = id === 'privacy' || id === 'terms';
   const dir = home ? output : new URL(id + '/', output);
   const base = home ? './' : '../';
   const content = await readFile(new URL('pages/' + id + '.html', import.meta.url), 'utf8');
@@ -53,7 +52,6 @@ for (const [id, title, description] of pages) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0b19">
   <meta name="description" content="${description}">
-  ${draft ? '<meta name="robots" content="noindex">' : ''}
   <title>${home ? 'Pam Punk Studio | Gameplay clip editor for Windows' : title + ' | Pam Punk Studio'}</title>
   <link rel="icon" href="${base}assets/app_icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="${base}assets/site.css">
@@ -70,7 +68,7 @@ for (const [id, title, description] of pages) {
   </header>
   <main id="main">
     ${home ? content : `<article class="wrap">
-      <div class="eyebrow">${draft ? 'Draft for review' : 'Pam Punk Studio'}</div>
+      <div class="eyebrow">Pam Punk Studio</div>
       <h1>${title}</h1>
       ${content}
     </article>`}
