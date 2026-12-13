@@ -1,0 +1,9 @@
+/pam-tiktok
+/*.exe
+/.env*
+/data/
+*.db*
+*.sqlite*
+*.key
+*.env
+**/.local/

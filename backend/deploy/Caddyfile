@@ -1,0 +1,53 @@
+{
+	admin off
+	auto_https disable_redirects
+	default_sni {$PAM_PUBLIC_IP}
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 5s
+			read_body 15s
+			write 40s
+			idle 60s
+		}
+		max_header_size 16KB
+	}
+	log default {
+		exclude http.log.access http.log.error
+	}
+}
+
+https://{$PAM_PUBLIC_IP} {
+	bind {$PAM_PUBLIC_IP}
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+			disable_http_challenge
+		}
+	}
+
+	header {
+		-Server
+		Cache-Control "no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	request_body {
+		max_size 32KiB
+	}
+
+	@api path /healthz /readyz /v1/config /v1/creator /v1/session /v1/posts /v1/posts/*
+	handle @api {
+		reverse_proxy 127.0.0.1:18080 {
+			header_up Host 127.0.0.1:18080
+			header_up X-Pam-Client-IP {remote_host}
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 30s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}

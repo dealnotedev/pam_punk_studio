@@ -238,11 +238,6 @@ class _TimecodeFieldState extends State<_TimecodeField> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    OutlineInputBorder outline(Color color) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(6),
-      borderSide: BorderSide(color: color),
-    );
-
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -268,18 +263,10 @@ class _TimecodeFieldState extends State<_TimecodeField> {
           labelText: widget.label,
           labelStyle: TextStyle(color: theme.textColorSecondary, fontSize: 13),
           floatingLabelBehavior: FloatingLabelBehavior.always,
-          filled: true,
-          fillColor: theme.inputBackground,
-          isDense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 9,
             vertical: 8,
           ),
-          enabledBorder: outline(theme.border),
-          disabledBorder: outline(theme.border),
-          focusedBorder: outline(theme.accentColor),
-          errorBorder: outline(theme.colorScheme.error),
-          focusedErrorBorder: outline(theme.colorScheme.error),
           errorText: _error,
           errorMaxLines: 8,
         ),

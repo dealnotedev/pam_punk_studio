@@ -53,6 +53,47 @@ void main() {
     await outputDirectory.delete(recursive: true);
   });
 
+  test(
+    'TikTok publishes one quality pass even above the Discord limit',
+    () async {
+      final plan = VideoEngine.planTikTokExport(
+        video: _gpuVideo,
+        duration: _clipDuration,
+      )!;
+      final invocations = <List<String>>[];
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          invocations.add(arguments);
+          _writeOutput(arguments, workingDirectory!, oversized: true);
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: plan,
+        hardware: _nvidia,
+      );
+      addTearDown(session.dispose);
+      await session.start();
+
+      expect(session.status, ExportStatus.succeeded);
+      expect(
+        session.output!.lengthSync(),
+        greaterThan(ExportPlan.maxOutputBytes),
+      );
+      final arguments = invocations.single;
+      expect(_argument(arguments, '-c:v'), 'libx265');
+      expect(_argument(arguments, '-crf'), '18');
+      expect(_argument(arguments, '-preset'), 'medium');
+      expect(_argument(arguments, '-maxrate'), '40000000');
+      expect(_argument(arguments, '-tag:v'), 'hvc1');
+      expect(_argument(arguments, '-c:a'), 'aac');
+      expect(arguments, isNot(contains('-b:v')));
+      expect(session.progress!.passCount, 1);
+      expect(session.progress!.plan, same(plan));
+      expect(session.progress!.overallFraction, .99);
+    },
+  );
+
   test('cancelling during preparation skips process startup', () async {
     final preparing = Completer<void>();
     final finishPreparation = Completer<void>();

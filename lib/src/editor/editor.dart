@@ -24,7 +24,9 @@ import '../app/ui/workspace_toolbar.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
 import '../export/encoding_plan.dart';
+import '../export/export_drawer.dart';
 import '../export/export_panel.dart';
+import '../export/export_plan_summary.dart';
 import '../export/export_result_sheet.dart';
 import '../export/export_session.dart';
 import '../export/export_speed.dart';
@@ -39,6 +41,8 @@ import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_image_clipboard.dart';
 import '../platform/windows/windows_recycle_bin.dart';
+import '../tiktok/client.dart';
+import '../tiktok/export_options.dart';
 import 'clip_catalog_controller.dart';
 import 'clip_rating_control.dart';
 import 'clip_tag_bar.dart';
@@ -103,6 +107,11 @@ class _ClipEditorState extends State<ClipEditor> {
   VideoEngine? _engine;
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
+  bool _exportOpen = false;
+  ExportProfile _profile = ExportProfile.discord;
+  VideoInfo? _draftSource;
+  TikTokDraft _draft = TikTokDraft();
+  int _reviewRevision = 0;
   bool _startingExport = false;
   bool _copyingFrame = false;
   Completer<void>? _gpuDetectionWait;
@@ -172,6 +181,12 @@ class _ClipEditorState extends State<ClipEditor> {
     _editorUpdates = _viewModel.state.changes.listen((_) {
       if (!mounted) return;
       final editorState = _viewModel.state.current;
+      if (!identical(_draftSource, editorState.video)) {
+        _draft.dispose();
+        _draft = TikTokDraft();
+        _draftSource = editorState.video;
+        _exportOpen = false;
+      }
       _selectedClip.value = editorState.selectedPath;
       _catalog.select(editorState.video);
       setState(() {});
@@ -213,6 +228,7 @@ class _ClipEditorState extends State<ClipEditor> {
       scheduleMicrotask(() => unawaited(session.cancel()));
     }
     _selectedClip.dispose();
+    _draft.dispose();
     _catalog.dispose();
     _missingClips.dispose();
     unawaited(_closeCatalogStore());
@@ -574,12 +590,21 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  void _setExportOpen(bool open) {
+    if (!_canEdit) return;
+    setState(() => _exportOpen = open);
+  }
+
   Future<void> _export() async {
     final engine = _engine;
-    if (_busy || _viewModel.state.current.video == null || engine == null) {
+    if (_busy ||
+        !_exportOpen ||
+        _viewModel.state.current.video == null ||
+        engine == null) {
       return;
     }
-    if (_gpuDetectionPending) {
+    final profile = _profile;
+    if (profile == ExportProfile.discord && _gpuDetectionPending) {
       // GPU detection normally finishes during startup. Wait for it rather
       // than encoding a fast export on the CPU. Choosing Quality ends the
       // wait.
@@ -601,11 +626,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (_busy || video == null) return;
     final start = state.start;
     final end = state.end;
-    final plan = VideoEngine.planExport(
-      video,
-      end - start,
-      encoder: _plannedEncoder,
-    );
+    final plan = profile.planFor(video, end - start, _plannedEncoder);
     if (plan == null) return;
     final session = ExportSession.forClip(
       engine: engine,
@@ -619,7 +640,11 @@ class _ClipEditorState extends State<ClipEditor> {
     _viewModel.clearError();
     setState(() => _exportSession = session);
     try {
-      final dialog = showExportSheet(context, session: session);
+      final dialog = showExportSheet(
+        context,
+        session: session,
+        draft: profile == ExportProfile.tiktok ? _draft : null,
+      );
       unawaited(session.start());
       final cancelled = await dialog;
       if (mounted && cancelled == true) {
@@ -627,7 +652,12 @@ class _ClipEditorState extends State<ClipEditor> {
       }
     } finally {
       await session.cancel();
-      if (mounted) setState(() => _exportSession = null);
+      if (mounted) {
+        setState(() {
+          _exportSession = null;
+          if (profile == ExportProfile.tiktok) _reviewRevision++;
+        });
+      }
       session.dispose();
     }
   }
@@ -671,6 +701,10 @@ class _ClipEditorState extends State<ClipEditor> {
               fit: StackFit.expand,
               children: [
                 ClipWorkspace(
+                  exportOpen: _exportOpen && openingPath == null,
+                  exportPanel: video == null || openingPath != null
+                      ? null
+                      : _exportDrawer(video),
                   gallery: HighlightsGallery(
                     enabled: !_busy,
                     showRatedSort: !showEditor,
@@ -809,26 +843,20 @@ class _ClipEditorState extends State<ClipEditor> {
             ? minimumPreviewHeight
             : minimumPreviewHeight * 4 / 3;
         final panelHeightBudget =
-            ((constraints.maxHeight - minimumPlayerHeight - 2 * gap) / 0.85)
-                .clamp(0.0, constraints.maxHeight);
+            (constraints.maxHeight - minimumPlayerHeight - gap).clamp(
+              0.0,
+              constraints.maxHeight,
+            );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: _playerPane(video)),
             SizedBox(height: gap),
             ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: panelHeightBudget * 0.45),
+              constraints: BoxConstraints(maxHeight: panelHeightBudget),
               child: SingleChildScrollView(
                 primary: false,
                 child: _playbackPane(video),
-              ),
-            ),
-            SizedBox(height: gap),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: panelHeightBudget * 0.40),
-              child: SingleChildScrollView(
-                primary: false,
-                child: _exportPanel(video),
               ),
             ),
           ],
@@ -977,6 +1005,10 @@ class _ClipEditorState extends State<ClipEditor> {
                   },
                 ),
         ),
+        if (video != null && !_exportOpen) ...[
+          const SizedBox(width: 12),
+          ExportButton(onTap: _canEdit ? () => _setExportOpen(true) : null),
+        ],
       ],
     );
   }
@@ -1334,22 +1366,45 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  Widget _exportPanel(VideoInfo video) {
+  Widget _exportDrawer(VideoInfo video) {
     final state = _viewModel.state.current;
-    return ExportPanel(
-      plan: VideoEngine.planExport(
-        video,
-        state.end - state.start,
-        encoder: _plannedEncoder,
-      ),
-      speed: _effectiveExportSpeed,
-      encoderLabel: _gpuDetectionPending
-          ? context.l10n.exportEncoderPending
+    final duration = state.end - state.start;
+    final client = TikTokClient.shared;
+    final plan = _profile.planFor(video, duration, _plannedEncoder);
+    return ExportDrawer(
+      video: video,
+      frames: state.frames,
+      start: state.start,
+      end: state.end,
+      profile: _profile,
+      tikTokAvailable: client != null,
+      onProfileChanged: _canEdit
+          ? (profile) => setState(() => _profile = profile)
           : null,
-      fastUnavailableReason: _fastUnavailableReason(context.l10n),
-      onSpeedChanged: _exporting ? null : _setExportSpeed,
-      onExport: _canEdit ? _export : null,
-      starting: _startingExport,
+      onClose: _canEdit ? () => _setExportOpen(false) : null,
+      child: switch (_profile) {
+        ExportProfile.discord => ExportPanel(
+          plan: plan,
+          speed: _effectiveExportSpeed,
+          encoderLabel: _gpuDetectionPending
+              ? context.l10n.exportEncoderPending
+              : null,
+          fastUnavailableReason: _fastUnavailableReason(context.l10n),
+          onSpeedChanged: _exporting ? null : _setExportSpeed,
+          onExport: _canEdit ? _export : null,
+          starting: _startingExport,
+        ),
+        ExportProfile.tiktok => TikTokExportOptions(
+          key: ValueKey(_reviewRevision),
+          client: client!,
+          draft: _draft,
+          duration: duration,
+          onReview: _canEdit && plan != null ? _export : null,
+          summary: plan != null
+              ? ExportPlanSummary(plan: plan)
+              : Text(context.l10n.tiktokFrameSize),
+        ),
+      },
     );
   }
 

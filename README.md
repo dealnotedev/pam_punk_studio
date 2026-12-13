@@ -20,7 +20,7 @@ Open a recording and use **Set start** and **Set end** to keep the part you want
 
 ![The editor with seven seconds selected on the timeline and the MP4 export settings visible](docs/images/editor.png)
 
-Choose **Export clip** to save a separate MP4 under 20 MB. Open **Export folder** to find the file in `%USERPROFILE%\Videos\Pam Punk Studio`, then attach it to a message or upload it to a service that accepts H.265 video. Pam Punk Studio processes the video on your PC and leaves the original untouched.
+Choose **Export** in the editor’s top toolbar to open the panel on the right. The button stays hidden until you close the panel with **×**. The **Discord · 20 MB** profile shows the planned resolution, frame rate and encoding settings as you change the selection. Choose **Fast** or **Quality**, then **Export clip** to save a separate MP4 under 20 MB. Use **Show in File Explorer** to locate the file and attach it to a message. Pam Punk Studio processes the video on your PC and leaves the original untouched.
 
 *The screenshots show selected frames from Hunt: Showdown recordings. Folder paths are anonymized.*
 
@@ -51,7 +51,7 @@ Pam Punk Studio stores ratings and tags in `%LOCALAPPDATA%\Pam Punk Studio\catal
 <details>
 <summary>Export modes and file size</summary>
 
-The switch beside **Export clip** remembers your choice.
+The **Discord · 20 MB** profile remembers your export speed.
 
 - **Fast** uses NVIDIA NVENC, Intel Quick Sync or AMD AMF. A short test at startup checks for a working GPU encoder. If none passes, the panel explains why. If hardware encoding fails during export, Pam Punk Studio switches to x265.
 - **Quality** uses the x265 `slow` preset on the CPU. At 0.15 bits per pixel or higher it uses CRF with a bitrate ceiling. Tighter budgets use two passes with a fast first pass. Size retries repeat only the second pass.
@@ -61,6 +61,14 @@ Both modes can use GPU decoding for compatible footage, including 4K AV1. Export
 The app normally budgets 19 MB for video, audio and container overhead. It checks the file size before saving and retries if the result reaches 20,000,000 bytes. The progress dialog shows the current pass, speed and retries. Choose **Cancel** to stop, or play the finished export in the dialog.
 
 </details>
+
+### Optional TikTok Sandbox
+
+The [developer test build](backend/README.md) adds **TikTok** to the **Export** panel. It uses a separate H.265 profile up to 1080p and 60 fps, without the Discord file size target. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server. The default build keeps the TikTok profile hidden. Local editing and export work without a TikTok account.
+
+Sign in through your browser and check the connected account. The hosted build saves your Pam Punk Studio session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session or you use the local Sandbox launcher, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
+
+Enter a caption and choose **Review post** to encode the current selection in your export folder. Check the preview, select **Only me** and confirm with **Post**. The service processes your caption and settings and keeps encrypted account credentials for the session. The video travels from your PC directly to TikTok after you confirm. See the [implementation and release checklist](docs/tiktok-direct-post.md) for testing and approval status.
 
 ## Build
 

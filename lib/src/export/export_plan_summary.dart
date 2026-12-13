@@ -41,28 +41,34 @@ class ExportPlanSummary extends StatelessWidget {
     final audio = plan.audioBitRate == 0
         ? l10n.exportNoAudio
         : l10n.exportAudioRate(numbers.format(plan.audioBitRate / 1000));
-    final limit = l10n.exportSizeLimit(
-      numbers.format(ExportPlan.maxOutputBytes / 1000000),
+    final profile = l10n.exportFileProfile(
+      plan.width,
+      plan.height,
+      numbers.format(plan.frameRate),
+    );
+    final primary = style?.copyWith(
+      color: theme.textColorPrimary,
+      fontWeight: FontWeight.w700,
     );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.exportFileProfile(
-            plan.width,
-            plan.height,
-            numbers.format(plan.frameRate),
-          ),
-          style: style?.copyWith(
-            color: theme.textColorPrimary,
-            fontWeight: FontWeight.w700,
-          ),
+        Wrap(
+          spacing: 10,
+          children: [
+            Text(profile, style: primary),
+            if (plan.sizeLimitBytes case final limit?)
+              Text(
+                l10n.exportSizeLimit(numbers.format(limit / 1000000)),
+                style: primary?.copyWith(color: theme.accentColor),
+              ),
+          ],
         ),
         const SizedBox(height: 3),
         Text(
-          '$encoder · $video · $audio · $limit',
+          [encoder, video, audio].join(' · '),
           style: style?.copyWith(color: theme.textColorSecondary),
         ),
       ],

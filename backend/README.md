@@ -1,0 +1,85 @@
+# Pam Punk Studio TikTok service
+
+The Sandbox build adds a **TikTok** profile to the editor's **Export** panel. The service handles OAuth, creator settings, Direct Post initialization and status. Windows uploads the video directly to TikTok. The service never accepts a media file.
+
+## Run the private Windows test
+
+Use the developer workstation and a private TikTok account listed under **Target Users**. The public Windows build does not need the backend. Only use a Client key and Client secret from **Windows Direct Post** in Sandbox.
+
+From the repository root with Go 1.26 or later and the [Windows build prerequisites](../README.md#build):
+
+```powershell
+flutter pub get
+New-Item -ItemType Directory -Force build/tiktok | Out-Null
+Push-Location backend
+go build -trimpath -o ../build/tiktok/pam-tiktok.exe ./cmd/pam-tiktok
+Pop-Location
+flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=http://127.0.0.1:18080
+.\tools\start_tiktok_sandbox.ps1 -Check
+```
+
+1. Close other instances of Pam Punk Studio. Double-click [start_tiktok_sandbox.cmd](../tools/start_tiktok_sandbox.cmd). Enter the Sandbox key and secret locally. The launcher masks the secret and passes it to the service process only. It never saves those two inputs or adds them to Flutter. Keep this window open.
+2. Trim a short original clip. Open **Export**, choose **TikTok** under **Export profile**, then select **Connect TikTok**. Authorize the two requested scopes in the browser. The desktop redirect registered in Login Kit must be `http://127.0.0.1:*/callback/` with the trailing slash.
+3. Check the creator, enter a caption if desired, choose **Only me** and select **Review post**. Check the encoded preview and final settings. Leave the screen to cancel without sending the file. Clicking **Post** sends a real clip to the connected account.
+4. Wait for completion. If interrupted, reopen the posting screen and sign in with the same account to check the previous attempt. Check TikTok before attempting another post if the result is uncertain.
+5. **Disconnect** revokes access and deletes that account's server records upon success. Closing the editor ends the local service and discards the desktop session. It does not retract uploads.
+
+The launcher uses Windows DPAPI for a random database encryption key in `%LOCALAPPDATA%\Pam Punk Studio\TikTok Sandbox`. Never ship the local service, credentials, keys or database with the desktop release. Use an HTTPS service for all distributed builds.
+
+### Video transfers
+
+Deploy the updated service before distributing a desktop build that sends large videos. The service accepts video metadata up to 4,000,000,000 bytes and checks the creator's current duration limit. It returns the signed upload URL and the same `chunk_size` used to initialize the upload. Windows sends one PUT through 64 MB. Above that it sends sequential PUTs of up to 32 MiB each, adding any remainder to the last one. Only a 5xx response retries a chunk, up to twice, using the same upload URL and byte range. See TikTok's [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide).
+
+### If TikTok requires a private account
+
+Until the Direct Post audit is complete, choosing **Only me** on a video also requires a private profile. To keep your regular account public, add a separate private test profile to Sandbox **Target Users** and use **Disconnect** to switch accounts. To change your current account, open **Profile → Menu → Settings and privacy → Privacy → Private account** in TikTok. This affects the entire profile. Select **Check account again** in the app and review the post settings before posting.
+
+## Service configuration
+
+| Setting | Purpose |
+| --- | --- |
+| `TIKTOK_CLIENT_KEY` | Client identifier returned to the desktop during sign-in |
+| `TIKTOK_CLIENT_SECRET` | Server-side OAuth secret |
+| `PAM_STORAGE_KEY` | Independent, persistent 32-byte random encryption key encoded with standard base64 |
+
+Use different keys, directories and databases for each environment. Run one process per database. The service listens exclusively on IPv4 loopback, by default on port 18080. It expects the exact loopback Host header. `-check` uses temporary state and a disabled provider to exercise startup and shutdown. It never calls TikTok.
+
+The service keeps a single active session per creator, with a 24-hour lifetime. Reconnecting replaces the session. SQLite stores a keyed account identifier, a session digest, AES-GCM encrypted credentials and attempt metadata for status recovery. An attempt ID is unique per account. Attempts expire after 48 hours. Cleanup runs at startup and hourly. The caption, signed URL, authorization code, raw account ID and video bytes are never written to the database. Keep proxy request bodies, authorization headers and response bodies out of logs.
+
+For HTTPS deployments, Windows Credential Manager stores the opaque desktop session, pseudonymous account ID and expiry separately for each API origin. The client checks saved sessions on reuse and removes expired or rejected sessions. A successful **Disconnect** clears the saved session and pending attempt reference. Temporary network failures allow retry. The HTTP loopback launcher and non-Windows clients keep sessions in memory only, as does the Windows client if credential storage fails. Only the pending attempt reference goes into app preferences. TikTok access and refresh tokens stay on the service.
+
+## Hosted Sandbox
+
+Use a patched Linux host with a fixed public IPv4 address. The Go server runs as `pamdeploy` on loopback. [Caddy](deploy/Caddyfile) terminates TLS on TCP 443 and obtains a [short-lived IP certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) using TLS-ALPN-01. Keep port 443 reachable for renewals and preserve the private TLS state. No domain, Docker, HTTP redirect or public port 18080 is needed.
+
+### First installation
+
+1. From `backend/`, build with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o pam-tiktok ./cmd/pam-tiktok` in a POSIX shell. Copy the executable, [Caddyfile](deploy/Caddyfile) and [configure-oauth.sh](deploy/configure-oauth.sh) to `~/pam-tiktok/`. Verify checksums. Use mode 0700 on the directory and executables and 0600 on configuration files. Run `./pam-tiktok -check` before starting the service.
+2. Install the [API](deploy/pam-tiktok.service) and [HTTPS](deploy/pam-tiktok-https.service) user units in `~/.config/systemd/user/`. Ensure `loginctl show-user pamdeploy -p Linger` shows `yes` so the services survive logout and start at boot.
+3. Have the administrator install the official, checksum-verified Caddy binary in `/usr/local/bin/pam-tiktok-caddy`, owner `root:pamdeploy`, mode 0750, capability `cap_net_bind_service=+ep`. Reapply the file capability after upgrading that binary. The proxy needs neither sudo nor Docker membership. The deployed configuration was tested with Caddy 2.11.9.
+4. Inside the private service directory, write only `PAM_PUBLIC_IP=<public IPv4>` in `proxy.env`. Generate the storage key once for a fresh installation with `(umask 077 && set -C && printf 'PAM_STORAGE_KEY=%s\n' "$(openssl rand -base64 32)" > backend.env)`. Keep this file separate from the database backup. Do not overwrite the key when updating the service.
+5. Run `systemd-analyze --user verify ~/.config/systemd/user/pam-tiktok*.service`, `systemctl --user daemon-reload` and `systemctl --user enable --now pam-tiktok.service`. Until credentials are installed, `-wait-config` allows liveness checks but keeps the API unavailable.
+6. As `pamdeploy`, run `~/pam-tiktok/configure-oauth.sh` on a private terminal, or run [the Windows helper](../tools/configure_tiktok_host.ps1) with `-Server` and `-HostPublicKey` (the independently verified base64 portion of the host's Ed25519 public key). Its `-Check` mode only checks the SSH connection and service. The helper passes two lines over SSH stdin. The server creates a private `oauth.env` once and restarts only the API service. It refuses to overwrite existing credentials. For rotation, update the two TikTok values using a private editor, preserve permissions and restart the API. Never include credentials in history, logs, the repository or the app.
+7. Run `systemctl --user enable --now pam-tiktok-https.service`. Verify HTTPS externally before using `flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=https://<public IPv4>`. This build works without a local launcher. The registered redirect URI remains on loopback.
+
+### Operations
+
+- `GET /healthz` returns 200 when the process is running. `GET /readyz` returns 200 when the database is reachable and credentials are loaded. Readiness cannot prove TikTok accepted the credentials. Complete an interactive Sandbox sign-in to verify that.
+- `GET /v1/config` returns only the public client key. Requests without a session to `GET /v1/creator` and `POST /v1/posts` should return 401. The service blocks browser access to the desktop API and requests with query parameters. The proxy replaces the client IP header, rejects large bodies, and does not record access logs. The service stores rate-limit counters for one minute in memory.
+- Check `systemctl --user is-active pam-tiktok.service pam-tiktok-https.service` and `systemctl --user is-enabled pam-tiktok.service pam-tiktok-https.service`. Check certificate dates with `openssl s_client -connect "$PAM_PUBLIC_IP:443" -verify_ip "$PAM_PUBLIC_IP" -verify_return_error </dev/null | openssl x509 -noout -dates -issuer`. Caddy manages renewal automatically. After initial setup confirm the expiration advances before the first certificate expires.
+- For updates, upload a new binary under a temporary name, verify its checksum, run `-check -port 18087` and atomically replace the executable. Preserve the previous binary until readiness and authorization checks pass. Restart only `pam-tiktok.service` and restore the previous executable if checks fail. To disable the deployment, stop the HTTPS unit before the API with `systemctl --user disable --now pam-tiktok-https.service pam-tiktok.service`.
+
+## Local verification
+
+Run from `backend/`. The optional desktop contract test starts a temporary HTTP server, launches Flutter against the actual handlers and SQLite, and replaces only the external TikTok endpoints with test doubles.
+
+```powershell
+go mod verify
+go test -count=1 ./...
+go vet ./...
+$env:PAM_TEST_DESKTOP = '1'
+go test -count=1 -timeout 3m -run TestDesktopContract ./internal/service
+Remove-Item Env:PAM_TEST_DESKTOP
+```
+
+Run `flutter test --no-pub test/tiktok_client_test.dart test/tiktok_post_panel_test.dart test/export_result_sheet_test.dart` from the project root. To test Windows Credential Manager, run `flutter test --no-pub --dart-define=PAM_TEST_WINDOWS_VAULT=true test/windows_tiktok_session_store_test.dart`. This opt-in test creates and deletes a synthetic entry for a unique `.invalid` origin. See the [review checklist](../docs/tiktok-direct-post.md) before submitting anything for approval.

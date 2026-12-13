@@ -11,6 +11,6 @@ Run [Publish website](https://github.com/dealnotedev/pam_punk_studio/actions/wor
 ## Before TikTok review
 
 1. Before enabling TikTok login or posting, update the privacy policy and terms to cover the new features. Explain which data reaches TikTok and the backend, how long it is stored and how to disconnect or request deletion. Review the contact details and effective dates before publishing the changes.
-2. In TikTok for Developers, register the project URL prefix `https://dealnotedev.github.io/pam_punk_studio/` with its trailing slash. Put the public verification file supplied by TikTok in `site/` using its original name. The build copies `tiktok*.txt` files to the output root. Publish again and check the file is served unchanged at the exact requested URL before verifying. [TikTok URL verification](https://developers.tiktok.com/docs/en/getting-started-create-an-app)
+2. Preserve the verified project URL prefix `https://dealnotedev.github.io/pam_punk_studio/` and the public TikTok verification file in `site/`. The build copies `tiktok*.txt` files to the output root. If the site moves, verify the new prefix and update the website and policy links in the Developer Portal. [TikTok URL verification](https://developers.tiktok.com/docs/en/getting-started-create-an-app)
 
 Keep OAuth secrets, access tokens and refresh tokens off this static site. See the [Direct Post plan](../docs/tiktok-direct-post.md) for the separate server responsibilities.

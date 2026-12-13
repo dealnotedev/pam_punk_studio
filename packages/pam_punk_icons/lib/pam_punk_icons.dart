@@ -6,6 +6,7 @@ enum PunkGlyph {
   add,
   arrowBack,
   arrowForward,
+  chat,
   check,
   checkbox,
   checkboxChecked,
@@ -21,11 +22,16 @@ enum PunkGlyph {
   error,
   exitFullscreen,
   folderOpen,
+  followers,
+  friends,
+  globe,
   info,
   lightning,
+  lock,
   maximize,
   minimize,
   movie,
+  musicNote,
   openVideo,
   pause,
   play,
@@ -211,6 +217,20 @@ class _GlyphCanvas {
 
   void downloadTray() => line([(4, 16), (4, 19), (6, 21), (20, 21), (20, 16)]);
 
+  void person() {
+    outline([
+      (5, 6),
+      (7, 4),
+      (10, 4),
+      (12, 6),
+      (12, 9),
+      (10, 11),
+      (7, 11),
+      (5, 9),
+    ]);
+    line([(2, 20), (2, 17), (5, 14), (12, 14), (15, 17), (15, 20)]);
+  }
+
   void speaker() =>
       outline([(3, 9), (7, 9), (11, 5), (11, 19), (7, 15), (3, 15)]);
 
@@ -247,6 +267,19 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
     case PunkGlyph.arrowForward:
       draw.line([(4.5, 12), (19, 12)]);
       draw.line([(13, 6), (19, 12), (13, 18)]);
+    case PunkGlyph.chat:
+      draw.outline([
+        (3, 4),
+        (18, 4),
+        (21, 7),
+        (21, 17),
+        (11, 17),
+        (6, 21),
+        (6, 17),
+        (3, 17),
+      ]);
+      draw.bar(8, 9.5, 2, 2);
+      draw.bar(14, 9.5, 2, 2);
     case PunkGlyph.check:
       draw.line([(4.5, 12.5), (9.5, 17.5), (19.5, 7)]);
     case PunkGlyph.checkbox:
@@ -306,6 +339,34 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
     case PunkGlyph.folderOpen:
       draw.line([(3, 19.5), (3, 5), (9, 5), (11, 7), (19, 7), (19, 10.5)]);
       draw.outline([(3, 19.5), (6.5, 10.5), (22, 10.5), (19, 19.5)]);
+    case PunkGlyph.followers:
+      draw.person();
+      draw.line([(15, 10), (22, 10)]);
+      draw.line([(18.5, 6.5), (18.5, 13.5)]);
+    case PunkGlyph.friends:
+      draw.person();
+      draw.line([(15.5, 4), (17, 4), (19, 6), (19, 9), (17, 11), (15.5, 11)]);
+      draw.line([(16.5, 14), (19, 14), (22, 17), (22, 20)]);
+    case PunkGlyph.globe:
+      draw.outline([
+        (3, 8),
+        (8, 3),
+        (16, 3),
+        (21, 8),
+        (21, 16),
+        (16, 21),
+        (8, 21),
+        (3, 16),
+      ]);
+      draw.outline([
+        (12, 3),
+        (8.5, 8),
+        (8.5, 16),
+        (12, 21),
+        (15.5, 16),
+        (15.5, 8),
+      ]);
+      draw.line([(3, 12), (21, 12)]);
     case PunkGlyph.info:
       draw.statusFrame();
       draw.bar(11, 7, 2, 2);
@@ -320,6 +381,17 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
         (10, 13.5),
         (4, 13.5),
       ]);
+    case PunkGlyph.lock:
+      draw.line([
+        (7.5, 10),
+        (7.5, 6),
+        (10.5, 3),
+        (13.5, 3),
+        (16.5, 6),
+        (16.5, 10),
+      ]);
+      draw.beveledBox(4.5, 10, 19.5, 21, 2.5);
+      draw.bar(11, 13.5, 2, 4);
     case PunkGlyph.maximize:
       draw.beveledBox(5, 5, 19, 19, 2.5);
     case PunkGlyph.minimize:
@@ -329,6 +401,17 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
       draw.outline([(3, 10), (3, 6.5), (19, 3), (20, 7), (6, 10)]);
       draw.line([(7, 5.7), (9.5, 9.3)]);
       draw.line([(13, 4.3), (15.5, 7.9)]);
+    case PunkGlyph.musicNote:
+      draw.line([(13, 17), (13, 3), (16, 7), (20, 8)]);
+      draw.fill([
+        (5, 16),
+        (8, 13),
+        (14, 13),
+        (14, 18),
+        (11, 21),
+        (7, 21),
+        (5, 19),
+      ]);
     case PunkGlyph.openVideo:
       draw.line([(11, 5), (18, 5), (21, 8), (21, 19), (11, 19)]);
       draw.line([(3, 12), (15, 12)]);

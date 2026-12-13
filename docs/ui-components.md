@@ -1,0 +1,35 @@
+# Pam Punk Studio UI components
+
+Use these components when building or updating the Flutter UI. Shared controls live in [app/ui](../lib/src/app/ui/). Feature-specific widgets live alongside the feature.
+
+## Shared controls
+
+| Need | Use |
+| --- | --- |
+| Color, type and surfaces | [`Themes` and `ThemeExt`](../lib/src/app/ui/themes.dart) provide light and dark themes, text colors, surfaces, accent colors and `cardDecoration`. Read them through `Theme.of(context)`. |
+| Icons | [`PunkIcon` and `PunkGlyph`](../packages/pam_punk_icons/lib/pam_punk_icons.dart) provide the app's icon set. Add missing glyphs to the same package. |
+| Actions | [`CustomButton`](../lib/src/app/ui/buttons.dart) supports primary and secondary actions, icons and loading states. Use [`RippleIcon`](../lib/src/app/ui/ripple_icon.dart) for icon-only actions. |
+| Menus | [`ListenerMenu` and `ListenerMenuItem`](../lib/src/app/ui/menu.dart) support labels, icons and checked items. |
+| Text entry | Use [`PunkTextField`](../lib/src/app/ui/punk_text_field.dart) for a labeled field with an optional live counter. Specialized fields such as [timecodes](../lib/src/editor/timeline_timecodes.dart) can keep their keyboard handling and inherit [`PunkInputBorder`](../lib/src/app/ui/punk_input_border.dart) through the theme's `inputDecorationTheme`. |
+| Independent settings | [`PunkCheckbox` and `PunkSwitch`](../lib/src/app/ui/punk_toggle.dart) handle binary choices. Only the control responds to clicks and hover. Keep the label and surrounding row passive. |
+| Mutually exclusive choices | [`ExportToggle` and `ExportToggleOption`](../lib/src/export/export_toggle.dart) provide the segmented selector used for export profiles, [`ExportSpeedToggle`](../lib/src/export/export_speed_toggle.dart) and audience selection in [`TikTokPostForm`](../lib/src/tiktok/post_form.dart). |
+
+## Layout and feedback
+
+| Need | Use |
+| --- | --- |
+| Desktop frame | [`DesktopFrame` and `DesktopHeader`](../lib/src/app/desktop_header.dart) own the window controls and [`TrimRangeWordmark`](../lib/src/app/ui/trim_range_wordmark.dart). |
+| Workspace panes | [`ClipWorkspace`](../lib/src/editor/clip_workspace.dart) lays out the gallery, editor and export drawer. [`WorkspaceToolbar` and `WorkspaceToolbarGroup`](../lib/src/app/ui/workspace_toolbar.dart) align their headers and bottom borders. |
+| Export settings | [`ExportButton` and `ExportDrawer`](../lib/src/export/export_drawer.dart) open and present the panel. Group related controls in [`ExportCard`](../lib/src/export/export_card.dart). Use [`ExportPlanSummary`](../lib/src/export/export_plan_summary.dart) for encoding details. |
+| Dialogs and progress | Follow the beveled dialog patterns in [`showClipTagsDialog`](../lib/src/editor/clip_tags_dialog.dart) and [`showExportSheet`](../lib/src/export/export_result_sheet.dart). [`EncodingEffect`](../lib/src/export/encoding_effect.dart) shows encoding progress. |
+| Notices and errors | See [`UpdateNotice`](../lib/src/app/updates/update_notice.dart) for update messaging, [`localizedFailure`](../lib/src/app/ui/localized_failure.dart) for error text and [`Themes`](../lib/src/app/ui/themes.dart) for snackbar styling. |
+
+## Media and clips
+
+| Need | Use |
+| --- | --- |
+| Playback | [`PreviewPlaybackControls` and `PreviewCopyFrameButton`](../lib/src/editor/preview_playback_controls.dart), [`PreviewSpeedControl`](../lib/src/editor/preview_speed_control.dart), [`PreviewSeekBar`](../lib/src/app/ui/preview_seek_bar.dart) and [`PreviewVolumeControl`](../lib/src/app/ui/preview_volume_control.dart). |
+| Trimming | [`ClipTimeline`](../lib/src/editor/clip_timeline.dart), [`TrimControls`](../lib/src/editor/trim_controls.dart) and [`TimelineTimecodes`](../lib/src/editor/timeline_timecodes.dart). Use the shared [timecode helpers](../lib/src/app/ui/timecode.dart) to format and parse timestamps. |
+| Ratings and tags | [`ClipRatingStar` and `clipRatingColor`](../lib/src/app/ui/clip_rating_star.dart), [`ClipRatingControl`](../lib/src/editor/clip_rating_control.dart), [`ClipTagChip`](../lib/src/app/ui/clip_tag_chip.dart) and [`ClipTagBar`](../lib/src/editor/clip_tag_bar.dart). |
+| Gallery | [`ClipCoverBadge`](../lib/src/gallery/clip_cover_badge.dart), [`ClipRatingBadge`](../lib/src/gallery/clip_rating_badge.dart) and [`RatedClipSortToggle`](../lib/src/gallery/rated_clip_sort_toggle.dart). |
+| Drag to recycle | Pair [`VideoRecycleSource` with `VideoRecycleArea`](../lib/src/app/ui/video_recycle_drag.dart) for clip recycling. |

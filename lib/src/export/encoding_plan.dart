@@ -24,7 +24,17 @@ final class ExportPlan {
     required this.audioBitRate,
     this.crf,
     this.encoder = HevcEncoder.x265,
-  });
+  }) : isTikTok = false;
+
+  const ExportPlan._tikTok({
+    required this.width,
+    required this.height,
+    required this.frameRate,
+    required this.audioBitRate,
+  }) : isTikTok = true,
+       encoder = HevcEncoder.x265,
+       crf = 18,
+       videoBitRate = maximumVideoBitRate;
 
   static const maxOutputBytes = 20000000;
   static const containerBitRate = 24000;
@@ -50,8 +60,12 @@ final class ExportPlan {
   final int width;
   final int height;
   final double frameRate;
+  final bool isTikTok;
 
-  /// The target video bitrate, including the buffer allowance in quality mode.
+  /// A local file-size target applies only to Discord exports.
+  int? get sizeLimitBytes => isTikTok ? null : maxOutputBytes;
+
+  /// The target video bitrate, or the peak for constant-quality TikTok clips.
   final int videoBitRate;
   final int audioBitRate;
 
@@ -73,6 +87,32 @@ final class ExportPlan {
     return '$frameRate';
   }
 
+  /// Keep a constant quality and resolution across trims. The posting flow
+  /// checks the creator's duration limit independently of the encoder.
+  static ExportPlan? forTikTok({
+    required Duration duration,
+    required ({int width, int height})? frameSize,
+    required double? frameRate,
+    required bool hasAudio,
+  }) {
+    if (duration <= Duration.zero ||
+        frameSize == null ||
+        frameSize.width < 360 ||
+        frameSize.height < 360) {
+      return null;
+    }
+    final frame = _fit(frameSize, shortEdge: 1080, longEdge: 1920);
+    // Do not crop or stretch very wide sources to meet the upload minimum.
+    if (frame.width < 360 || frame.height < 360) return null;
+    final fps = _outputFrameRate(_sourceFrameRate(frameRate));
+    return ExportPlan._tikTok(
+      width: frame.width,
+      height: frame.height,
+      frameRate: fps < 23 ? 24 : fps,
+      audioBitRate: hasAudio ? 128000 : 0,
+    );
+  }
+
   static ExportPlan? forClip({
     required Duration duration,
     ({int width, int height})? frameSize,
@@ -86,16 +126,8 @@ final class ExportPlan {
 
     final source = frameSize ?? (width: 1280, height: 720);
     if (source.width < 2 || source.height < 2) return null;
-    final sourceFps = frameRate != null && frameRate.isFinite && frameRate > 0
-        ? _standardFrameRate(frameRate)
-        : 30.0;
-    // Halve 119.88 fps captures to 59.94 fps instead of dropping frames
-    // unevenly.
-    final fps = sourceFps <= 60
-        ? sourceFps
-        : _isNtscRate(sourceFps)
-        ? 60000 / 1001
-        : 60.0;
+    final sourceFps = _sourceFrameRate(frameRate);
+    final fps = _outputFrameRate(sourceFps);
     final maximumBitRate =
         _maximumPlanningBytes * 8000000 ~/ microseconds - containerBitRate;
     final audioBitRate = hasAudio
@@ -139,34 +171,49 @@ final class ExportPlan {
     );
   }
 
-  /// Keeps the frame, audio, and encoder. A fixed bitrate replaces CRF.
-  ExportPlan withVideoBitRate(int bitRate) => ExportPlan(
-    width: width,
-    height: height,
-    frameRate: frameRate,
-    videoBitRate: bitRate,
-    audioBitRate: audioBitRate,
-    encoder: encoder,
-  );
+  /// Retargets a Discord size retry. TikTok always uses constant quality.
+  ExportPlan withVideoBitRate(int bitRate) {
+    if (isTikTok) return this;
+    return ExportPlan(
+      width: width,
+      height: height,
+      frameRate: frameRate,
+      videoBitRate: bitRate,
+      audioBitRate: audioBitRate,
+      encoder: encoder,
+    );
+  }
 
-  /// Keeps the frame and budget, and chooses the rate control for [encoder].
-  ExportPlan withEncoder(HevcEncoder encoder) => ExportPlan(
-    width: width,
-    height: height,
-    frameRate: frameRate,
-    videoBitRate: videoBitRate,
-    audioBitRate: audioBitRate,
-    crf: encoder.isHardware
-        ? null
-        : _crfFor(width, height, frameRate, videoBitRate),
-    encoder: encoder,
-  );
+  /// Applies Discord hardware detection without changing the TikTok preset.
+  ExportPlan withEncoder(HevcEncoder encoder) {
+    if (isTikTok) return this;
+    return ExportPlan(
+      width: width,
+      height: height,
+      frameRate: frameRate,
+      videoBitRate: videoBitRate,
+      audioBitRate: audioBitRate,
+      crf: encoder.isHardware
+          ? null
+          : _crfFor(width, height, frameRate, videoBitRate),
+      encoder: encoder,
+    );
+  }
 
   ({int crf, int maxBitRate, int bufferBits})? qualityRateControl(
     Duration duration,
   ) {
     final quality = crf;
     if (quality == null || encoder.isHardware) return null;
+
+    if (isTikTok) {
+      // Enforce the decoder's peak rate, without budgeting for file size.
+      return (
+        crf: quality,
+        maxBitRate: videoBitRate,
+        bufferBits: videoBitRate ~/ 2,
+      );
+    }
 
     final microseconds = duration.inMicroseconds;
     final frameMicroseconds = (Duration.microsecondsPerSecond / frameRate)
@@ -268,6 +315,18 @@ final class ExportPlan {
       videoBitRate >= width * height * fps * _qualityBitsPerPixel
       ? _qualityCrf
       : null;
+
+  static double _sourceFrameRate(double? frameRate) =>
+      frameRate != null && frameRate.isFinite && frameRate > 0
+      ? _standardFrameRate(frameRate)
+      : 30.0;
+
+  static double _outputFrameRate(double sourceFps) {
+    if (sourceFps <= 60) return sourceFps;
+    // Halve 119.88 fps captures to 59.94 fps instead of dropping frames
+    // unevenly.
+    return _isNtscRate(sourceFps) ? 60000 / 1001 : 60.0;
+  }
 
   // Recorders report averages such as 59.99977 for 60 fps captures; NVIDIA
   // recordings deviate from 60 by up to 0.016%. A standard rate keeps the

@@ -18,6 +18,9 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../platform/windows/windows_explorer.dart';
+import '../tiktok/client.dart';
+import '../tiktok/export_options.dart';
+import '../tiktok/post_panel.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
 import 'export_plan_summary.dart';
@@ -26,7 +29,9 @@ import 'export_session.dart';
 Future<bool?> showExportSheet(
   BuildContext context, {
   required ExportSession session,
+  TikTokDraft? draft,
 }) {
+  assert(session.plan.isTikTok == (draft != null));
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
@@ -34,14 +39,15 @@ Future<bool?> showExportSheet(
     animationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : null,
-    builder: (context) => _ExportSheet(session: session),
+    builder: (context) => _ExportSheet(session: session, draft: draft),
   );
 }
 
 class _ExportSheet extends StatefulWidget {
-  const _ExportSheet({required this.session});
+  const _ExportSheet({required this.session, required this.draft});
 
   final ExportSession session;
+  final TikTokDraft? draft;
 
   @override
   State<_ExportSheet> createState() => _ExportSheetState();
@@ -133,6 +139,7 @@ class _ExportSheetState extends State<_ExportSheet> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final output = _session.output;
+    final client = widget.draft != null ? TikTokClient.shared : null;
     final error = _session.error;
     final frameColor = output != null
         ? theme.positiveColor
@@ -182,7 +189,9 @@ class _ExportSheetState extends State<_ExportSheet> {
             backgroundColor: theme.surfaceSecondary,
             surfaceTintColor: Colors.transparent,
             insetPadding: const EdgeInsets.all(16),
-            constraints: const BoxConstraints(maxWidth: 620),
+            constraints: BoxConstraints(
+              maxWidth: client != null && output != null ? 940 : 620,
+            ),
             shape: BeveledRectangleBorder(
               borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(18),
@@ -193,26 +202,38 @@ class _ExportSheetState extends State<_ExportSheet> {
               side: BorderSide(color: frameColor.withValues(alpha: 0.7)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: SingleChildScrollView(
-              primary: false,
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _header(l10n, output),
-                  const SizedBox(height: 12),
-                  AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    child: media,
+            child: client != null && output != null
+                ? TikTokPostPanel(
+                    client: client,
+                    draft: widget.draft,
+                    file: output,
+                    onBack: _close,
+                    preview: (onReady) => _ExportPreview(
+                      output: output,
+                      aspectRatio: _plan.width / _plan.height,
+                      onReady: onReady,
+                    ),
+                  )
+                : SingleChildScrollView(
+                    primary: false,
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _header(l10n, output),
+                        const SizedBox(height: 12),
+                        AnimatedSwitcher(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 180),
+                          child: media,
+                        ),
+                        const SizedBox(height: 12),
+                        _footer(l10n, output),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  _footer(l10n, output),
-                ],
-              ),
-            ),
           ),
         ),
       ),
@@ -398,10 +419,15 @@ class _ExportSheetState extends State<_ExportSheet> {
 }
 
 class _ExportPreview extends StatefulWidget {
-  const _ExportPreview({required this.output, required this.aspectRatio});
+  const _ExportPreview({
+    required this.output,
+    required this.aspectRatio,
+    this.onReady,
+  });
 
   final File output;
   final double aspectRatio;
+  final ValueChanged<bool>? onReady;
 
   @override
   State<_ExportPreview> createState() => _ExportPreviewState();
@@ -436,13 +462,17 @@ class _ExportPreviewState extends State<_ExportPreview> {
   Future<void> _openPreview() async {
     try {
       await _player.open(Media(widget.output.path), play: false);
+      if (mounted && !_previewFailed) widget.onReady?.call(true);
     } catch (_) {
       _previewUnavailable();
     }
   }
 
   void _previewUnavailable() {
-    if (mounted) setState(() => _previewFailed = true);
+    if (mounted && !_previewFailed) {
+      setState(() => _previewFailed = true);
+      widget.onReady?.call(false);
+    }
   }
 
   void _setVolume(double volume) {

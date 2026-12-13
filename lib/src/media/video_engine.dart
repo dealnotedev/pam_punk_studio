@@ -117,6 +117,8 @@ final class EncodeProgress {
 
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
+    // TikTok uses one pass with no size corrections.
+    if (plan?.isTikTok ?? false) return fraction.clamp(0.0, 0.99);
     // Hardware attempts are short and more often need a size correction.
     final retryShare = plan?.encoder.isHardware ?? false ? 0.4 : 0.15;
     final lowerBound = 1 - math.pow(retryShare, attempt - 1);
@@ -307,6 +309,16 @@ final class VideoEngine {
     sourceBitRate: video.sourceVideoBitRate,
     hasAudio: video.hasAudio,
     encoder: encoder,
+  );
+
+  static ExportPlan? planTikTokExport({
+    required VideoInfo video,
+    required Duration duration,
+  }) => ExportPlan.forTikTok(
+    duration: duration,
+    frameSize: video.frameSize,
+    frameRate: video.averageFrameRate,
+    hasAudio: video.hasAudio,
   );
 
   static Future<VideoEngine> discover() async {
@@ -925,7 +937,8 @@ final class VideoEngine {
       final actualBytes = await job.candidate.length();
       task._checkCancelled();
       if (actualBytes <= 0) throw VideoFailure.emptyOutput;
-      if (actualBytes < ExportPlan.maxOutputBytes) {
+      final limit = activePlan.sizeLimitBytes;
+      if (limit == null || actualBytes < limit) {
         return _publish(job.candidate, output);
       }
       if (attempt < maxAttempts) {
@@ -1109,7 +1122,7 @@ final class VideoEngine {
       '-c:v',
       HevcEncoder.x265.codec,
       '-preset',
-      'slow',
+      plan.isTikTok ? 'medium' : 'slow',
       if (quality != null) ...[
         '-crf',
         '${quality.crf}',

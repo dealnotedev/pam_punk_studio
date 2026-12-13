@@ -8,6 +8,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/clip_tag_chip.dart';
+import '../app/ui/punk_toggle.dart';
 import '../app/ui/themes.dart';
 import '../catalog/clip_tags.dart';
 
@@ -310,12 +311,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
   }
 
   Widget _buildSearch(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = context.l10n;
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(6),
-      borderSide: BorderSide(color: theme.border),
-    );
     return TextField(
       controller: _input,
       focusNode: _inputFocus,
@@ -327,14 +323,6 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
       onSubmitted: (_) => _selectFirstMatch(),
       decoration: InputDecoration(
         labelText: l10n.clipTagsEntryLabel,
-        filled: true,
-        fillColor: theme.inputBackground,
-        border: border,
-        enabledBorder: border,
-        focusedBorder: border.copyWith(
-          borderSide: BorderSide(color: theme.accentColor),
-        ),
-        isDense: true,
         prefixIcon: const Center(
           widthFactor: 1,
           child: PunkIcon(PunkGlyph.search, size: 18),
@@ -515,26 +503,15 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
       final tag = tags[index];
       final key = clipTagKey(tag);
       final selected = _selected.containsKey(key);
-      return CheckboxListTile(
+      return ColoredBox(
         key: ValueKey(key),
-        value: selected,
-        onChanged: _saving ? null : (value) => _setTag(tag, value ?? false),
-        selected: selected,
-        selectedTileColor: theme.accentSubtle,
-        activeColor: theme.accentColor,
-        checkColor: theme.textColorPrimaryInverted,
-        controlAffinity: ListTileControlAffinity.leading,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-        dense: true,
-        visualDensity: VisualDensity.compact,
-        title: Text(
-          tag,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: theme.textColorPrimary,
-            fontSize: 14,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        color: selected ? theme.accentSubtle : Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: PunkCheckbox(
+            label: tag,
+            value: selected,
+            onChanged: _saving ? null : (value) => _setTag(tag, value),
           ),
         ),
       );

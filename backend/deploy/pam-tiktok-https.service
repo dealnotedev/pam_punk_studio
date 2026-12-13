@@ -1,0 +1,24 @@
+[Unit]
+Description=Pam Punk Studio HTTPS reverse proxy
+After=pam-tiktok.service
+Wants=pam-tiktok.service
+ConditionPathExists=%h/pam-tiktok/proxy.env
+
+[Service]
+Type=simple
+WorkingDirectory=%h/pam-tiktok
+EnvironmentFile=%h/pam-tiktok/proxy.env
+Environment=XDG_DATA_HOME=%h/pam-tiktok/tls
+Environment=XDG_CONFIG_HOME=%h/pam-tiktok/caddy-config
+Environment=GOMEMLIMIT=64MiB
+Environment=GOMAXPROCS=1
+UMask=0077
+LimitCORE=0
+ExecStartPre=/usr/local/bin/pam-tiktok-caddy validate --adapter caddyfile --config %h/pam-tiktok/Caddyfile
+ExecStart=/usr/local/bin/pam-tiktok-caddy run --adapter caddyfile --config %h/pam-tiktok/Caddyfile
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,137 @@
+package service
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+
+	"pampunk.studio/tiktok/internal/tiktok"
+)
+
+var attemptPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{20,64}$")
+
+type startRequest struct {
+	Attempt  string      `json:"attempt_id"`
+	Size     int64       `json:"video_size"`
+	Duration int64       `json:"duration_ms"`
+	Consent  bool        `json:"consent"`
+	Info     tiktok.Post `json:"post_info"`
+}
+
+func (q startRequest) valid() bool {
+	return q.Consent && attemptPattern.MatchString(q.Attempt) &&
+		q.Duration > 0 && q.Info.ValidForUpload(q.Size)
+}
+
+func (q startRequest) allowed(c tiktok.Creator) bool {
+	return slices.Contains(c.PrivacyLevelOptions, q.Info.PrivacyLevel) &&
+		int64(c.MaxVideoPostDurationSec)*1000 >= q.Duration &&
+		(!c.CommentDisabled || q.Info.DisableComment) &&
+		(!c.DuetDisabled || q.Info.DisableDuet) &&
+		(!c.StitchDisabled || q.Info.DisableStitch)
+}
+
+func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
+	// Omitted optional interaction flags must never turn an interaction on.
+	q := startRequest{Info: tiktok.Post{DisableComment: true, DisableDuet: true, DisableStitch: true}}
+	if !decode(w, r, &q) {
+		return
+	}
+	if !q.valid() {
+		fail(w, 400, "invalid_request")
+		return
+	}
+
+	if _, err := a.store.attempt(v.account, q.Attempt); err == nil {
+		fail(w, 409, "duplicate_attempt")
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		internal(w)
+		return
+	}
+
+	creator, err := a.provider.CreatorInfo(r.Context(), v.Access)
+	if err != nil {
+		upstream(w, err)
+		return
+	}
+	if !q.allowed(creator) {
+		fail(w, 409, "creator_settings_changed")
+		return
+	}
+
+	reserved, err := a.store.reserve(v.account, q.Attempt, a.now())
+	if err != nil {
+		internal(w)
+		return
+	}
+	if !reserved {
+		fail(w, 409, "duplicate_attempt")
+		return
+	}
+
+	upload, err := a.provider.Init(r.Context(), v.Access, q.Info, q.Size)
+	if err != nil {
+		// No bytes could be sent without a signed URL. Retain the ID so
+		// resending this request cannot cause another initialization.
+		if a.store.finish(v.account, q.Attempt, tiktok.Result{Status: "FAILED", FailReason: tiktok.ErrorCode(err)}) != nil {
+			internal(w)
+			return
+		}
+		upstream(w, err)
+		return
+	}
+	if a.store.accepted(v.account, q.Attempt, upload.PublishID) != nil {
+		internal(w)
+		return
+	}
+	reply(w, 200, map[string]any{
+		"upload_url": upload.UploadURL,
+		"chunk_size": tiktok.UploadChunkSize(q.Size),
+	})
+}
+
+func (a *API) status(w http.ResponseWriter, r *http.Request, v session) {
+	id := r.PathValue("attempt")
+	if !attemptPattern.MatchString(id) {
+		fail(w, 400, "invalid_request")
+		return
+	}
+	post, err := a.store.attempt(v.account, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "not_found")
+		return
+	}
+	if err != nil {
+		internal(w)
+		return
+	}
+	if post.outcome != "" {
+		reply(w, 200, tiktok.Result{Status: post.outcome, FailReason: post.reason})
+		return
+	}
+	if post.publishID == "" {
+		// Init holds this account's lock until the ID has been committed.
+		// An empty ID here means an interrupted init, never a handed-out URL.
+		reply(w, 200, tiktok.Result{Status: "FAILED", FailReason: "initialization_interrupted"})
+		return
+	}
+	result, err := a.provider.Status(r.Context(), v.Access, post.publishID)
+	if err != nil {
+		if tiktok.ErrorCode(err) == "invalid_publish_id" && a.now().Unix()-post.created >= int64(uploadLifetime.Seconds()) {
+			result = tiktok.Result{Status: "FAILED", FailReason: "upload_expired"}
+		} else {
+			upstream(w, err)
+			return
+		}
+	}
+	if result.Status == "PUBLISH_COMPLETE" || result.Status == "FAILED" {
+		if a.store.finish(v.account, id, result) != nil {
+			internal(w)
+			return
+		}
+	}
+	reply(w, 200, result)
+}

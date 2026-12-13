@@ -1,0 +1,21 @@
+[Unit]
+Description=Pam Punk Studio private TikTok backend
+ConditionPathExists=%h/pam-tiktok/backend.env
+
+[Service]
+Type=simple
+WorkingDirectory=%h/pam-tiktok
+ExecStart=%h/pam-tiktok/pam-tiktok -port 18080 -data %h/pam-tiktok/data -wait-config
+EnvironmentFile=%h/pam-tiktok/backend.env
+EnvironmentFile=-%h/pam-tiktok/oauth.env
+Environment=GOMEMLIMIT=64MiB
+Environment=GOMAXPROCS=1
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=35
+
+[Install]
+WantedBy=default.target

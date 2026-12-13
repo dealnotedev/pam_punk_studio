@@ -1,0 +1,225 @@
+package service
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"pampunk.studio/tiktok/internal/tiktok"
+)
+
+const (
+	postBody = `{"attempt_id":"` + attemptID + `","video_size":45678,"duration_ms":60000,"consent":true,` +
+		`"post_info":{"privacy_level":"SELF_ONLY","title":"Private caption","disable_comment":false,` +
+		`"disable_stitch":true,"disable_duet":true,"brand_content_toggle":false,"brand_organic_toggle":true,"is_aigc":true}}`
+	postPath = "/v1/posts/" + attemptID
+)
+
+func TestInvalidPostsDoNotReachTikTok(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts", "", postBody, 401)
+	for _, bad := range [][2]string{
+		{attemptID, "short"}, {":45678", ":0"}, {":45678", ":4000000001"}, {":60000", ":-1"},
+		{`"consent":true,`, ""}, {`"consent":true`, `"consent":false`},
+		{"SELF_ONLY", "PUBLIC_TO_EVERYONE"}, {`"privacy_level":"SELF_ONLY",`, ""},
+		{`"brand_content_toggle":false`, `"brand_content_toggle":true`},
+		{"Private caption", strings.Repeat("🐈", 1101)},
+		{`"title":`, `"source_info":{"source":"PULL_FROM_URL"},"title":`},
+	} {
+		f.call("POST", "/v1/posts", bearer, strings.Replace(postBody, bad[0], bad[1], 1), 400)
+	}
+	if f.provider.starts != 0 || f.provider.queries != 0 {
+		t.Fatal("invalid settings or missing consent reached TikTok")
+	}
+	f.call("GET", "/v1/posts/short", bearer, "", 400)
+	f.call("GET", postPath, bearer, "", 404)
+}
+
+func TestLargeUploadReturnsChunkSizeToDesktop(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	body := strings.Replace(postBody, ":45678", ":4000000000", 1)
+	reply := f.call("POST", "/v1/posts", bearer, body, 200)
+	if f.provider.size != 4_000_000_000 || f.provider.starts != 1 ||
+		!reflect.DeepEqual(reply, map[string]any{"upload_url": signedURL, "chunk_size": float64(32 << 20)}) {
+		t.Fatal("incorrect multipart initialization")
+	}
+}
+
+func TestCreatorSettingsRecheckedBeforeInit(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider
+	bearer, _ := f.login()
+	f.call("GET", "/v1/creator", bearer, "", 200)
+	initial := p.creator
+	p.creator.CommentDisabled = true
+	f.call("POST", "/v1/posts", bearer, postBody, 409)
+	p.creator = initial
+	p.creator.PrivacyLevelOptions = []string{"MUTUAL_FOLLOW_FRIENDS"}
+	f.call("POST", "/v1/posts", bearer, postBody, 409)
+	p.creator = initial
+	for _, change := range [][2]string{
+		{"60000", "60001"},
+		{`"disable_duet":true`, `"disable_duet":false`},
+		{`"disable_stitch":true`, `"disable_stitch":false`},
+	} {
+		resp := f.call("POST", "/v1/posts", bearer, strings.Replace(postBody, change[0], change[1], 1), 409)
+		if resp["error"] != "creator_settings_changed" {
+			t.Fatal("expected changed creator settings")
+		}
+	}
+	p.creatorErr = &tiktok.Error{Code: "spam_risk_too_many_posts", HTTPStatus: 200}
+	if got := f.call("POST", "/v1/posts", bearer, postBody, 403); got["error"] != "spam_risk_too_many_posts" {
+		t.Fatal("quota not reported")
+	}
+	if p.starts != 0 || p.queries != 7 {
+		t.Fatal("creator settings were ignored")
+	}
+	p.creatorErr = nil
+	minimal := `{"attempt_id":"` + attemptID + `","video_size":1,"duration_ms":5000,"consent":true,"post_info":{"privacy_level":"SELF_ONLY"}}`
+	f.call("POST", "/v1/posts", bearer, minimal, 200)
+	if !p.post.DisableComment || !p.post.DisableDuet || !p.post.DisableStitch {
+		t.Fatal("omitted settings enabled interactions")
+	}
+}
+
+func TestExactlyOneInitializationPerAttempt(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	p := f.provider
+	results := make(chan int, 2)
+	for range 2 {
+		go func() { results <- request(f.api, "POST", "/v1/posts", bearer, postBody).Code }()
+	}
+	first, second := <-results, <-results
+	if !((first == 200 && second == 409) || (first == 409 && second == 200)) || p.starts != 1 {
+		t.Fatalf("simultaneous starts returned %d and %d with %d upstream calls", first, second, p.starts)
+	}
+	want := tiktok.Post{Title: "Private caption", PrivacyLevel: "SELF_ONLY", DisableDuet: true, DisableStitch: true, BrandOrganicToggle: true, IsAIGC: true}
+	if p.post != want || p.size != 45678 || p.usedToken != p.grant.AccessToken {
+		t.Fatal("submitted settings changed")
+	}
+	if got := f.call("POST", "/v1/posts", bearer, postBody, 409); got["error"] != "duplicate_attempt" {
+		t.Fatal("duplicate accepted")
+	}
+}
+
+func TestRecoveryAndIsolation(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider
+	first, alice := f.login()
+	reply := f.call("POST", "/v1/posts", first, postBody, 200)
+	if !reflect.DeepEqual(reply, map[string]any{"upload_url": signedURL, "chunk_size": float64(45678)}) {
+		t.Fatal("unexpected upload response")
+	}
+	p.grant.OpenID = "other-account"
+	p.grant.AccessToken = "other-access"
+	other, bob := f.login()
+	if alice == bob {
+		t.Fatal("shared account identifier")
+	}
+	f.call("GET", postPath, other, "", 404)
+	if p.polls != 0 {
+		t.Fatal("cross-account status queried")
+	}
+	if err := f.api.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	p.grant.OpenID = "private-owner-id"
+	p.grant.AccessToken = "reconnected-access"
+	second, reconnected := f.login()
+	if alice != reconnected || second == first {
+		t.Fatal("account or session did not rotate correctly")
+	}
+	f.call("GET", postPath, first, "", 401)
+	if got := f.call("GET", postPath, second, "", 200); got["status"] != "PROCESSING_UPLOAD" || p.publishID != "provider-id" || p.usedToken != "reconnected-access" {
+		t.Fatal("did not resume the original post")
+	}
+	p.result = tiktok.Result{Status: "PUBLISH_COMPLETE"}
+	for range 2 {
+		if got := f.call("GET", postPath, second, "", 200); got["status"] != "PUBLISH_COMPLETE" {
+			t.Fatal("missing completion")
+		}
+	}
+	if p.polls != 2 || p.starts != 1 {
+		t.Fatal("failed to cache completion or posted twice")
+	}
+	f.call("POST", "/v1/posts", second, postBody, 409)
+	f.call("DELETE", "/v1/session", second, "", 204)
+	if p.revoked != "reconnected-access" {
+		t.Fatal("wrong token revoked")
+	}
+	f.call("GET", "/v1/creator", second, "", 401)
+	f.call("GET", "/v1/creator", other, "", 200)
+	if p.usedToken != "other-access" {
+		t.Fatal("disconnect affected another account")
+	}
+	again, _ := f.login()
+	f.call("GET", postPath, again, "", 404)
+}
+
+func TestInitFailureRetainsAttemptAndHidesDetails(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.provider.initErr = errors.New("fake-access-value")
+	f.call("POST", "/v1/posts", bearer, postBody, 502)
+	f.call("POST", "/v1/posts", bearer, postBody, 409)
+	got := f.call("GET", postPath, bearer, "", 200)
+	if got["status"] != "FAILED" || got["fail_reason"] != "upstream_error" || f.provider.polls != 0 || f.provider.starts != 1 {
+		t.Fatal("ambiguous initialization was retried or leaked upstream details")
+	}
+}
+
+func TestUncertainStatusAndExpiration(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts", bearer, postBody, 200)
+	p := f.provider
+	p.statusErr = &tiktok.Error{Code: "rate_limit_exceeded"}
+	f.call("GET", postPath, bearer, "", 429)
+	p.statusErr = &tiktok.Error{Code: "invalid_publish_id"}
+	f.call("GET", postPath, bearer, "", 502)
+	f.now = f.now.Add(time.Hour)
+	for range 2 {
+		got := f.call("GET", postPath, bearer, "", 200)
+		if got["status"] != "FAILED" || got["fail_reason"] != "upload_expired" {
+			t.Fatal("missing expiration result")
+		}
+	}
+	if p.polls != 3 || p.starts != 1 {
+		t.Fatal("expired attempt was retried")
+	}
+}
+
+func TestInterruptedInitSurvivesRestart(t *testing.T) {
+	f := newFixture(t)
+	bearer, account := f.login()
+	if ok, err := f.api.store.reserve(account, attemptID, f.now); !ok || err != nil {
+		t.Fatal(err)
+	}
+	if err := f.api.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	if got := f.call("GET", postPath, bearer, "", 200); got["fail_reason"] != "initialization_interrupted" {
+		t.Fatal("interrupted initialization treated as accepted")
+	}
+	f.call("POST", "/v1/posts", bearer, postBody, 409)
+	if f.provider.starts != 0 || f.provider.polls != 0 {
+		t.Fatal("interrupted attempt contacted TikTok")
+	}
+}
+
+func TestDisconnectWithRevokedOrUnavailableAccount(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.provider.revokeErr = errors.New("fake-access-value")
+	f.call("DELETE", "/v1/session", bearer, "", 502)
+	f.provider.revokeErr = &tiktok.Error{Code: "access_token_invalid"}
+	f.call("DELETE", "/v1/session", bearer, "", 204)
+	f.call("GET", "/v1/creator", bearer, "", 401)
+}

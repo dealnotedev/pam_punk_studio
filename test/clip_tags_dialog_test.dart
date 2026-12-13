@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/clip_tag_chip.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_tags.dart';
 import 'package:pam_punk_studio/src/editor/clip_tags_dialog.dart';
@@ -91,22 +92,22 @@ void main() {
 
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Last Clutch'));
+      await tester.ensureVisible(find.text('Last Clutch'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Last Clutch'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(ClipTagChip, 'Clutch'), findsOneWidget);
       expect(find.widgetWithText(ClipTagChip, 'Last Clutch'), findsOneWidget);
       expect(
         tester
-            .widget<CheckboxListTile>(
-              find.widgetWithText(CheckboxListTile, 'Clutch'),
-            )
+            .widget<PunkCheckbox>(find.widgetWithText(PunkCheckbox, 'Clutch'))
             .value,
         isTrue,
       );
       expect(
         tester
-            .widget<CheckboxListTile>(
-              find.widgetWithText(CheckboxListTile, 'Clutch Save'),
+            .widget<PunkCheckbox>(
+              find.widgetWithText(PunkCheckbox, 'Clutch Save'),
             )
             .value,
         isFalse,
@@ -233,7 +234,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Could not load saved tags.'), findsNothing);
     expect(find.widgetWithText(ClipTagChip, 'Action'), findsOneWidget);
-    expect(find.widgetWithText(CheckboxListTile, 'Night'), findsOneWidget);
+    expect(find.widgetWithText(PunkCheckbox, 'Night'), findsOneWidget);
   });
 }
 

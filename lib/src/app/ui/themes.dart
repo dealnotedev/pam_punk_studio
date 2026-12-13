@@ -1,18 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-class DefaultInputDecoration extends InputDecoration {
-  const DefaultInputDecoration({super.hintText})
-    : super(
-        hintStyle: const TextStyle(fontSize: 14),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 12,
-        ),
-        fillColor: const Color(0xFF272E37),
-        filled: true,
-        isDense: true,
-      );
-}
+import 'punk_input_border.dart';
 
 class Themes {
   static final light = _theme(
@@ -73,6 +61,27 @@ class Themes {
       ),
     );
     return theme.copyWith(
+      inputDecorationTheme: InputDecorationThemeData(
+        filled: true,
+        fillColor: theme.inputBackground,
+        hoverColor: Colors.transparent,
+        isDense: true,
+        hintStyle: TextStyle(color: theme.textColorSecondary, fontSize: 14),
+        border: WidgetStateInputBorder.resolveWith((states) {
+          final focused = states.contains(WidgetState.focused);
+          final color = switch (states) {
+            _ when states.contains(WidgetState.disabled) => theme.border,
+            _ when states.contains(WidgetState.error) => scheme.error,
+            _ when focused => violet,
+            _ when states.contains(WidgetState.hovered) =>
+              theme.textColorDisabled,
+            _ => Color.lerp(theme.border, theme.textColorSecondary, .16)!,
+          };
+          return PunkInputBorder(
+            borderSide: BorderSide(color: color, width: focused ? 1.5 : 1),
+          );
+        }),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         width: 420,

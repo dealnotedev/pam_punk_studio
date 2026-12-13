@@ -1,0 +1,718 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/buttons.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/export/export_card.dart';
+import 'package:pam_punk_studio/src/export/export_drawer.dart';
+import 'package:pam_punk_studio/src/export/export_toggle.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/tiktok/client.dart';
+import 'package:pam_punk_studio/src/tiktok/export_options.dart';
+import 'package:pam_punk_studio/src/tiktok/post_clip.dart';
+import 'package:pam_punk_studio/src/tiktok/post_panel.dart';
+
+const _path = 'private-filename.mp4';
+
+PostClip _clip({
+  double fps = 30,
+  int height = 720,
+  int width = 1280,
+  Duration duration = const Duration(seconds: 10),
+  String codec = 'hevc',
+}) => PostClip(
+  video: VideoInfo(
+    path: _path,
+    duration: duration,
+    hasAudio: true,
+    frameSize: (width: width, height: height),
+    averageFrameRate: fps,
+    videoCodec: codec,
+  ),
+  size: 1024000,
+  modified: DateTime.utc(2026),
+);
+
+class _Client implements TikTokClient {
+  @override
+  bool connected = true;
+  @override
+  bool sessionSaveFailed = false;
+  int creatorCalls = 0;
+  int statusCalls = 0;
+  int cancellations = 0;
+  final posts = <TikTokPost>[];
+  final links = <Uri>[];
+  TikTokStatus? status;
+  Completer<void>? login;
+  String? postError;
+  String? terminalError;
+  String? creatorError;
+  String username = 'gameplay';
+  bool commentDisabled = false;
+  List<String> privacy = [
+    'SELF_ONLY',
+    'MUTUAL_FOLLOW_FRIENDS',
+    'FOLLOWER_OF_CREATOR',
+  ];
+
+  @override
+  Future<void> connect() async {
+    if (login case final pending?) await pending.future;
+    connected = true;
+  }
+
+  @override
+  void cancelLogin() {
+    cancellations++;
+    login?.completeError(const TikTokException('login_cancelled'));
+  }
+
+  @override
+  Future<void> disconnect() async {
+    connected = false;
+  }
+
+  @override
+  Future<TikTokCreator> creator() async {
+    creatorCalls++;
+    if (creatorError case final code?) throw TikTokException(code);
+    return TikTokCreator(
+      nickname: 'Local creator',
+      username: username,
+      privacyLevels: privacy,
+      commentDisabled: commentDisabled,
+      duetDisabled: true,
+      stitchDisabled: false,
+      maxDurationSeconds: 60,
+    );
+  }
+
+  @override
+  Future<void> openLink(Uri uri) async => links.add(uri);
+
+  @override
+  Future<TikTokStatus?> pending() async {
+    statusCalls++;
+    if (terminalError case final code?) {
+      throw TikTokException(code, terminal: true);
+    }
+    return status;
+  }
+
+  @override
+  Future<TikTokStatus> publish({
+    required String path,
+    required TikTokPost post,
+    required int size,
+    required DateTime modified,
+    void Function(double progress)? onProgress,
+  }) async {
+    posts.add(post);
+    expect(path, _path);
+    expect(size, _clip().size);
+    expect(modified, _clip().modified);
+    if (postError case final code?) throw TikTokException(code);
+    onProgress?.call(1);
+    return TikTokStatus.processing;
+  }
+}
+
+Future<void> _show(
+  WidgetTester tester,
+  _Client client, {
+  double scale = 1,
+  PostClip? clip,
+  TikTokDraft? draft,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: Themes.dark,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: TikTokPostPanel(
+          client: client,
+          draft: draft,
+          file: File(_path),
+          inspect: (_) async => clip ?? _clip(),
+          onBack: () {},
+          preview: (ready) => TextButton(
+            onPressed: () => ready(true),
+            child: const Text('Load preview'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> _showDrawer(
+  WidgetTester tester,
+  _Client client,
+  TikTokDraft draft, {
+  int seconds = 10,
+  VoidCallback? review,
+  double scale = 1,
+}) async {
+  final duration = Duration(seconds: seconds);
+  final video = _clip(duration: duration).video;
+  var profile = ExportProfile.tiktok;
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: Themes.dark,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: SizedBox(
+            width: 300,
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.space): () =>
+                    fail('Caption typing reached the editor'),
+              },
+              child: StatefulBuilder(
+                builder: (context, setState) => ExportDrawer(
+                  video: video,
+                  frames: const [],
+                  start: Duration.zero,
+                  end: duration,
+                  profile: profile,
+                  tikTokAvailable: true,
+                  onProfileChanged: (value) => setState(() => profile = value),
+                  onClose: () {},
+                  child: profile == ExportProfile.discord
+                      ? const Text('Export clip')
+                      : TikTokExportOptions(
+                          client: client,
+                          draft: draft,
+                          duration: duration,
+                          onReview: review ?? () {},
+                          summary: Text('Plan for $seconds seconds'),
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> _tap(
+  WidgetTester tester,
+  String text, {
+  bool toggle = false,
+}) async {
+  final target = find.text(text);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pumpAndSettle();
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+  await tester.pumpAndSettle();
+  await tester.tap(toggle ? find.bySemanticsLabel(text) : target);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
+CustomButton _post(WidgetTester tester) =>
+    tester.widget<CustomButton>(find.widgetWithText(CustomButton, 'Post'));
+
+PunkCheckbox _checkbox(WidgetTester tester, String label) =>
+    tester.widget<PunkCheckbox>(find.widgetWithText(PunkCheckbox, label));
+
+ExportToggleOption _onlyMe(WidgetTester tester) =>
+    tester.widget<ExportToggleOption>(
+      find.widgetWithText(ExportToggleOption, 'Only me'),
+    );
+
+Future<void> _audience(WidgetTester tester) async {
+  expect(find.text('Who can watch this video?'), findsOneWidget);
+  expect(_onlyMe(tester).selected, isFalse);
+  expect(_onlyMe(tester).onTap, isNotNull);
+  await _tap(tester, 'Only me');
+  expect(_onlyMe(tester).selected, isTrue);
+}
+
+void main() {
+  testWidgets(
+    'a temporary sign-in stays usable with a visible storage warning',
+    (tester) async {
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      final client = _Client()..sessionSaveFailed = true;
+      await _showDrawer(tester, client, draft);
+      expect(
+        find.textContaining('Windows could not save your sign-in'),
+        findsOneWidget,
+      );
+      expect(find.text('Review post'), findsOneWidget);
+      expect(find.text('Connect TikTok'), findsNothing);
+      expect(client.posts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'the narrow drawer shows distinct audience options and disables non-private choices',
+    (tester) async {
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      final client = _Client();
+      client.privacy.addAll(['SELF_ONLY', 'UNKNOWN_LEVEL']);
+      await _showDrawer(tester, client, draft, scale: 2);
+      final audience = find.widgetWithText(ExportToggle, 'Only me');
+      expect(tester.widget<ExportToggle>(audience).axis, Axis.vertical);
+      expect(
+        find.descendant(
+          of: audience,
+          matching: find.byType(ExportToggleOption),
+        ),
+        findsNWidgets(3),
+      );
+      for (final label in ['Friends', 'Followers']) {
+        final option = tester.widget<ExportToggleOption>(
+          find.widgetWithText(ExportToggleOption, label),
+        );
+        expect(option.onTap, isNull);
+        expect(option.selected, isFalse);
+      }
+      await _audience(tester);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('post settings ignore clicks on the control labels', (
+    tester,
+  ) async {
+    final draft = TikTokDraft();
+    addTearDown(draft.dispose);
+    await _showDrawer(tester, _Client(), draft);
+    for (final label in [
+      'Allow comments',
+      'Promote a brand, product or service',
+    ]) {
+      final text = find.text(label);
+      await Scrollable.ensureVisible(tester.element(text), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(text));
+      await tester.pumpAndSettle();
+    }
+    expect(_checkbox(tester, 'Allow comments').value, isFalse);
+    expect(tester.widget<PunkSwitch>(find.byType(PunkSwitch)).value, isFalse);
+    expect(find.text('Your brand'), findsNothing);
+  });
+
+  testWidgets('the drawer groups account and post settings above Review post', (
+    tester,
+  ) async {
+    final draft = TikTokDraft();
+    addTearDown(draft.dispose);
+    final client = _Client()..connected = false;
+    await _showDrawer(tester, client, draft);
+    expect(find.widgetWithText(ExportCard, 'Connect TikTok'), findsOneWidget);
+    await _tap(tester, 'Connect TikTok');
+
+    final account = find.widgetWithText(ExportCard, '@gameplay');
+    final settings = find.widgetWithText(ExportCard, 'Allow comments');
+    final review = find.widgetWithText(CustomButton, 'Review post');
+    expect(
+      find.descendant(of: account, matching: find.text('Disconnect')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: settings, matching: find.byType(TextField)),
+      findsOneWidget,
+    );
+    final details = tester.getRect(settings);
+    expect(details.top, greaterThan(tester.getRect(account).bottom));
+    expect(tester.getRect(review).top, greaterThan(details.bottom));
+    expect(tester.getSize(review).width, details.width);
+
+    await _show(tester, client, draft: draft);
+    expect(find.byType(ExportCard), findsNothing);
+  });
+
+  testWidgets('switching profiles keeps the TikTok caption and audience', (
+    tester,
+  ) async {
+    final client = _Client();
+    final draft = TikTokDraft();
+    addTearDown(draft.dispose);
+    await _showDrawer(tester, client, draft);
+    await tester.enterText(find.byType(TextField), 'Bayou at dusk');
+    final audience = find.widgetWithText(ExportToggle, 'Only me');
+    final profiles = find.widgetWithText(ExportToggle, 'TikTok');
+    expect(tester.widget<ExportToggle>(audience).axis, Axis.horizontal);
+    expect(tester.getSize(audience).width, tester.getSize(profiles).width);
+    await _audience(tester);
+    await _tap(tester, 'Discord · 20 MB');
+    expect(find.text('Export clip'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await _tap(tester, 'TikTok');
+    expect(find.text('Bayou at dusk'), findsOneWidget);
+    expect(_onlyMe(tester).selected, isTrue);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets(
+    'the drawer follows trims and carries manual choices into a verified preview',
+    (tester) async {
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      final client = _Client()..connected = false;
+      var reviews = 0;
+      void review() => reviews++;
+      await _showDrawer(tester, client, draft, seconds: 65, review: review);
+      expect(find.text('Plan for 65 seconds'), findsOneWidget);
+      await _tap(tester, 'Connect TikTok');
+      expect(find.textContaining('up to 60 seconds'), findsOneWidget);
+      expect(find.text('Post'), findsNothing);
+      final reviewButton = find.widgetWithText(CustomButton, 'Review post');
+      expect(tester.widget<CustomButton>(reviewButton).onTap, isNull);
+      await tester.enterText(find.byType(TextField), 'Final round');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await _audience(tester);
+      await _tap(tester, 'Allow comments', toggle: true);
+      await _showDrawer(tester, client, draft, review: review);
+      expect(find.text('Plan for 10 seconds'), findsOneWidget);
+      expect(find.text('Final round'), findsOneWidget);
+      expect(client.creatorCalls, 1);
+      await _tap(tester, 'Review post');
+      expect(reviews, 1);
+      expect(client.posts, isEmpty);
+      await _show(tester, client, draft: draft);
+      expect(client.creatorCalls, 2);
+      expect(find.text('Final round'), findsOneWidget);
+      expect(_onlyMe(tester).selected, isTrue);
+      expect(_post(tester).onTap, isNull);
+      await _tap(tester, 'Load preview');
+      await _tap(tester, 'Post');
+      expect(client.posts.single.caption, 'Final round');
+      expect(client.posts.single.privacy, 'SELF_ONLY');
+      expect(client.posts.single.comments, isTrue);
+      await _showDrawer(tester, client, draft);
+      expect(find.text('Final round'), findsNothing);
+      expect(_onlyMe(tester).selected, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reopening keeps one draft but revalidates permissions and account identity',
+    (tester) async {
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      final client = _Client();
+      await _showDrawer(tester, client, draft);
+      await tester.enterText(find.byType(TextField), 'First account only');
+      await _tap(tester, 'Allow comments', toggle: true);
+      await tester.pumpWidget(const SizedBox());
+      client.commentDisabled = true;
+      await _showDrawer(tester, client, draft);
+      expect(find.text('First account only'), findsOneWidget);
+      final comments = _checkbox(tester, 'Allow comments');
+      expect(comments.value, isFalse);
+      expect(comments.onChanged, isNull);
+      await _audience(tester);
+      client.username = 'second';
+      await _show(tester, client, draft: draft);
+      expect(find.text('First account only'), findsNothing);
+      expect(_onlyMe(tester).selected, isFalse);
+      await _tap(tester, 'Load preview');
+      expect(_post(tester).onTap, isNull);
+      await tester.enterText(find.byType(TextField), 'Discard on logout');
+      await _tap(tester, 'Disconnect');
+      await _showDrawer(tester, client, draft, scale: 2);
+      await _tap(tester, 'Connect TikTok');
+      expect(find.text('Discard on logout'), findsNothing);
+      expect(find.text('@second'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'the drawer recovers pending uploads before checking the private account',
+    (tester) async {
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      final client = _Client()..status = TikTokStatus.processing;
+      await _showDrawer(tester, client, draft);
+      expect(client.creatorCalls, 0);
+      expect(find.text('Review post'), findsNothing);
+      client.status = TikTokStatus.published;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      client.status = null;
+      client.privacy = ['SELF_ONLY', 'PUBLIC_TO_EVERYONE'];
+      await _tap(tester, 'New post');
+      expect(find.text('Review post'), findsNothing);
+      client.privacy = ['SELF_ONLY'];
+      await _tap(tester, 'Check account again');
+      expect(find.text('Review post'), findsOneWidget);
+      expect(find.text('Friends'), findsNothing);
+      expect(find.text('Followers'), findsNothing);
+      await _audience(tester);
+      expect(client.posts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'posting requires preview, a manual audience and disclosure before explicit consent',
+    (tester) async {
+      final client = _Client()..connected = false;
+      await _show(tester, client);
+      expect(client.creatorCalls, 0);
+      await _tap(tester, 'Connect TikTok');
+      expect(find.text('Local creator'), findsOneWidget);
+      expect(find.text('@gameplay'), findsOneWidget);
+      expect(client.creatorCalls, 1);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        isEmpty,
+      );
+      final checks = tester.widgetList<PunkCheckbox>(find.byType(PunkCheckbox));
+      expect(checks.every((control) => !control.value), isTrue);
+      expect(_checkbox(tester, 'Allow Duet').onChanged, isNull);
+      expect(_post(tester).onTap, isNull);
+      await _audience(tester);
+      expect(_post(tester).onTap, isNull);
+      await _tap(tester, 'Load preview');
+      expect(_post(tester).onTap, isNotNull);
+      await tester.enterText(find.byType(TextField), '🎮' * 1101);
+      await tester.pump();
+      expect(_post(tester).onTap, isNull);
+      await tester.enterText(find.byType(TextField), 'Final round 🏁');
+      await _tap(tester, 'Allow comments', toggle: true);
+      await _tap(tester, 'Promote a brand, product or service', toggle: true);
+      expect(_post(tester).onTap, isNull);
+      expect(_post(tester).tooltip, isNotNull);
+      expect(_checkbox(tester, 'Branded content').onChanged, isNull);
+      await _tap(tester, 'Your brand', toggle: true);
+      await _tap(
+        tester,
+        'By posting, you agree to TikTok’s Music Usage Confirmation.',
+      );
+      expect(client.links.single.host, 'www.tiktok.com');
+      expect(client.posts, isEmpty);
+      final post = _post(tester).onTap!;
+      post();
+      post();
+      await tester.pump();
+      await tester.pump();
+      expect(client.posts, hasLength(1));
+      final sent = client.posts.single;
+      expect(sent.caption, 'Final round 🏁');
+      expect(sent.privacy, 'SELF_ONLY');
+      expect(sent.durationMs, 10000);
+      expect(sent.comments, isTrue);
+      expect(sent.duet || sent.stitch || sent.branded, isFalse);
+      expect(sent.ownBrand, isTrue);
+      expect(find.textContaining('processing your post'), findsOneWidget);
+      client.status = TikTokStatus.published;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('TikTok published your private post.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reopening during processing checks the earlier attempt before offering another post',
+    (tester) async {
+      final client = _Client()..status = TikTokStatus.processing;
+      await _show(tester, client);
+      expect(find.textContaining('previous post'), findsOneWidget);
+      expect(find.text('Post'), findsNothing);
+      expect(client.creatorCalls, 0);
+      client.status = TikTokStatus.failed;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(client.statusCalls, 2);
+      expect(find.textContaining('could not publish'), findsOneWidget);
+      client.status = null;
+      await _tap(tester, 'Try again');
+      expect(client.creatorCalls, 1);
+      expect(client.posts, isEmpty);
+      expect(_post(tester).onTap, isNull);
+    },
+  );
+
+  testWidgets(
+    'a lost upload response offers status recovery, never a second upload',
+    (tester) async {
+      final client = _Client()..postError = 'network_error';
+      await _show(tester, client);
+      await _tap(tester, 'Load preview');
+      await _audience(tester);
+      await _tap(tester, 'Post');
+      expect(find.text('Post'), findsNothing);
+      client.status = TikTokStatus.published;
+      await _tap(tester, 'Check post status');
+      expect(find.text('TikTok published your private post.'), findsOneWidget);
+      expect(client.posts, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'small windows and large text support account changes without reusing metadata',
+    (tester) async {
+      tester.view.physicalSize = const Size(460, 400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final client = _Client();
+      await _show(tester, client, scale: 2);
+      await _tap(tester, 'Load preview');
+      await tester.enterText(find.byType(TextField), 'Draft');
+      await _tap(tester, 'Allow comments', toggle: true);
+      tester.view.physicalSize = const Size(980, 660);
+      await tester.pumpAndSettle();
+      expect(find.text('Draft'), findsOneWidget);
+      expect(_checkbox(tester, 'Allow comments').value, isTrue);
+      tester.view.physicalSize = const Size(460, 400);
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Disconnect');
+      expect(client.connected, isFalse);
+      await _tap(tester, 'Connect TikTok');
+      expect(client.creatorCalls, 2);
+      expect(find.text('Draft'), findsNothing);
+      expect(_checkbox(tester, 'Allow comments').value, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a terminal failure explains the issue and stops polling', (
+    tester,
+  ) async {
+    final client = _Client()..status = TikTokStatus.processing;
+    await _show(tester, client);
+    client.terminalError = 'spam_risk_text';
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.textContaining('could not accept the caption'), findsOneWidget);
+    expect(find.text('Check post status'), findsNothing);
+    await tester.pump(const Duration(seconds: 20));
+    expect(client.statusCalls, 2);
+  });
+
+  testWidgets('leaving while the browser is open cancels sign-in', (
+    tester,
+  ) async {
+    final client = _Client()
+      ..connected = false
+      ..login = Completer();
+    await _show(tester, client);
+    await _tap(tester, 'Connect TikTok');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(client.cancellations, 1);
+    expect(client.creatorCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Sandbox detects a public profile before opening the editor', (
+    tester,
+  ) async {
+    final client = _Client()
+      ..privacy = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
+    await _show(tester, client);
+    expect(find.text('@gameplay'), findsOneWidget);
+    expect(find.textContaining('Private account'), findsOneWidget);
+    expect(find.textContaining('Only me'), findsOneWidget);
+    expect(find.text('Load preview'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Post'), findsNothing);
+    await _tap(tester, 'Check account again');
+    expect(client.creatorCalls, 2);
+    expect(find.text('Post'), findsNothing);
+    client.privacy = ['SELF_ONLY'];
+    await _tap(tester, 'Check account again');
+    expect(client.creatorCalls, 3);
+    expect(find.byType(ExportToggleOption), findsOneWidget);
+    expect(_onlyMe(tester).selected, isFalse);
+    expect(_post(tester).onTap, isNull);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets('Sandbox account privacy is separate from the Only me audience', (
+    tester,
+  ) async {
+    final client = _Client()
+      ..postError = 'unaudited_client_can_only_post_to_private_accounts';
+    await _show(tester, client);
+    await _tap(tester, 'Load preview');
+    await _audience(tester);
+    await _tap(tester, 'Post');
+    expect(client.posts.single.privacy, 'SELF_ONLY');
+    expect(find.text('Disconnect'), findsOneWidget);
+    expect(find.textContaining('cannot post privately'), findsNothing);
+    expect(find.textContaining('Private account'), findsOneWidget);
+    expect(find.textContaining('Only me'), findsOneWidget);
+    client.postError = null;
+    await _tap(tester, 'Check account again');
+    expect(client.creatorCalls, 2);
+    expect(client.posts, hasLength(1));
+    expect(_onlyMe(tester).selected, isFalse);
+    expect(_post(tester).onTap, isNull);
+  });
+
+  testWidgets('a creator limit or missing private option blocks sending', (
+    tester,
+  ) async {
+    final client = _Client()..creatorError = 'spam_risk_too_many_posts';
+    await _show(tester, client);
+    expect(find.textContaining('limiting requests'), findsOneWidget);
+    client.creatorError = null;
+    client.privacy = ['FOLLOWER_OF_CREATOR'];
+    await _tap(tester, 'Try again');
+    expect(find.textContaining('does not offer “Only me”'), findsOneWidget);
+    expect(find.textContaining('Private account'), findsNothing);
+    expect(find.text('Post'), findsNothing);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets(
+    'media validation covers creator duration and TikTok boundaries',
+    (tester) async {
+      final client = _Client();
+      await _show(tester, client, clip: _clip(fps: 22.99));
+      expect(find.textContaining('23 and 60 fps'), findsOneWidget);
+      expect(find.text('Post'), findsNothing);
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(TikTokPostPanel)),
+      )!;
+      expect(_clip(fps: 23, height: 360).issue(l10n, 10), isNull);
+      expect(_clip(fps: 60, width: 4096).issue(l10n, 10), isNull);
+      expect(_clip(fps: 60.01).issue(l10n, 10), l10n.tiktokFrameRate);
+      expect(_clip(width: 359).issue(l10n, 10), l10n.tiktokFrameSize);
+      expect(_clip(height: 4097).issue(l10n, 10), l10n.tiktokFrameSize);
+      expect(_clip(codec: 'av1').issue(l10n, 10), l10n.tiktokInvalidClip);
+      expect(
+        _clip(duration: const Duration(milliseconds: 10001)).issue(l10n, 10),
+        l10n.tiktokDuration(10),
+      );
+    },
+  );
+}
