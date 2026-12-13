@@ -128,11 +128,19 @@ void main() {
         inMissingSection(find.bySemanticsLabel('Copy folder path $folderPath')),
         findsOneWidget,
       );
-      final missingTitleStyle = tester.widget<Text>(missingTitle).style;
-      final ratedTitleStyle = tester.widget<Text>(ratedTitle).style;
-      expect(missingTitleStyle?.fontWeight, ratedTitleStyle?.fontWeight);
-      expect(missingTitleStyle?.fontSize, ratedTitleStyle?.fontSize);
-      expect(missingTitleStyle?.color, const Color(0xFFF1CB83));
+      TextStyle titleStyle(Finder title) => tester
+          .widget<RichText>(
+            find.descendant(of: title, matching: find.byType(RichText)),
+          )
+          .text
+          .style!;
+      final missingTitleStyle = titleStyle(missingTitle);
+      final ratedTitleStyle = titleStyle(ratedTitle);
+      expect(ratedTitleStyle.fontWeight, FontWeight.w700);
+      expect(ratedTitleStyle.fontSize, 15);
+      expect(missingTitleStyle.fontWeight, ratedTitleStyle.fontWeight);
+      expect(missingTitleStyle.fontSize, ratedTitleStyle.fontSize);
+      expect(missingTitleStyle.color, const Color(0xFFF1CB83));
       expect(find.text('Worth keeping'), findsOneWidget);
       expect(
         inMissingSection(findPunkGlyph(PunkGlyph.warning)),

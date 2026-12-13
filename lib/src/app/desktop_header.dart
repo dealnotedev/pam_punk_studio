@@ -15,11 +15,15 @@ class DesktopFrame extends StatelessWidget {
     required this.customFrame,
     required this.child,
     this.onOpenExports,
+    this.themeMode = ThemeMode.system,
+    this.onThemeModeChanged,
   });
 
   final bool customFrame;
   final Widget child;
   final VoidCallback? onOpenExports;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeModeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +35,12 @@ class DesktopFrame extends StatelessWidget {
         verticalDirection: VerticalDirection.up,
         children: [
           Expanded(child: child),
-          DesktopHeader(customFrame: customFrame, onOpenExports: onOpenExports),
+          DesktopHeader(
+            customFrame: customFrame,
+            onOpenExports: onOpenExports,
+            themeMode: themeMode,
+            onThemeModeChanged: onThemeModeChanged,
+          ),
         ],
       ),
     );
@@ -43,10 +52,14 @@ class DesktopHeader extends StatefulWidget {
     super.key,
     required this.customFrame,
     this.onOpenExports,
+    this.themeMode = ThemeMode.system,
+    this.onThemeModeChanged,
   });
 
   final bool customFrame;
   final VoidCallback? onOpenExports;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeModeChanged;
 
   @override
   State<DesktopHeader> createState() => _DesktopHeaderState();
@@ -124,13 +137,17 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                   child: title,
                 ),
               ),
-              if (widget.onOpenExports case final onOpenExports?) ...[
+              if (widget.onOpenExports case final onOpenExports?)
                 _ExportFolderButton(
                   label: l10n.exportFolder,
                   tooltip: l10n.openExportFolderTooltip,
                   onTap: onOpenExports,
                 ),
-                if (widget.customFrame)
+              if (widget.onThemeModeChanged case final changeTheme?)
+                _ThemeButton(mode: widget.themeMode, onChanged: changeTheme),
+              if (widget.customFrame) ...[
+                if (widget.onOpenExports != null ||
+                    widget.onThemeModeChanged != null)
                   SizedBox(
                     height: 16,
                     child: VerticalDivider(
@@ -139,8 +156,6 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                       color: theme.border,
                     ),
                   ),
-              ],
-              if (widget.customFrame) ...[
                 const SizedBox(width: 5),
                 RippleIcon(
                   size: 16,
@@ -208,6 +223,42 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
       ),
     );
     return Material(type: MaterialType.transparency, child: toolbar);
+  }
+}
+
+class _ThemeButton extends StatelessWidget {
+  const _ThemeButton({required this.mode, required this.onChanged});
+
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final (glyph, tooltip, next) = switch (mode) {
+      ThemeMode.system => (
+        PunkGlyph.themeSystem,
+        l10n.themeSystem,
+        ThemeMode.light,
+      ),
+      ThemeMode.light => (
+        PunkGlyph.themeLight,
+        l10n.themeLight,
+        ThemeMode.dark,
+      ),
+      ThemeMode.dark => (PunkGlyph.themeDark, l10n.themeDark, ThemeMode.system),
+    };
+    return RippleIcon(
+      size: 16,
+      iconWidget: PunkIcon(
+        glyph,
+        size: 16,
+        color: Theme.of(context).accentColor,
+      ),
+      tooltip: tooltip,
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => onChanged(next),
+    );
   }
 }
 

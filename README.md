@@ -12,7 +12,11 @@ Download `Release.zip` from the latest release, extract it to a writable folder 
 
 - **Preview a recording.** Hover over a thumbnail and drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
 - **Mark a favorite.** Open a clip, give it a score from 1 to 10 and add tags like `comeback` or `duo`. Expand **Rated clips** to sort by rating, date or name across folders.
+- **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag from the suggestions. Each matching clip appears once, newest first. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one. **Clear all** returns to your folders.
+- **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
 - **Reconnect a moved clip.** In **Missing clips**, choose **Locate file** or **Find in…** to reconnect a recording with its saved rating and tags.
+
+The theme button next to the window controls cycles through system, light and dark modes. Pam Punk Studio follows Windows by default and remembers your choice.
 
 ## Share a highlight
 
@@ -30,6 +34,8 @@ Choose **Export** in the editor’s top toolbar to open the panel on the right. 
 | Action | Shortcut |
 | --- | --- |
 | Open a video | Ctrl+O |
+| Search tags in the gallery | Ctrl+F |
+| Move between suggestions, select a tag or close the list | Up or Down, Enter or Esc |
 | Play or pause the selection | Space |
 | Focus a timeline marker | Tab |
 | Move the focused marker by one frame | Left or Right |

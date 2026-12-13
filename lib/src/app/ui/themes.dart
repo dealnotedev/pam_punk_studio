@@ -125,7 +125,13 @@ extension ThemeExt on ThemeData {
       dark ? const Color(0xFF222443) : const Color(0xFFF7F5FE);
 
   Color get galleryCardSurface =>
-      dark ? const Color(0xFF1F213E) : surfaceTertiary;
+      dark ? const Color(0xFF1F213E) : surfaceSecondary;
+
+  Color get galleryCoverSurface =>
+      dark ? inputBackground : const Color(0xFFE0DBF1);
+
+  Color get gallerySectionToggleSurface =>
+      dark ? surfaceTertiary : const Color(0xFFD9D1F3);
 
   Color get inputBackground =>
       dark ? const Color(0xFF12132C) : const Color(0xFFF2EFFA);

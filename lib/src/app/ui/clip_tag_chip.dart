@@ -6,9 +6,9 @@ import 'ripple_icon.dart';
 import 'themes.dart';
 
 class ClipTagChip extends StatelessWidget {
-  const ClipTagChip({super.key, required this.label})
+  const ClipTagChip({super.key, required this.label, VoidCallback? onTap})
     : _isAction = false,
-      _onPressed = null,
+      _onPressed = onTap,
       _removeLabel = null;
 
   const ClipTagChip.removable({
@@ -102,7 +102,7 @@ class ClipTagChip extends StatelessWidget {
     );
 
     final Widget content;
-    if (_isAction) {
+    if (_isAction || (enabled && removeLabel == null)) {
       content = Semantics(
         button: true,
         enabled: enabled,

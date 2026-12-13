@@ -36,6 +36,9 @@
   },
   "backToGallery": "Back to the gallery",
   "closeEditor": "Close editor",
+  "themeSystem": "System theme · Switch to light",
+  "themeLight": "Light theme · Switch to dark",
+  "themeDark": "Dark theme · Use system setting",
   "highlightsTitle": "Gameplay recordings",
   "highlightsCompactTitle": "Recordings",
   "highlightsKillBadge": "KILL",
@@ -69,6 +72,31 @@
   "clipCatalogRetry": "Retry loading clip details",
   "clipRatingSaveFailed": "Could not save the clip rating. Try again.",
   "clipTagsAdd": "Add tags",
+  "clipTagSearch": "Search tags",
+  "clipTagUntagged": "Untagged",
+  "clipTagNoUntagged": "No untagged clips",
+  "clipTagFilterCount": "{count, plural, =1{1 clip} other{{count} clips}}",
+  "@clipTagFilterCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "clipTagFilterBy": "Filter by {tag}",
+  "@clipTagFilterBy": {
+    "placeholders": {
+      "tag": { "type": "String" }
+    }
+  },
+  "clipTagRemoveFilter": "Remove {tag} filter",
+  "@clipTagRemoveFilter": {
+    "placeholders": {
+      "tag": { "type": "String" }
+    }
+  },
+  "clipTagMatchAll": "Match all",
+  "clipTagMatchAny": "Match any",
+  "clipTagClearAll": "Clear all",
+  "clipTagNoClips": "No clips match the selected tags",
   "clipTagsEdit": "Edit tags",
   "clipTagsSelected": "Tags on this video",
   "clipTagsNoneSelected": "No tags on this video",

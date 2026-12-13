@@ -457,7 +457,7 @@ void main() {
     expect(relinked.recycledAt, isNull);
     expect(relinked.createdAtUs, newFile.createdAt.microsecondsSinceEpoch);
     expect(store.ratings.value, {newFile.fileKey: 7});
-    expect(store.ratedClipPaths(), {newFile.fileKey: newFile.path});
+    expect(store.catalogClipPaths(), {newFile.fileKey: newFile.path});
     expect(store.tags.value, {
       newFile.fileKey: ['Archive', 'Favorites'],
     });

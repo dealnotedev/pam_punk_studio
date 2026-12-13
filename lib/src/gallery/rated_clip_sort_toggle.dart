@@ -1,9 +1,8 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/clip_rating_star.dart';
-import '../app/ui/themes.dart';
+import 'gallery_toggle.dart';
 
 enum RatedClipSort { highestRated, newest, oldest, name }
 
@@ -19,124 +18,27 @@ class RatedClipSortToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = context.l10n;
-    return Semantics(
-      container: true,
+    return GalleryToggle<RatedClipSort>(
       label: l10n.highlightsRatedSort,
-      child: Shortcuts(
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-        },
-        child: Material(
-          color: theme.inputBackground,
-          shape: BeveledRectangleBorder(
-            borderRadius: const BorderRadius.only(
-              topRight: Radius.circular(7),
-              bottomLeft: Radius.circular(7),
-            ),
-            side: BorderSide(color: theme.border, width: 0.5),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: Wrap(
-              spacing: 2,
-              runSpacing: 2,
-              children: [
-                _option(
-                  theme,
-                  RatedClipSort.highestRated,
-                  l10n.highlightsSortRating,
-                  semanticLabel: l10n.highlightsSortHighestRated,
-                ),
-                _option(theme, RatedClipSort.newest, l10n.highlightsSortNewest),
-                _option(theme, RatedClipSort.oldest, l10n.highlightsSortOldest),
-                _option(
-                  theme,
-                  RatedClipSort.name,
-                  l10n.highlightsSortAlphabetical,
-                  semanticLabel: l10n.highlightsSortName,
-                ),
-              ],
-            ),
-          ),
+      value: value,
+      onChanged: onChanged,
+      options: [
+        GalleryToggleOption(
+          RatedClipSort.highestRated,
+          l10n.highlightsSortRating,
+          semanticLabel: l10n.highlightsSortHighestRated,
+          leading: (selected, color) =>
+              ClipRatingStar(size: 12, filled: selected, color: color),
         ),
-      ),
-    );
-  }
-
-  Widget _option(
-    ThemeData theme,
-    RatedClipSort option,
-    String label, {
-    String? semanticLabel,
-  }) {
-    final change = onChanged;
-    final enabled = change != null;
-    final selected = option == value;
-    final accent = theme.accentColor;
-    final foreground = !enabled
-        ? theme.textColorDisabled
-        : selected
-        ? theme.textColorPrimary
-        : theme.textColorSecondary;
-    final shape = BeveledRectangleBorder(
-      borderRadius: const BorderRadius.only(
-        topRight: Radius.circular(5),
-        bottomLeft: Radius.circular(5),
-      ),
-      side: selected
-          ? BorderSide(color: accent.withValues(alpha: enabled ? 0.68 : 0.3))
-          : BorderSide.none,
-    );
-    return Semantics(
-      container: true,
-      button: true,
-      inMutuallyExclusiveGroup: true,
-      selected: selected,
-      enabled: enabled,
-      label: semanticLabel ?? label,
-      child: Material(
-        color: selected ? theme.accentSubtle : Colors.transparent,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: shape,
-          hoverColor: accent.withValues(alpha: 0.10),
-          focusColor: accent.withValues(alpha: 0.22),
-          onTap: change == null ? null : () => change(option),
-          child: ExcludeSemantics(
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 28),
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (option == RatedClipSort.highestRated) ...[
-                    ClipRatingStar(
-                      size: 12,
-                      filled: selected,
-                      color: selected && enabled ? accent : foreground,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Flexible(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        color: foreground,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        GalleryToggleOption(RatedClipSort.newest, l10n.highlightsSortNewest),
+        GalleryToggleOption(RatedClipSort.oldest, l10n.highlightsSortOldest),
+        GalleryToggleOption(
+          RatedClipSort.name,
+          l10n.highlightsSortAlphabetical,
+          semanticLabel: l10n.highlightsSortName,
         ),
-      ),
+      ],
     );
   }
 }

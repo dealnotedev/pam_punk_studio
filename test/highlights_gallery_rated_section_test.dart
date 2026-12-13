@@ -83,7 +83,7 @@ void main() {
   });
 
   testWidgets(
-    'keeps rated clips from removed folders after reopening the gallery',
+    'keeps rated and tagged clips from removed folders after reopening the gallery',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1500, 1000);
@@ -97,7 +97,7 @@ void main() {
       final clip = File.fromUri(folder.uri.resolve('Rated recording.mp4'))
         ..writeAsBytesSync([1, 2, 3])
         ..setLastModifiedSync(DateTime(2025));
-      File.fromUri(folder.uri.resolve('Unrated recording.mp4'))
+      final tagged = File.fromUri(folder.uri.resolve('Unrated recording.mp4'))
         ..writeAsBytesSync([4, 5, 6])
         ..setLastModifiedSync(DateTime(2025));
       final settings = AppSettings.inMemory();
@@ -140,7 +140,8 @@ void main() {
                 controller: controller,
                 onOpen: opened.add,
                 ratings: store.ratings,
-                ratedClipPaths: store.ratedClipPaths,
+                catalogClipPaths: store.catalogClipPaths,
+                tags: store.tags,
               ),
             ),
           ),
@@ -167,6 +168,16 @@ void main() {
           ),
         );
         await store.toggleRating(source, 9);
+        await store.saveTags(
+          await ClipRatingSource.fromVideo(
+            VideoInfo(
+              path: tagged.path,
+              duration: const Duration(seconds: 20),
+              hasAudio: true,
+            ),
+          ),
+          ['Archive'],
+        );
         await controller.refresh();
         await mount(controller, store);
       });
@@ -217,6 +228,15 @@ void main() {
       expect(unrated, findsNothing);
       expect(rated, findsOneWidget);
       expect(badge, findsOneWidget);
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      expect(find.text('Archive'), findsOneWidget);
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+      expect(unrated, findsOneWidget);
+      expect(rated, findsNothing);
+      await tester.tap(find.text('Clear all'));
+      await tester.pumpAndSettle();
       await tester.tapAt(tester.getCenter(rated));
       expect(opened, [clip.path]);
 

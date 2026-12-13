@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/export/export_speed.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -8,6 +9,20 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'package:shared_preferences_platform_interface/types.dart';
 
 void main() {
+  test('theme follows the system until a saved choice overrides it', () async {
+    _usePreferences(InMemorySharedPreferencesAsync.empty());
+    final settings = await AppSettings.load();
+    expect(settings.themeMode.value, ThemeMode.system);
+
+    final saved = settings.setThemeMode(ThemeMode.light);
+    expect(settings.themeMode.value, ThemeMode.light);
+    await saved;
+    final restarted = await AppSettings.load();
+    expect(restarted.themeMode.value, ThemeMode.light);
+    await restarted.setThemeMode(ThemeMode.system);
+    expect((await AppSettings.load()).themeMode.value, ThemeMode.system);
+  });
+
   test(
     'loads settings once and serializes changes across preferences',
     () async {

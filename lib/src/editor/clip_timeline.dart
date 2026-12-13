@@ -488,7 +488,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 height: 7,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: color,
+                    color: theme.textColorPrimary,
                     border: Border.all(color: theme.inputBackground),
                     borderRadius: BorderRadius.circular(2),
                   ),

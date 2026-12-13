@@ -66,7 +66,7 @@ class ClipRatingStore {
   final DatabaseFactory? _factory;
   final String? _databasePath;
   final _ratings = ValueNotifier<Map<ClipFileKey, int>>(const {});
-  Map<ClipFileKey, String> _ratedClipPaths = const {};
+  Map<ClipFileKey, String> _catalogClipPaths = const {};
   final _tags = ValueNotifier<Map<ClipFileKey, List<String>>>(const {});
   final _annotatedClips = ValueNotifier<List<CatalogClip>>(const []);
   final _clipsByKey = <ClipFileKey, CatalogClip>{};
@@ -79,8 +79,8 @@ class ClipRatingStore {
   /// A snapshot of the persisted ratings, keyed by file version.
   ValueListenable<Map<ClipFileKey, int>> get ratings => _ratings;
 
-  /// Original file paths for the current [ratings] snapshot.
-  Map<ClipFileKey, String> ratedClipPaths() => _ratedClipPaths;
+  /// Original paths for rated or tagged clips, including files opened directly.
+  Map<ClipFileKey, String> catalogClipPaths() => _catalogClipPaths;
 
   /// A snapshot of the persisted tags in display order, keyed by file version.
   ValueListenable<Map<ClipFileKey, List<String>>> get tags => _tags;
@@ -323,13 +323,13 @@ class ClipRatingStore {
     final paths = <ClipFileKey, String>{};
     final tags = <ClipFileKey, List<String>>{};
     for (final clip in clips) {
+      paths[clip.key] = clip.path;
       if (clip.rating case final int rating) {
         ratings[clip.key] = rating;
-        paths[clip.key] = clip.path;
       }
       if (clip.tags.isNotEmpty) tags[clip.key] = clip.tags;
     }
-    _ratedClipPaths = Map.unmodifiable(paths);
+    _catalogClipPaths = Map.unmodifiable(paths);
     if (!mapEquals(_ratings.value, ratings)) {
       _ratings.value = Map.unmodifiable(ratings);
     }

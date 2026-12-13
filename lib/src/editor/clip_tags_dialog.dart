@@ -75,11 +75,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
     try {
       final suggestions = await widget.loadSuggestions();
       if (!mounted) return;
-      final ranked = suggestions.toList()
-        ..sort((a, b) {
-          final byUsage = b.usageCount.compareTo(a.usageCount);
-          return byUsage != 0 ? byUsage : _compareNames(a.name, b.name);
-        });
+      final ranked = suggestions.toList()..sort(compareClipTagUsage);
       setState(() {
         _frequent = ranked
             .where((tag) => tag.usageCount > 0)
@@ -97,11 +93,6 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
   static int _compareNames(String a, String b) =>
       clipTagKey(a).compareTo(clipTagKey(b));
 
-  static int _matchRank(String key, String query) {
-    if (key == query) return 0;
-    return key.startsWith(query) ? 1 : 2;
-  }
-
   List<String> _matches(String query) {
     final matches = <String, String>{
       for (final tag in _savedTags ?? const <String>[])
@@ -110,10 +101,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
         if (entry.key.contains(query)) entry.key: entry.value,
     };
     final keys = matches.keys.toList()
-      ..sort((a, b) {
-        final byMatch = _matchRank(a, query).compareTo(_matchRank(b, query));
-        return byMatch != 0 ? byMatch : a.compareTo(b);
-      });
+      ..sort((a, b) => compareClipTagMatches(a, b, query));
     return [for (final key in keys) matches[key]!];
   }
 

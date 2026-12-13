@@ -738,7 +738,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     selection: _selectedClip,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
-                    ratedClipPaths: _catalogStore.ratedClipPaths,
+                    catalogClipPaths: _catalogStore.catalogClipPaths,
                     tags: _catalogStore.tags,
                     missingClips: _missingClips,
                     onLocateMissingClip: (clip) =>

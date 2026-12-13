@@ -48,8 +48,13 @@ enum PunkGlyph {
   skull,
   speed,
   success,
+  tag,
+  themeDark,
+  themeLight,
+  themeSystem,
   trimEnd,
   trimStart,
+  untagged,
   update,
   videoCamera,
   videoLibrary,
@@ -520,10 +525,57 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
     case PunkGlyph.success:
       draw.statusFrame();
       draw.checkMark();
+    case PunkGlyph.tag:
+      draw.outline([(3, 3), (11, 3), (21, 13), (13, 21), (3, 11)]);
+      draw.bar(6, 6, 2.8, 2.8);
+    case PunkGlyph.themeDark:
+      draw.outline([
+        (11, 3),
+        (9, 7),
+        (9, 10),
+        (14, 15),
+        (17, 15),
+        (21, 13),
+        (20, 17),
+        (16, 21),
+        (9, 21),
+        (3, 15),
+        (3, 8),
+        (7, 4),
+      ]);
+      draw.fill([(17, 3), (19.5, 6), (17, 9), (14.5, 6)]);
+    case PunkGlyph.themeLight:
+      draw.outline([
+        (7.5, 10),
+        (10, 7.5),
+        (14, 7.5),
+        (16.5, 10),
+        (16.5, 14),
+        (14, 16.5),
+        (10, 16.5),
+        (7.5, 14),
+      ]);
+      draw.bar(11, 1.5, 2, 3);
+      draw.bar(11, 19.5, 2, 3);
+      draw.bar(1.5, 11, 3, 2);
+      draw.bar(19.5, 11, 3, 2);
+      draw.line([(5, 5), (6, 6)]);
+      draw.line([(18, 6), (19, 5)]);
+      draw.line([(5, 19), (6, 18)]);
+      draw.line([(18, 18), (19, 19)]);
+    case PunkGlyph.themeSystem:
+      draw.beveledBox(2, 4, 22, 17, 2.5);
+      draw.line([(12, 17), (12, 21)]);
+      draw.line([(8, 21), (16, 21)]);
     case PunkGlyph.trimEnd:
       draw.trimMarker();
     case PunkGlyph.trimStart:
       draw.mirrored(draw.trimMarker);
+    case PunkGlyph.untagged:
+      draw.line([(13.5, 5.5), (11, 3), (3, 3), (3, 11), (5.5, 13.5)]);
+      draw.bar(6, 6, 2.8, 2.8);
+      draw.line([(10.5, 18.5), (13, 21), (21, 13), (18.5, 10.5)]);
+      draw.line([(3, 21), (21, 3)]);
     case PunkGlyph.update:
       draw.line([(3, 5), (7, 5)]);
       draw.line([(17, 5), (19, 5), (21, 7), (21, 18), (3, 18), (3, 5)]);

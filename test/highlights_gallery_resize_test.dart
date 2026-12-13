@@ -234,7 +234,7 @@ void main() {
     },
   );
 
-  testWidgets('cover badges and tags hide while the hover video is visible', (
+  testWidgets('hover video hides badges but keeps tag filters clickable', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -368,7 +368,7 @@ void main() {
     expect(frame, findsOneWidget);
     expect(event, findsNothing);
     expect(rating(hunter), findsNothing);
-    expect(find.text(hunterTag), findsNothing);
+    expect(find.text(hunterTag), findsOneWidget);
     expect(sticker(player), findsOneWidget);
     expect(rating(player), findsOneWidget);
     expect(find.text(playerTag), findsOneWidget);
@@ -387,6 +387,19 @@ void main() {
     expect(event, findsOneWidget);
     expect(rating(hunter), findsOneWidget);
     expect(find.text(hunterTag), findsOneWidget);
+    openedPath = null;
+    await mouse.moveTo(tester.getCenter(find.text(hunterTag)));
+    preview.visiblePath.value = hunter.path;
+    await tester.pump();
+    expect(frame, findsOneWidget);
+    await mouse.down(tester.getCenter(find.text(hunterTag)));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(openedPath, isNull);
+    expect(find.text('1 clip'), findsOneWidget);
+    expect(card(hunter), findsOneWidget);
+    expect(card(player), findsNothing);
+    expect(card(unknown), findsNothing);
     await mouse.removePointer();
   });
 

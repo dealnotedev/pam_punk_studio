@@ -11,6 +11,7 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../catalog/clip_rating_store.dart';
 import 'clip_rating_badge.dart';
+import 'gallery_section_header.dart';
 
 const double _missingClipCoverHeight = 64;
 const double _missingClipCoverWidth = _missingClipCoverHeight * 62 / 48;
@@ -52,63 +53,18 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
     final clips = widget.clips;
     if (clips.isEmpty) return const SliverToBoxAdapter();
 
-    final accent = _missingClipAccent(theme);
-    final toggleLabel = _expanded
-        ? l10n.highlightsCollapseSection
-        : l10n.highlightsExpandSection;
     final onLocate = widget.busyClipId == null ? widget.onLocate : null;
     final onSearch = widget.busyClipId == null ? widget.onSearch : null;
     final onRemove = widget.busyClipId == null ? widget.onRemove : null;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-            child: Row(
-              children: [
-                Semantics(
-                  label: toggleLabel,
-                  expanded: _expanded,
-                  child: RippleIcon(
-                    size: 19,
-                    padding: 9,
-                    borderRadius: BorderRadius.circular(6),
-                    background: theme.surfaceTertiary,
-                    onTap: () => setState(() => _expanded = !_expanded),
-                    iconWidget: PunkIcon(
-                      _expanded
-                          ? PunkGlyph.chevronDown
-                          : PunkGlyph.chevronRight,
-                      size: 19,
-                      color: accent,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          l10n.highlightsMissingClips,
-                          style: TextStyle(
-                            color: accent,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        l10n.highlightsFolderVideoCount(clips.length),
-                        style: TextStyle(color: accent, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          child: GallerySectionHeader.collapsible(
+            expanded: _expanded,
+            onToggle: () => setState(() => _expanded = !_expanded),
+            foregroundColor: _missingClipAccent(theme),
+            title: Text(l10n.highlightsMissingClips),
+            subtitle: Text(l10n.highlightsFolderVideoCount(clips.length)),
           ),
         ),
         if (_expanded)
@@ -474,7 +430,7 @@ class _MissingClipCover extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [theme.inputBackground, theme.surfaceSecondary],
+            colors: [theme.galleryCoverSurface, theme.surfaceSecondary],
           ),
           border: Border.all(color: theme.border),
           borderRadius: BorderRadius.circular(6),

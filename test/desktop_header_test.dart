@@ -4,13 +4,70 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/app/desktop_header.dart';
+import 'package:pam_punk_studio/src/app/pam_punk_studio_app.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/app/ui/trim_range_wordmark.dart';
 
 import 'punk_glyph_finder.dart';
 
 void main() {
+  testWidgets('the title bar cycles system, light and dark themes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 420);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    const channel = MethodChannel('window_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final settings = AppSettings.inMemory();
+    const content = SizedBox.expand(key: ValueKey('content'));
+    await tester.pumpWidget(
+      PamPunkStudioApp(settings: settings, customFrame: true, home: content),
+    );
+    await tester.pumpAndSettle();
+
+    Brightness brightness() =>
+        Theme.of(tester.element(find.byWidget(content))).brightness;
+    final system = find.byTooltip('System theme · Switch to light');
+    final light = find.byTooltip('Light theme · Switch to dark');
+    final dark = find.byTooltip('Dark theme · Use system setting');
+    expect(brightness(), Brightness.dark);
+    expect(findPunkGlyph(PunkGlyph.themeSystem), findsOneWidget);
+    expect(
+      tester.getRect(system).right,
+      lessThanOrEqualTo(tester.getRect(find.byTooltip('Minimize')).left),
+    );
+
+    await tester.tap(system);
+    await tester.pumpAndSettle();
+    expect(brightness(), Brightness.light);
+    expect(findPunkGlyph(PunkGlyph.themeLight), findsOneWidget);
+
+    await tester.tap(light);
+    await tester.pumpAndSettle();
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    await tester.pumpAndSettle();
+    expect(brightness(), Brightness.dark);
+    expect(findPunkGlyph(PunkGlyph.themeDark), findsOneWidget);
+
+    await tester.tap(dark);
+    await tester.pumpAndSettle();
+    expect(system, findsOneWidget);
+    expect(settings.themeMode.value, ThemeMode.system);
+    expect(brightness(), Brightness.light);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpAndSettle();
+    expect(brightness(), Brightness.dark);
+  });
+
   testWidgets('window control glyphs follow native events', (tester) async {
     const channel = MethodChannel('window_manager');
     final messenger = tester.binding.defaultBinaryMessenger;

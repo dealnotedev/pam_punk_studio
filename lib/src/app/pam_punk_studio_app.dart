@@ -40,12 +40,19 @@ Future<void> runPamPunkStudio(List<String> args) async {
     }
   }
 
+  final settings = await pendingSettings;
+  final editor = ClipEditor(
+    key: ObjectKey(settings),
+    settings: settings,
+    initialSource: args.firstOrNull,
+  );
   runApp(
     PamPunkStudioApp(
-      settings: await pendingSettings,
-      source: args.firstOrNull,
+      settings: settings,
       customFrame: customFrame,
-      updateService: Platform.isWindows ? const UpdateService() : null,
+      home: Platform.isWindows
+          ? UpdateNotice(service: const UpdateService(), child: editor)
+          : editor,
     ),
   );
 }
@@ -54,15 +61,21 @@ class PamPunkStudioApp extends StatelessWidget {
   const PamPunkStudioApp({
     super.key,
     required this.settings,
-    this.source,
+    required this.home,
     this.customFrame = false,
-    this.updateService,
   });
 
   final AppSettings settings;
-  final String? source;
+  final Widget home;
   final bool customFrame;
-  final UpdateService? updateService;
+
+  Future<void> _changeTheme(ThemeMode mode) async {
+    try {
+      await settings.setThemeMode(mode);
+    } catch (error) {
+      debugPrint('Could not save the theme: $error');
+    }
+  }
 
   Future<void> _openExportFolder(BuildContext context) async {
     try {
@@ -82,37 +95,35 @@ class PamPunkStudioApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final editor = ClipEditor(
-      key: ObjectKey(settings),
-      settings: settings,
-      initialSource: source,
-    );
-    final service = updateService;
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      onGenerateTitle: (context) => context.l10n.appTitle,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      supportedLocales: AppLocalizations.supportedLocales,
-      themeMode: ThemeMode.dark,
-      theme: Themes.light,
-      darkTheme: Themes.dark,
-      builder: (context, child) => VideoRecycleArea(
-        binLabel: context.l10n.videoRecycleBin,
-        releaseLabel: context.l10n.videoRecycleRelease,
-        child: DesktopFrame(
-          customFrame: customFrame,
-          onOpenExports: Platform.isWindows
-              ? () => _openExportFolder(context)
-              : null,
-          child: child!,
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: settings.themeMode,
+      builder: (context, mode, _) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        onGenerateTitle: (context) => context.l10n.appTitle,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        themeMode: mode,
+        themeAnimationStyle: AnimationStyle.noAnimation,
+        theme: Themes.light,
+        darkTheme: Themes.dark,
+        builder: (context, child) => VideoRecycleArea(
+          binLabel: context.l10n.videoRecycleBin,
+          releaseLabel: context.l10n.videoRecycleRelease,
+          child: DesktopFrame(
+            customFrame: customFrame,
+            themeMode: mode,
+            onThemeModeChanged: _changeTheme,
+            onOpenExports: Platform.isWindows
+                ? () => _openExportFolder(context)
+                : null,
+            child: child!,
+          ),
         ),
+        home: home,
       ),
-      home: service == null
-          ? editor
-          : UpdateNotice(service: service, child: editor),
     );
   }
 }

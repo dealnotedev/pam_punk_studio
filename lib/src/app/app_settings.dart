@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../export/export_speed.dart';
@@ -12,6 +13,7 @@ final class AppSettings {
   AppSettings._(this._foldersReady);
 
   static const _exportSpeedKey = 'export_speed';
+  static const _themeModeKey = 'theme_mode';
   static const _recordingFoldersKey = 'recording_folders';
   static const _hiddenFoldersKey = 'hidden_recording_folders';
 
@@ -23,14 +25,16 @@ final class AppSettings {
 
   SharedPreferencesAsync? _preferences;
   final _exportSpeed = ValueNotifier(ExportSpeed.fast);
+  final _themeMode = ValueNotifier(ThemeMode.system);
+  final _chosenBeforeLoad = <String>{};
   List<String> _recordingFolders = const [];
   Set<String> _hiddenRecordingFolders = const {};
   bool _foldersReady;
-  bool _exportSpeedChosenBeforeLoad = false;
   Future<bool>? _reading;
   Future<void> _pendingWrite = Future.value();
 
   ValueListenable<ExportSpeed> get exportSpeed => _exportSpeed;
+  ValueListenable<ThemeMode> get themeMode => _themeMode;
   List<String> get recordingFolders => _recordingFolders;
   Set<String> get hiddenRecordingFolders => _hiddenRecordingFolders;
   bool get foldersReady => _foldersReady;
@@ -52,7 +56,12 @@ final class AppSettings {
     try {
       final preferences = _preferences ??= SharedPreferencesAsync();
       final values = await preferences.getAll(
-        allowList: {_exportSpeedKey, _recordingFoldersKey, _hiddenFoldersKey},
+        allowList: {
+          _exportSpeedKey,
+          _themeModeKey,
+          _recordingFoldersKey,
+          _hiddenFoldersKey,
+        },
       );
       final hidden = _paths(values[_hiddenFoldersKey]);
       if (hidden == null) {
@@ -66,14 +75,24 @@ final class AppSettings {
       _hiddenRecordingFolders = Set.unmodifiable(hidden);
       _foldersReady = true;
 
-      if (_exportSpeedChosenBeforeLoad) {
-        _exportSpeedChosenBeforeLoad = false;
-        unawaited(_saveExportSpeed(_exportSpeed.value).catchError(_logError));
-      } else {
-        _exportSpeed.value =
-            ExportSpeed.values.asNameMap()[values[_exportSpeedKey]] ??
-            ExportSpeed.fast;
+      void loadChoice<T extends Enum>(
+        String key,
+        ValueNotifier<T> choice,
+        List<T> options,
+      ) {
+        if (_chosenBeforeLoad.remove(key)) {
+          unawaited(
+            _saveChoice(key, choice.value).catchError((Object error) {
+              debugPrint('Could not save $key: $error');
+            }),
+          );
+        } else {
+          choice.value = options.asNameMap()[values[key]] ?? choice.value;
+        }
       }
+
+      loadChoice(_exportSpeedKey, _exportSpeed, ExportSpeed.values);
+      loadChoice(_themeModeKey, _themeMode, ThemeMode.values);
       return true;
     } catch (error) {
       debugPrint('Could not load settings: $error');
@@ -89,21 +108,31 @@ final class AppSettings {
     return null;
   }
 
+  Future<void> setExportSpeed(ExportSpeed speed) =>
+      _setChoice(_exportSpeedKey, _exportSpeed, speed);
+
+  Future<void> setThemeMode(ThemeMode mode) =>
+      _setChoice(_themeModeKey, _themeMode, mode);
+
   /// Applies the choice immediately and saves it in order with other changes.
-  Future<void> setExportSpeed(ExportSpeed speed) {
+  Future<void> _setChoice<T extends Enum>(
+    String key,
+    ValueNotifier<T> choice,
+    T value,
+  ) {
     if (!_foldersReady) {
-      _exportSpeedChosenBeforeLoad = true;
-      _exportSpeed.value = speed;
+      _chosenBeforeLoad.add(key);
+      choice.value = value;
       return Future.value();
     }
 
-    final saved = _saveExportSpeed(speed);
-    _exportSpeed.value = speed;
+    final saved = _saveChoice(key, value);
+    choice.value = value;
     return saved;
   }
 
-  Future<void> _saveExportSpeed(ExportSpeed speed) => _write(() async {
-    await _preferences?.setString(_exportSpeedKey, speed.name);
+  Future<void> _saveChoice(String key, Enum value) => _write(() async {
+    await _preferences?.setString(key, value.name);
   });
 
   Future<void> setRecordingFolders(List<String> folders) {
@@ -134,9 +163,5 @@ final class AppSettings {
       onError: (Object _, StackTrace _) {},
     );
     return writing;
-  }
-
-  static void _logError(Object error) {
-    debugPrint('Could not save the export speed: $error');
   }
 }
