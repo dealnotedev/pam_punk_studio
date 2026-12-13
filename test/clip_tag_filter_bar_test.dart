@@ -1,13 +1,13 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/clip_tag_chip.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/gallery/clip_tag_filter_bar.dart';
 
 void main() {
-  testWidgets('filter controls change matching, remove a tag and clear all', (
+  testWidgets('wide title opens the picker and keeps match and clear actions', (
     tester,
   ) async {
     final actions = <Object>[];
@@ -23,12 +23,11 @@ void main() {
                   actions.add('play'),
             },
             child: ClipTagFilterBar(
-              tags: const ['duo', 'clutch'],
+              tags: const ['duo', 'clutch', 'solo'],
               clipCount: 3,
               matchAll: true,
               onSearch: () => actions.add('search'),
               onMatchAllChanged: actions.add,
-              onRemove: actions.add,
               onClear: () => actions.add('clear'),
             ),
           ),
@@ -37,7 +36,9 @@ void main() {
     );
     expect(find.text('3 clips'), findsOneWidget);
     expect(find.byType(Tooltip), findsNothing);
+    expect(find.byType(ClipTagChip), findsNothing);
     await tester.tap(find.bySemanticsLabel('Search tags').first);
+    await tester.tap(find.text('duo, clutch, solo'));
     expect(
       tester.getSemantics(find.text('Match all')),
       isSemantics(isSelected: true, isInMutuallyExclusiveGroup: true),
@@ -45,75 +46,90 @@ void main() {
     Focus.of(tester.element(find.text('Match any'))).requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    await tester.tap(find.bySemanticsLabel('Remove duo filter'));
     await tester.tap(find.text('Clear all'));
-    expect(actions, ['search', false, 'duo', 'clear']);
+    expect(actions, ['search', 'search', false, 'clear']);
   });
 
-  testWidgets('the compact bar keeps actions visible as long tags scroll', (
+  testWidgets('compact matching sits beside the count only for multiple tags', (
     tester,
   ) async {
-    final removed = <String>[];
-    Future<void> show(
-      List<String> tags, {
-      double width = 300,
-      double scale = 2,
-    }) => tester.pumpWidget(
-      MaterialApp(
-        theme: Themes.dark,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: MediaQuery(
-            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-            child: SizedBox(
-              width: width,
-              child: ClipTagFilterBar(
-                tags: tags,
-                clipCount: 1,
-                matchAll: false,
-                onSearch: () {},
-                onMatchAllChanged: (_) {},
-                onRemove: removed.add,
-                onClear: () {},
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    const long = 'The final comeback in a long match';
-    await show(const [long]);
-    expect(find.text('Match all'), findsNothing);
+    final actions = <Object>[];
+    await _showCompact(tester, const ['duo'], actions);
     expect(find.text('1 clip'), findsOneWidget);
+    expect(find.text('Match any'), findsNothing);
     expect(find.byType(Tooltip), findsNothing);
-    expect(
-      find.bySemanticsLabel('Remove $long filter').hitTestable(),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Clear all'), findsNothing);
+    await tester.tap(find.text('duo'));
 
-    await show(const [long, 'duo', 'ranked', 'solo']);
-    expect(find.byType(Tooltip), findsNothing);
-    final clear = find.bySemanticsLabel('Clear all');
-    final clearPosition = tester.getCenter(clear);
-    await tester.drag(
-      find.text(long),
-      const Offset(-700, 0),
-      kind: PointerDeviceKind.mouse,
+    await _showCompact(tester, const ['duo', 'solo'], actions);
+    expect(find.bySemanticsLabel('Clear all'), findsNothing);
+    expect(find.byTooltip('Show menu'), findsNothing);
+    expect(find.text('Match all'), findsNothing);
+    expect(
+      tester.getCenter(find.text('1 clip')).dy,
+      closeTo(tester.getCenter(find.text('Match any')).dy, 1),
     );
+    await tester.tap(find.text('duo, solo'));
+    await tester.tap(find.text('Match any'));
     await tester.pumpAndSettle();
-    expect(tester.getCenter(clear), clearPosition);
+    await tester.tap(find.text('Match all'));
+    await tester.pumpAndSettle();
+    expect(actions, ['search', 'search', true]);
+  });
+
+  testWidgets('compact title preserves the hidden count and full tag names', (
+    tester,
+  ) async {
+    final actions = <Object>[];
+    await _showCompact(tester, const ['a', 'b', 'c'], actions);
+    expect(find.text('a'), findsOneWidget);
+    expect(find.textContaining('+2'), findsOneWidget);
+    expect(find.bySemanticsLabel('a, b, c'), findsOneWidget);
+
+    const long = 'The final comeback in a long match';
+    await _showCompact(tester, const [long, 'solo'], actions);
+    expect(find.textContaining('+1'), findsOneWidget);
+    await tester.tap(find.textContaining('+1'));
+
+    await _showCompact(
+      tester,
+      const [long, 'duo', 'ranked', 'solo'],
+      actions,
+      scale: 2,
+    );
+    expect(find.textContaining('+3').hitTestable(), findsOneWidget);
     expect(find.text('Match any').hitTestable(), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Remove solo filter'));
-    expect(removed, ['solo']);
-    expect(tester.takeException(), isNull);
-
-    await show(const ['duo', 'solo'], width: 640, scale: 1.25);
-    await tester.pumpAndSettle();
-    expect(
-      find.bySemanticsLabel('Remove duo filter').hitTestable(),
-      findsOneWidget,
-    );
+    await tester.tap(find.text(long));
+    expect(actions, ['search', 'search']);
     expect(tester.takeException(), isNull);
   });
 }
+
+Future<void> _showCompact(
+  WidgetTester tester,
+  List<String> tags,
+  List<Object> actions, {
+  double scale = 1,
+}) => tester.pumpWidget(
+  MaterialApp(
+    theme: Themes.dark,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+        child: SizedBox(
+          width: 300,
+          child: ClipTagFilterBar(
+            tags: tags,
+            clipCount: 1,
+            matchAll: false,
+            onSearch: () => actions.add('search'),
+            onMatchAllChanged: actions.add,
+            onClear: () => actions.add('clear'),
+          ),
+        ),
+      ),
+    ),
+  ),
+);

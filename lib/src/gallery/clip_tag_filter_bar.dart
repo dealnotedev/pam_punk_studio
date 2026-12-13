@@ -1,11 +1,10 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
-import '../app/ui/clip_tag_chip.dart';
+import '../app/ui/menu.dart';
 import 'gallery_section_header.dart';
 import 'gallery_toggle.dart';
 
@@ -18,7 +17,6 @@ class ClipTagFilterBar extends StatelessWidget {
     required this.matchAll,
     required this.onSearch,
     required this.onMatchAllChanged,
-    required this.onRemove,
     required this.onClear,
   });
 
@@ -28,24 +26,16 @@ class ClipTagFilterBar extends StatelessWidget {
   final bool matchAll;
   final VoidCallback? onSearch;
   final ValueChanged<bool>? onMatchAllChanged;
-  final ValueChanged<String>? onRemove;
   final VoidCallback? onClear;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final single = untagged ? l10n.clipTagUntagged : tags.singleOrNull;
-    final matching = single != null
-        ? null
-        : GalleryToggle<bool>(
-            label: l10n.clipTagSearch,
-            value: matchAll,
-            onChanged: onMatchAllChanged,
-            options: [
-              GalleryToggleOption(true, l10n.clipTagMatchAll),
-              GalleryToggleOption(false, l10n.clipTagMatchAny),
-            ],
-          );
+    final multiple = tags.length > 1;
+    final count = Semantics(
+      liveRegion: true,
+      child: Text(l10n.clipTagFilterCount(clipCount)),
+    );
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
@@ -57,36 +47,46 @@ class ClipTagFilterBar extends StatelessWidget {
           final inline =
               constraints.maxWidth >= 640 &&
               constraints.maxWidth >= 56 * textSize;
-          final clear = Semantics(
-            label: switch (single) {
-              _ when !compact => null,
-              null => l10n.clipTagClearAll,
-              _ => l10n.clipTagRemoveFilter(single),
-            },
-            child: CustomButton(
-              style: CustomButtonStyle.secondary,
-              prefixIcon: PunkGlyph.close,
-              text: compact ? '' : l10n.clipTagClearAll,
-              padding: compact ? const EdgeInsets.all(7) : null,
-              onTap: onClear,
-            ),
-          );
+          final matching = multiple && !compact
+              ? GalleryToggle<bool>(
+                  label: l10n.clipTagSearch,
+                  value: matchAll,
+                  onChanged: onMatchAllChanged,
+                  options: [
+                    GalleryToggleOption(true, l10n.clipTagMatchAll),
+                    GalleryToggleOption(false, l10n.clipTagMatchAny),
+                  ],
+                )
+              : null;
           return GallerySectionHeader(
             icon: untagged ? PunkGlyph.untagged : PunkGlyph.tag,
             iconLabel: l10n.clipTagSearch,
             onIconTap: onSearch,
-            title: single == null ? _tagChips(context) : Text(single),
-            subtitle: Semantics(
-              liveRegion: true,
-              child: Text(l10n.clipTagFilterCount(clipCount)),
+            title: InkWell(
+              onTap: onSearch,
+              borderRadius: BorderRadius.circular(4),
+              child: multiple
+                  ? _TagNames(tags: tags, compact: compact)
+                  : Text(untagged ? l10n.clipTagUntagged : tags.single),
             ),
-            trailing: matching != null && inline
-                ? Row(
+            subtitle: compact && multiple
+                ? _compactSubtitle(context, count)
+                : count,
+            trailing: compact
+                ? null
+                : Row(
                     mainAxisSize: MainAxisSize.min,
                     spacing: 8,
-                    children: [matching, clear],
-                  )
-                : clear,
+                    children: [
+                      if (inline && matching != null) matching,
+                      CustomButton(
+                        style: CustomButtonStyle.secondary,
+                        prefixIcon: PunkGlyph.close,
+                        text: l10n.clipTagClearAll,
+                        onTap: onClear,
+                      ),
+                    ],
+                  ),
             below: inline ? null : matching,
           );
         },
@@ -94,36 +94,81 @@ class ClipTagFilterBar extends StatelessWidget {
     );
   }
 
-  Widget _tagChips(BuildContext context) {
-    final scroll = ScrollConfiguration.of(context);
-    final remove = onRemove;
-    return ScrollConfiguration(
-      behavior: scroll.copyWith(
-        dragDevices: {...scroll.dragDevices, PointerDeviceKind.mouse},
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+  Widget _compactSubtitle(BuildContext context, Widget count) {
+    final l10n = context.l10n;
+    final menu = ListenerMenu<bool>.inline(
+      label: matchAll ? l10n.clipTagMatchAll : l10n.clipTagMatchAny,
+      onSelected: onMatchAllChanged,
+      items: [
+        ListenerMenuItem(
+          value: true,
+          label: l10n.clipTagMatchAll,
+          checked: matchAll,
+        ),
+        ListenerMenuItem(
+          value: false,
+          label: l10n.clipTagMatchAny,
+          checked: !matchAll,
+        ),
+      ],
+    );
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      children: [
+        count,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            const ExcludeSemantics(child: Text('·')),
+            Flexible(child: menu),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _TagNames extends StatelessWidget {
+  const _TagNames({required this.tags, required this.compact});
+
+  final List<String> tags;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final names = tags.join(', ');
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!compact || tags.length == 2) {
+          final painter = TextPainter(
+            text: TextSpan(
+              text: names,
+              style: DefaultTextStyle.of(context).style,
+            ),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 1,
+            ellipsis: '…',
+          )..layout(maxWidth: constraints.maxWidth);
+          final fits = !painter.didExceedMaxLines;
+          painter.dispose();
+          if (fits) return Text(names);
+        }
+        // Reserve the count even if the first tag itself has to be shortened.
+        return Semantics(
+          label: names,
+          excludeSemantics: true,
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: 6,
             children: [
-              for (final tag in tags)
-                ConstrainedBox(
-                  key: ValueKey(tag),
-                  constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth.clamp(0, 190),
-                  ),
-                  child: ClipTagChip.removable(
-                    label: tag,
-                    removeLabel: context.l10n.clipTagRemoveFilter(tag),
-                    onRemove: remove == null ? null : () => remove(tag),
-                  ),
-                ),
+              Flexible(child: Text(tags.first)),
+              Text(' +${tags.length - 1}'),
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

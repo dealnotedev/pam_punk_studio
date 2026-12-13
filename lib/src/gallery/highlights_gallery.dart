@@ -1053,6 +1053,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     }
   }
 
+  void _clearTagFilters() => _changeFilter(_filter.clear);
+
   Widget _buildFilterBar() => ClipTagFilterBar(
     tags: _filter.tags,
     untagged: _filter.untagged,
@@ -1060,8 +1062,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     clipCount: _filter.results.length,
     matchAll: _filter.matchAll,
     onMatchAllChanged: widget.enabled ? _changeMatchMode : null,
-    onRemove: widget.enabled ? _toggleTag : null,
-    onClear: widget.enabled ? () => _changeFilter(_filter.clear) : null,
+    onClear: widget.enabled ? _clearTagFilters : null,
   );
 
   Widget _buildHeader(BuildContext context) {
@@ -1122,6 +1123,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                     selectedKeys: _filter.selectedKeys,
                     untagged: _filter.untagged,
                     untaggedCount: _filter.untaggedCount,
+                    onClear: widget.enabled && _filter.active
+                        ? _clearTagFilters
+                        : null,
                     onToggleUntagged: widget.enabled
                         ? () => _changeFilter(_filter.toggleUntagged)
                         : null,

@@ -25,8 +25,19 @@ class ListenerMenu<T> extends StatelessWidget {
     this.label,
     this.icon,
     this.tooltip,
-  }) : assert(label != null || icon != null);
+  }) : _inline = false,
+       assert(label != null || icon != null);
 
+  const ListenerMenu.inline({
+    super.key,
+    required this.items,
+    required String this.label,
+    this.onSelected,
+  }) : _inline = true,
+       icon = null,
+       tooltip = '';
+
+  final bool _inline;
   final List<ListenerMenuItem<T>> items;
   final ValueChanged<T>? onSelected;
   final String? label;
@@ -100,13 +111,17 @@ class ListenerMenu<T> extends StatelessWidget {
       ],
       child: Ink(
         decoration: BoxDecoration(
-          color: label == null ? Colors.transparent : theme.accentSubtle,
+          color: _inline || label == null
+              ? Colors.transparent
+              : theme.accentSubtle,
           borderRadius: radius,
         ),
         child: Opacity(
           opacity: enabled ? 1 : 0.45,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            padding: _inline
+                ? const EdgeInsets.symmetric(vertical: 2)
+                : const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -119,12 +134,12 @@ class ListenerMenu<T> extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: _inline ? FontWeight.w600 : FontWeight.w500,
                         color: color,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  SizedBox(width: _inline ? 2 : 6),
                   PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
                 ],
               ],

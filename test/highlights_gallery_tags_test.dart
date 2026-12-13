@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
-import 'package:pam_punk_studio/src/app/ui/clip_tag_chip.dart';
 import 'package:pam_punk_studio/src/app/ui/ripple_icon.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
@@ -44,7 +43,11 @@ void main() {
       final first = tester.getTopLeft(card(29));
       final right = tester.getTopRight(card(rightmost)).dx;
       expect(tester.getTopLeft(search).dx, closeTo(first.dx, .01));
-      expect(tester.getTopRight(clear).dx, closeTo(right, .01));
+      if (width == 300) {
+        expect(clear, findsNothing);
+      } else {
+        expect(tester.getTopRight(clear).dx, closeTo(right, .01));
+      }
       expect(first.dy, greaterThan(bar.bottom));
       expect(
         tester.getTopLeft(find.text('Untagged')).dx,
@@ -61,7 +64,7 @@ void main() {
       controller.jumpTo(0);
       await tester.pumpAndSettle();
       expect(tester.getRect(filters), bar);
-      expect(clear.hitTestable(), findsOneWidget);
+      expect(search.hitTestable(), findsOneWidget);
     }
     controller.jumpTo(controller.position.maxScrollExtent);
     await tester.pumpAndSettle();
@@ -73,10 +76,12 @@ void main() {
       greaterThanOrEqualTo(tester.getTopLeft(scroll).dy),
     );
     expect(card(0).hitTestable(), findsOneWidget);
-    expect(clear.hitTestable(), findsNothing);
+    expect(clear, findsNothing);
     controller.jumpTo(0);
     await tester.pumpAndSettle();
-    await tester.tap(clear);
+    await tester.tap(find.text('Untagged'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear all'));
     await tester.pumpAndSettle();
     expect(filters, findsNothing);
     selection.value = null;
@@ -124,9 +129,7 @@ void main() {
       tester.getCenter(title).dy,
       lessThan(tester.getCenter(find.text('2 clips')).dy),
     );
-    await tester.tap(
-      find.descendant(of: header, matching: find.byType(RippleIcon)),
-    );
+    await tester.tap(title);
     await tester.pumpAndSettle();
     expect(find.text('Frequently used'), findsOneWidget);
     await tester.tap(find.text('Untagged'));
@@ -242,17 +245,21 @@ void main() {
       await _search(tester, 'clutch');
       expect(find.text('1 clip'), findsOneWidget);
       expect(find.text('Both.mp4'), findsOneWidget);
-      final compactFilters = find.byType(ClipTagFilterBar);
-      final chips = find.descendant(
-        of: compactFilters,
-        matching: find.byType(ClipTagChip),
-      );
-      expect(
-        tester.getCenter(find.text('1 clip')).dy,
-        greaterThan(tester.getCenter(chips.first).dy),
-      );
+      expect(find.text('Duo, Clutch'), findsOneWidget);
+      expect(find.text('Clear all'), findsNothing);
+      expect(find.text('Match any'), findsNothing);
+      await tester.tap(find.text('Match all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Match any'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 clips'), findsOneWidget);
+      expect(find.text('Match all'), findsNothing);
       tester.view.physicalSize = const Size(1250, 960);
       await tester.pumpAndSettle();
+      expect(find.text('Duo, Clutch'), findsOneWidget);
+      expect(find.text('Match all'), findsOneWidget);
+      expect(find.text('Match any'), findsOneWidget);
+      expect(find.text('3 clips'), findsOneWidget);
       await tester.tap(find.text('Clear all'));
       await tester.pumpAndSettle();
       expect(controller.offset, closeTo(position, .01));
@@ -321,9 +328,11 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(ClipTagFilterBar),
-          matching: find.bySemanticsLabel('Remove Favorite filter'),
+          matching: find.text('Favorite'),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear all'));
       await tester.pumpAndSettle();
       expect(card.hitTestable(), findsOneWidget);
       selection.value = null;

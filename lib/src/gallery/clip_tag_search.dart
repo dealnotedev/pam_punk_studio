@@ -23,6 +23,7 @@ class ClipTagSearch extends StatefulWidget {
     required this.untagged,
     required this.onToggleUntagged,
     required this.onToggle,
+    this.onClear,
   });
 
   final bool compact;
@@ -33,6 +34,7 @@ class ClipTagSearch extends StatefulWidget {
   final bool untagged;
   final VoidCallback? onToggleUntagged;
   final ValueChanged<String>? onToggle;
+  final VoidCallback? onClear;
 
   @override
   State<ClipTagSearch> createState() => _ClipTagSearchState();
@@ -113,7 +115,8 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
     _active = -1;
     _matches = const [];
     _text.clear();
-    _input.unfocus();
+    // Focus can also be on Clear all when the popup closes.
+    widget.focusNode.unfocus();
   }
 
   bool _canChoose(ClipTagSuggestion? tag) =>
@@ -260,16 +263,20 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
             widthFactor: 1,
             heightFactor: 1,
             child: open
-                ? RippleIcon(
-                    tooltip: MaterialLocalizations.of(context)
-                        .closeButtonTooltip,
-                    size: 15,
-                    padding: 5,
-                    onTap: _menu.close,
-                    iconWidget: PunkIcon(
-                      PunkGlyph.close,
+                ? ExcludeFocusTraversal(
+                    // Escape closes the picker. Tab goes straight to Clear all.
+                    excluding: widget.compact && widget.onClear != null,
+                    child: RippleIcon(
+                      tooltip: MaterialLocalizations.of(context)
+                          .closeButtonTooltip,
                       size: 15,
-                      color: theme.textColorSecondary,
+                      padding: 5,
+                      onTap: _menu.close,
+                      iconWidget: PunkIcon(
+                        PunkGlyph.close,
+                        size: 15,
+                        color: theme.textColorSecondary,
+                      ),
                     ),
                   )
                 : Container(
@@ -331,7 +338,7 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
                 if (widget.compact)
                   Padding(
                     padding: _menuPadding.copyWith(bottom: 0),
-                    child: _field(context),
+                    child: _compactSearch(context),
                   ),
                 Flexible(child: _results(context)),
               ],
@@ -340,6 +347,34 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
         ),
       ),
     );
+  }
+
+  Widget _compactSearch(BuildContext context) {
+    if (widget.onClear == null) return _field(context);
+    return Row(
+      spacing: 8,
+      children: [
+        Expanded(child: _field(context)),
+        TextFieldTapRegion(
+          groupId: _menu,
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _menu.close,
+              const SingleActivator(LogicalKeyboardKey.space): _clear,
+            },
+            child: TextButton(
+              onPressed: _clear,
+              child: Text(context.l10n.clipTagClearAll),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _clear() {
+    _menu.close();
+    widget.onClear?.call();
   }
 
   Widget _results(BuildContext context) {

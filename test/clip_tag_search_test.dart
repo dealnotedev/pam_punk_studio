@@ -162,6 +162,70 @@ void main() {
     expect(changes, ['Duo']);
   });
 
+  testWidgets('compact Clear all stays visible while searching and scrolling', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(300, 200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var clears = 0;
+    final focus = await _showSearch(
+      tester,
+      compact: true,
+      selectedKeys: const {'duo', 'solo'},
+      onClear: () => clears++,
+      onToggle: (_) => fail('Clearing should not toggle a tag'),
+    );
+    focus.requestFocus();
+    await tester.pumpAndSettle();
+    final clear = find.text('Clear all');
+    final field = find.byType(TextField);
+    final top = tester.getTopLeft(clear);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(find.text('Clutch').hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(clear), top);
+    await tester.enterText(field, 'no matches');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching tags'), findsOneWidget);
+    expect(tester.getTopLeft(clear), top);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(clears, 1);
+    expect(field, findsNothing);
+  });
+
+  testWidgets('keyboard users can clear Untagged in the compact picker', (
+    tester,
+  ) async {
+    var clears = 0;
+    final focus = await _showSearch(
+      tester,
+      compact: true,
+      untagged: true,
+      onClear: () => clears++,
+      onToggle: (_) => fail('Clearing should not toggle a tag'),
+    );
+    for (final key in [
+      LogicalKeyboardKey.escape,
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.space,
+    ]) {
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(find.text('Clear all'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      if (key == LogicalKeyboardKey.escape) expect(clears, 0);
+    }
+    expect(clears, 2);
+  });
+
   testWidgets('keyboard navigation keeps matching tags visible', (
     tester,
   ) async {
@@ -270,6 +334,8 @@ Future<FocusNode> _showSearch(
   WidgetTester tester, {
   required ValueChanged<String> onToggle,
   bool compact = false,
+  Set<String> selectedKeys = const {'duo'},
+  VoidCallback? onClear,
   bool untagged = false,
   int untaggedCount = 0,
   VoidCallback? onToggleUntagged,
@@ -308,7 +374,8 @@ Future<FocusNode> _showSearch(
                       compact: compact,
                       focusNode: focus,
                       suggestions: suggestions,
-                      selectedKeys: untagged ? const {} : const {'duo'},
+                      selectedKeys: untagged ? const {} : selectedKeys,
+                      onClear: onClear,
                       untagged: untagged,
                       untaggedCount: untaggedCount,
                       onToggleUntagged: onToggleUntagged ?? () {},
