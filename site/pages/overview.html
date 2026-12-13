@@ -3,7 +3,7 @@
     <div class="pitch">
       <div class="eyebrow">Gameplay clip editor</div>
       <h1>Your best plays,<br><em>ready to share.</em></h1>
-      <p>Browse your recordings, tag your favorites and trim highlights frame by frame. Export clips right on your PC.</p>
+      <p>Find a play by tag across your recording folders. Trim the highlight frame by frame and export an MP4 right on your PC.</p>
       <div class="actions">
         <a class="button" href="https://github.com/dealnotedev/pam_punk_studio/releases/latest/download/Release.zip">
           <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>
@@ -26,6 +26,7 @@
             <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"/></svg>Gallery
           </a>
         </div>
+        <a class="theme-link" href="#themes">Themes <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v16m-6-6 6 6 6-6"/></svg></a>
         <a class="expand" href="assets/editor.png" aria-label="Enlarge screenshot" title="Enlarge screenshot">
           <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
         </a>
@@ -52,7 +53,61 @@
       <p>Use your GPU for speed or your CPU for detail. Save each clip separately and keep the original intact.</p>
     </a>
   </section>
-  <section class="sharing" aria-labelledby="sharing-title">
+  <section class="showcase-row" id="tags" aria-labelledby="tags-title">
+    <div>
+      <div class="eyebrow">Gallery search</div>
+      <h2 id="tags-title">Find clips by tag</h2>
+      <p>Remember the play but forgot the filename? Click a tag on a thumbnail or press <kbd>Ctrl</kbd> + <kbd>F</kbd> in the gallery to search across folders.</p>
+      <p>Looking for a clutch play with a teammate? Try <strong>Match all</strong> with <strong>duo</strong> and <strong>clutch</strong>. Switch to <strong>Match any</strong> to see more clips.</p>
+      <a class="start" href="guide/index.html#tags">How to filter your gallery <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10h16m-6-6 6 6-6 6"/></svg></a>
+    </div>
+    <fieldset class="tag-demo">
+      <legend>Sample gallery</legend>
+      <div class="segments">
+        <label><input type="radio" name="match" value="all" checked><span>Match all</span></label>
+        <label><input type="radio" name="match" value="any"><span>Match any</span></label>
+      </div>
+      <ul class="clips" aria-label="Tags on each sample clip">
+        <li><span>duo</span></li>
+        <li><span>duo</span> <span class="clutch">clutch</span></li>
+        <li><span class="clutch">clutch</span></li>
+      </ul>
+      <output>
+        <span>1 clip has both tags.</span>
+        <span>All 3 clips have at least one of the tags.</span>
+      </output>
+    </fieldset>
+  </section>
+  <section class="showcase-row" id="themes" aria-labelledby="themes-title">
+    <div>
+      <div class="eyebrow">App appearance</div>
+      <h2 id="themes-title">Light or dark?</h2>
+      <p>Keep <strong>System</strong> to follow Windows, or use the theme button in the title bar to choose <strong>Light</strong> or <strong>Dark</strong>. Pam Punk Studio remembers your choice.</p>
+      <p hidden class="drag-hint">Drag across the gallery to compare both themes.</p>
+    </div>
+    <figure class="comparison">
+      <div class="split">
+        <img src="assets/gallery-light.png" width="1752" height="1050" loading="lazy" alt="Six tagged clips in the light gallery with white cards on a lavender background">
+        <img src="assets/gallery-dark.png" width="1752" height="1050" loading="lazy" alt="Six tagged clips in the dark gallery with indigo cards on a navy background">
+        <input hidden type="range" min="0" max="100" value="50" aria-label="Light theme coverage">
+        <span class="divider" aria-hidden="true"></span>
+      </div>
+      <noscript>
+        <a href="assets/gallery-light.png">View light theme</a> · <a href="assets/gallery-dark.png">View dark theme</a>
+      </noscript>
+      <figcaption hidden>
+        <div class="switch" role="group" aria-label="Gallery theme preview">
+          <button type="button" value="100">Light</button>
+          <button type="button" value="50" title="Center the divider">Compare</button>
+          <button type="button" value="0">Dark</button>
+        </div>
+        <button type="button" class="expand" aria-label="Enlarge theme comparison" title="Enlarge theme comparison">
+          <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
+        </button>
+      </figcaption>
+    </figure>
+  </section>
+  <section class="showcase-row" aria-labelledby="sharing-title">
     <div>
       <div class="eyebrow">Private testing</div>
       <h2 id="sharing-title">Post to TikTok</h2>
@@ -63,7 +118,7 @@
     <fieldset class="framing">
       <legend>Preview the crop</legend>
       <div class="sample" role="img" aria-label="A gameplay scene with the center of the action inside the selected frame"></div>
-      <div class="formats">
+      <div class="segments formats">
         <label><input type="radio" name="format" value="original"><span>Original</span></label>
         <label><input type="radio" name="format" value="square"><span>1:1</span></label>
         <label><input type="radio" name="format" value="vertical" checked><span>9:16</span></label>

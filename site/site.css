@@ -30,6 +30,7 @@
   background: var(--ink);
 }
 * { box-sizing: border-box }
+[hidden] { display: none !important }
 body, figure, h1, h2, p { margin: 0 }
 body { min-height: 100vh; display: flex; flex-direction: column }
 main { flex: 1 }
@@ -42,7 +43,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .skip:focus { left: 12px; top: 10px; padding: 12px; z-index: 2; background: var(--ink) }
 header, footer { background: #0d0d1e }
 header { border-bottom: 1px solid var(--line) }
-.top, .foot, nav, .brand, .github, .actions, .start, .button, .switch, .switch a, figcaption {
+.top, .foot, nav, .brand, .github, .actions, .start, .button, .switch, .switch a, .theme-link, figcaption {
   display: flex;
   align-items: center;
 }
@@ -161,25 +162,30 @@ h1 em { color: var(--lime) }
   box-shadow: 0 25px 60px #03031499, 0 0 0 1px #a493df91, 0 0 45px #7140f544;
   cursor: zoom-in;
 }
-.screen img, dialog img { width: 100%; height: 100%; display: block; object-fit: contain }
+.screen img, dialog > img { width: 100%; height: 100%; display: block; object-fit: contain }
 .screen:hover { box-shadow: 0 25px 60px #03031499, 0 0 0 1px var(--violet), 0 0 45px #7140f566 }
 figcaption { justify-content: center; position: relative; margin-top: 17px; color: var(--muted) }
 .switch { gap: 5px }
-.switch a { gap: 8px; font-size: .95rem; font-weight: 700; padding: 8px 15px; border-radius: 5px }
-.switch a[aria-current] { color: var(--paper); background: #2a2649; box-shadow: inset 0 0 0 1px #594b86 }
+.comparison button { cursor: pointer; border: 0; color: inherit; background: transparent; font: inherit }
+.comparison button:hover { color: var(--lime) }
+.switch :is(a, button), .theme-link { gap: 8px; font-size: .95rem; font-weight: 700; padding: 8px 15px; border-radius: 5px }
+.switch a[aria-current], .switch button[aria-pressed="true"] { color: var(--paper); background: #2a2649; box-shadow: inset 0 0 0 1px #7961ba }
 .switch a[aria-current] svg { color: var(--violet) }
-.expand, dialog button { display: grid; place-items: center; width: 40px; height: 40px; position: absolute; right: 0 }
+.theme-link { gap: 5px }
+.theme-link svg { color: var(--violet); width: 16px }
+.expand, dialog form button { display: grid; place-items: center; width: 40px; height: 40px; position: absolute; right: 0 }
 .expand svg { width: 23px; height: 23px }
 dialog { background: transparent; border: 0; padding: 0; width: min(94vw, 116vh); overflow: visible }
 dialog::backdrop { background: #040411ee }
-dialog button {
+dialog form button {
   cursor: pointer;
   color: white;
+  z-index: 1;
   top: 0;
   background: var(--ink);
   border: 1px solid var(--violet);
 }
-dialog img { height: auto; max-height: 90vh }
+dialog > img { height: auto; max-height: 90vh }
 body:has(dialog[open]) { overflow: hidden }
 .ruler {
   height: 17px;
@@ -206,8 +212,8 @@ body:has(dialog[open]) { overflow: hidden }
 h2 { font-size: 1.48rem; letter-spacing: -.025em; line-height: 1.32 }
 .features p { grid-column: 2; margin-top: 9px; color: var(--muted); line-height: 1.6 }
 
-/* The format selector uses the same gameplay still as the editor above. */
-.sharing {
+/* Interactive examples */
+.showcase-row {
   border-top: 1px solid var(--line);
   padding-block: clamp(42px,5vw,80px);
   display: grid;
@@ -215,11 +221,131 @@ h2 { font-size: 1.48rem; letter-spacing: -.025em; line-height: 1.32 }
   align-items: center;
   gap: 7%;
 }
-.sharing h2 { font-size: clamp(2rem,3.5vw,3.4rem); margin-top: 12px; letter-spacing: -.045em }
-.sharing p { max-width: 32em; color: var(--muted); font-size: 1.1rem; margin-top: .9em }
-.sharing .start { width: fit-content; margin-top: 16px }
-.framing { min-width: 0; padding: 0; margin: 0; border: 0 }
-.framing legend { font-weight: 700; padding: 0 0 12px }
+.showcase-row h2 { font-size: clamp(2rem,3.5vw,3.4rem); margin-top: 12px; letter-spacing: -.045em }
+.showcase-row p { max-width: 32em; color: var(--muted); font-size: 1.1rem; margin-top: .9em }
+.showcase-row .start { width: fit-content; margin-top: 16px }
+.showcase-row fieldset { min-width: 0; padding: 0; margin: 0; border: 0 }
+.showcase-row legend { font-weight: 700; padding: 0 0 12px }
+.segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border: 1px solid #454064;
+  border-radius: 6px;
+  padding: 3px;
+  background: #101126;
+}
+.segments label { position: relative; cursor: pointer }
+.segments input { position: absolute; opacity: 0 }
+.segments span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  color: var(--muted);
+  border-radius: 4px;
+  font-weight: 700;
+}
+.segments label:hover span { color: var(--paper) }
+.segments input:focus-visible + span { outline: 3px solid var(--cyan); outline-offset: 2px }
+.segments input:checked + span { background: #2a2649; color: var(--paper); box-shadow: inset 0 0 0 1px #7961ba }
+
+/* The three stills are taken from the gallery screenshot. */
+.clips {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(6px, 1vw, 14px);
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 12px;
+}
+.clips li {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 6px;
+  background: #1f213e;
+  border-radius: 7px;
+  overflow: hidden;
+  padding-bottom: 10px;
+}
+.clips li::before {
+  content: '';
+  width: 100%;
+  aspect-ratio: 16/9;
+  margin-bottom: 4px;
+  background: #181a35 url('gallery-dark.png') 50% 33.7% / 560% auto no-repeat;
+}
+.clips li:nth-child(2)::before { background-position: 16.65% 76% }
+.clips li:last-child::before { background-position: 83.35% 33.7% }
+.clips span {
+  padding: 1px 8px;
+  font-size: .91rem;
+  font-weight: 700;
+  background: #513862;
+  clip-path: polygon(0 0,calc(100% - 6px) 0,100% 6px,100% 100%,0 100%);
+}
+.clips .clutch { background: #254747 }
+.clips span:first-child { margin-left: 10px }
+.tag-demo output { color: var(--lime); font-weight: 700 }
+.tag-demo:has([value="all"]:checked) li:not(:nth-child(2)) { background: #16162c }
+.tag-demo:has([value="all"]:checked) li:not(:nth-child(2))::before { opacity: .27; filter: grayscale(1) }
+.tag-demo:has([value="all"]:checked) output span:last-child,
+.tag-demo:has([value="any"]:checked) output span:first-child { display: none }
+
+/* Both gallery renders share a viewport. Only the dark layer is clipped. */
+.split {
+  display: grid;
+  position: relative;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px #594b86, 0 16px 40px #03031466;
+}
+.split img { grid-area: 1 / 1; width: 100%; height: auto; border-radius: inherit }
+.split img + img { clip-path: inset(0 0 0 var(--light, 50%)) }
+.split input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.split:has(:focus-visible) { outline: 3px solid var(--cyan); outline-offset: 5px }
+.divider {
+  position: absolute;
+  inset-block: 0;
+  left: var(--light, 50%);
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: 3px;
+  background: var(--lime);
+  box-shadow: 0 0 4px #0b0b19;
+}
+.split input:not([hidden]) + .divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 38px;
+  height: 42px;
+  border-radius: 7px;
+  background: repeating-linear-gradient(90deg,var(--ink) 0 2px,transparent 2px 5px) center / 12px 16px no-repeat var(--lime);
+  box-shadow: 0 2px 14px #03031477;
+}
+.comparison { min-width: 0 }
+.comparison noscript { display: block; text-align: center; margin-top: 16px; color: var(--cyan) }
+dialog:has(.comparison) { width: min(94vw, 130vh, (100dvh - 88px) * 1.668) }
+dialog:has(.comparison) form button { top: auto; bottom: 0; border-radius: 5px }
+@media (min-width: 881px) {
+  #themes { grid-template-columns: 56% 1fr }
+  #themes .comparison { grid-area: 1 / 1 }
+}
+
+/* The format selector uses the same gameplay still as the editor above. */
 .sample {
   aspect-ratio: 16/9;
   background: #191933 url('editor.png') 74% 30.5% / 176.875% auto no-repeat;
@@ -237,33 +363,10 @@ h2 { font-size: 1.48rem; letter-spacing: -.025em; line-height: 1.32 }
 }
 .framing:has([value="square"]:checked) .sample::after { width: 56.25% }
 .framing:has([value="vertical"]:checked) .sample::after { width: 31.640625% }
-.formats {
-  margin-top: 12px;
-  display: grid;
-  grid-template-columns: repeat(3,1fr);
-  border: 1px solid #454064;
-  border-radius: 6px;
-  padding: 3px;
-  background: #101126;
-}
-.formats label { position: relative; cursor: pointer }
-.formats input { position: absolute; opacity: 0 }
-.formats span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 42px;
-  color: var(--muted);
-  border-radius: 4px;
-  font-weight: 700;
-}
+.formats { margin-top: 12px }
 .formats span::before { content: ''; width: 16px; height: 9px; border: 2px solid currentColor; border-radius: 3px }
 .formats [value="square"] + span::before { width: 13px; height: 13px }
 .formats [value="vertical"] + span::before { width: 9px; height: 16px }
-.formats label:hover span { color: var(--paper) }
-.formats input:focus-visible + span { outline: 3px solid var(--cyan); outline-offset: 2px }
-.formats input:checked + span { background: #2a2649; color: var(--paper); box-shadow: inset 0 0 0 1px #7961ba }
 .formats input:checked + span::before { color: var(--violet) }
 
 /* Guide, support and policies */
@@ -311,6 +414,7 @@ article.tiktok { max-width: 1000px }
   .features { gap: 3% }
   .button { padding: 14px 17px; font-size: 1rem }
   .pitch p { font-size: 1.02rem }
+  .switch :is(a, button), .theme-link { padding-inline: 11px }
 }
 @media (max-width: 880px) {
   .wrap { width: 88% }
@@ -327,8 +431,8 @@ article.tiktok { max-width: 1000px }
   .showcase { width: min(100%,640px); margin-inline: auto }
   .features { grid-template-columns: 1fr; gap: 28px; max-width: 550px; margin-inline: auto }
   .features p { margin-top: 5px }
-  .sharing { grid-template-columns: 1fr; gap: 24px; max-width: 550px; margin-inline: auto }
-  .sharing p { font-size: 1rem }
+  .showcase-row { grid-template-columns: 1fr; gap: 24px; max-width: 550px; margin-inline: auto }
+  .showcase-row p { font-size: 1rem }
   .walkthrough { gap: 4% }
   .foot { flex-direction: column; padding-block: 34px; gap: 14px }
   .foot nav { justify-content: center }
@@ -349,12 +453,21 @@ article.tiktok { max-width: 1000px }
   .start { font-size: .95rem; gap: 6px }
   .system { font-size: .8rem; margin-top: 12px }
   .system span { padding: 0 2px }
-  .switch a { font-size: .88rem; padding: 9px 11px }
+  .switch :is(a, button), .theme-link { font-size: .88rem; padding: 9px 11px }
   .foot nav { gap: 0 18px }
   .features a { column-gap: 11px }
   .features h2 { font-size: 1.3rem }
   .walkthrough { grid-template-columns: 1fr; gap: 28px }
   .walkthrough > a { width: min(100%, 348px); justify-self: center }
+}
+@media (max-width: 500px) {
+  figcaption { justify-content: start }
+  .showcase .switch svg { display: none }
+  .switch :is(a, button), .theme-link { padding-inline: 9px }
+  .split input:not([hidden]) + .divider::after { width: 30px; height: 36px }
+  .clips li { justify-content: center; gap: 4px }
+  .clips span:first-child { margin-left: 0 }
+  .clips span { font-size: .8rem; padding-inline: 5px }
 }
 @media (max-width: 400px) {
   .top nav, .formats span { font-size: .9rem }

@@ -1,12 +1,13 @@
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { checkTikTokReview } from './check-review.mjs';
 
 const root = new URL('../', import.meta.url);
 const output = new URL('build/site/', root);
 const repo = 'https://github.com/dealnotedev/pam_punk_studio';
 const pages = [
-  ['overview', 'Overview', 'Trim gameplay highlights on Windows, export clips on your PC and explore TikTok Direct Post in private testing.'],
-  ['guide', 'Guide', 'Install Pam Punk Studio, find your recordings and export your first highlight.'],
+  ['overview', 'Overview', 'Find gameplay clips by tag, trim highlights and export MP4s on Windows. Explore TikTok Direct Post in private testing.'],
+  ['guide', 'Guide', 'Set up Pam Punk Studio on Windows, filter clips by tag, choose a theme and export your first highlight.'],
   ['tiktok', 'TikTok', 'Connect your TikTok account, preview your crop and share a private gameplay clip from Pam Punk Studio.', 'Post to TikTok'],
   ['support', 'Support', 'Troubleshoot your gallery, playback, exports and TikTok posts, or report a problem.'],
   ['privacy', 'Privacy Policy', 'How Pam Punk Studio handles local recordings, TikTok sharing, updates and website visits.'],
@@ -16,6 +17,7 @@ const pages = [
 const assets = [
   'site/site.css', 'site/preview.js', 'windows/runner/resources/app_icon.svg',
   'docs/images/editor.png', 'docs/images/gallery.png',
+  'docs/images/gallery-light.png', 'docs/images/gallery-dark.png',
   'docs/images/tiktok-export.png', 'docs/images/tiktok-post.png',
   'assets/fonts/chakra_petch/ChakraPetch-Regular.ttf',
   'assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf',
@@ -23,21 +25,28 @@ const assets = [
   'assets/fonts/chakra_petch/OFL.txt',
 ];
 
+// Only check files produced by this run, even when an older local build exists.
+const built = new Set();
+async function copy(source, path) {
+  await copyFile(source, new URL(path, output));
+  built.add(path);
+}
+
 await mkdir(new URL('assets/', output), { recursive: true });
 for (const path of assets) {
-  await copyFile(new URL(path, root), new URL('assets/' + path.split('/').pop(), output));
+  await copy(new URL(path, root), 'assets/' + path.split('/').pop());
 }
 
 // TikTok checks the signature file at the root of the registered URL prefix.
 for (const entry of await readdir(new URL('.', import.meta.url), { withFileTypes: true })) {
   if (entry.isFile() && /^tiktok[\w-]*\.txt$/i.test(entry.name)) {
-    await copyFile(new URL(entry.name, import.meta.url), new URL(entry.name, output));
+    await copy(new URL(entry.name, import.meta.url), entry.name);
   }
 }
 
 for (const [id, label, description, title = label] of pages) {
   const home = id === 'overview';
-  const dir = home ? output : new URL(id + '/', output);
+  const path = home ? 'index.html' : id + '/index.html';
   const base = home ? './' : '../';
   const content = await readFile(new URL('pages/' + id + '.html', import.meta.url), 'utf8');
   const link = ([target, label]) => {
@@ -46,8 +55,9 @@ for (const [id, label, description, title = label] of pages) {
     return `<a href="${url}"${current}>${label}</a>`;
   };
   const brand = `<a class="brand" href="${base}index.html" aria-label="Pam Punk Studio home"><b>PAM PUNK</b><span>STUDIO</span></a>`;
-  await mkdir(dir, { recursive: true });
-  await writeFile(new URL('index.html', dir), `<!doctype html>
+  const destination = new URL(path, output);
+  await mkdir(new URL('.', destination), { recursive: true });
+  await writeFile(destination, `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -84,5 +94,7 @@ for (const [id, label, description, title = label] of pages) {
 </body>
 </html>
 `);
+  built.add(path);
 }
+await checkTikTokReview(output, built);
 console.log('Built ' + fileURLToPath(output));
