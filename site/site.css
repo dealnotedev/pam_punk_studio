@@ -206,6 +206,66 @@ body:has(dialog[open]) { overflow: hidden }
 h2 { font-size: 1.48rem; letter-spacing: -.025em; line-height: 1.32 }
 .features p { grid-column: 2; margin-top: 9px; color: var(--muted); line-height: 1.6 }
 
+/* The format selector uses the same gameplay still as the editor above. */
+.sharing {
+  border-top: 1px solid var(--line);
+  padding-block: clamp(42px,5vw,80px);
+  display: grid;
+  grid-template-columns: 1fr 51%;
+  align-items: center;
+  gap: 7%;
+}
+.sharing h2 { font-size: clamp(2rem,3.5vw,3.4rem); margin-top: 12px; letter-spacing: -.045em }
+.sharing p { max-width: 32em; color: var(--muted); font-size: 1.1rem; margin-top: .9em }
+.sharing .start { width: fit-content; margin-top: 16px }
+.framing { min-width: 0; padding: 0; margin: 0; border: 0 }
+.framing legend { font-weight: 700; padding: 0 0 12px }
+.sample {
+  aspect-ratio: 16/9;
+  background: #191933 url('editor.png') 74% 30.5% / 176.875% auto no-repeat;
+  overflow: hidden;
+  display: grid;
+  justify-items: center;
+  border-radius: 6px;
+}
+.sample::after {
+  content: '';
+  width: 100%;
+  border: 2px solid var(--lime);
+  box-sizing: border-box;
+  box-shadow: 0 0 0 100vmax #050518b8;
+}
+.framing:has([value="square"]:checked) .sample::after { width: 56.25% }
+.framing:has([value="vertical"]:checked) .sample::after { width: 31.640625% }
+.formats {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(3,1fr);
+  border: 1px solid #454064;
+  border-radius: 6px;
+  padding: 3px;
+  background: #101126;
+}
+.formats label { position: relative; cursor: pointer }
+.formats input { position: absolute; opacity: 0 }
+.formats span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  color: var(--muted);
+  border-radius: 4px;
+  font-weight: 700;
+}
+.formats span::before { content: ''; width: 16px; height: 9px; border: 2px solid currentColor; border-radius: 3px }
+.formats [value="square"] + span::before { width: 13px; height: 13px }
+.formats [value="vertical"] + span::before { width: 9px; height: 16px }
+.formats label:hover span { color: var(--paper) }
+.formats input:focus-visible + span { outline: 3px solid var(--cyan); outline-offset: 2px }
+.formats input:checked + span { background: #2a2649; color: var(--paper); box-shadow: inset 0 0 0 1px #7961ba }
+.formats input:checked + span::before { color: var(--violet) }
+
 /* Guide, support and policies */
 article.wrap { max-width: 800px; padding-block: clamp(45px,6vw,92px); overflow-wrap: anywhere }
 article h1 { font-size: clamp(2.6rem,5vw,4rem) }
@@ -225,6 +285,25 @@ details { padding: 0 }
 summary { font-weight: 700; cursor: pointer; padding: 21px 0; font-size: 1.18rem }
 details[open] summary { color: var(--lime) }
 details[open] p:first-of-type { margin-top: 0 }
+article.tiktok { max-width: 1000px }
+.tiktok .intro, .tiktok #publish p { max-width: 70ch }
+.tiktok .intro { margin-bottom: 1.25em }
+.availability { margin-bottom: 36px; padding: 16px 22px; border-left: 3px solid var(--lime); background: #191933 }
+.availability strong { color: var(--lime); margin-right: .5em }
+.walkthrough {
+  display: grid;
+  grid-template-columns: 1fr min(38%, 348px);
+  gap: 7%;
+  align-items: center;
+  padding-block: clamp(38px,5vw,64px);
+}
+.walkthrough img { margin: 0; border-radius: 8px; box-shadow: 0 12px 40px #04041188 }
+.walkthrough a:hover img { border-color: var(--violet) }
+.walkthrough p:last-child { margin-bottom: 0 }
+.tiktok section h2 { margin-top: 1.1em }
+.tiktok .eyebrow + h2 { margin-top: 12px }
+.tiktok #publish { padding-top: 48px }
+#tiktok h2 { margin-bottom: 18px }
 
 @media (max-width: 1100px) {
   .wrap { width: 92% }
@@ -248,16 +327,21 @@ details[open] p:first-of-type { margin-top: 0 }
   .showcase { width: min(100%,640px); margin-inline: auto }
   .features { grid-template-columns: 1fr; gap: 28px; max-width: 550px; margin-inline: auto }
   .features p { margin-top: 5px }
+  .sharing { grid-template-columns: 1fr; gap: 24px; max-width: 550px; margin-inline: auto }
+  .sharing p { font-size: 1rem }
+  .walkthrough { gap: 4% }
   .foot { flex-direction: column; padding-block: 34px; gap: 14px }
   .foot nav { justify-content: center }
 }
-@media (max-width: 720px) {
+@media (max-width: 780px) {
   .top { flex-wrap: wrap; padding-top: 14px; row-gap: 7px }
-  .top nav { order: 3; width: 100%; justify-content: center; gap: 10%; margin: 0 }
+  .top nav { order: 3; width: 100%; justify-content: space-between; gap: 8px; margin: 0 }
   .top nav a[aria-current]::after { bottom: 0 }
   .github { font-size: .9rem; padding: 6px 10px; gap: 6px }
   .brand b { font-size: 20px }
   .brand span { font-size: 11px }
+}
+@media (max-width: 720px) {
   .stage { padding-top: 44px; gap: 30px }
   .pitch p { font-size: 1rem }
   .eyebrow { font-size: .74rem }
@@ -269,8 +353,12 @@ details[open] p:first-of-type { margin-top: 0 }
   .foot nav { gap: 0 18px }
   .features a { column-gap: 11px }
   .features h2 { font-size: 1.3rem }
+  .walkthrough { grid-template-columns: 1fr; gap: 28px }
+  .walkthrough > a { width: min(100%, 348px); justify-self: center }
 }
 @media (max-width: 400px) {
+  .top nav, .formats span { font-size: .9rem }
+  .formats span { gap: 5px }
   .actions { flex-direction: column; gap: 6px }
   .system { margin-top: 4px }
   .pitch h1 { font-size: 10.5vw }

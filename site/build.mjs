@@ -5,16 +5,18 @@ const root = new URL('../', import.meta.url);
 const output = new URL('build/site/', root);
 const repo = 'https://github.com/dealnotedev/pam_punk_studio';
 const pages = [
-  ['overview', 'Overview', 'Organize gameplay recordings on Windows, trim highlights frame by frame and export clips to share.'],
+  ['overview', 'Overview', 'Trim gameplay highlights on Windows, export clips on your PC and explore TikTok Direct Post in private testing.'],
   ['guide', 'Guide', 'Install Pam Punk Studio, find your recordings and export your first highlight.'],
-  ['support', 'Support', 'Troubleshoot your gallery, playback and exports, or report a problem.'],
-  ['privacy', 'Privacy Policy', 'How Pam Punk Studio handles recordings, preferences, updates and website visits.'],
+  ['tiktok', 'TikTok', 'Connect your TikTok account, preview your crop and share a private gameplay clip from Pam Punk Studio.', 'Post to TikTok'],
+  ['support', 'Support', 'Troubleshoot your gallery, playback, exports and TikTok posts, or report a problem.'],
+  ['privacy', 'Privacy Policy', 'How Pam Punk Studio handles local recordings, TikTok sharing, updates and website visits.'],
   ['terms', 'Terms of Service', 'Terms for using Pam Punk Studio and this website.'],
 ];
 
 const assets = [
   'site/site.css', 'site/preview.js', 'windows/runner/resources/app_icon.svg',
   'docs/images/editor.png', 'docs/images/gallery.png',
+  'docs/images/tiktok-export.png', 'docs/images/tiktok-post.png',
   'assets/fonts/chakra_petch/ChakraPetch-Regular.ttf',
   'assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf',
   'assets/fonts/chakra_petch/ChakraPetch-Bold.ttf',
@@ -33,7 +35,7 @@ for (const entry of await readdir(new URL('.', import.meta.url), { withFileTypes
   }
 }
 
-for (const [id, title, description] of pages) {
+for (const [id, label, description, title = label] of pages) {
   const home = id === 'overview';
   const dir = home ? output : new URL(id + '/', output);
   const base = home ? './' : '../';
@@ -62,12 +64,12 @@ for (const [id, title, description] of pages) {
   <header>
     <div class="wrap top">
       ${brand}
-      <nav aria-label="Main">${pages.slice(0, 3).map(link).join('')}</nav>
+      <nav aria-label="Main">${pages.slice(0, 4).map(link).join('')}</nav>
       <a class="github" href="${repo}">GitHub <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 16 16 4M6 4h10v10"/></svg></a>
     </div>
   </header>
   <main id="main">
-    ${home ? content : `<article class="wrap">
+    ${home ? content : `<article class="wrap ${id}">
       <div class="eyebrow">Pam Punk Studio</div>
       <h1>${title}</h1>
       ${content}

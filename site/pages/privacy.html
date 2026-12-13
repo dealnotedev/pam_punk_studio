@@ -1,5 +1,5 @@
-<p><small>Effective <time datetime="2026-12-12">December 12, 2026</time></small></p>
-<p class="intro">DealnoteDev is the developer of Pam Punk Studio and runs this website. The Windows app edits video on your PC and does not send your recordings, exports or gallery data to DealnoteDev.</p>
+<p><small>Effective <time datetime="2026-12-13">December 13, 2026</time></small></p>
+<p class="intro">DealnoteDev develops Pam Punk Studio and runs this website and the optional TikTok connection service. Editing and local export happen on your PC. If you choose to <a href="#tiktok">post to TikTok</a>, the app sends the selected clip directly to TikTok.</p>
 <section>
   <h2>Files and settings on your PC</h2>
   <p>To find your recordings, the app reads local NVIDIA, OBS Studio and Windows settings, including registry entries. It scans recording folders to build the gallery and remembers folders you add or hide and your preferred export mode.</p>
@@ -10,13 +10,14 @@
   <h2>Managing local data</h2>
   <p>Hiding a folder leaves its files, ratings and tags in place. Closing the app and deleting the thumbnail cache clears saved previews. They can be generated again. Back up the catalog before removing it, as deleting it will erase your saved ratings and tags.</p>
 </section>
-<section>
-  <h2>Optional TikTok sharing in test builds</h2>
-  <p>Local editing and export do not require a TikTok account. If you select <strong>Connect TikTok</strong> in a test build, TikTok handles sign-in in your browser. The Pam Punk Studio service exchanges your authorization code for tokens and requests your profile and posting permissions so you can check the account, audience and available interactions.</p>
-  <p>When you choose <strong>Post</strong>, the service sends TikTok the caption, file size and posting settings. It checks the duration against your account limit. The app uploads the video directly from your PC to TikTok. The service does not store the video or caption. TikTok handles posts under its <a href="https://www.tiktok.com/legal/page/row/privacy-policy/en">Privacy Policy</a>.</p>
-  <p>The service encrypts tokens and keeps a session for up to 24 hours. It keeps a pseudonymous account reference, attempt and publishing identifiers, timestamps and outcomes for up to 48 hours to recover interrupted posts. Expired records are removed at startup and hourly while the service runs. Your PC keeps a pending attempt reference until the result is resolved or you disconnect.</p>
-  <p>When you use the hosted service, the app saves a Pam Punk Studio session key, a pseudonymous account reference, the service address and the expiry time in Windows Credential Manager. This lets you reopen the app without signing in again during the session. The app checks expiry on the next use and removes expired or rejected sessions. Temporary connection problems do not sign you out. If Windows cannot save the session, the app keeps it in memory only. TikTok access and refresh tokens stay on the service.</p>
-  <p>Choose <strong>Disconnect</strong> on the posting screen to revoke access. A successful disconnect removes the saved session and the service records for that account. You can also manage app permissions on TikTok. Manage or delete completed posts on TikTok. Closing the app does not retract an upload. Each new post requires your confirmation.</p>
+<section id="tiktok">
+  <h2>Optional TikTok sharing</h2>
+  <p>The <a href="../tiktok/index.html">TikTok export profile</a> is in private testing. Local editing and export do not require a TikTok account.</p>
+  <p><strong>Connecting.</strong> When you choose <strong>Connect TikTok</strong>, you sign in on TikTok in your browser. The Pam Punk Studio service exchanges an authorization code for tokens. It processes your account identifier, username, nickname, avatar URL, allowed audiences, interaction settings and maximum video duration to show the connected account and check your posting options.</p>
+  <p><strong>Posting.</strong> Each click on <strong>Post to TikTok</strong> authorizes one post. The service receives an attempt identifier, your confirmation, caption, file size, duration, audience, interaction settings and AI and commercial disclosures. It checks the duration and sends the caption, file size and posting options to TikTok. The video goes directly from your PC to TikTok. The service does not store the video or caption. TikTok handles your account and posts under its <a href="https://www.tiktok.com/legal/page/row/privacy-policy/en">Privacy Policy</a>.</p>
+  <p><strong>On the service.</strong> TikTok access and refresh tokens stay encrypted on the service between requests. A session lasts up to 24 hours. Signing in again replaces it. To recover interrupted posts, the service keeps a pseudonymous account reference, attempt and publishing identifiers, timestamps, status and any failure reason. These records expire after 48 hours. The service deletes expired records at startup and hourly while running. It also uses your IP address in memory to limit requests in one-minute intervals.</p>
+  <p><strong>On your PC.</strong> The app saves a session key, pseudonymous account reference, service address and expiry time in Windows Credential Manager so you can reopen the app without signing in again. It removes expired or rejected sessions on reuse. If Windows cannot save the session, it stays in memory only. The app keeps a pending attempt reference in preferences until it resolves the result or you disconnect.</p>
+  <p><strong>Disconnecting.</strong> Choose <strong>Disconnect</strong> under <strong>Export → TikTok</strong> to revoke access. A successful disconnect clears the saved session, pending reference and service records for that account. Your local MP4 and any completed posts remain. You can also manage app permissions and delete posts on TikTok. If you cannot disconnect, <a href="#requests">contact DealnoteDev</a>.</p>
 </section>
 <section>
   <h2>Website, downloads and updates</h2>
@@ -24,9 +25,9 @@
   <p>The Windows app checks GitHub for releases on startup. The updater contacts GitHub to check the latest release and download updates. GitHub receives network information including your IP address. See the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>.</p>
   <p>When the updater displays release notes, it may load images from other websites. Those hosts receive your IP address when they serve an image. Links you select open in your browser.</p>
 </section>
-<section>
+<section id="requests">
   <h2>Support and privacy requests</h2>
-  <p>Email DealnoteDev at <a href="mailto:dealnote.dev@gmail.com">dealnote.dev@gmail.com</a> with privacy questions. You can ask to see, correct or delete information you sent to support.</p>
+  <p>Email DealnoteDev at <a href="mailto:dealnote.dev@gmail.com">dealnote.dev@gmail.com</a> with privacy questions or to request access, correction or deletion of data related to your TikTok connection or a support request. Please leave out passwords, sign-in links, tokens and private clips.</p>
   <p>DealnoteDev uses your email address, message and any attachments to handle your request and reply. The mailbox uses Gmail. See the <a href="https://policies.google.com/privacy?hl=en">Google Privacy Policy</a> for how Google handles email.</p>
   <p>Reports on <a href="../support/index.html#report">GitHub Issues</a> are public. Keep personal information, private recordings and file paths out of reports.</p>
 </section>

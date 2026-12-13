@@ -8,9 +8,12 @@ The build combines the HTML fragments in `site/pages/` with shared navigation an
 
 Run [Publish website](https://github.com/dealnotedev/pam_punk_studio/actions/workflows/pages.yml) manually on `master`. The workflow builds in a clean checkout and publishes only `build/site/`. Check the [live site](https://dealnotedev.github.io/pam_punk_studio/), both policy links and the Windows download after deployment.
 
-## Before TikTok review
+## TikTok integration
 
-1. Before enabling TikTok login or posting, update the privacy policy and terms to cover the new features. Explain which data reaches TikTok and the backend, how long it is stored and how to disconnect or request deletion. Review the contact details and effective dates before publishing the changes.
-2. Preserve the verified project URL prefix `https://dealnotedev.github.io/pam_punk_studio/` and the public TikTok verification file in `site/`. The build copies `tiktok*.txt` files to the output root. If the site moves, verify the new prefix and update the website and policy links in the Developer Portal. [TikTok URL verification](https://developers.tiktok.com/docs/en/getting-started-create-an-app)
+The [Direct Post walkthrough](https://dealnotedev.github.io/pam_punk_studio/tiktok/) describes the private test build. The overview includes a CSS crop preview using the gameplay area of `editor.png`. Check that framing when replacing the editor screenshot. Use a fictional account for the export panel screenshots in `docs/images/`.
+
+Before releasing a connected build, check the download version and availability statements on the overview, guide, TikTok and support pages. Keep the [Privacy Policy](https://dealnotedev.github.io/pam_punk_studio/privacy/) and [Terms of Service](https://dealnotedev.github.io/pam_punk_studio/terms/) consistent with account permissions, posting, retention and deletion. Update the effective dates when these policies change.
+
+Preserve the verified project URL prefix `https://dealnotedev.github.io/pam_punk_studio/` and the public TikTok verification file in `site/`. The build copies `tiktok*.txt` files to the output root. If the site moves, verify the new prefix and update the website and policy links in the Developer Portal. [TikTok URL verification](https://developers.tiktok.com/docs/en/getting-started-create-an-app)
 
 Keep OAuth secrets, access tokens and refresh tokens off this static site. See the [Direct Post plan](../docs/tiktok-direct-post.md) for the separate server responsibilities.
