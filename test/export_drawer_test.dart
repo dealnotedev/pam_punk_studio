@@ -1,4 +1,5 @@
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +32,7 @@ void main() {
     bool locked = false,
     double scale = 1,
     ExportProfile initialProfile = ExportProfile.discord,
+    VoidCallback? onExport,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -109,7 +111,7 @@ void main() {
                     plan: plan,
                     speed: speed,
                     onSpeedChanged: (choice) => setState(() => speed = choice),
-                    onExport: () {},
+                    onExport: onExport ?? () {},
                     postOptionsBuilder: profile == ExportProfile.tiktok
                         ? (_) => const Text('Post to TikTok')
                         : null,
@@ -275,7 +277,48 @@ void main() {
     }
   });
 
-  testWidgets('only encoding speed choices keep their tooltips', (
+  testWidgets(
+    'pending review disables TikTok, explains why on hover and keeps Discord working',
+    (tester) async {
+      var exports = 0;
+      await load(
+        tester,
+        const Size(1280, 760),
+        configured: false,
+        onExport: () => exports++,
+      );
+      await openDrawer(tester);
+      const message =
+          'TikTok export is unavailable while we wait for TikTok to review our app.';
+      final tikTok = find.text('TikTok');
+      expect(
+        tester.getSemantics(tikTok),
+        isSemantics(isSelected: false, isEnabled: false, tooltip: message),
+      );
+      expect(find.text(message), findsNothing);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer();
+      await mouse.moveTo(tester.getCenter(tikTok));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+
+      await tester.tap(tikTok);
+      await tester.pumpAndSettle();
+      expect(find.text('Post to TikTok'), findsNothing);
+      expect(
+        tester.getSemantics(find.text('Discord · 20 MB')),
+        isSemantics(isSelected: true, isEnabled: true),
+      );
+      await tester.tap(find.text('Export clip'));
+      await tester.pumpAndSettle();
+      expect(exports, 1);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('only speed choices have tooltips when TikTok is available', (
     tester,
   ) async {
     await load(tester, const Size(1280, 760));
@@ -520,22 +563,21 @@ void main() {
     },
   );
 
-  testWidgets(
-    'small windows close via the cross and offline builds keep Discord',
-    (tester) async {
-      await load(tester, const Size(480, 420), configured: false);
-      final original = tester.getRect(editor);
-      await openDrawer(tester);
-      expect(tester.getRect(editor), original);
-      expect(find.text('Discord · 20 MB'), findsOneWidget);
-      expect(find.text('Export profile'), findsNothing);
-      expect(find.text('TikTok'), findsNothing);
-      await tester.tapAt(const Offset(12, 142));
-      await tester.pumpAndSettle();
-      expect(drawer, findsOneWidget);
-      expect(find.byType(ExportButton), findsNothing);
-      await closeDrawer(tester);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('small windows show both profiles and close via the cross', (
+    tester,
+  ) async {
+    await load(tester, const Size(480, 420), configured: false);
+    final original = tester.getRect(editor);
+    await openDrawer(tester);
+    expect(tester.getRect(editor), original);
+    expect(find.text('Discord · 20 MB'), findsOneWidget);
+    expect(find.text('Export profile'), findsOneWidget);
+    expect(find.text('TikTok'), findsOneWidget);
+    await tester.tapAt(const Offset(12, 142));
+    await tester.pumpAndSettle();
+    expect(drawer, findsOneWidget);
+    expect(find.byType(ExportButton), findsNothing);
+    await closeDrawer(tester);
+    expect(tester.takeException(), isNull);
+  });
 }

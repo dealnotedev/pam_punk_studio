@@ -235,6 +235,7 @@
   "exportOriginal": "Original",
   "exportDiscord": "Discord · 20 MB",
   "exportTikTok": "TikTok",
+  "exportTikTokPendingReview": "TikTok export is unavailable while we wait for TikTok to review our app.",
   "exportClip": "Export clip",
   "encodingVideo": "Encoding video",
   "conversionProgress": "Conversion progress",

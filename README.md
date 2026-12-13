@@ -64,7 +64,9 @@ The app normally budgets 19 MB for video, audio and container overhead. It check
 
 ### Optional TikTok Sandbox
 
-The [developer test build](backend/README.md) adds **TikTok** to the **Export** panel. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server. The default build keeps the TikTok profile hidden. Local editing and export work without a TikTok account.
+The public Windows release shows **TikTok** as a disabled export profile while TikTok reviews the app. Hover over the option for details. You can edit clips and export them locally with **Discord · 20 MB** without a TikTok account.
+
+The [developer test build](backend/README.md) enables **TikTok** for invited testers. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server.
 
 Under **Video format**, choose **Original** to keep the full frame, **1:1** for a centered square or **9:16** for a centered vertical crop. The editor previews the selected area as you trim. Switching profiles retains your format for the current editor session. Discord always uses the full frame.
 

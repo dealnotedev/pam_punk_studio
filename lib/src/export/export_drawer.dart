@@ -182,18 +182,15 @@ class ExportDrawer extends StatelessWidget {
         children: [
           _clipPreview(theme),
           const Divider(height: 24),
-          if (tikTokAvailable) ...[
-            Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
+          Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
+          const SizedBox(height: 8),
+          _profileToggle(context),
+          if (tikTokAvailable && profile == ExportProfile.tiktok) ...[
+            const SizedBox(height: 12),
+            Text(l10n.exportVideoFormat, style: theme.textTheme.labelLarge),
             const SizedBox(height: 8),
-            _profileToggle(context),
-            if (profile == ExportProfile.tiktok) ...[
-              const SizedBox(height: 12),
-              Text(l10n.exportVideoFormat, style: theme.textTheme.labelLarge),
-              const SizedBox(height: 8),
-              _formatToggle(context),
-            ],
-          ] else
-            Text(l10n.exportDiscord, style: theme.textTheme.titleMedium),
+            _formatToggle(context),
+          ],
         ],
       ),
     );
@@ -266,7 +263,8 @@ class ExportDrawer extends StatelessWidget {
           selected: profile == ExportProfile.tiktok,
           icon: PunkGlyph.musicNote,
           label: l10n.exportTikTok,
-          onTap: changeProfile == null
+          tooltip: tikTokAvailable ? null : l10n.exportTikTokPendingReview,
+          onTap: !tikTokAvailable || changeProfile == null
               ? null
               : () => changeProfile(ExportProfile.tiktok),
         ),

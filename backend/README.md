@@ -1,6 +1,6 @@
 # Pam Punk Studio TikTok service
 
-The Sandbox build adds a **TikTok** profile to the editor's **Export** panel. The service handles OAuth, creator settings, Direct Post initialization and status. Windows uploads the video directly to TikTok. The service never accepts a media file.
+The Sandbox build enables the **TikTok** profile in the editor's **Export** panel. The service handles OAuth, creator settings, Direct Post initialization and status. Windows uploads the video directly to TikTok. The service never accepts a media file.
 
 ## Run the private Windows test
 
