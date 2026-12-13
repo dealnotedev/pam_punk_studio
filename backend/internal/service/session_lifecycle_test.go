@@ -33,9 +33,9 @@ func TestBrowserStatusLinksAreReadOnly(t *testing.T) {
 func TestReadinessNeedsConfigurationAndLiveDatabase(t *testing.T) {
 	f := newFixture(t)
 	for _, api := range []*API{
-		New(f.api.store, nil, testKey),
-		New(nil, f.provider, testKey),
-		New(f.api.store, f.provider, ""),
+		New(f.api.store, nil, testKey, false),
+		New(nil, f.provider, testKey, false),
+		New(f.api.store, f.provider, "", false),
 	} {
 		if w := request(api, "GET", "/readyz", "", ""); w.Code != 503 || !strings.Contains(w.Body.String(), "service_unavailable") {
 			t.Error("service was ready without configuration")

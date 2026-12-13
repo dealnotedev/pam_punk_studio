@@ -20,9 +20,10 @@ type startRequest struct {
 	Info     tiktok.Post `json:"post_info"`
 }
 
-func (q startRequest) valid() bool {
+func (q startRequest) valid(audited bool) bool {
 	return q.Consent && attemptPattern.MatchString(q.Attempt) &&
-		q.Duration > 0 && q.Info.ValidForUpload(q.Size)
+		q.Duration > 0 && (audited || q.Info.PrivacyLevel == tiktok.SelfOnly) &&
+		q.Info.ValidForUpload(q.Size)
 }
 
 func (q startRequest) allowed(c tiktok.Creator) bool {
@@ -39,7 +40,7 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 	if !decode(w, r, &q) {
 		return
 	}
-	if !q.valid() {
+	if !q.valid(a.audited) {
 		fail(w, 400, "invalid_request")
 		return
 	}
@@ -55,6 +56,12 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 	creator, err := a.provider.CreatorInfo(r.Context(), v.Access)
 	if err != nil {
 		upstream(w, err)
+		return
+	}
+	// TikTok also offers SELF_ONLY to public accounts. Unaudited clients
+	// require a private account as well as a private post.
+	if !a.audited && slices.Contains(creator.PrivacyLevelOptions, tiktok.PublicToEveryone) {
+		fail(w, 403, "unaudited_client_can_only_post_to_private_accounts")
 		return
 	}
 	if !q.allowed(creator) {

@@ -12,6 +12,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
+const _publicLevels = [
+  'PUBLIC_TO_EVERYONE',
+  'MUTUAL_FOLLOW_FRIENDS',
+  'SELF_ONLY',
+];
+
 void main() {
   const backend = String.fromEnvironment('PAM_TEST_GO_ORIGIN');
   if (backend.isNotEmpty) {
@@ -29,11 +35,22 @@ void main() {
         },
       )!;
       await client.connect();
+      const audited = bool.fromEnvironment('PAM_TEST_AUDITED');
       final creator = await client.creator();
       expect(creator.username, 'artist');
-      expect(creator.privacyLevels, ['SELF_ONLY']);
+      expect(creator.audited, audited);
+      expect(creator.privacyLevels, audited ? _publicLevels : ['SELF_ONLY']);
+      Future<TikTokStatus> publish({int size = 5, DateTime? modifiedAt}) =>
+          sink.publish(
+            client,
+            creator: creator,
+            privacy: audited ? 'PUBLIC_TO_EVERYONE' : 'SELF_ONLY',
+            branded: audited,
+            size: size,
+            modifiedAt: modifiedAt,
+          );
       await HttpOverrides.runWithHttpOverrides(() async {
-        expect(await sink.publish(client), TikTokStatus.processing);
+        expect(await publish(), TikTokStatus.processing);
       }, _LocalNetwork(sink.origin));
       expect(sink.uploaded, [1, 2, 3, 4, 5]);
       expect(sink.uploadAuth, isNull);
@@ -45,7 +62,7 @@ void main() {
       sink.uploadReplies.addAll([206, 201]);
       await HttpOverrides.runWithHttpOverrides(() async {
         expect(
-          await sink.publish(client, size: size, modifiedAt: modified),
+          await publish(size: size, modifiedAt: modified),
           TikTokStatus.processing,
         );
       }, _LocalNetwork(sink.origin));
@@ -322,6 +339,115 @@ void main() {
       expect(await client.pending(), TikTokStatus.processing);
       api.status = 'PUBLISH_COMPLETE';
       expect(await client.pending(), TikTokStatus.published);
+      expect(await client.pending(), isNull);
+    },
+  );
+
+  test('only an explicit audit flag enables wider audiences', () async {
+    final api = await _Api.start();
+    final client = api.client();
+    await client.connect();
+    api.levels = ['MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
+    final uploads = _LocalNetwork(api.origin);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      for (final flag in [null, false, 'true', 1]) {
+        api.audited = flag;
+        final creator = await client.creator();
+        expect(creator.audited, isFalse);
+        await expectLater(
+          api.publish(
+            client,
+            creator: creator,
+            privacy: 'MUTUAL_FOLLOW_FRIENDS',
+          ),
+          _fails('invalid_request'),
+        );
+      }
+    }, uploads);
+    expect(api.posts, isEmpty);
+    expect(uploads.urls, isEmpty);
+    expect(await client.pending(), isNull);
+  });
+
+  test(
+    'audited posts send the chosen audience and both disclosure flags',
+    () async {
+      final api = await _Api.start();
+      final client = api.client();
+      await client.connect();
+      api.audited = true;
+      api.status = 'PUBLISH_COMPLETE';
+      await HttpOverrides.runWithHttpOverrides(() async {
+        for (final (privacy, branded) in [
+          ('PUBLIC_TO_EVERYONE', true),
+          ('MUTUAL_FOLLOW_FRIENDS', true),
+          ('FOLLOWER_OF_CREATOR', false),
+        ]) {
+          api.levels = privacy == 'FOLLOWER_OF_CREATOR'
+              ? ['FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY']
+              : _publicLevels;
+          final creator = await client.creator();
+          expect(creator.audited, isTrue);
+          expect(
+            await api.publish(
+              client,
+              creator: creator,
+              privacy: privacy,
+              branded: branded,
+            ),
+            TikTokStatus.processing,
+          );
+          final request = api.posts.last;
+          expect(request.containsKey('audited'), isFalse);
+          expect(request['consent'], isTrue);
+          expect(request['post_info'], {
+            'title': 'A clip',
+            'privacy_level': privacy,
+            'disable_comment': false,
+            'disable_duet': true,
+            'disable_stitch': true,
+            'brand_organic_toggle': true,
+            'brand_content_toggle': branded,
+            'is_aigc': false,
+          });
+          expect(await client.pending(), TikTokStatus.published);
+        }
+      }, _LocalNetwork(api.origin));
+      expect(api.posts, hasLength(3));
+      expect(api.parts, hasLength(3));
+    },
+  );
+
+  test(
+    'an audit cannot override creator options or branded content rules',
+    () async {
+      final api = await _Api.start();
+      final client = api.client();
+      await client.connect();
+      api.audited = true;
+      api.levels = ['FOLLOWER_OF_CREATOR', 'SELF_ONLY', 'UNKNOWN'];
+      final creator = await client.creator();
+      final uploads = _LocalNetwork(api.origin);
+      await HttpOverrides.runWithHttpOverrides(() async {
+        for (final (privacy, branded) in [
+          ('PUBLIC_TO_EVERYONE', false),
+          ('UNKNOWN', false),
+          ('FOLLOWER_OF_CREATOR', true),
+          ('SELF_ONLY', true),
+        ]) {
+          await expectLater(
+            api.publish(
+              client,
+              creator: creator,
+              privacy: privacy,
+              branded: branded,
+            ),
+            _fails('invalid_request'),
+          );
+        }
+      }, uploads);
+      expect(api.posts, isEmpty);
+      expect(uploads.urls, isEmpty);
       expect(await client.pending(), isNull);
     },
   );
@@ -642,11 +768,23 @@ class _SessionStore implements TikTokSessionStore {
 
 class _Api {
   _Api(this.origin, this.file, this.modified);
+  static const _privateCreator = TikTokCreator(
+    nickname: 'Creator',
+    username: 'creator',
+    privacyLevels: ['SELF_ONLY'],
+    commentDisabled: false,
+    duetDisabled: true,
+    stitchDisabled: true,
+    maxDurationSeconds: 60,
+  );
+
   final Uri origin;
   final File file;
   final DateTime modified;
   String account = 'original';
   String token = 'opaque';
+  Object? audited;
+  List<String> levels = _privateCreator.privacyLevels;
   final exchanges = <Map<String, dynamic>>[];
   final posts = <Map<String, dynamic>>[];
   final uploadUrl =
@@ -725,11 +863,14 @@ class _Api {
 
   Future<TikTokStatus> publish(
     TikTokClient client, {
+    TikTokCreator creator = _privateCreator,
     String privacy = 'SELF_ONLY',
+    bool branded = false,
     int size = 5,
     DateTime? modifiedAt,
     void Function(double)? onProgress,
   }) => client.publish(
+    creator: creator,
     path: file.path,
     size: size,
     durationMs: 3100,
@@ -740,6 +881,7 @@ class _Api {
       privacy: privacy,
       comments: true,
       ownBrand: true,
+      branded: branded,
     ),
   );
 
@@ -790,13 +932,14 @@ class _Api {
       }
     } else if (route == 'GET /v1/creator') {
       send({
-        'creator_nickname': 'Creator',
-        'creator_username': 'creator',
-        'privacy_level_options': ['SELF_ONLY'],
-        'comment_disabled': false,
-        'duet_disabled': true,
-        'stitch_disabled': true,
-        'max_video_post_duration_sec': 60,
+        if (audited != null) 'audited': audited,
+        'creator_nickname': _privateCreator.nickname,
+        'creator_username': _privateCreator.username,
+        'privacy_level_options': levels,
+        'comment_disabled': _privateCreator.commentDisabled,
+        'duet_disabled': _privateCreator.duetDisabled,
+        'stitch_disabled': _privateCreator.stitchDisabled,
+        'max_video_post_duration_sec': _privateCreator.maxDurationSeconds,
       });
     } else if (route == 'POST /v1/posts') {
       posts.add(await body());

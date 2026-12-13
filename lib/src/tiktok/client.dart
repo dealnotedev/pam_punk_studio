@@ -16,6 +16,16 @@ export 'client_transport.dart' show TikTokException;
 
 enum TikTokStatus { processing, published, failed }
 
+abstract final class TikTokAudience {
+  static const onlyMe = 'SELF_ONLY';
+  static const everyone = 'PUBLIC_TO_EVERYONE';
+  static const friends = 'MUTUAL_FOLLOW_FRIENDS';
+  static const followers = 'FOLLOWER_OF_CREATOR';
+
+  static const branded = {everyone, friends};
+  static const supported = {onlyMe, followers, ...branded};
+}
+
 final class TikTokCreator {
   const TikTokCreator({
     required this.nickname,
@@ -25,6 +35,7 @@ final class TikTokCreator {
     required this.duetDisabled,
     required this.stitchDisabled,
     required this.maxDurationSeconds,
+    this.audited = false,
   });
 
   final String nickname;
@@ -34,6 +45,28 @@ final class TikTokCreator {
   final bool duetDisabled;
   final bool stitchDisabled;
   final int maxDurationSeconds;
+  final bool audited;
+
+  // Only me is available on both private and public profiles. Before the
+  // Direct Post audit even a private video needs a private account.
+  bool get requiresPrivateAccount =>
+      !audited && privacyLevels.contains(TikTokAudience.everyone);
+
+  bool get canPromoteThirdParty =>
+      audited && privacyLevels.any(TikTokAudience.branded.contains);
+
+  bool allowsAudience(String? level, {bool branded = false}) =>
+      TikTokAudience.supported.contains(level) &&
+      privacyLevels.contains(level) &&
+      (audited ||
+          (!requiresPrivateAccount && level == TikTokAudience.onlyMe)) &&
+      (!branded || TikTokAudience.branded.contains(level));
+
+  bool allows(TikTokPost post) =>
+      allowsAudience(post.privacy, branded: post.branded) &&
+      !(post.comments && commentDisabled) &&
+      !(post.duet && duetDisabled) &&
+      !(post.stitch && stitchDisabled);
 
   factory TikTokCreator._parse(Map<String, dynamic> data) {
     if (data
@@ -48,6 +81,8 @@ final class TikTokCreator {
         }
         when username.isNotEmpty && levels.every((level) => level is String)) {
       return TikTokCreator(
+        // Older deployments omit this field. Only a boolean true opts in.
+        audited: data['audited'] == true,
         nickname: nickname,
         username: username,
         privacyLevels: List<String>.unmodifiable(levels),
@@ -114,6 +149,7 @@ abstract interface class TikTokClient {
   /// Sends the verified output of an explicitly requested post.
   Future<TikTokStatus> publish({
     required String path,
+    required TikTokCreator creator,
     required TikTokPost post,
     required int durationMs,
     required int size,
@@ -363,6 +399,7 @@ final class DesktopTikTokClient implements TikTokClient {
   @override
   Future<TikTokStatus> publish({
     required String path,
+    required TikTokCreator creator,
     required TikTokPost post,
     required int durationMs,
     required int size,
@@ -371,9 +408,7 @@ final class DesktopTikTokClient implements TikTokClient {
   }) async {
     if (_publishing || _poll != null) throw const TikTokException('busy');
     final session = _active;
-    if (post.privacy != 'SELF_ONLY' ||
-        post.branded ||
-        post.caption.length > 2200) {
+    if (!creator.allows(post) || post.caption.length > 2200) {
       throw const TikTokException('invalid_request');
     }
     if (!path.toLowerCase().endsWith('.mp4') ||

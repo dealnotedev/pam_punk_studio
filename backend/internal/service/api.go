@@ -1,4 +1,4 @@
-// Package service implements the private, single-clip Desktop API.
+// Package service implements the single-clip Desktop API.
 // Only metadata crosses this boundary. TikTok receives the file from Windows.
 package service
 
@@ -32,6 +32,7 @@ type API struct {
 	store    *Store
 	provider Provider
 	key      string
+	audited  bool
 	now      func() time.Time
 	// Bound parallel upstream requests and serialize refresh, disconnect
 	// and publishing for the same account. Never lock across a video upload.
@@ -43,8 +44,11 @@ type API struct {
 
 type fields map[string]string
 
-func New(store *Store, provider Provider, clientKey string) *API {
-	a := &API{store: store, provider: provider, key: clientKey, now: time.Now, slots: make(chan struct{}, 12), mux: http.NewServeMux()}
+func New(store *Store, provider Provider, clientKey string, audited bool) *API {
+	a := &API{
+		store: store, provider: provider, key: clientKey, audited: audited,
+		now: time.Now, slots: make(chan struct{}, 12), mux: http.NewServeMux(),
+	}
 	a.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if a.store.db.PingContext(r.Context()) != nil {
 			internal(w)
@@ -292,5 +296,10 @@ func (a *API) creator(w http.ResponseWriter, r *http.Request, v session) {
 		upstream(w, err)
 		return
 	}
-	reply(w, 200, c)
+	// Audit status belongs to this deployment. Keep the creator's actual
+	// options intact so Desktop can explain unavailable choices.
+	reply(w, 200, struct {
+		tiktok.Creator
+		Audited bool `json:"audited"`
+	}{Creator: c, Audited: a.audited})
 }

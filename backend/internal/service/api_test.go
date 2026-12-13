@@ -32,9 +32,9 @@ type fakeTikTok struct {
 	result                                                tiktok.Result
 	refreshErr, revokeErr, creatorErr, initErr, statusErr error
 
-	exchanges, refreshes, queries, starts, polls                       int
+	exchanges, refreshes, queries, polls                               int
 	code, verifier, redirect, refreshed, revoked, usedToken, publishID string
-	post                                                               tiktok.Post
+	posts                                                              []tiktok.Post
 	size                                                               int64
 }
 
@@ -58,8 +58,8 @@ func (p *fakeTikTok) CreatorInfo(_ context.Context, token string) (tiktok.Creato
 	return p.creator, p.creatorErr
 }
 func (p *fakeTikTok) Init(_ context.Context, token string, post tiktok.Post, size int64) (tiktok.Upload, error) {
-	p.starts++
-	p.usedToken, p.post, p.size = token, post, size
+	p.posts = append(p.posts, post)
+	p.usedToken, p.size = token, size
 	return tiktok.Upload{PublishID: "provider-id", UploadURL: signedURL}, p.initErr
 }
 func (p *fakeTikTok) Status(_ context.Context, token, publishID string) (tiktok.Result, error) {
@@ -75,12 +75,19 @@ type fixture struct {
 	now      time.Time
 	path     string
 	key      []byte
+	audited  bool
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureWithAudit(t, false)
+}
+
+func newFixtureWithAudit(t *testing.T, audited bool) *fixture {
+	t.Helper()
 	f := &fixture{
 		t: t, now: time.Unix(1800000000, 0), path: filepath.Join(t.TempDir(), "test.db"), key: randomBytes(),
+		audited: audited,
 		provider: &fakeTikTok{
 			grant: tiktok.Token{OpenID: "private-owner-id", AccessToken: "fake-access-value", RefreshToken: "fake-refresh-value",
 				ExpiresIn: 7200, RefreshExpiresIn: 15552000, Scope: "video.publish,user.info.basic"},
@@ -104,7 +111,7 @@ func (f *fixture) start() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.api = New(store, f.provider, testKey)
+	f.api = New(store, f.provider, testKey, f.audited)
 	f.api.now = func() time.Time { return f.now }
 }
 
@@ -160,7 +167,7 @@ func (f *fixture) login() (bearer, account string) {
 }
 
 func TestHealthWithoutConfiguration(t *testing.T) {
-	api := New(nil, nil, "")
+	api := New(nil, nil, "", false)
 	if w := request(api, "GET", "/healthz", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"ok"`) {
 		t.Fatal("health failed")
 	}

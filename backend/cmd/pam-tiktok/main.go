@@ -29,6 +29,17 @@ func main() {
 	}
 }
 
+func auditSetting(value string) (bool, error) {
+	switch value {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, errors.New("PAM_TIKTOK_AUDITED must be true or false")
+	}
+}
+
 func run() error {
 	port := flag.Int("port", 18080, "HTTP port on 127.0.0.1, behind TLS on a server")
 	dir := flag.String("data", "data", "Private directory for the SQLite database")
@@ -38,6 +49,10 @@ func run() error {
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		return errors.New("invalid port")
+	}
+	audited, err := auditSetting(os.Getenv("PAM_TIKTOK_AUDITED"))
+	if err != nil {
+		return err
 	}
 
 	var key, secret string
@@ -55,7 +70,6 @@ func run() error {
 	} else {
 		key = strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_KEY"))
 		secret = strings.TrimSpace(os.Getenv("TIKTOK_CLIENT_SECRET"))
-		var err error
 		storage, err = base64.StdEncoding.DecodeString(os.Getenv("PAM_STORAGE_KEY"))
 		credentialsMissing := *waitConfig && key == "" && secret == ""
 		if (!credentialsMissing && (key == "" || secret == "")) || err != nil || len(storage) != 32 {
@@ -90,7 +104,7 @@ func run() error {
 	if !*check && key != "" && secret != "" {
 		provider = tiktok.New(key, secret, nil)
 	}
-	api := service.New(db, provider, key)
+	api := service.New(db, provider, key, audited)
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
 	listener, err := net.Listen("tcp4", addr)
 	if err != nil {
@@ -137,7 +151,7 @@ func run() error {
 		return nil
 	}
 
-	log.Print("Pam Punk Studio private TikTok service listening on ", addr)
+	log.Printf("Pam Punk Studio TikTok service listening on %s (audited=%t)", addr, audited)
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {

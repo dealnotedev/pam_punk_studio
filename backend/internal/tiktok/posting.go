@@ -9,6 +9,11 @@ import (
 	"unicode/utf16"
 )
 
+const (
+	SelfOnly         = "SELF_ONLY"
+	PublicToEveryone = "PUBLIC_TO_EVERYONE"
+)
+
 type Creator struct {
 	CreatorUsername         string   `json:"creator_username"`
 	CreatorNickname         string   `json:"creator_nickname"`
@@ -82,11 +87,19 @@ func (c *Client) CreatorInfo(ctx context.Context, accessToken string) (Creator, 
 	return creator, nil
 }
 
-// ValidForUpload enforces the private audience and TikTok's 4 GB video limit.
-// The service checks consent and current account permissions separately.
+// The service separately checks audit status, consent and fresh creator permissions.
 func (post Post) ValidForUpload(size int64) bool {
-	return post.PrivacyLevel == "SELF_ONLY" && !post.BrandContentToggle &&
-		size > 0 && size <= 4_000_000_000 && len(utf16.Encode([]rune(post.Title))) <= 2200
+	if size <= 0 || size > 4_000_000_000 || len(utf16.Encode([]rune(post.Title))) > 2200 {
+		return false
+	}
+	switch post.PrivacyLevel {
+	case PublicToEveryone, "MUTUAL_FOLLOW_FRIENDS":
+		return true
+	case SelfOnly, "FOLLOWER_OF_CREATOR":
+		return !post.BrandContentToggle
+	default:
+		return false
+	}
 }
 
 // UploadChunkSize is shared by video/init and the desktop response. Use a

@@ -4,11 +4,11 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/punk_dropdown.dart';
 import '../app/ui/punk_text_field.dart';
 import '../app/ui/punk_toggle.dart';
 import '../app/ui/themes.dart';
 import '../export/export_card.dart';
-import '../export/export_toggle.dart';
 import 'client.dart';
 
 /// One in-memory draft per source video. Never persist consent or treat a
@@ -23,11 +23,16 @@ final class TikTokDraft {
   bool _ai = false;
   bool _commercial = false;
   bool _ownBrand = false;
+  bool _branded = false;
 
   void bind(TikTokCreator creator) {
     if (_username != creator.username) clear();
     _username = creator.username;
-    if (!creator.privacyLevels.contains(_privacy)) _privacy = null;
+    if (!creator.allowsAudience(_privacy, branded: _branded)) _privacy = null;
+    if (_branded && !creator.canPromoteThirdParty) {
+      // Require a new disclosure choice if the original one became invalid.
+      _ownBrand = _branded = false;
+    }
     if (creator.commentDisabled) _comments = false;
     if (creator.duetDisabled) _duet = false;
     if (creator.stitchDisabled) _stitch = false;
@@ -37,7 +42,8 @@ final class TikTokDraft {
     _username = null;
     _caption = '';
     _privacy = null;
-    _comments = _duet = _stitch = _ai = _commercial = _ownBrand = false;
+    _comments = _duet = _stitch = _ai = _commercial = _ownBrand = _branded =
+        false;
   }
 
   void dispose() => clear();
@@ -70,8 +76,10 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
   static final _musicTerms = Uri.parse(
     'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en',
   );
+  static final _brandedTerms = Uri.parse(
+    'https://www.tiktok.com/legal/page/global/bc-policy/en',
+  );
   static const _maxCaption = 2200;
-  static const _private = 'SELF_ONLY';
 
   TikTokDraft get _draft => widget.draft;
   late final TextEditingController _caption = TextEditingController(
@@ -85,9 +93,9 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     super.dispose();
   }
 
-  Future<void> _openTerms() async {
+  Future<void> _openTerms(Uri url) async {
     try {
-      await widget.openLink(_musicTerms);
+      await widget.openLink(url);
       if (mounted && _linkFailed) setState(() => _linkFailed = false);
     } catch (_) {
       if (mounted) setState(() => _linkFailed = true);
@@ -103,6 +111,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         duet: _draft._duet,
         stitch: _draft._stitch,
         ownBrand: _draft._commercial && _draft._ownBrand,
+        branded: _draft._commercial && _draft._branded,
         aiGenerated: _draft._ai,
       ),
     );
@@ -145,10 +154,12 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
           ),
         ),
         const SizedBox(height: 12),
-        if (!creator.privacyLevels.contains(_private))
+        if (!creator.privacyLevels.any(creator.allowsAudience))
           ExportCard(
             child: Text(
-              l10n.tiktokPrivateAudienceMissing,
+              creator.audited
+                  ? l10n.tiktokNoAudience
+                  : l10n.tiktokPrivateAudienceMissing,
               style: TextStyle(color: theme.colorScheme.error),
             ),
           )
@@ -158,39 +169,38 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     );
   }
 
-  Widget _audienceToggle() {
+  Widget _audienceDropdown() {
     final l10n = context.l10n;
+    final creator = widget.creator;
     final choices = {
-      _private: (l10n.tiktokSelfOnly, PunkGlyph.lock),
-      'PUBLIC_TO_EVERYONE': (l10n.tiktokEveryone, PunkGlyph.globe),
-      'MUTUAL_FOLLOW_FRIENDS': (l10n.tiktokFriends, PunkGlyph.friends),
-      'FOLLOWER_OF_CREATOR': (l10n.tiktokFollowers, PunkGlyph.followers),
+      TikTokAudience.onlyMe: (l10n.tiktokSelfOnly, PunkGlyph.lock),
+      TikTokAudience.everyone: (l10n.tiktokEveryone, PunkGlyph.globe),
+      TikTokAudience.friends: (l10n.tiktokFriends, PunkGlyph.friends),
+      TikTokAudience.followers: (l10n.tiktokFollowers, PunkGlyph.followers),
     };
-    final levels = [
-      for (final level in widget.creator.privacyLevels.toSet())
-        if (choices[level] case (final label, final icon)) (level, label, icon),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final minWidth = MediaQuery.textScalerOf(context).scale(82);
-        final stacked = constraints.maxWidth < levels.length * minWidth;
-        return ExportToggle(
-          label: l10n.tiktokAudience,
-          axis: stacked ? Axis.vertical : Axis.horizontal,
-          options: [
-            for (final (level, label, icon) in levels)
-              ExportToggleOption(
-                label: label,
-                icon: icon,
-                dense: !stacked && levels.length > 2,
-                selected: _draft._privacy == level,
-                onTap: level == _private
-                    ? () => setState(() => _draft._privacy = level)
-                    : null,
-              ),
-          ],
-        );
-      },
+    String? disabledReason(String level) {
+      if (creator.allowsAudience(level, branded: _draft._branded)) return null;
+      if (!creator.audited) return l10n.tiktokSandbox;
+      return level == TikTokAudience.onlyMe
+          ? l10n.tiktokBrandedPrivate
+          : l10n.tiktokBrandedDisabled;
+    }
+
+    return PunkDropdown<String>(
+      label: l10n.tiktokAudience,
+      placeholder: l10n.tiktokChooseAudience,
+      value: _draft._privacy,
+      options: [
+        for (final level in creator.privacyLevels.toSet())
+          if (choices[level] case (final label, final icon))
+            PunkDropdownOption(
+              value: level,
+              label: label,
+              icon: icon,
+              disabledReason: disabledReason(level),
+            ),
+      ],
+      onChanged: (level) => setState(() => _draft._privacy = level),
     );
   }
 
@@ -198,7 +208,11 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final creator = widget.creator;
-    final missingBrand = _draft._commercial && !_draft._ownBrand;
+    final missingBrand =
+        _draft._commercial && !_draft._ownBrand && !_draft._branded;
+    final canChooseBranded = _draft._privacy == null
+        ? creator.canPromoteThirdParty
+        : creator.allowsAudience(_draft._privacy, branded: true);
     final tooLong = _draft._caption.length > _maxCaption;
     final duration = widget.duration;
     final exceedsLimit =
@@ -207,7 +221,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         widget.onPost != null &&
         duration > Duration.zero &&
         !exceedsLimit &&
-        _draft._privacy == _private &&
+        creator.allowsAudience(_draft._privacy, branded: _draft._branded) &&
         !missingBrand &&
         !tooLong;
     final hint = theme.textTheme.bodySmall?.copyWith(
@@ -232,9 +246,11 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
       const SizedBox(height: 12),
       Text(l10n.tiktokAudience, style: theme.textTheme.labelLarge),
       const SizedBox(height: 8),
-      _audienceToggle(),
-      const SizedBox(height: 6),
-      Text(l10n.tiktokSandbox, style: hint),
+      _audienceDropdown(),
+      if (!creator.audited) ...[
+        const SizedBox(height: 6),
+        Text(l10n.tiktokSandbox, style: hint),
+      ],
       const SizedBox(height: 6),
       _check(
         l10n.tiktokComments,
@@ -258,7 +274,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         value: _draft._commercial,
         onChanged: (v) => setState(() {
           _draft._commercial = v;
-          if (!v) _draft._ownBrand = false;
+          if (!v) _draft._ownBrand = _draft._branded = false;
         }),
       ),
       if (_draft._commercial) ...[
@@ -267,9 +283,17 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
           _draft._ownBrand,
           (v) => _draft._ownBrand = v,
         ),
-        if (_draft._ownBrand) Text(l10n.tiktokPromotional, style: hint),
-        _check(l10n.tiktokBranded, false, null),
-        Text(l10n.tiktokBrandedDisabled, style: hint),
+        if (_draft._ownBrand && !_draft._branded)
+          Text(l10n.tiktokPromotional, style: hint),
+        _check(
+          l10n.tiktokBranded,
+          _draft._branded,
+          canChooseBranded ? (v) => _draft._branded = v : null,
+        ),
+        if (!canChooseBranded)
+          Text(l10n.tiktokBrandedDisabled, style: hint)
+        else if (_draft._branded)
+          Text(l10n.tiktokPaidPartnership, style: hint),
       ],
       if (exceedsLimit) ...[
         const SizedBox(height: 10),
@@ -290,17 +314,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
       const SizedBox(height: 12),
       Text(l10n.tiktokNotice, style: hint),
       const SizedBox(height: 8),
-      TextButton(
-        style: TextButton.styleFrom(
-          alignment: Alignment.centerLeft,
-          padding: EdgeInsets.zero,
-        ),
-        onPressed: _openTerms,
-        child: Text(
-          l10n.tiktokConsent,
-          style: const TextStyle(decoration: TextDecoration.underline),
-        ),
-      ),
+      _consent(),
       if (_linkFailed) ...[
         const SizedBox(height: 8),
         Text(
@@ -317,6 +331,35 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         onTap: canPost ? _post : null,
       ),
     ];
+  }
+
+  Widget _consent() {
+    final l10n = context.l10n;
+    Widget link(String text, Uri url) => TextButton(
+      style: TextButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        padding: EdgeInsets.zero,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: () => _openTerms(url),
+      child: Text(
+        text,
+        style: const TextStyle(decoration: TextDecoration.underline),
+      ),
+    );
+
+    if (!_draft._branded) return link(l10n.tiktokConsent, _musicTerms);
+    return Wrap(
+      spacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(l10n.tiktokBrandedConsentIntro),
+        link(l10n.tiktokBrandedPolicy, _brandedTerms),
+        Text(l10n.tiktokConsentAnd),
+        link('${l10n.tiktokMusicConfirmation}.', _musicTerms),
+      ],
+    );
   }
 
   Widget _check(String label, bool value, ValueChanged<bool>? onChanged) {

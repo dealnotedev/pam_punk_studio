@@ -72,7 +72,7 @@ All three formats support **Fast** hardware HEVC encoding and **Quality** CPU en
 
 Sign in through your browser and check the connected account. The hosted build saves your Pam Punk Studio session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session or you use the local Sandbox launcher, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 
-Preview the selection in the editor. In the export panel, enter an optional caption, choose **Only me**, set interactions and add any AI or brand disclosures. Review TikTok’s **Music Usage Confirmation** above **Post to TikTok**.
+Preview the selection in the editor. In the export panel, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. The Sandbox accepts **Only me** on private accounts. After Direct Post audit approval, the [service configuration](backend/README.md#service-configuration) can enable the other audiences TikTok offers for each account. Third-party promotions require **Everyone** or **Friends**. Review the linked policies above **Post to TikTok**.
 
 Choose **Post to TikTok** once to save the MP4 in your export folder and automatically upload it to TikTok after conversion. The same dialog shows encoding progress, upload progress and post status. If you lose the connection, reopen **Export → TikTok** to check the previous attempt before posting again.
 

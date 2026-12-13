@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_dropdown.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
@@ -61,6 +63,7 @@ class _Client implements TikTokClient {
   String? terminalError;
   String? creatorError;
   String username = 'gameplay';
+  bool audited = false;
   bool commentDisabled = false;
   List<String> privacy = [
     'SELF_ONLY',
@@ -92,6 +95,7 @@ class _Client implements TikTokClient {
     return TikTokCreator(
       nickname: 'Local creator',
       username: username,
+      audited: audited,
       privacyLevels: privacy,
       commentDisabled: commentDisabled,
       duetDisabled: true,
@@ -115,6 +119,7 @@ class _Client implements TikTokClient {
   @override
   Future<TikTokStatus> publish({
     required String path,
+    required TikTokCreator creator,
     required TikTokPost post,
     required int durationMs,
     required int size,
@@ -308,17 +313,31 @@ CustomButton _post(WidgetTester tester) => tester.widget<CustomButton>(
 PunkCheckbox _checkbox(WidgetTester tester, String label) =>
     tester.widget<PunkCheckbox>(find.widgetWithText(PunkCheckbox, label));
 
-ExportToggleOption _onlyMe(WidgetTester tester) =>
-    tester.widget<ExportToggleOption>(
-      find.widgetWithText(ExportToggleOption, 'Only me'),
+Finder _audienceField(String value) =>
+    find.widgetWithText(PunkDropdown<String>, value);
+
+PopupMenuItem<String> _option(WidgetTester tester, String label) =>
+    tester.widget<PopupMenuItem<String>>(
+      find.widgetWithText(PopupMenuItem<String>, label),
     );
 
-Future<void> _audience(WidgetTester tester) async {
+Future<void> _openAudience(WidgetTester tester) async {
   expect(find.text('Who can watch this video?'), findsOneWidget);
-  expect(_onlyMe(tester).selected, isFalse);
-  expect(_onlyMe(tester).onTap, isNotNull);
-  await _tap(tester, 'Only me');
-  expect(_onlyMe(tester).selected, isTrue);
+  expect(_audienceField('Choose an audience'), findsOneWidget);
+  await _tap(tester, 'Choose an audience');
+  await tester.pumpAndSettle();
+}
+
+Future<void> _choose(WidgetTester tester, String label) async {
+  expect(_option(tester, label).enabled, isTrue);
+  await tester.tap(find.widgetWithText(PopupMenuItem<String>, label));
+  await tester.pumpAndSettle();
+  expect(_audienceField(label), findsOneWidget);
+}
+
+Future<void> _audience(WidgetTester tester, [String label = 'Only me']) async {
+  await _openAudience(tester);
+  await _choose(tester, label);
 }
 
 void main() {
@@ -347,26 +366,210 @@ void main() {
       final client = _Client();
       client.privacy.addAll(['SELF_ONLY', 'UNKNOWN_LEVEL']);
       await _showDrawer(tester, client, draft, scale: 2);
-      final audience = find.widgetWithText(ExportToggle, 'Only me');
-      expect(tester.widget<ExportToggle>(audience).axis, Axis.vertical);
-      expect(
-        find.descendant(
-          of: audience,
-          matching: find.byType(ExportToggleOption),
-        ),
-        findsNWidgets(3),
-      );
+      await _openAudience(tester);
+      expect(find.byType(PopupMenuItem<String>), findsNWidgets(3));
       for (final label in ['Friends', 'Followers']) {
-        final option = tester.widget<ExportToggleOption>(
-          find.widgetWithText(ExportToggleOption, label),
-        );
-        expect(option.onTap, isNull);
-        expect(option.selected, isFalse);
+        expect(_option(tester, label).enabled, isFalse);
       }
-      await _audience(tester);
+      await _choose(tester, 'Only me');
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'an audited public profile requires a manual audience and supports both brand disclosures',
+    (tester) async {
+      final client = _Client()
+        ..audited = true
+        ..privacy = [
+          'PUBLIC_TO_EVERYONE',
+          'MUTUAL_FOLLOW_FRIENDS',
+          'SELF_ONLY',
+        ];
+      await _show(tester, client);
+      expect(find.textContaining('Only private posts'), findsNothing);
+      expect(_post(tester).onTap, isNull);
+      await _openAudience(tester);
+      expect(find.text('Followers'), findsNothing);
+      expect(_option(tester, 'Only me').enabled, isTrue);
+      expect(_option(tester, 'Friends').enabled, isTrue);
+      await _choose(tester, 'Everyone');
+      expect(_post(tester).onTap, isNotNull);
+      await _tap(tester, 'Promote a brand, product or service', toggle: true);
+      expect(_post(tester).onTap, isNull);
+      await _tap(tester, 'Your brand', toggle: true);
+      expect(find.textContaining('Promotional content'), findsOneWidget);
+      await _tap(tester, 'Branded content', toggle: true);
+      expect(find.textContaining('Promotional content'), findsNothing);
+      expect(find.textContaining('Paid partnership'), findsOneWidget);
+      for (final link in [
+        'Branded Content Policy',
+        'Music Usage Confirmation',
+      ]) {
+        await tester.ensureVisible(
+          find.textContaining(link, findRichText: true),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapOnText(find.textRange.ofSubstring(link));
+        await tester.pumpAndSettle();
+      }
+      expect(client.links.map((link) => link.toString()), [
+        'https://www.tiktok.com/legal/page/global/bc-policy/en',
+        'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en',
+      ]);
+      expect(client.posts, isEmpty);
+      await _tap(tester, 'Post to TikTok');
+      final sent = client.posts.single;
+      expect(sent.privacy, 'PUBLIC_TO_EVERYONE');
+      expect(sent.branded, isTrue);
+      expect(sent.ownBrand, isTrue);
+      client.status = TikTokStatus.published;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('TikTok published your post.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'choosing branded content first leaves only eligible audiences selectable',
+    (tester) async {
+      final client = _Client()..audited = true;
+      await _show(tester, client);
+      await _tap(tester, 'Promote a brand, product or service', toggle: true);
+      await _tap(tester, 'Branded content', toggle: true);
+      expect(find.textContaining('Paid partnership'), findsOneWidget);
+      expect(_post(tester).onTap, isNull);
+      await _openAudience(tester);
+      expect(find.text('Everyone'), findsNothing);
+      expect(_option(tester, 'Only me').enabled, isFalse);
+      expect(_option(tester, 'Followers').enabled, isFalse);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer();
+      await mouse.moveTo(tester.getCenter(find.text('Only me')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Branded content visibility cannot be set to private.'),
+        findsOneWidget,
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      await _choose(tester, 'Friends');
+      await _tap(tester, 'Post to TikTok');
+      final sent = client.posts.single;
+      expect(sent.privacy, 'MUTUAL_FOLLOW_FRIENDS');
+      expect(sent.branded, isTrue);
+      expect(sent.ownBrand, isFalse);
+    },
+  );
+
+  testWidgets('a saved draft cannot silently drop a paid partnership', (
+    tester,
+  ) async {
+    final client = _Client()..audited = true;
+    final draft = TikTokDraft();
+    addTearDown(draft.dispose);
+    await _showDrawer(tester, client, draft);
+    await _audience(tester, 'Friends');
+    await _tap(tester, 'Promote a brand, product or service', toggle: true);
+    await _tap(tester, 'Your brand', toggle: true);
+    await _tap(tester, 'Branded content', toggle: true);
+    await _tap(tester, 'Discord · 20 MB');
+    client.privacy = ['SELF_ONLY'];
+    await _tap(tester, 'TikTok');
+    expect(_audienceField('Choose an audience'), findsOneWidget);
+    expect(_checkbox(tester, 'Your brand').value, isFalse);
+    expect(_checkbox(tester, 'Branded content').onChanged, isNull);
+    await _audience(tester);
+    expect(_post(tester).onTap, isNull);
+    expect(client.posts, isEmpty);
+  });
+
+  for (final (audience, level) in [
+    ('Followers', 'FOLLOWER_OF_CREATOR'),
+    ('Only me', 'SELF_ONLY'),
+  ]) {
+    testWidgets(
+      'selecting $audience prevents third-party promotion without widening visibility',
+      (tester) async {
+        final client = _Client()..audited = true;
+        await _show(tester, client);
+        await _audience(tester, audience);
+        await _tap(tester, 'Promote a brand, product or service', toggle: true);
+        expect(_checkbox(tester, 'Branded content').onChanged, isNull);
+        expect(find.textContaining('Third-party promotions'), findsOneWidget);
+        await _tap(tester, 'Your brand', toggle: true);
+        await _tap(tester, 'Post to TikTok');
+        final sent = client.posts.single;
+        expect(sent.privacy, level);
+        expect(sent.branded, isFalse);
+        expect(sent.ownBrand, isTrue);
+      },
+    );
+  }
+
+  testWidgets(
+    'turning off disclosure clears both flags and the branded agreement',
+    (tester) async {
+      final client = _Client()
+        ..audited = true
+        ..privacy = ['MUTUAL_FOLLOW_FRIENDS'];
+      await _show(tester, client);
+      expect(_post(tester).onTap, isNull);
+      await _audience(tester, 'Friends');
+      await _tap(tester, 'Promote a brand, product or service', toggle: true);
+      await _tap(tester, 'Your brand', toggle: true);
+      await _tap(tester, 'Branded content', toggle: true);
+      await _tap(tester, 'Promote a brand, product or service', toggle: true);
+      expect(find.textContaining('Paid partnership'), findsNothing);
+      expect(
+        find.textContaining('Branded Content Policy', findRichText: true),
+        findsNothing,
+      );
+      await _tap(tester, 'Post to TikTok');
+      final sent = client.posts.single;
+      expect(sent.privacy, 'MUTUAL_FOLLOW_FRIENDS');
+      expect(sent.branded || sent.ownBrand, isFalse);
+    },
+  );
+
+  for (final change in ['audit approval', 'audience permission']) {
+    testWidgets('losing $change during conversion stops a public upload', (
+      tester,
+    ) async {
+      final client = _Client()
+        ..audited = true
+        ..privacy = ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'];
+      final encoding = _Encoding();
+      await _show(tester, client, encoding: encoding);
+      await _audience(tester, 'Everyone');
+      await _tap(tester, 'Post to TikTok');
+      if (change == 'audit approval') {
+        client.audited = false;
+      } else {
+        client.privacy = ['SELF_ONLY'];
+      }
+      encoding.output.complete(File(_path));
+      await tester.pumpAndSettle();
+      expect(client.creatorCalls, 2);
+      expect(client.posts, isEmpty);
+      expect(
+        find.textContaining(
+          change == 'audit approval'
+              ? 'Private account'
+              : 'account settings changed',
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, 'Back to export');
+      expect(client.posts, isEmpty);
+      if (change == 'audience permission') {
+        expect(_audienceField('Choose an audience'), findsOneWidget);
+        expect(_post(tester).onTap, isNull);
+      }
+    });
+  }
 
   testWidgets('post settings ignore clicks on the control labels', (
     tester,
@@ -524,7 +727,7 @@ void main() {
       expect(find.textContaining(_qualitySummary), findsOneWidget);
       expect(find.textContaining(size), findsOneWidget);
       expect(find.text('Same clip'), findsOneWidget);
-      expect(_onlyMe(tester).selected, isTrue);
+      expect(_audienceField('Only me'), findsOneWidget);
       expect(_checkbox(tester, 'Allow comments').value, isTrue);
       expect(_post(tester).onTap, isNotNull);
       await _tap(tester, 'Fast');
@@ -567,9 +770,8 @@ void main() {
     addTearDown(draft.dispose);
     await _showDrawer(tester, client, draft);
     await tester.enterText(find.byType(TextField), 'Bayou at dusk');
-    final audience = find.widgetWithText(ExportToggle, 'Only me');
+    final audience = _audienceField('Choose an audience');
     final profiles = find.widgetWithText(ExportToggle, 'TikTok');
-    expect(tester.widget<ExportToggle>(audience).axis, Axis.horizontal);
     expect(tester.getSize(audience).width, tester.getSize(profiles).width);
     await _audience(tester);
     await _tap(tester, 'Discord · 20 MB');
@@ -577,7 +779,7 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     await _tap(tester, 'TikTok');
     expect(find.text('Bayou at dusk'), findsOneWidget);
-    expect(_onlyMe(tester).selected, isTrue);
+    expect(_audienceField('Only me'), findsOneWidget);
     expect(client.posts, isEmpty);
   });
 
@@ -653,11 +855,11 @@ void main() {
       client.status = TikTokStatus.published;
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
-      expect(find.text('TikTok published your private post.'), findsOneWidget);
+      expect(find.text('TikTok published your post.'), findsOneWidget);
       client.status = null;
       await _tap(tester, 'Back to export');
       expect(find.text('Final round'), findsNothing);
-      expect(_onlyMe(tester).selected, isFalse);
+      expect(_audienceField('Choose an audience'), findsOneWidget);
       expect(client.posts, hasLength(1));
       expect(tester.takeException(), isNull);
     },
@@ -676,7 +878,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
     expect(find.text('Keep this caption'), findsOneWidget);
-    expect(_onlyMe(tester).selected, isTrue);
+    expect(_audienceField('Only me'), findsOneWidget);
     expect(client.posts, isEmpty);
   });
 
@@ -760,7 +962,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await _showDrawer(tester, client, draft);
       expect(find.text('First account only'), findsNothing);
-      expect(_onlyMe(tester).selected, isFalse);
+      expect(_audienceField('Choose an audience'), findsOneWidget);
       expect(_post(tester).onTap, isNull);
       await tester.enterText(find.byType(TextField), 'Discard on logout');
       await _tap(tester, 'Disconnect');
@@ -847,7 +1049,7 @@ void main() {
       client.status = TikTokStatus.published;
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
-      expect(find.text('TikTok published your private post.'), findsOneWidget);
+      expect(find.text('TikTok published your post.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -884,12 +1086,12 @@ void main() {
       expect(find.text('Check post status'), findsOneWidget);
       client.status = TikTokStatus.published;
       await _tap(tester, 'Check post status');
-      expect(find.text('TikTok published your private post.'), findsOneWidget);
+      expect(find.text('TikTok published your post.'), findsOneWidget);
       expect(find.textContaining('previous post'), findsNothing);
       client.status = null;
       await _tap(tester, 'Back to export');
       expect(find.text('Send once'), findsNothing);
-      expect(_onlyMe(tester).selected, isFalse);
+      expect(_audienceField('Choose an audience'), findsOneWidget);
       expect(client.posts, hasLength(1));
     },
   );
@@ -968,7 +1170,7 @@ void main() {
     await _tap(tester, 'Check account again');
     expect(client.creatorCalls, 3);
     expect(find.text('Friends'), findsNothing);
-    expect(_onlyMe(tester).selected, isFalse);
+    expect(_audienceField('Choose an audience'), findsOneWidget);
     expect(_post(tester).onTap, isNull);
     expect(client.posts, isEmpty);
   });
@@ -996,7 +1198,7 @@ void main() {
     await _tap(tester, 'Back to export');
     expect(client.creatorCalls, 3);
     expect(client.posts, hasLength(1));
-    expect(_onlyMe(tester).selected, isTrue);
+    expect(_audienceField('Only me'), findsOneWidget);
   });
 
   testWidgets('a creator limit or missing private option blocks sending', (

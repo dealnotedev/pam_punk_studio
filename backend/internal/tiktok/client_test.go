@@ -156,6 +156,24 @@ func TestPrivatePublish(t *testing.T) {
 	}
 }
 
+func TestPublicPaidPartnership(t *testing.T) {
+	c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Info map[string]any `json:"post_info"`
+		}
+		if r.URL.Path != "/v2/post/publish/video/init/" || json.NewDecoder(r.Body).Decode(&body) != nil ||
+			body.Info["privacy_level"] != "PUBLIC_TO_EVERYONE" || body.Info["brand_content_toggle"] != true ||
+			body.Info["brand_organic_toggle"] != true || body.Info["is_aigc"] != true {
+			t.Error("unexpected public post settings")
+		}
+		io.WriteString(w, `{"data":{"publish_id":"track","upload_url":"https://upload.us.tiktokapis.com/video/?id=abc"},"error":{"code":"ok"}}`)
+	})
+	post := Post{PrivacyLevel: "PUBLIC_TO_EVERYONE", BrandOrganicToggle: true, BrandContentToggle: true, IsAIGC: true}
+	if _, err := c.Init(t.Context(), "access", post, 321); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFileUploadChunkBoundaries(t *testing.T) {
 	for _, tc := range []struct{ size, chunk, count int64 }{
 		{1, 1, 1},
@@ -195,7 +213,8 @@ func TestInvalidPostDoesNotReachTikTok(t *testing.T) {
 		post Post
 		size int64
 	}{
-		{Post{}, 1}, {Post{PrivacyLevel: "PUBLIC_TO_EVERYONE"}, 1},
+		{Post{}, 1}, {Post{PrivacyLevel: "UNKNOWN"}, 1},
+		{Post{PrivacyLevel: "FOLLOWER_OF_CREATOR", BrandContentToggle: true}, 1},
 		{Post{PrivacyLevel: "SELF_ONLY", BrandContentToggle: true}, 1},
 		{Post{PrivacyLevel: "SELF_ONLY", Title: strings.Repeat("🐈", 1101)}, 1},
 		{Post{PrivacyLevel: "SELF_ONLY"}, 0}, {Post{PrivacyLevel: "SELF_ONLY"}, 4_000_000_001},

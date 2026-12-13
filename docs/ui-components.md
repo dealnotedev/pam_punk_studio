@@ -12,7 +12,8 @@ Use these components when building or updating the Flutter UI. Shared controls l
 | Menus | [`ListenerMenu` and `ListenerMenuItem`](../lib/src/app/ui/menu.dart) support labels, icons and checked items. |
 | Text entry | Use [`PunkTextField`](../lib/src/app/ui/punk_text_field.dart) for a labeled field with an optional live counter. Specialized fields such as [timecodes](../lib/src/editor/timeline_timecodes.dart) can keep their keyboard handling and inherit [`PunkInputBorder`](../lib/src/app/ui/punk_input_border.dart) through the theme's `inputDecorationTheme`. |
 | Independent settings | [`PunkCheckbox` and `PunkSwitch`](../lib/src/app/ui/punk_toggle.dart) handle binary choices. Only the control responds to clicks and hover. Keep the label and surrounding row passive. |
-| Mutually exclusive choices | [`ExportToggle` and `ExportToggleOption`](../lib/src/export/export_toggle.dart) provide the segmented selector for export profiles and TikTok video formats in [`ExportDrawer`](../lib/src/export/export_drawer.dart), [`ExportSpeedToggle`](../lib/src/export/export_speed_toggle.dart) and audience selection in [`TikTokPostForm`](../lib/src/tiktok/post_form.dart). |
+| Segmented choices | [`ExportToggle` and `ExportToggleOption`](../lib/src/export/export_toggle.dart) provide the selectors for export profile and TikTok video format in [`ExportDrawer`](../lib/src/export/export_drawer.dart) and for speed in [`ExportSpeedToggle`](../lib/src/export/export_speed_toggle.dart). |
+| Dropdowns | Use [`PunkDropdown` and `PunkDropdownOption`](../lib/src/app/ui/punk_dropdown.dart) for a list of choices with icons and explanations for disabled options. [`TikTokPostForm`](../lib/src/tiktok/post_form.dart) leaves the audience empty until the creator chooses one. |
 
 ## Layout and feedback
 

@@ -57,6 +57,7 @@ try {
     $run.CreateNoWindow = $true
     $run.RedirectStandardInput = $true
     $run.EnvironmentVariables['PAM_STORAGE_KEY'] = Get-StorageKey $state
+    $run.EnvironmentVariables['PAM_TIKTOK_AUDITED'] = 'false'
     $run.EnvironmentVariables['TIKTOK_CLIENT_KEY'] = $key
     $run.EnvironmentVariables['TIKTOK_CLIENT_SECRET'] = [System.Net.NetworkCredential]::new('', $secret).Password.Trim()
     $worker = [System.Diagnostics.Process]::Start($run)

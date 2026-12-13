@@ -41,6 +41,11 @@ Until the Direct Post audit is complete, choosing **Only me** on a video also re
 | `TIKTOK_CLIENT_KEY` | Client identifier returned to the desktop during sign-in |
 | `TIKTOK_CLIENT_SECRET` | Server-side OAuth secret |
 | `PAM_STORAGE_KEY` | Independent, persistent 32-byte random encryption key encoded with standard base64 |
+| `PAM_TIKTOK_AUDITED` | Unset, empty or `false` restricts uploads to `SELF_ONLY` on private accounts. Use the exact value `true` only for a production client that has passed the Direct Post audit. Other values stop startup. |
+
+The operator sets the audit flag for the approved client. TikTok does not grant approval through this setting. Leave it off in Sandbox. After approval, set it in the production service's `backend.env` and restart `pam-tiktok.service`. Reopen the TikTok export panel to reload permissions. To restore private-only posting, set it to `false` and restart the API.
+
+`GET /v1/creator` returns the server's `audited` boolean alongside the original `privacy_level_options`. Older services without this field keep the desktop in private-only mode. `POST /v1/posts` rejects client-supplied audit flags, rechecks the selected audience and interaction settings against TikTok, and never substitutes a different audience. Third-party promotions require `PUBLIC_TO_EVERYONE` or `MUTUAL_FOLLOW_FRIENDS`. Both commercial flags can be set together.
 
 Use different keys, directories and databases for each environment. Run one process per database. The service listens exclusively on IPv4 loopback, by default on port 18080. It expects the exact loopback Host header. `-check` uses temporary state and a disabled provider to exercise startup and shutdown. It never calls TikTok.
 
@@ -71,7 +76,7 @@ Use a patched Linux host with a fixed public IPv4 address. The Go server runs as
 
 ## Local verification
 
-Run from `backend/`. The optional desktop contract test starts a temporary HTTP server, launches Flutter against the actual handlers and SQLite, and replaces only the external TikTok endpoints with test doubles.
+Run from `backend/`. The optional desktop contract test runs in both private-only and audited modes. It starts a temporary HTTP server, launches Flutter against the actual handlers and SQLite, and replaces only the external TikTok endpoints with test doubles.
 
 ```powershell
 go mod verify

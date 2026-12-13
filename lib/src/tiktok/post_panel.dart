@@ -177,10 +177,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       if (!mounted) return;
       _creator = creator;
       widget.draft.bind(creator);
-      // SELF_ONLY is offered to both public and private profiles. The
-      // public audience is a positive signal of a public profile, even
-      // if the creator chooses Only me. Recheck at init via TikTok too.
-      if (creator.privacyLevels.contains('PUBLIC_TO_EVERYONE')) {
+      if (creator.requiresPrivateAccount) {
         setState(() => _step = _Step.privateAccountRequired);
         return;
       }
@@ -212,24 +209,24 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       final creator = await _client.creator();
       // A pop animation can keep this widget mounted after dismissal.
       if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
-      if (creator.username != submission.username ||
-          !creator.privacyLevels.contains(post.privacy) ||
-          (post.comments && creator.commentDisabled) ||
-          (post.duet && creator.duetDisabled) ||
-          (post.stitch && creator.stitchDisabled)) {
+      if (creator.username != submission.username) {
         throw const TikTokException('creator_settings_changed');
       }
       _creator = creator;
-      if (creator.privacyLevels.contains('PUBLIC_TO_EVERYONE')) {
+      if (creator.requiresPrivateAccount) {
         throw const TikTokException(
           'unaudited_client_can_only_post_to_private_accounts',
         );
+      }
+      if (!creator.allows(post)) {
+        throw const TikTokException('creator_settings_changed');
       }
       _fileIssue = clip.issue(context.l10n, creator.maxDurationSeconds);
       if (_fileIssue != null) throw const TikTokException('invalid_media');
       setState(() => _step = _Step.uploading);
       final status = await _client.publish(
         path: file.path,
+        creator: creator,
         post: post,
         durationMs: (clip.video.duration.inMicroseconds / 1000).ceil(),
         size: clip.size,
