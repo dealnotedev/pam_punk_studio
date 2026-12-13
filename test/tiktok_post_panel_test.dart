@@ -1201,12 +1201,45 @@ void main() {
     expect(_audienceField('Only me'), findsOneWidget);
   });
 
+  for (final (code, message) in const [
+    ('rate_limit_exceeded', 'Wait a minute'),
+    ('spam_risk_too_many_posts', '24-hour posting limit'),
+    ('spam_risk_user_banned_from_posting', 'Check your account status'),
+    ('reached_active_user_cap', 'daily limit for active creators'),
+  ]) {
+    testWidgets('the export dialog explains $code without reposting', (
+      tester,
+    ) async {
+      final client = _Client()..postError = code;
+      await _show(tester, client);
+      await _audience(tester);
+      await _tap(tester, 'Post to TikTok');
+      expect(find.textContaining(message), findsOneWidget);
+      expect(find.text('Check post status'), findsNothing);
+      await _tap(tester, 'Back to export');
+      expect(client.posts, hasLength(1));
+    });
+  }
+
+  testWidgets('a posting restriction offers an account check without posting', (
+    tester,
+  ) async {
+    final client = _Client()
+      ..creatorError = 'spam_risk_user_banned_from_posting';
+    await _show(tester, client);
+    expect(find.textContaining('Check your account status'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+    await _tap(tester, 'Check account again');
+    expect(client.creatorCalls, 2);
+    expect(client.posts, isEmpty);
+  });
+
   testWidgets('a creator limit or missing private option blocks sending', (
     tester,
   ) async {
     final client = _Client()..creatorError = 'spam_risk_too_many_posts';
     await _show(tester, client);
-    expect(find.textContaining('limiting requests'), findsOneWidget);
+    expect(find.textContaining('24-hour posting limit'), findsOneWidget);
     client.creatorError = null;
     client.privacy = ['FOLLOWER_OF_CREATOR'];
     await _tap(tester, 'Try again');

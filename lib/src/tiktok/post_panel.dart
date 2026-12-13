@@ -455,7 +455,12 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
           )
         else if (failed)
           CustomButton(
-            text: _uncertain ? l10n.tiktokCheckStatus : l10n.tiktokRetry,
+            text: switch (_step) {
+              _Step.error when _uncertain => l10n.tiktokCheckStatus,
+              _Step.error when _error == 'spam_risk_user_banned_from_posting' =>
+                l10n.tiktokRecheckAccount,
+              _ => l10n.tiktokRetry,
+            },
             style: CustomButtonStyle.primary,
             onTap: _load,
           )
@@ -482,10 +487,10 @@ String _localizedError(AppLocalizations l10n, String code) => switch (code) {
   'scope_not_authorized' => l10n.tiktokSignInFailed,
   'login_timeout' => l10n.tiktokTimeout,
   'browser_failed' => l10n.tiktokBrowserError,
-  'rate_limit_exceeded' ||
-  'spam_risk_too_many_posts' ||
-  'spam_risk_user_banned_from_posting' ||
-  'reached_active_user_cap' => l10n.tiktokLimit,
+  'rate_limit_exceeded' => l10n.tiktokRateLimit,
+  'spam_risk_too_many_posts' => l10n.tiktokPostLimit,
+  'spam_risk_user_banned_from_posting' => l10n.tiktokPostingRestricted,
+  'reached_active_user_cap' => l10n.tiktokCreatorLimit,
   'creator_settings_changed' ||
   'privacy_level_option_mismatch' => l10n.tiktokChanged,
   'file_changed' => l10n.tiktokFileChanged,

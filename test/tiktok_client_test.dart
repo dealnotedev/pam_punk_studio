@@ -605,6 +605,33 @@ void main() {
     },
   );
 
+  for (final code in [
+    'rate_limit_exceeded',
+    'spam_risk_too_many_posts',
+    'spam_risk_user_banned_from_posting',
+    'reached_active_user_cap',
+  ]) {
+    test('a recovered initialization failure preserves $code', () async {
+      final api = await _Api.start();
+      final client = api.client();
+      await client.connect();
+      api.initError = (502, 'upstream_unavailable');
+      await expectLater(api.publish(client), _fails('upstream_unavailable'));
+      api.status = 'FAILED';
+      api.reason = code;
+      await expectLater(
+        client.pending(),
+        throwsA(
+          isA<TikTokException>()
+              .having((e) => e.code, 'code', code)
+              .having((e) => e.terminal, 'terminal', isTrue),
+        ),
+      );
+      expect(await client.pending(), isNull);
+      expect(api.posts, hasLength(1));
+    });
+  }
+
   test(
     'an expired status does not claim failure or reinitialize the post',
     () async {

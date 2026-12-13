@@ -384,6 +384,9 @@ final class DesktopTikTokClient implements TikTokClient {
         'frame_rate_check_failed' ||
         'picture_size_check_failed' => 'invalid_media',
         'auth_removed' => 'unauthorized',
+        // A failed initialization can be recovered after a lost response.
+        'rate_limit_exceeded' => 'rate_limit_exceeded',
+        'reached_active_user_cap' => 'reached_active_user_cap',
         'spam_risk_too_many_posts' => 'spam_risk_too_many_posts',
         'spam_risk_user_banned_from_posting' =>
           'spam_risk_user_banned_from_posting',
