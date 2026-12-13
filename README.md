@@ -66,11 +66,17 @@ The app normally budgets 19 MB for video, audio and container overhead. It check
 
 The [developer test build](backend/README.md) adds **TikTok** to the **Export** panel. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server. The default build keeps the TikTok profile hidden. Local editing and export work without a TikTok account.
 
-TikTok exports keep the original aspect ratio and fit the video within 3840 × 2160 or 2160 × 3840 at up to 60 fps. Smaller recordings keep their resolution. **Fast** uses hardware HEVC encoding. **Quality** uses x265 at CRF 16 on the CPU and also serves as the fallback if the GPU fails. Both modes use MP4 with AAC at 256 kb/s when audio is present. The panel updates the planned settings as you trim. Long clips get a lower bitrate ceiling to stay within TikTok’s 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
+Under **Video format**, choose **Original** to keep the full frame, **1:1** for a centered square or **9:16** for a centered vertical crop. The editor previews the selected area as you trim. Switching profiles retains your format for the current editor session. Discord always uses the full frame.
+
+All three formats support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to UHD at 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
 
 Sign in through your browser and check the connected account. The hosted build saves your Pam Punk Studio session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session or you use the local Sandbox launcher, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 
-Enter a caption and choose **Review post** to encode the current selection in your export folder. Check the preview, select **Only me** and confirm with **Post**. The service processes your caption and settings and keeps encrypted account credentials for the session. The video travels from your PC directly to TikTok after you confirm. See the [implementation and release checklist](docs/tiktok-direct-post.md) for testing and approval status.
+Preview the selection in the editor. In the export panel, enter an optional caption, choose **Only me**, set interactions and add any AI or brand disclosures. Review TikTok’s **Music Usage Confirmation** above **Post to TikTok**.
+
+Choose **Post to TikTok** once to save the MP4 in your export folder and automatically upload it to TikTok after conversion. The same dialog shows encoding progress, upload progress and post status. If you lose the connection, reopen **Export → TikTok** to check the previous attempt before posting again.
+
+The service processes your caption and settings and keeps encrypted account credentials for the session. The video travels directly from your PC to TikTok. See the [implementation and release checklist](docs/tiktok-direct-post.md) for testing and approval status.
 
 ## Build
 

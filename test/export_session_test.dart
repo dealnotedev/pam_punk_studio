@@ -54,123 +54,189 @@ void main() {
     await outputDirectory.delete(recursive: true);
   });
 
-  for (final (speed, encoder) in [
-    ('Quality', HevcEncoder.x265),
-    ('Fast', HevcEncoder.nvenc),
+  for (final (crop, dimensions) in [
+    (null, '3840:2160'),
+    (TikTokCrop.vertical, '1206:2144'),
+    (TikTokCrop.square, '2160:2160'),
   ]) {
-    test(
-      'TikTok $speed encodes 4K60 in one pass above the Discord limit',
-      () async {
-        final plan = VideoEngine.planTikTokExport(
-          video: _gpuVideo,
-          duration: _clipDuration,
-          encoder: encoder,
-        )!;
-        final invocations = <List<String>>[];
-        final session = _session(
-          outputDirectory,
-          (_, arguments, {workingDirectory}) async {
-            invocations.add(arguments);
-            _writeOutput(arguments, workingDirectory!, oversized: true);
-            return _EncodeProcess()..finish();
-          },
-          video: _gpuVideo,
-          plan: plan,
-          hardware: _nvidia,
-        );
-        addTearDown(session.dispose);
-        await session.start();
-
-        expect(session.status, ExportStatus.succeeded);
-        expect(
-          session.output!.lengthSync(),
-          greaterThan(ExportPlan.maxOutputBytes),
-        );
-        final arguments = invocations.single;
-        expect(_argument(arguments, '-c:v'), encoder.codec);
-        expect(_argument(arguments, '-vf'), contains('fps=60,'));
-        expect(_argument(arguments, '-tag:v'), 'hvc1');
-        expect(_argument(arguments, '-c:a'), 'aac');
-        expect(_argument(arguments, '-b:a'), '256000');
-        expect(
-          int.parse(_argument(arguments, '-maxrate')),
-          allOf(greaterThan(40_000_000), lessThanOrEqualTo(100_000_000)),
-        );
-        if (encoder.isHardware) {
-          final rates = plan.hardwareRateControl;
-          expect(
-            _argument(arguments, '-vf'),
-            contains('scale_cuda=w=3840:h=2160'),
+    final name = crop?.name ?? 'original';
+    for (final (speed, encoder) in [
+      ('Quality', HevcEncoder.x265),
+      ('Fast', HevcEncoder.nvenc),
+    ]) {
+      test(
+        'TikTok $name $speed encodes in one pass above the Discord limit',
+        () async {
+          final plan = VideoEngine.planTikTokExport(
+            video: _gpuVideo,
+            duration: _clipDuration,
+            encoder: encoder,
+            crop: crop,
+          )!;
+          final invocations = <List<String>>[];
+          final session = _session(
+            outputDirectory,
+            (_, arguments, {workingDirectory}) async {
+              invocations.add(arguments);
+              _writeOutput(arguments, workingDirectory!, oversized: true);
+              return _EncodeProcess()..finish();
+            },
+            video: _gpuVideo,
+            plan: plan,
+            hardware: _nvidia,
           );
-          expect(_argument(arguments, '-rc'), 'vbr');
-          expect(_argument(arguments, '-tier:v'), 'high');
-          expect(_argument(arguments, '-level:v'), '5.1');
-          expect(_argument(arguments, '-b:v'), '${rates.targetBitRate}');
-          expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
-          expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');
-          expect(arguments, isNot(contains('-crf')));
-        } else {
-          final rates = plan.qualityRateControl(_clipDuration)!;
-          expect(_argument(arguments, '-vf'), contains('pad=3840:2160:'));
-          expect(_argument(arguments, '-crf'), '16');
-          expect(_argument(arguments, '-x265-params'), contains('high-tier=1'));
-          expect(_argument(arguments, '-preset'), 'medium');
-          expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
-          expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');
-          expect(arguments, isNot(contains('-b:v')));
-        }
-        expect(session.progress!.passCount, 1);
-        expect(session.progress!.plan, same(plan));
-        expect(session.progress!.overallFraction, .99);
-      },
-    );
+          addTearDown(session.dispose);
+          await session.start();
+
+          expect(session.status, ExportStatus.succeeded);
+          expect(
+            session.output!.lengthSync(),
+            greaterThan(ExportPlan.maxOutputBytes),
+          );
+          final arguments = invocations.single;
+          expect(_argument(arguments, '-c:v'), encoder.codec);
+          expect(_argument(arguments, '-tag:v'), 'hvc1');
+          expect(_argument(arguments, '-c:a'), 'aac');
+          expect(_argument(arguments, '-b:a'), '256000');
+          expect(_argument(arguments, '-hwaccel'), 'cuda');
+          final filter = _argument(arguments, '-vf');
+          expect(filter, contains('fps=60,'));
+          if (crop != null) {
+            // NV12 chroma must be separated before the odd x offset of 1317
+            // used by the vertical crop, even when encoding back to NV12.
+            expect(filter, contains('trim=start=0,format=yuv420p,crop='));
+            expect(
+              filter,
+              contains('exact=1,scale=$dimensions:flags=lanczos,setsar=1'),
+            );
+            expect(filter, isNot(contains('pad=')));
+            expect(filter, isNot(contains('scale_cuda')));
+            expect(arguments, isNot(contains('-hwaccel_output_format')));
+            expect(
+              _argument(arguments, '-pix_fmt'),
+              encoder.isHardware ? 'nv12' : 'yuv420p',
+            );
+          } else {
+            expect(filter, isNot(contains('crop=')));
+            expect(
+              filter,
+              contains(
+                encoder.isHardware
+                    ? 'scale_cuda=w=3840:h=2160'
+                    : 'pad=3840:2160:',
+              ),
+            );
+          }
+          if (encoder.isHardware) {
+            final rates = plan.hardwareRateControl;
+            expect(_argument(arguments, '-rc'), 'vbr');
+            expect(_argument(arguments, '-tier:v'), 'high');
+            expect(_argument(arguments, '-level:v'), '5.1');
+            expect(_argument(arguments, '-b:v'), '${rates.targetBitRate}');
+            expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
+            expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');
+            expect(arguments, isNot(contains('-crf')));
+          } else {
+            expect(_argument(arguments, '-crf'), '14');
+            expect(
+              _argument(arguments, '-x265-params'),
+              contains('high-tier=1'),
+            );
+            expect(_argument(arguments, '-preset'), 'slow');
+            expect(_argument(arguments, '-maxrate'), '100000000');
+            expect(_argument(arguments, '-bufsize'), '50000000');
+            expect(arguments, isNot(contains('-b:v')));
+          }
+          expect(session.progress!.passCount, 1);
+          expect(session.progress!.plan, same(plan));
+          expect(session.progress!.overallFraction, .99);
+        },
+      );
+    }
+
+    for (final (issue, hardware) in [
+      ('missing', HardwareSupport.none),
+      ('failing', const HardwareSupport(encoder: HevcEncoder.nvenc)),
+    ]) {
+      test(
+        'a $issue GPU encoder preserves TikTok $name on CPU fallback',
+        () async {
+          final plan = VideoEngine.planTikTokExport(
+            video: _gpuVideo,
+            duration: _clipDuration,
+            encoder: HevcEncoder.nvenc,
+            crop: crop,
+          )!;
+          final invocations = <List<String>>[];
+          final session = _session(
+            outputDirectory,
+            (_, arguments, {workingDirectory}) async {
+              invocations.add(arguments);
+              if (arguments.contains('hevc_nvenc')) {
+                return _EncodeProcess()..finish(1);
+              }
+              _writeOutput(arguments, workingDirectory!, oversized: true);
+              return _EncodeProcess()..finish();
+            },
+            video: _gpuVideo,
+            plan: plan,
+            hardware: hardware,
+          );
+          addTearDown(session.dispose);
+          await session.start();
+
+          expect(session.status, ExportStatus.succeeded);
+          expect(invocations.map((args) => _argument(args, '-c:v')), [
+            if (hardware.encoder != null) 'hevc_nvenc',
+            'libx265',
+          ]);
+          final fallback = session.progress!.plan!;
+          expect(fallback.isTikTok, isTrue);
+          expect(fallback.encoder, HevcEncoder.x265);
+          expect(fallback.sizeLimitBytes, 4_000_000_000);
+          expect(fallback.crop, crop);
+          final filter = _argument(invocations.last, '-vf');
+          expect(
+            filter,
+            contains(
+              crop == null ? 'pad=$dimensions:' : 'exact=1,scale=$dimensions:',
+            ),
+          );
+          expect(_argument(invocations.last, '-crf'), '14');
+          expect(_argument(invocations.last, '-b:a'), '256000');
+        },
+      );
+    }
   }
 
-  for (final (issue, hardware) in [
-    ('missing', HardwareSupport.none),
-    ('failing', const HardwareSupport(encoder: HevcEncoder.nvenc)),
-  ]) {
-    test(
-      'a $issue GPU encoder preserves TikTok quality on CPU fallback',
-      () async {
-        final plan = VideoEngine.planTikTokExport(
-          video: _gpuVideo,
-          duration: _clipDuration,
-          encoder: HevcEncoder.nvenc,
-        )!;
-        final invocations = <List<String>>[];
-        final session = _session(
-          outputDirectory,
-          (_, arguments, {workingDirectory}) async {
-            invocations.add(arguments);
-            if (arguments.contains('hevc_nvenc')) {
-              return _EncodeProcess()..finish(1);
-            }
-            _writeOutput(arguments, workingDirectory!, oversized: true);
-            return _EncodeProcess()..finish();
-          },
-          video: _gpuVideo,
-          plan: plan,
-          hardware: hardware,
-        );
-        addTearDown(session.dispose);
-        await session.start();
-
-        expect(session.status, ExportStatus.succeeded);
-        expect(invocations.map((args) => _argument(args, '-c:v')), [
-          if (hardware.encoder != null) 'hevc_nvenc',
-          'libx265',
-        ]);
-        final fallback = session.progress!.plan!;
-        expect(fallback.isTikTok, isTrue);
-        expect(fallback.encoder, HevcEncoder.x265);
-        expect(fallback.sizeLimitBytes, 4_000_000_000);
-        expect(_argument(invocations.last, '-vf'), contains('pad=3840:2160:'));
-        expect(_argument(invocations.last, '-crf'), '16');
-        expect(_argument(invocations.last, '-b:a'), '256000');
+  test('cancelling during cleanup withholds the TikTok upload file', () async {
+    final started = Completer<void>();
+    final cleanup = Completer<File>();
+    final session = ExportSession(
+      sourceName: _gpuVideo.path,
+      plan: VideoEngine.planTikTokExport(
+        video: _gpuVideo,
+        duration: _clipDuration,
+        encoder: HevcEncoder.x265,
+      )!,
+      startEncoding: (_) {
+        started.complete();
+        return _FinalizingTask(cleanup.future);
       },
     );
-  }
+    addTearDown(session.dispose);
+
+    final finished = session.start();
+    await started.future;
+    final cancelled = session.cancel();
+    expect(session.status, ExportStatus.cancelling);
+    cleanup.complete(File.fromUri(outputDirectory.uri.resolve('clip.mp4')));
+    await Future.wait([finished, cancelled]);
+
+    expect(session.status, ExportStatus.cancelled);
+    expect(session.output, isNull);
+    expect(session.error, isNull);
+  });
 
   test('cancelling during preparation skips process startup', () async {
     final preparing = Completer<void>();
@@ -984,6 +1050,17 @@ void _writeOutput(
 
 String _argument(List<String> arguments, String option) =>
     arguments[arguments.indexOf(option) + 1];
+
+/// The encoder already moved the MP4 into place and is cleaning up.
+final class _FinalizingTask implements EncodeTask {
+  _FinalizingTask(this.result);
+
+  @override
+  final Future<File> result;
+
+  @override
+  void cancel() {}
+}
 
 final class _EncodeProcess implements Process {
   _EncodeProcess({String progress = '', String diagnostics = ''})

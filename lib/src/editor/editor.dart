@@ -51,6 +51,7 @@ import 'clip_workspace.dart';
 import 'editor_view_model.dart';
 import 'preview_playback_controls.dart';
 import 'preview_speed_control.dart';
+import 'preview_viewport.dart';
 import 'timeline_timecodes.dart';
 import 'trim_controls.dart';
 
@@ -108,9 +109,10 @@ class _ClipEditorState extends State<ClipEditor> {
   ExportSession? _exportSession;
   bool _exportOpen = false;
   ExportProfile _profile = ExportProfile.discord;
+  TikTokCrop? _tikTokCrop;
   VideoInfo? _draftSource;
   TikTokDraft _draft = TikTokDraft();
-  int _reviewRevision = 0;
+  int _postRevision = 0;
   bool _startingExport = false;
   bool _copyingFrame = false;
   Completer<void>? _gpuDetectionWait;
@@ -140,6 +142,9 @@ class _ClipEditorState extends State<ClipEditor> {
     ExportSpeed.quality => HevcEncoder.x265,
     ExportSpeed.fast => _hardware?.encoder ?? HevcEncoder.nvenc,
   };
+
+  ExportPlan? _exportPlan(VideoInfo video, Duration duration) =>
+      _profile.planFor(video, duration, _plannedEncoder, crop: _tikTokCrop);
 
   @override
   void initState() {
@@ -594,15 +599,18 @@ class _ClipEditorState extends State<ClipEditor> {
     setState(() => _exportOpen = open);
   }
 
-  Future<void> _export() async {
+  Future<void> _export([TikTokSubmission? submission]) async {
     final engine = _engine;
+    final selection = _viewModel.state.current;
     if (_busy ||
         !_exportOpen ||
-        _viewModel.state.current.video == null ||
+        selection.video == null ||
+        (_profile == ExportProfile.tiktok) != (submission != null) ||
         engine == null) {
       return;
     }
     final profile = _profile;
+    final crop = _tikTokCrop;
     if (_gpuDetectionPending) {
       // GPU detection normally finishes during startup. Wait for it rather
       // than encoding a fast export on the CPU. Choosing Quality ends the
@@ -622,10 +630,19 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     final state = _viewModel.state.current;
     final video = state.video;
-    if (_busy || video == null) return;
+    if (_busy || video == null || _profile != profile) return;
+    // Never apply a post request to a different selection after GPU detection.
+    if (submission != null &&
+        (!identical(video, selection.video) ||
+            _tikTokCrop != crop ||
+            state.start != selection.start ||
+            state.end != selection.end ||
+            state.previewError != null)) {
+      return;
+    }
     final start = state.start;
     final end = state.end;
-    final plan = profile.planFor(video, end - start, _plannedEncoder);
+    final plan = _exportPlan(video, end - start);
     if (plan == null) return;
     final session = ExportSession.forClip(
       engine: engine,
@@ -642,7 +659,13 @@ class _ClipEditorState extends State<ClipEditor> {
       final dialog = showExportSheet(
         context,
         session: session,
-        draft: profile == ExportProfile.tiktok ? _draft : null,
+        postBuilder: submission == null
+            ? null
+            : (file, close) => TikTokPostPanel.upload(
+                submission: submission,
+                file: file,
+                onBack: close,
+              ),
       );
       unawaited(session.start());
       final cancelled = await dialog;
@@ -654,7 +677,7 @@ class _ClipEditorState extends State<ClipEditor> {
       if (mounted) {
         setState(() {
           _exportSession = null;
-          if (profile == ExportProfile.tiktok) _reviewRevision++;
+          if (submission != null) _postRevision++;
         });
       }
       session.dispose();
@@ -1144,7 +1167,17 @@ class _ClipEditorState extends State<ClipEditor> {
               excludeFromSemantics: true,
               behavior: HitTestBehavior.opaque,
               onTap: _canEdit ? _viewModel.togglePlayback : null,
-              child: Video(controller: _controller, controls: NoVideoControls),
+              child: PreviewViewport(
+                available: constraints.biggest,
+                sourceSize: video.frameSize,
+                crop: _exportOpen && _profile == ExportProfile.tiktok
+                    ? _tikTokCrop
+                    : null,
+                child: Video(
+                  controller: _controller,
+                  controls: NoVideoControls,
+                ),
+              ),
             ),
             PositionedDirectional(
               top: headingInset,
@@ -1369,7 +1402,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final state = _viewModel.state.current;
     final duration = state.end - state.start;
     final client = TikTokClient.shared;
-    final plan = _profile.planFor(video, duration, _plannedEncoder);
+    final plan = _exportPlan(video, duration);
     return ExportDrawer(
       video: video,
       frames: state.frames,
@@ -1377,6 +1410,10 @@ class _ClipEditorState extends State<ClipEditor> {
       end: state.end,
       profile: _profile,
       tikTokAvailable: client != null,
+      tikTokCrop: _tikTokCrop,
+      onTikTokCropChanged: _canEdit
+          ? (crop) => setState(() => _tikTokCrop = crop)
+          : null,
       onProfileChanged: _canEdit
           ? (profile) => setState(() => _profile = profile)
           : null,
@@ -1392,12 +1429,17 @@ class _ClipEditorState extends State<ClipEditor> {
         onExport: _canEdit ? _export : null,
         starting: _startingExport,
         postOptionsBuilder: _profile == ExportProfile.tiktok
-            ? (review) => TikTokExportOptions(
-                key: ValueKey(_reviewRevision),
-                client: client!,
-                draft: _draft,
-                duration: duration,
-                onReview: review,
+            ? (enabled) => AbsorbPointer(
+                absorbing: _startingExport || _exporting,
+                child: TikTokExportOptions(
+                  key: ValueKey(_postRevision),
+                  client: client!,
+                  draft: _draft,
+                  duration: duration,
+                  onPost: enabled && _canEdit && state.previewError == null
+                      ? _export
+                      : null,
+                ),
               )
             : null,
       ),

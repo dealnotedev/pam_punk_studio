@@ -1,8 +1,8 @@
 /// How exports trade encoding speed for detail.
 enum ExportSpeed {
-  /// Encode with a hardware HEVC encoder when one is available.
+  /// Encode on the GPU when available.
   fast,
 
-  /// Encode with x265 on the CPU.
+  /// Encode on the CPU.
   quality,
 }

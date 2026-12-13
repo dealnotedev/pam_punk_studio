@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/export/export_drawer.dart';
 import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -15,7 +16,111 @@ const _source = VideoInfo(
 );
 
 void main() {
-  test('TikTok keeps UHD, capped source fps and CRF 16 across trims', () {
+  for (final (crop, size, gpuTarget) in [
+    (null, (3840, 2160), 80000000),
+    (TikTokCrop.square, (2160, 2160), 45000000),
+    (TikTokCrop.vertical, (1206, 2144), 25000000),
+  ]) {
+    final name = crop?.name ?? 'original';
+    test('TikTok $name keeps framing across speed changes and retries', () {
+      const duration = Duration(seconds: 12);
+      final quality = ExportProfile.tiktok.planFor(
+        _source,
+        duration,
+        HevcEncoder.x265,
+        crop: crop,
+      )!;
+      final fast = ExportProfile.tiktok.planFor(
+        _source,
+        duration,
+        HevcEncoder.nvenc,
+        crop: crop,
+      )!;
+      final gpuRetry = fast.retryForSize(4100000000, duration)!;
+      final cpuRetry = quality.retryForSize(4100000000, duration)!;
+      final fallback = fast.withEncoder(HevcEncoder.x265);
+      final detected = fast.withEncoder(HevcEncoder.qsv);
+      for (final plan in [
+        quality,
+        fast,
+        cpuRetry,
+        gpuRetry,
+        fallback,
+        detected,
+      ]) {
+        expect(plan.crop, crop);
+        expect((plan.width, plan.height), size);
+        expect(plan.frameRateArgument, '60000/1001');
+        expect(plan.sizeLimitBytes, 4000000000);
+        expect(plan.audioBitRate, 256000);
+      }
+      for (final plan in [quality, cpuRetry, fallback]) {
+        expect(plan.encoder, HevcEncoder.x265);
+        expect(plan.crf, 14);
+      }
+      expect(quality.videoBitRate, 100000000);
+      expect(fallback.videoBitRate, quality.videoBitRate);
+      expect(cpuRetry.videoBitRate, lessThan(quality.videoBitRate));
+      expect(fast.encoder, HevcEncoder.nvenc);
+      expect(fast.crf, isNull);
+      expect(fast.hardwareRateControl.targetBitRate, gpuTarget);
+      expect(detected.encoder, HevcEncoder.qsv);
+      expect(detected.hardwareRateControl, fast.hardwareRateControl);
+      expect(gpuRetry.encoder, HevcEncoder.nvenc);
+      expect(gpuRetry.hardwareRateControl.targetBitRate, lessThan(gpuTarget));
+
+      final discord = ExportProfile.discord.planFor(
+        _source,
+        const Duration(seconds: 4),
+        HevcEncoder.x265,
+        crop: crop,
+      )!;
+      expect(discord.crop, isNull);
+      expect((discord.width, discord.height), (1920, 1080));
+      expect(discord.sizeLimitBytes, 20000000);
+      expect(discord.crf, 18);
+    });
+  }
+
+  test('vertical TikTok keeps the largest even 9:16 crop before scaling', () {
+    for (final (input, crop, output) in [
+      ((3840, 2160), (1206, 2144), (1206, 2144)),
+      ((2560, 1440), (810, 1440), (810, 1440)),
+      ((1920, 1080), (594, 1056), (594, 1056)),
+      ((1080, 1920), (1080, 1920), (1080, 1920)),
+      ((1080, 2400), (1080, 1920), (1080, 1920)),
+      ((640, 360), (198, 352), (360, 640)),
+      ((7680, 4320), (2430, 4320), (2160, 3840)),
+    ]) {
+      final source = (width: input.$1, height: input.$2);
+      expect(TikTokCrop.vertical.sourceSize(source), (
+        width: crop.$1,
+        height: crop.$2,
+      ));
+      expect(TikTokCrop.vertical.outputSize(source), (
+        width: output.$1,
+        height: output.$2,
+      ));
+    }
+  });
+
+  test('square TikTok keeps the even short edge up to 2160', () {
+    for (final (width, height, edge) in [
+      (3840, 2160, 2160),
+      (1920, 1080, 1080),
+      (1080, 1920, 1080),
+      (1081, 1081, 1080),
+      (7680, 4320, 2160),
+      (640, 360, 360),
+    ]) {
+      expect(TikTokCrop.square.outputSize((width: width, height: height)), (
+        width: edge,
+        height: edge,
+      ));
+    }
+  });
+
+  test('TikTok keeps UHD, capped source fps and CRF 14 across trims', () {
     for (final duration in [
       const Duration(milliseconds: 200),
       const Duration(seconds: 90),
@@ -32,7 +137,7 @@ void main() {
       expect(plan.encoder, HevcEncoder.x265);
       expect(plan.audioBitRate, 256000);
       final rates = plan.qualityRateControl(duration)!;
-      expect(rates.crf, 16);
+      expect(rates.crf, 14);
       expect(rates.maxBitRate, greaterThan(40_000_000));
     }
     final discord = VideoEngine.planExport(_source, _source.duration)!;
@@ -113,7 +218,7 @@ void main() {
           lessThan(plan.hardwareRateControl.targetBitRate),
         );
       } else {
-        expect(retry.qualityRateControl(duration)!.crf, 16);
+        expect(retry.qualityRateControl(duration)!.crf, 14);
       }
     }
   });
@@ -162,7 +267,7 @@ void main() {
     );
     expect(find.textContaining('20 MB'), findsNothing);
     expect(
-      find.text('x265 · CRF 16 · 50.3 Mb/s peak · AAC 256 kb/s'),
+      find.text('x265 · CRF 14 · 50.3 Mb/s peak · AAC 256 kb/s'),
       findsOneWidget,
     );
     expect(find.text('H.265 · MP4 · 3840 × 2160 · 59.94 fps'), findsOneWidget);

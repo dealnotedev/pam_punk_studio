@@ -17,6 +17,32 @@ enum HevcEncoder {
   bool get isHardware => this != x265;
 }
 
+/// TikTok crops use the same display coordinates for preview and encoding.
+enum TikTokCrop {
+  vertical(9, 16),
+  square(1, 1);
+
+  const TikTokCrop(this._width, this._height);
+
+  final int _width;
+  final int _height;
+
+  String get aspectRatioLabel => '$_width:$_height';
+
+  /// Keep the largest exact rectangle with even edges for 4:2:0 video.
+  ({int width, int height}) sourceSize(({int width, int height}) source) {
+    final units =
+        math.min(source.width ~/ _width, source.height ~/ _height) & ~1;
+    return (width: units * _width, height: units * _height);
+  }
+
+  ({int width, int height}) outputSize(({int width, int height}) source) {
+    final width = sourceSize(source).width
+        .clamp(TikTokVideoLimits.minEdge, 2160);
+    return (width: width, height: width * _height ~/ _width);
+  }
+}
+
 final class ExportPlan {
   const ExportPlan({
     required this.width,
@@ -26,7 +52,8 @@ final class ExportPlan {
     required this.audioBitRate,
     this.crf,
     this.encoder = HevcEncoder.x265,
-  }) : isTikTok = false;
+  }) : crop = null,
+       isTikTok = false;
 
   const ExportPlan._tikTok({
     required this.width,
@@ -35,8 +62,9 @@ final class ExportPlan {
     required this.audioBitRate,
     required this.videoBitRate,
     required this.encoder,
+    required this.crop,
   }) : isTikTok = true,
-       crf = encoder == HevcEncoder.x265 ? 16 : null;
+       crf = encoder == HevcEncoder.x265 ? 14 : null;
 
   static const maxOutputBytes = 20000000;
   static const containerBitRate = 24000;
@@ -64,6 +92,7 @@ final class ExportPlan {
   final int height;
   final double frameRate;
   final bool isTikTok;
+  final TikTokCrop? crop;
 
   int get sizeLimitBytes =>
       isTikTok ? TikTokVideoLimits.maxBytes : maxOutputBytes;
@@ -72,11 +101,11 @@ final class ExportPlan {
       bytes > 0 &&
       (isTikTok ? bytes <= sizeLimitBytes : bytes < sizeLimitBytes);
 
-  /// Discord's bitrate budget or the TikTok VBV ceiling.
+  /// Discord's bitrate budget or TikTok's HEVC ceiling.
   final int videoBitRate;
   final int audioBitRate;
 
-  /// The x265 constant rate factor. Null selects two-pass encoding for x265.
+  /// The x265 constant rate factor. Null selects two passes on the CPU.
   /// Hardware encoders use single-pass VBR with [hardwareRateControl].
   final int? crf;
   final HevcEncoder encoder;
@@ -94,7 +123,7 @@ final class ExportPlan {
     return '$frameRate';
   }
 
-  /// Keep the source frame within UHD across trims. The posting flow
+  /// Keep the original or centered crop within UHD. The posting flow
   /// checks the creator's duration limit independently of the encoder.
   static ExportPlan? forTikTok({
     required Duration duration,
@@ -102,6 +131,7 @@ final class ExportPlan {
     required double? frameRate,
     required bool hasAudio,
     HevcEncoder encoder = HevcEncoder.x265,
+    TikTokCrop? crop,
   }) {
     if (duration <= Duration.zero ||
         frameSize == null ||
@@ -109,7 +139,9 @@ final class ExportPlan {
         frameSize.height < TikTokVideoLimits.minEdge) {
       return null;
     }
-    final frame = _fit(frameSize, shortEdge: 2160, longEdge: 3840);
+    final frame =
+        crop?.outputSize(frameSize) ??
+        _fit(frameSize, shortEdge: 2160, longEdge: 3840);
     // Do not crop or stretch very wide sources to meet the upload minimum.
     if (frame.width < TikTokVideoLimits.minEdge ||
         frame.height < TikTokVideoLimits.minEdge) {
@@ -123,19 +155,18 @@ final class ExportPlan {
     final bufferedUs = duration.inMicroseconds + Duration.microsecondsPerSecond;
     final budget =
         _tikTokTargetBytes * 8000000 ~/ bufferedUs - audio - containerBitRate;
-    if (budget < minimumVideoBitRate) return null;
-    // Keep the 40 Mb/s ceiling for HD. Allow up to 100 Mb/s for UHD60.
-    final peak = math.max(
-      maximumVideoBitRate,
-      _tikTokGpuTarget(frame.width, frame.height, fps) * 5 ~/ 4,
-    );
+    // Keep the same peak budget when switching between Quality and Fast.
+    // The GPU's VBR target scales with the output size and frame rate.
+    final rate = math.min(100_000_000, budget);
+    if (rate < minimumVideoBitRate) return null;
     return ExportPlan._tikTok(
       width: frame.width,
       height: frame.height,
       frameRate: fps,
       audioBitRate: audio,
-      videoBitRate: math.min(peak, budget),
+      videoBitRate: rate,
       encoder: encoder,
+      crop: crop,
     );
   }
 
@@ -213,7 +244,7 @@ final class ExportPlan {
       current * (target - nonVideoBytes) ~/ actualVideoBytes,
     );
     if (reduced < minimumVideoBitRate) return null;
-    // TikTok stores the VBR ceiling, which includes 25% peak headroom.
+    // Convert the lower GPU target back to the TikTok VBR ceiling.
     return withVideoBitRate(
       isTikTok && encoder.isHardware ? reduced * 5 ~/ 4 : reduced,
     );
@@ -249,6 +280,7 @@ final class ExportPlan {
   }
 
   ExportPlan _copyTikTok(HevcEncoder encoder, int rate) => ExportPlan._tikTok(
+    crop: crop,
     width: width,
     height: height,
     frameRate: frameRate,

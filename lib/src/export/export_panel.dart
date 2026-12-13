@@ -34,9 +34,8 @@ class ExportPanel extends StatelessWidget {
   final ValueChanged<ExportSpeed>? onSpeedChanged;
   final VoidCallback? onExport;
 
-  /// TikTok collects post settings before starting the local export.
-  /// The callback is null while the export is unavailable or starting.
-  final Widget Function(VoidCallback? onReview)? postOptionsBuilder;
+  /// Publishing requires a valid plan and an idle encoder.
+  final Widget Function(bool enabled)? postOptionsBuilder;
 
   /// Replaces the encoder name in the summary.
   final String? encoderLabel;
@@ -55,12 +54,12 @@ class ExportPanel extends StatelessWidget {
     final plan = this.plan;
     final reason = fastUnavailableReason;
     final secondary = TextStyle(color: theme.textColorSecondary, fontSize: 12);
-    final start = plan != null && !starting ? onExport : null;
+    final enabled = plan != null && !starting;
     final action =
-        postOptionsBuilder?.call(start) ??
+        postOptionsBuilder?.call(enabled) ??
         CustomButton(
           style: CustomButtonStyle.primary,
-          onTap: start,
+          onTap: enabled ? onExport : null,
           loading: starting,
           tooltip: starting ? l10n.exportCheckingGpu : null,
           prefixIcon: PunkGlyph.lightning,

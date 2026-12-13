@@ -11,6 +11,7 @@ class PunkCheckbox extends _PunkToggle {
     required super.label,
     required super.value,
     required super.onChanged,
+    super.dense,
   }) : super(isSwitch: false);
 
   @override
@@ -47,6 +48,7 @@ class PunkSwitch extends _PunkToggle {
     required super.label,
     required super.value,
     required super.onChanged,
+    super.dense,
   }) : super(isSwitch: true);
 
   @override
@@ -119,12 +121,14 @@ sealed class _PunkToggle extends StatelessWidget {
     required this.value,
     required this.onChanged,
     required this.isSwitch,
+    this.dense = false,
   });
 
   final String label;
   final bool value;
   final ValueChanged<bool>? onChanged;
   final bool isSwitch;
+  final bool dense;
 
   Widget _indicator(ThemeData theme, Duration duration);
 
@@ -177,9 +181,8 @@ sealed class _PunkToggle extends StatelessWidget {
     );
     return Opacity(
       opacity: change == null ? .55 : 1,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2, vertical: dense ? 8 : 12),
         child: Row(
           spacing: 11,
           children: [

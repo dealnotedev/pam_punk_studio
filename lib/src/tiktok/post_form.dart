@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -12,7 +10,6 @@ import '../app/ui/themes.dart';
 import '../export/export_card.dart';
 import '../export/export_toggle.dart';
 import 'client.dart';
-import 'post_clip.dart';
 
 /// One in-memory draft per source video. Never persist consent or treat a
 /// remembered setting as permission to upload.
@@ -46,41 +43,23 @@ final class TikTokDraft {
   void dispose() => clear();
 }
 
-/// Both steps edit the same settings. Only a verified encoded file with a
-/// loaded preview can expose the final Post action.
+/// The editor previews the selected trim beside these publishing controls.
 class TikTokPostForm extends StatefulWidget {
   const TikTokPostForm({
     super.key,
     required this.creator,
-    required PostClip this.clip,
-    required Widget Function(ValueChanged<bool> onReady) this.preview,
-    required Future<void> Function(Uri) this.openLink,
-    required ValueChanged<TikTokPost> this.onPost,
+    required this.draft,
+    required this.duration,
+    required this.openLink,
+    required this.onPost,
     required this.onDisconnect,
-    this.draft,
-  }) : duration = null,
-       onReview = null;
-
-  const TikTokPostForm.options({
-    super.key,
-    required this.creator,
-    required this.onDisconnect,
-    required TikTokDraft this.draft,
-    required Duration this.duration,
-    required this.onReview,
-  }) : clip = null,
-       preview = null,
-       openLink = null,
-       onPost = null;
+  });
 
   final TikTokCreator creator;
-  final TikTokDraft? draft;
-  final PostClip? clip;
-  final Duration? duration;
-  final Widget Function(ValueChanged<bool> onReady)? preview;
-  final Future<void> Function(Uri)? openLink;
+  final TikTokDraft draft;
+  final Duration duration;
+  final Future<void> Function(Uri) openLink;
   final ValueChanged<TikTokPost>? onPost;
-  final VoidCallback? onReview;
   final VoidCallback onDisconnect;
 
   @override
@@ -94,11 +73,10 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
   static const _maxCaption = 2200;
   static const _private = 'SELF_ONLY';
 
-  late final TikTokDraft _draft = widget.draft ?? TikTokDraft();
+  TikTokDraft get _draft => widget.draft;
   late final TextEditingController _caption = TextEditingController(
     text: _draft._caption,
   );
-  bool _ready = false;
   bool _linkFailed = false;
 
   @override
@@ -109,7 +87,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
 
   Future<void> _openTerms() async {
     try {
-      await widget.openLink!(_musicTerms);
+      await widget.openLink(_musicTerms);
       if (mounted && _linkFailed) setState(() => _linkFailed = false);
     } catch (_) {
       if (mounted) setState(() => _linkFailed = true);
@@ -120,8 +98,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     widget.onPost!(
       TikTokPost(
         caption: _draft._caption,
-        privacy: _private,
-        durationMs: (widget.clip!.video.duration.inMicroseconds / 1000).ceil(),
+        privacy: _draft._privacy!,
         comments: _draft._comments,
         duet: _draft._duet,
         stitch: _draft._stitch,
@@ -136,73 +113,11 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     final l10n = context.l10n;
     final creator = widget.creator;
     final theme = Theme.of(context);
-    final clip = widget.clip;
-    final issue = clip?.issue(l10n, creator.maxDurationSeconds);
-    final settings = _settings(issue);
-    if (clip == null) return settings;
-    final video = clip.video;
-    final frame = video.frameSize ?? video.codedFrameSize;
-    final preview = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (frame != null && issue == null)
-          Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth:
-                    MediaQuery.sizeOf(context).height *
-                    0.52 *
-                    frame.width /
-                    frame.height,
-              ),
-              child: widget.preview!((ready) {
-                if (mounted) setState(() => _ready = ready);
-              }),
-            ),
-          ),
-        Text(
-          File(video.path).uri.pathSegments.last,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodySmall,
-        ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Keep the preview and caption mounted when the window changes size.
-        final width = constraints.maxWidth;
-        final wide = width >= 720;
-        final previewWidth = wide
-            ? ((width - 20) * 0.45).floorToDouble()
-            : width;
-        return Wrap(
-          spacing: 20,
-          runSpacing: 12,
-          children: [
-            SizedBox(width: previewWidth, child: preview),
-            SizedBox(
-              width: wide ? width - previewWidth - 20 : width,
-              child: settings,
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _section(Widget child) =>
-      widget.duration == null ? child : ExportCard(child: child);
-
-  Widget _settings(String? issue) {
-    final l10n = context.l10n;
-    final creator = widget.creator;
-    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _section(
-          Wrap(
+        ExportCard(
+          child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             alignment: WrapAlignment.spaceBetween,
             spacing: 8,
@@ -230,10 +145,10 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
           ),
         ),
         const SizedBox(height: 12),
-        if (issue != null || !creator.privacyLevels.contains(_private))
-          _section(
-            Text(
-              issue ?? l10n.tiktokPrivateAudienceMissing,
+        if (!creator.privacyLevels.contains(_private))
+          ExportCard(
+            child: Text(
+              l10n.tiktokPrivateAudienceMissing,
               style: TextStyle(color: theme.colorScheme.error),
             ),
           )
@@ -285,12 +200,16 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     final creator = widget.creator;
     final missingBrand = _draft._commercial && !_draft._ownBrand;
     final tooLong = _draft._caption.length > _maxCaption;
-    final canPost =
-        _ready && _draft._privacy == _private && !missingBrand && !tooLong;
     final duration = widget.duration;
     final exceedsLimit =
-        duration != null &&
         duration > Duration(seconds: creator.maxDurationSeconds);
+    final canPost =
+        widget.onPost != null &&
+        duration > Duration.zero &&
+        !exceedsLimit &&
+        _draft._privacy == _private &&
+        !missingBrand &&
+        !tooLong;
     final hint = theme.textTheme.bodySmall?.copyWith(
       color: theme.textColorSecondary,
     );
@@ -322,32 +241,36 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         _draft._comments,
         creator.commentDisabled ? null : (v) => _draft._comments = v,
       ),
-      if (duration == null) ...[
-        _check(
-          l10n.tiktokDuet,
-          _draft._duet,
-          creator.duetDisabled ? null : (v) => _draft._duet = v,
-        ),
-        _check(
-          l10n.tiktokStitch,
-          _draft._stitch,
-          creator.stitchDisabled ? null : (v) => _draft._stitch = v,
-        ),
-        _check(l10n.tiktokAi, _draft._ai, (v) => _draft._ai = v),
-      ],
+      _check(
+        l10n.tiktokDuet,
+        _draft._duet,
+        creator.duetDisabled ? null : (v) => _draft._duet = v,
+      ),
+      _check(
+        l10n.tiktokStitch,
+        _draft._stitch,
+        creator.stitchDisabled ? null : (v) => _draft._stitch = v,
+      ),
+      _check(l10n.tiktokAi, _draft._ai, (v) => _draft._ai = v),
       PunkSwitch(
         label: l10n.tiktokDisclose,
+        dense: true,
         value: _draft._commercial,
         onChanged: (v) => setState(() {
           _draft._commercial = v;
           if (!v) _draft._ownBrand = false;
         }),
       ),
-      if (_draft._commercial)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: _brandOptions(hint),
+      if (_draft._commercial) ...[
+        _check(
+          l10n.tiktokOwnBrand,
+          _draft._ownBrand,
+          (v) => _draft._ownBrand = v,
         ),
+        if (_draft._ownBrand) Text(l10n.tiktokPromotional, style: hint),
+        _check(l10n.tiktokBranded, false, null),
+        Text(l10n.tiktokBrandedDisabled, style: hint),
+      ],
       if (exceedsLimit) ...[
         const SizedBox(height: 10),
         Text(
@@ -357,98 +280,48 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
       ],
     ];
     return [
-      if (duration != null) ...[
-        ExportCard(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: metadata,
-          ),
+      ExportCard(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: metadata,
         ),
-        const SizedBox(height: 12),
-        CustomButton(
-          text: l10n.tiktokReviewPost,
-          style: CustomButtonStyle.primary,
-          suffixIcon: PunkGlyph.chevronRight,
-          tooltip: missingBrand ? l10n.tiktokMissingBrand : null,
-          onTap:
-              duration <= Duration.zero ||
-                  exceedsLimit ||
-                  tooLong ||
-                  missingBrand
-              ? null
-              : widget.onReview,
+      ),
+      const SizedBox(height: 12),
+      Text(l10n.tiktokNotice, style: hint),
+      const SizedBox(height: 8),
+      TextButton(
+        style: TextButton.styleFrom(
+          alignment: Alignment.centerLeft,
+          padding: EdgeInsets.zero,
         ),
-      ] else ...[
-        ...metadata,
-        const Divider(height: 20),
-        Text(l10n.tiktokNotice, style: hint),
-        TextButton(
-          style: TextButton.styleFrom(
-            alignment: Alignment.centerLeft,
-            padding: EdgeInsets.zero,
-          ),
-          onPressed: _openTerms,
-          child: Text(
-            l10n.tiktokConsent,
-            style: const TextStyle(decoration: TextDecoration.underline),
-          ),
+        onPressed: _openTerms,
+        child: Text(
+          l10n.tiktokConsent,
+          style: const TextStyle(decoration: TextDecoration.underline),
         ),
-        if (_linkFailed)
-          Text(
-            l10n.tiktokBrowserError,
-            style: TextStyle(color: theme.colorScheme.error),
-          ),
-        CustomButton(
-          text: l10n.tiktokPost,
-          style: CustomButtonStyle.primary,
-          tooltip: missingBrand ? l10n.tiktokMissingBrand : null,
-          onTap: canPost ? _post : null,
+      ),
+      if (_linkFailed) ...[
+        const SizedBox(height: 8),
+        Text(
+          l10n.tiktokBrowserError,
+          style: TextStyle(color: theme.colorScheme.error),
         ),
       ],
+      const SizedBox(height: 16),
+      CustomButton(
+        text: l10n.tiktokShare,
+        prefixIcon: PunkGlyph.musicNote,
+        style: CustomButtonStyle.primary,
+        tooltip: missingBrand ? l10n.tiktokMissingBrand : null,
+        onTap: canPost ? _post : null,
+      ),
     ];
-  }
-
-  Widget _brandOptions(TextStyle? hint) {
-    final l10n = context.l10n;
-    final own = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _check(
-          l10n.tiktokOwnBrand,
-          _draft._ownBrand,
-          (v) => _draft._ownBrand = v,
-        ),
-        if (_draft._ownBrand) Text(l10n.tiktokPromotional, style: hint),
-      ],
-    );
-    final branded = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _check(l10n.tiktokBranded, false, null),
-        Text(l10n.tiktokBrandedDisabled, style: hint),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth <
-            MediaQuery.textScalerOf(context).scale(240)) {
-          return Column(children: [own, branded]);
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 12,
-          children: [
-            Expanded(flex: 4, child: own),
-            Expanded(flex: 5, child: branded),
-          ],
-        );
-      },
-    );
   }
 
   Widget _check(String label, bool value, ValueChanged<bool>? onChanged) {
     return PunkCheckbox(
+      dense: true,
       label: label,
       value: value,
       onChanged: onChanged == null ? null : (v) => setState(() => onChanged(v)),

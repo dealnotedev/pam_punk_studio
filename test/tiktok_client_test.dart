@@ -732,12 +732,12 @@ class _Api {
   }) => client.publish(
     path: file.path,
     size: size,
+    durationMs: 3100,
     modified: modifiedAt ?? modified,
     onProgress: onProgress,
     post: TikTokPost(
       caption: 'A clip',
       privacy: privacy,
-      durationMs: 3100,
       comments: true,
       ownBrand: true,
     ),

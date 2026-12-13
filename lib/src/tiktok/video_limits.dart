@@ -1,4 +1,4 @@
-/// Direct Post limits shared by the export plan, preview and upload.
+/// Direct Post limits shared by the export plan, file checks and upload.
 abstract final class TikTokVideoLimits {
   static const maxBytes = 4_000_000_000;
   static const minEdge = 360;

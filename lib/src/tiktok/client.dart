@@ -65,7 +65,6 @@ final class TikTokPost {
   const TikTokPost({
     required this.caption,
     required this.privacy,
-    required this.durationMs,
     this.comments = false,
     this.duet = false,
     this.stitch = false,
@@ -76,7 +75,6 @@ final class TikTokPost {
 
   final String caption;
   final String privacy;
-  final int durationMs;
   final bool comments;
   final bool duet;
   final bool stitch;
@@ -113,10 +111,11 @@ abstract interface class TikTokClient {
   /// A terminal result is returned once. No video is sent by this method.
   Future<TikTokStatus?> pending();
 
-  /// Called only after explicit confirmation of the preview and post settings.
+  /// Sends the verified output of an explicitly requested post.
   Future<TikTokStatus> publish({
     required String path,
     required TikTokPost post,
+    required int durationMs,
     required int size,
     required DateTime modified,
     void Function(double progress)? onProgress,
@@ -365,6 +364,7 @@ final class DesktopTikTokClient implements TikTokClient {
   Future<TikTokStatus> publish({
     required String path,
     required TikTokPost post,
+    required int durationMs,
     required int size,
     required DateTime modified,
     void Function(double progress)? onProgress,
@@ -379,7 +379,7 @@ final class DesktopTikTokClient implements TikTokClient {
     if (!path.toLowerCase().endsWith('.mp4') ||
         size <= 0 ||
         size > TikTokVideoLimits.maxBytes ||
-        post.durationMs <= 0) {
+        durationMs <= 0) {
       throw const TikTokException('invalid_media');
     }
     _publishing = true;
@@ -401,7 +401,7 @@ final class DesktopTikTokClient implements TikTokClient {
           body: {
             'attempt_id': attempt,
             'video_size': size,
-            'duration_ms': post.durationMs,
+            'duration_ms': durationMs,
             'post_info': post._postInfo(),
             'consent': true,
           },

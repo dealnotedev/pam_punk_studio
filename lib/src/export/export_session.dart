@@ -113,7 +113,10 @@ final class ExportSession extends ChangeNotifier {
       _checkCancelled();
       final task = _task = startEncoding(_report);
       if (_status == ExportStatus.cancelling) task.cancel();
-      _output = await task.result;
+      final output = await task.result;
+      // Cancellation during encoder cleanup must still prevent publication.
+      _checkCancelled();
+      _output = output;
       outcome = ExportStatus.succeeded;
     } on EncodeCancelled {
       outcome = ExportStatus.cancelled;

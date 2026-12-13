@@ -105,7 +105,7 @@ final class EncodeProgress {
     this.speed,
   });
 
-  /// A fast x265 first pass takes about a quarter of a two-pass attempt.
+  /// A fast first pass takes about a quarter of a two-pass attempt.
   static const _firstPassShare = 0.25;
 
   final int attempt;
@@ -117,17 +117,17 @@ final class EncodeProgress {
 
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
-    // Each TikTok pass is a complete encode. A retry has its own progress.
-    if (plan?.isTikTok ?? false) return fraction.clamp(0.0, 0.99);
-    // Hardware attempts are short and more often need a size correction.
-    final retryShare = plan?.encoder.isHardware ?? false ? 0.4 : 0.15;
-    final lowerBound = 1 - math.pow(retryShare, attempt - 1);
-    final upperBound = 1 - math.pow(retryShare, attempt);
     final passWeight = switch ((passCount, pass)) {
       (1, _) => fraction,
       (_, 1) => _firstPassShare * fraction,
       _ => _firstPassShare + (1 - _firstPassShare) * fraction,
     };
+    // Each TikTok attempt starts a new progress bar.
+    if (plan?.isTikTok ?? false) return passWeight.clamp(0.0, 0.99);
+    // Hardware attempts are short and more often need a size correction.
+    final retryShare = plan?.encoder.isHardware ?? false ? 0.4 : 0.15;
+    final lowerBound = 1 - math.pow(retryShare, attempt - 1);
+    final upperBound = 1 - math.pow(retryShare, attempt);
     return (lowerBound + (upperBound - lowerBound) * passWeight).clamp(
       0.0,
       0.99,
@@ -314,7 +314,9 @@ final class VideoEngine {
     required VideoInfo video,
     required Duration duration,
     HevcEncoder encoder = HevcEncoder.x265,
+    TikTokCrop? crop,
   }) => ExportPlan.forTikTok(
+    crop: crop,
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
@@ -846,7 +848,7 @@ final class VideoEngine {
       throw VideoFailure.outputAlreadyExists;
     }
 
-    // x265 needs only the decoder, which is detected before the encoders.
+    // Software encoding only needs the decoder.
     final hardware = await task._unlessCancelled(
       plan.encoder.isHardware
           ? this.hardware
@@ -871,14 +873,14 @@ final class VideoEngine {
       var activePlan = plan;
       if (activePlan.encoder.isHardware &&
           activePlan.encoder != hardware.encoder) {
-        // The plan can predate detection. Use the detected encoder or x265.
+        // The plan can predate detection. Use the detected encoder or CPU.
         activePlan = activePlan.withEncoder(
           hardware.encoder ?? HevcEncoder.x265,
         );
       }
       if (activePlan.encoder.isHardware) {
         // A driver, memory, or session failure must not block the export.
-        // x265 is slower but needs no hardware.
+        // Software encoding is slower but needs no hardware.
         try {
           return await _encodeWithRetries(job, activePlan, output);
         } on VideoEncodingFailure {
@@ -911,7 +913,7 @@ final class VideoEngine {
     File output,
   ) async {
     final task = job.task;
-    final paths = _framePaths(plan.encoder, job.video, job.hardware);
+    final paths = _framePaths(plan, job.video, job.hardware);
     var pathIndex = 0;
     var activePlan = plan;
     var firstPassReady = false;
@@ -942,8 +944,7 @@ final class VideoEngine {
         return _publish(job.candidate, output);
       }
       if (attempt < maxAttempts) {
-        // x265 statistics describe the frames, not the bitrate, so a
-        // second pass alone can retarget a finished first pass.
+        // Reuse statistics when retrying a two-pass encode at a lower rate.
         firstPassReady =
             !activePlan.encoder.isHardware && activePlan.crf == null;
         activePlan =
@@ -991,11 +992,13 @@ final class VideoEngine {
   }
 
   static List<_FramePath> _framePaths(
-    HevcEncoder encoder,
+    ExportPlan plan,
     VideoInfo video,
     HardwareSupport hardware,
   ) => [
-    if (encoder == HevcEncoder.nvenc &&
+    // Exact centered crops use a planar CPU filter, even with GPU encoding.
+    if (plan.crop == null &&
+        plan.encoder == HevcEncoder.nvenc &&
         hardware.decoder == HardwareDecoder.cuda &&
         video.allowsGpuScaling)
       _FramePath.gpu,
@@ -1003,7 +1006,7 @@ final class VideoEngine {
     _FramePath.software,
   ];
 
-  /// [pass] is 0 for a single-pass encode, or 1 or 2 for x265 two-pass.
+  /// [pass] is 0 for a single-pass encode, or 1 or 2 for two-pass encoding.
   static List<String> _encodeArguments({
     required VideoInfo video,
     required Duration start,
@@ -1112,7 +1115,7 @@ final class VideoEngine {
       '-c:v',
       HevcEncoder.x265.codec,
       '-preset',
-      plan.isTikTok ? 'medium' : 'slow',
+      'slow',
       if (quality != null) ...[
         '-crf',
         '${quality.crf}',
@@ -1274,6 +1277,19 @@ final class VideoEngine {
     final timing =
         'setpts=PTS-STARTPTS+round(STARTPTS*TB*($rate))/(($rate)*TB),'
         'fps=$rate,trim=start=0';
+    if (plan.crop case final framing?) {
+      // FFmpeg autorotates before the filter chain. Map the displayed crop
+      // back to samples for anamorphic sources. The default crop origin is
+      // centered. exact=1 keeps odd offsets, such as x=1317 on UHD input.
+      final source = video.frameSize!;
+      final crop = framing.sourceSize(source);
+      // Hardware decoders can return NV12 with interleaved U and V. Split
+      // the planes before an odd horizontal offset can swap the channels.
+      return '$timing,format=yuv420p,'
+          'crop=w=round(iw*${crop.width}/${source.width}):'
+          'h=round(ih*${crop.height}/${source.height}):exact=1,'
+          'scale=${plan.width}:${plan.height}:flags=lanczos,setsar=1';
+    }
     if (!gpu) return '$timing,${_fitAndPad(plan.width, plan.height)}';
 
     final fitted = _fittedSize(video, plan);

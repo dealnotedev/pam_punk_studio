@@ -23,6 +23,9 @@ enum PunkGlyph {
   exitFullscreen,
   folderOpen,
   followers,
+  frameOriginal,
+  frameSquare,
+  frameVertical,
   friends,
   globe,
   info,
@@ -343,6 +346,15 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
       draw.person();
       draw.line([(15, 10), (22, 10)]);
       draw.line([(18.5, 6.5), (18.5, 13.5)]);
+    case PunkGlyph.frameOriginal:
+      draw.line([(3, 10), (3, 5), (8, 5)]);
+      draw.line([(16, 5), (19, 5), (21, 7), (21, 10)]);
+      draw.line([(3, 14), (3, 17), (5, 19), (8, 19)]);
+      draw.line([(16, 19), (21, 19), (21, 14)]);
+    case PunkGlyph.frameSquare:
+      draw.beveledBox(4, 4, 20, 20, 2.5);
+    case PunkGlyph.frameVertical:
+      draw.beveledBox(6.5, 2.5, 17.5, 21.5, 2.5);
     case PunkGlyph.friends:
       draw.person();
       draw.line([(15.5, 4), (17, 4), (19, 6), (19, 9), (17, 11), (15.5, 11)]);

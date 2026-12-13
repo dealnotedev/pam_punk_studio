@@ -19,20 +19,19 @@ import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../media/video_engine.dart' show VideoFailure;
 import '../platform/windows/windows_explorer.dart';
-import '../tiktok/client.dart';
-import '../tiktok/export_options.dart';
-import '../tiktok/post_panel.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
 import 'export_plan_summary.dart';
 import 'export_session.dart';
 
+typedef PostBuilder = Widget Function(File output, VoidCallback close);
+
 Future<bool?> showExportSheet(
   BuildContext context, {
   required ExportSession session,
-  TikTokDraft? draft,
+  PostBuilder? postBuilder,
 }) {
-  assert(session.plan.isTikTok == (draft != null));
+  assert(session.plan.isTikTok == (postBuilder != null));
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
@@ -40,15 +39,16 @@ Future<bool?> showExportSheet(
     animationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : null,
-    builder: (context) => _ExportSheet(session: session, draft: draft),
+    builder: (context) =>
+        _ExportSheet(session: session, postBuilder: postBuilder),
   );
 }
 
 class _ExportSheet extends StatefulWidget {
-  const _ExportSheet({required this.session, required this.draft});
+  const _ExportSheet({required this.session, required this.postBuilder});
 
   final ExportSession session;
-  final TikTokDraft? draft;
+  final PostBuilder? postBuilder;
 
   @override
   State<_ExportSheet> createState() => _ExportSheetState();
@@ -140,15 +140,21 @@ class _ExportSheetState extends State<_ExportSheet> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final output = _session.output;
-    final client = widget.draft != null ? TikTokClient.shared : null;
+    final post = output == null
+        ? null
+        : widget.postBuilder?.call(output, _close);
     final error = _session.error;
-    final frameColor = output != null
+    final frameColor = post != null
+        ? theme.accentColor
+        : output != null
         ? theme.positiveColor
         : error != null
         ? theme.colorScheme.error
         : theme.accentColor;
     final Widget media;
-    if (output != null) {
+    if (post != null) {
+      media = post;
+    } else if (output != null) {
       final aspectRatio = _plan.width / _plan.height;
       media = Center(
         key: const ValueKey('preview'),
@@ -195,9 +201,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             backgroundColor: theme.surfaceSecondary,
             surfaceTintColor: Colors.transparent,
             insetPadding: const EdgeInsets.all(16),
-            constraints: BoxConstraints(
-              maxWidth: client != null && output != null ? 940 : 620,
-            ),
+            constraints: const BoxConstraints(maxWidth: 620),
             shape: BeveledRectangleBorder(
               borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(18),
@@ -208,38 +212,30 @@ class _ExportSheetState extends State<_ExportSheet> {
               side: BorderSide(color: frameColor.withValues(alpha: 0.7)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: client != null && output != null
-                ? TikTokPostPanel(
-                    client: client,
-                    draft: widget.draft,
-                    file: output,
-                    onBack: _close,
-                    preview: (onReady) => _ExportPreview(
-                      output: output,
-                      aspectRatio: _plan.width / _plan.height,
-                      onReady: onReady,
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _header(l10n, output),
+                  const SizedBox(height: 12),
+                  if (post != null)
+                    media
+                  else ...[
+                    AnimatedSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      child: media,
                     ),
-                  )
-                : SingleChildScrollView(
-                    primary: false,
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _header(l10n, output),
-                        const SizedBox(height: 12),
-                        AnimatedSwitcher(
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 180),
-                          child: media,
-                        ),
-                        const SizedBox(height: 12),
-                        _footer(l10n, output),
-                      ],
-                    ),
-                  ),
+                    const SizedBox(height: 12),
+                    _footer(l10n, output),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -251,6 +247,8 @@ class _ExportSheetState extends State<_ExportSheet> {
     final filename = output?.uri.pathSegments.last ?? _session.sourceName;
     final (title, icon, color) = _encoding
         ? (l10n.encodingVideo, PunkGlyph.lightning, theme.accentColor)
+        : output != null && widget.postBuilder != null
+        ? (l10n.exportTikTok, PunkGlyph.musicNote, theme.accentColor)
         : output != null
         ? (l10n.exportComplete, PunkGlyph.success, theme.positiveColor)
         : (l10n.exportFailed, PunkGlyph.error, theme.colorScheme.error);
@@ -425,15 +423,10 @@ class _ExportSheetState extends State<_ExportSheet> {
 }
 
 class _ExportPreview extends StatefulWidget {
-  const _ExportPreview({
-    required this.output,
-    required this.aspectRatio,
-    this.onReady,
-  });
+  const _ExportPreview({required this.output, required this.aspectRatio});
 
   final File output;
   final double aspectRatio;
-  final ValueChanged<bool>? onReady;
 
   @override
   State<_ExportPreview> createState() => _ExportPreviewState();
@@ -468,7 +461,6 @@ class _ExportPreviewState extends State<_ExportPreview> {
   Future<void> _openPreview() async {
     try {
       await _player.open(Media(widget.output.path), play: false);
-      if (mounted && !_previewFailed) widget.onReady?.call(true);
     } catch (_) {
       _previewUnavailable();
     }
@@ -477,7 +469,6 @@ class _ExportPreviewState extends State<_ExportPreview> {
   void _previewUnavailable() {
     if (mounted && !_previewFailed) {
       setState(() => _previewFailed = true);
-      widget.onReady?.call(false);
     }
   }
 

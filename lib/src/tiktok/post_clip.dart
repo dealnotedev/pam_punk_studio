@@ -4,8 +4,8 @@ import '../../l10n/app_localizations.dart';
 import '../media/video_engine.dart';
 import 'video_limits.dart';
 
-/// Metadata for the exact export opened in the posting preview. The upload
-/// client checks size and modification time again before sending the file.
+/// Metadata of the finished MP4. The upload client checks its size and
+/// modification time again before sending the file.
 final class PostClip {
   const PostClip({
     required this.video,

@@ -22,13 +22,15 @@ enum ExportProfile {
   ExportPlan? planFor(
     VideoInfo video,
     Duration duration,
-    HevcEncoder encoder,
-  ) => switch (this) {
+    HevcEncoder encoder, {
+    TikTokCrop? crop,
+  }) => switch (this) {
     discord => VideoEngine.planExport(video, duration, encoder: encoder),
     tiktok => VideoEngine.planTikTokExport(
       video: video,
       duration: duration,
       encoder: encoder,
+      crop: crop,
     ),
   };
 }
@@ -66,6 +68,8 @@ class ExportDrawer extends StatelessWidget {
     required this.profile,
     required this.tikTokAvailable,
     required this.onProfileChanged,
+    this.tikTokCrop,
+    this.onTikTokCropChanged,
     required this.onClose,
     required this.child,
   });
@@ -77,6 +81,10 @@ class ExportDrawer extends StatelessWidget {
   final ExportProfile profile;
   final bool tikTokAvailable;
   final ValueChanged<ExportProfile>? onProfileChanged;
+
+  /// A null crop keeps the original aspect ratio.
+  final TikTokCrop? tikTokCrop;
+  final ValueChanged<TikTokCrop?>? onTikTokCropChanged;
   final VoidCallback? onClose;
   final Widget child;
 
@@ -97,16 +105,20 @@ class ExportDrawer extends StatelessWidget {
         children: [
           _toolbar(context),
           Expanded(
-            child: SingleChildScrollView(
-              primary: false,
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _profileCard(context),
-                  const SizedBox(height: 12),
-                  child,
-                ],
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context)
+                  .copyWith(scrollbars: false),
+              child: SingleChildScrollView(
+                primary: false,
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _profileCard(context),
+                    const SizedBox(height: 12),
+                    child,
+                  ],
+                ),
               ),
             ),
           ),
@@ -174,6 +186,12 @@ class ExportDrawer extends StatelessWidget {
             Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
             const SizedBox(height: 8),
             _profileToggle(context),
+            if (profile == ExportProfile.tiktok) ...[
+              const SizedBox(height: 12),
+              Text(l10n.exportVideoFormat, style: theme.textTheme.labelLarge),
+              const SizedBox(height: 8),
+              _formatToggle(context),
+            ],
           ] else
             Text(l10n.exportDiscord, style: theme.textTheme.titleMedium),
         ],
@@ -253,6 +271,36 @@ class ExportDrawer extends StatelessWidget {
               : () => changeProfile(ExportProfile.tiktok),
         ),
       ],
+    );
+  }
+
+  Widget _formatToggle(BuildContext context) {
+    final l10n = context.l10n;
+    final changeCrop = onTikTokCropChanged;
+    const options = [
+      (null, PunkGlyph.frameOriginal),
+      (TikTokCrop.square, PunkGlyph.frameSquare),
+      (TikTokCrop.vertical, PunkGlyph.frameVertical),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final minWidth = MediaQuery.textScalerOf(context).scale(82);
+        final stacked = constraints.maxWidth < options.length * minWidth;
+        return ExportToggle(
+          label: l10n.exportVideoFormat,
+          axis: stacked ? Axis.vertical : Axis.horizontal,
+          options: [
+            for (final (crop, icon) in options)
+              ExportToggleOption(
+                selected: tikTokCrop == crop,
+                dense: !stacked,
+                icon: icon,
+                label: crop?.aspectRatioLabel ?? l10n.exportOriginal,
+                onTap: changeCrop == null ? null : () => changeCrop(crop),
+              ),
+          ],
+        );
+      },
     );
   }
 }
