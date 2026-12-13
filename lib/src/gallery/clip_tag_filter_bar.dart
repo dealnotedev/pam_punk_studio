@@ -96,30 +96,23 @@ class ClipTagFilterBar extends StatelessWidget {
 
   Widget _compactSubtitle(BuildContext context, Widget count) {
     final l10n = context.l10n;
-    final menu = ListenerMenu<bool>.inline(
-      label: matchAll ? l10n.clipTagMatchAll : l10n.clipTagMatchAny,
+    final menu = PunkMenu<bool>.choice(
+      inline: true,
+      value: matchAll,
       onSelected: onMatchAllChanged,
       items: [
-        ListenerMenuItem(
-          value: true,
-          label: l10n.clipTagMatchAll,
-          checked: matchAll,
-        ),
-        ListenerMenuItem(
-          value: false,
-          label: l10n.clipTagMatchAny,
-          checked: !matchAll,
-        ),
+        PunkMenuItem(value: true, label: l10n.clipTagMatchAll),
+        PunkMenuItem(value: false, label: l10n.clipTagMatchAny),
       ],
     );
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
+      spacing: 4,
       children: [
         count,
         Row(
           mainAxisSize: MainAxisSize.min,
-          spacing: 6,
+          spacing: 1,
           children: [
             const ExcludeSemantics(child: Text('·')),
             Flexible(child: menu),

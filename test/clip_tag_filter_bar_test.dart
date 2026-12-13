@@ -72,9 +72,36 @@ void main() {
     await tester.tap(find.text('duo, solo'));
     await tester.tap(find.text('Match any'));
     await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('Match any').last),
+      isSemantics(isSelected: true, isInMutuallyExclusiveGroup: true),
+    );
+    expect(
+      tester.getSemantics(find.text('Match all')),
+      isSemantics(isSelected: false, isInMutuallyExclusiveGroup: true),
+    );
     await tester.tap(find.text('Match all'));
     await tester.pumpAndSettle();
     expect(actions, ['search', 'search', true]);
+  });
+
+  testWidgets('widening the gallery dismisses the compact match menu', (
+    tester,
+  ) async {
+    final actions = <Object>[];
+    const tags = ['duo', 'solo'];
+    await _showCompact(tester, tags, actions);
+    await tester.tap(find.text('Match any'));
+    await tester.pumpAndSettle();
+    expect(find.text('Match all'), findsOneWidget);
+
+    await _showCompact(tester, tags, actions, width: 500);
+    await tester.pumpAndSettle();
+    expect(find.text('Match all'), findsOneWidget);
+    expect(find.text('Match any'), findsOneWidget);
+    expect(actions, isEmpty);
+    await tester.tap(find.text('Match all'));
+    expect(actions, [true]);
   });
 
   testWidgets('compact title preserves the hidden count and full tag names', (
@@ -110,6 +137,7 @@ Future<void> _showCompact(
   List<String> tags,
   List<Object> actions, {
   double scale = 1,
+  double width = 300,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: Themes.dark,
@@ -119,7 +147,7 @@ Future<void> _showCompact(
       body: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(scale)),
         child: SizedBox(
-          width: 300,
+          width: width,
           child: ClipTagFilterBar(
             tags: tags,
             clipCount: 1,

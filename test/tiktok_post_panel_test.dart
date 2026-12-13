@@ -316,10 +316,14 @@ PunkCheckbox _checkbox(WidgetTester tester, String label) =>
 Finder _audienceField(String value) =>
     find.widgetWithText(PunkDropdown<String>, value);
 
-PopupMenuItem<String> _option(WidgetTester tester, String label) =>
-    tester.widget<PopupMenuItem<String>>(
-      find.widgetWithText(PopupMenuItem<String>, label),
-    );
+void _expectOption(WidgetTester tester, String label, {required bool enabled}) {
+  final option = find.text(label);
+  expect(option, findsOneWidget);
+  expect(
+    tester.getSemantics(option),
+    isSemantics(label: label, isEnabled: enabled, hasTapAction: enabled),
+  );
+}
 
 Future<void> _openAudience(WidgetTester tester) async {
   expect(find.text('Who can watch this video?'), findsOneWidget);
@@ -329,8 +333,8 @@ Future<void> _openAudience(WidgetTester tester) async {
 }
 
 Future<void> _choose(WidgetTester tester, String label) async {
-  expect(_option(tester, label).enabled, isTrue);
-  await tester.tap(find.widgetWithText(PopupMenuItem<String>, label));
+  _expectOption(tester, label, enabled: true);
+  await tester.tap(find.text(label));
   await tester.pumpAndSettle();
   expect(_audienceField(label), findsOneWidget);
 }
@@ -367,9 +371,10 @@ void main() {
       client.privacy.addAll(['SELF_ONLY', 'UNKNOWN_LEVEL']);
       await _showDrawer(tester, client, draft, scale: 2);
       await _openAudience(tester);
-      expect(find.byType(PopupMenuItem<String>), findsNWidgets(3));
+      expect(find.text('UNKNOWN_LEVEL'), findsNothing);
+      expect(find.text('Everyone'), findsNothing);
       for (final label in ['Friends', 'Followers']) {
-        expect(_option(tester, label).enabled, isFalse);
+        _expectOption(tester, label, enabled: false);
       }
       await _choose(tester, 'Only me');
       expect(tester.takeException(), isNull);
@@ -391,8 +396,8 @@ void main() {
       expect(_post(tester).onTap, isNull);
       await _openAudience(tester);
       expect(find.text('Followers'), findsNothing);
-      expect(_option(tester, 'Only me').enabled, isTrue);
-      expect(_option(tester, 'Friends').enabled, isTrue);
+      _expectOption(tester, 'Only me', enabled: true);
+      _expectOption(tester, 'Friends', enabled: true);
       await _choose(tester, 'Everyone');
       expect(_post(tester).onTap, isNotNull);
       await _tap(tester, 'Promote a brand, product or service', toggle: true);
@@ -441,8 +446,8 @@ void main() {
       expect(_post(tester).onTap, isNull);
       await _openAudience(tester);
       expect(find.text('Everyone'), findsNothing);
-      expect(_option(tester, 'Only me').enabled, isFalse);
-      expect(_option(tester, 'Followers').enabled, isFalse);
+      _expectOption(tester, 'Only me', enabled: false);
+      _expectOption(tester, 'Followers', enabled: false);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer();

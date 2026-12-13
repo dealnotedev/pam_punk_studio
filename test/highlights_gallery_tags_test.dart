@@ -227,6 +227,26 @@ void main() {
     },
   );
 
+  testWidgets('Ctrl+F closes the match menu before opening tag search', (
+    tester,
+  ) async {
+    await _showGallery(tester);
+    tester.view.physicalSize = const Size(300, 740);
+    await tester.pumpAndSettle();
+    await _search(tester, 'duo');
+    await _search(tester, 'clutch');
+    await tester.tap(find.text('Match all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Match any'), findsOneWidget);
+
+    await _openSearch(tester);
+    expect(find.text('Match any'), findsNothing);
+    await tester.tap(find.text('Clear all'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ClipTagFilterBar), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'a compact search preserves active filters and the unfiltered scroll position',
     (tester) async {
@@ -343,12 +363,16 @@ void main() {
   );
 }
 
-Future<void> _search(WidgetTester tester, String query) async {
+Future<void> _openSearch(WidgetTester tester) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
   await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
   await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   await tester.pumpAndSettle();
   expect(find.text('Frequently used'), findsOneWidget);
+}
+
+Future<void> _search(WidgetTester tester, String query) async {
+  await _openSearch(tester);
   await tester.enterText(find.byType(TextField), query);
   await tester.pumpAndSettle();
   await tester.sendKeyEvent(LogicalKeyboardKey.enter);

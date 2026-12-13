@@ -9,7 +9,7 @@ Use these components when building or updating the Flutter UI. Shared controls l
 | Color, type and surfaces | [`Themes` and `ThemeExt`](../lib/src/app/ui/themes.dart) provide light and dark themes, text colors, surfaces, accent colors and `cardDecoration`. Read them through `Theme.of(context)`. |
 | Icons | [`PunkIcon` and `PunkGlyph`](../packages/pam_punk_icons/lib/pam_punk_icons.dart) provide the app's original icon set. Draw new glyphs by hand in the same package with the shared canvas helpers. |
 | Actions | [`CustomButton`](../lib/src/app/ui/buttons.dart) supports primary and secondary actions, icons and loading states. Use [`RippleIcon`](../lib/src/app/ui/ripple_icon.dart) for icon-only actions. |
-| Menus | [`ListenerMenu` and `ListenerMenuItem`](../lib/src/app/ui/menu.dart) support labels, icons and checked items. |
+| Menus | Use [`PunkMenu`](../lib/src/app/ui/menu.dart) for actions and `PunkMenu.choice` for a single selection. Both support inline, button, and custom triggers. See [Menu examples](#menu-examples). |
 | Text entry | Use [`PunkTextField`](../lib/src/app/ui/punk_text_field.dart) for a labeled field with an optional live counter. Specialized fields such as [timecodes](../lib/src/editor/timeline_timecodes.dart) can keep their keyboard handling and inherit [`PunkInputBorder`](../lib/src/app/ui/punk_input_border.dart) through the theme's `inputDecorationTheme`. |
 | Independent settings | [`PunkCheckbox` and `PunkSwitch`](../lib/src/app/ui/punk_toggle.dart) handle binary choices. Only the control responds to clicks and hover. Keep the label and surrounding row passive. |
 | Segmented choices | [`ExportToggle` and `ExportToggleOption`](../lib/src/export/export_toggle.dart) provide the selectors for export profile and TikTok video format in [`ExportDrawer`](../lib/src/export/export_drawer.dart) and for speed in [`ExportSpeedToggle`](../lib/src/export/export_speed_toggle.dart). |
@@ -33,5 +33,45 @@ Use these components when building or updating the Flutter UI. Shared controls l
 | Trimming | [`ClipTimeline`](../lib/src/editor/clip_timeline.dart), [`TrimControls`](../lib/src/editor/trim_controls.dart) and [`TimelineTimecodes`](../lib/src/editor/timeline_timecodes.dart). Use the shared [timecode helpers](../lib/src/app/ui/timecode.dart) to format and parse timestamps. |
 | Ratings and tags | [`ClipRatingStar` and `clipRatingColor`](../lib/src/app/ui/clip_rating_star.dart), [`ClipRatingControl`](../lib/src/editor/clip_rating_control.dart), [`ClipTagChip`](../lib/src/app/ui/clip_tag_chip.dart) and [`ClipTagBar`](../lib/src/editor/clip_tag_bar.dart). |
 | Gallery | [`GallerySectionHeader`](../lib/src/gallery/gallery_section_header.dart) aligns folders, rated clips, missing clips and filtered results with the video grid. Use [`ClipCoverBadge`](../lib/src/gallery/clip_cover_badge.dart), [`ClipRatingBadge`](../lib/src/gallery/clip_rating_badge.dart) and [`RatedClipSortToggle`](../lib/src/gallery/rated_clip_sort_toggle.dart) for badges and sorting. |
-| Tag filters | [`ClipTagFilterBar`](../lib/src/gallery/clip_tag_filter_bar.dart) scrolls with the results. The title lists selected tags and opens [`ClipTagSearch`](../lib/src/gallery/clip_tag_search.dart). For multiple tags, compact headers use [`ListenerMenu.inline`](../lib/src/app/ui/menu.dart) beside the clip count. Wide headers keep [`GalleryToggle`](../lib/src/gallery/gallery_toggle.dart) and **Clear all**. The compact picker includes **Clear all** when a filter is active. |
+| Tag filters | [`ClipTagFilterBar`](../lib/src/gallery/clip_tag_filter_bar.dart) scrolls with the results. The title lists selected tags and opens [`ClipTagSearch`](../lib/src/gallery/clip_tag_search.dart). For multiple tags, compact headers use [`PunkMenu.choice`](../lib/src/app/ui/menu.dart) beside the clip count. Wide headers keep [`GalleryToggle`](../lib/src/gallery/gallery_toggle.dart) and **Clear all**. The compact picker includes **Clear all** when a filter is active. |
 | Drag to recycle | Pair [`VideoRecycleSource` with `VideoRecycleArea`](../lib/src/app/ui/video_recycle_drag.dart) for clip recycling. |
+
+## Menu examples
+
+For a single choice, keep the value in the caller. The selected item supplies the trigger label, icon and check mark. Set `placeholder` when the value can be null or missing from the list. Opening the menu never commits a choice.
+
+```dart
+PunkMenu<bool>.choice(
+  inline: true,
+  value: matchAll,
+  onSelected: onMatchAllChanged,
+  items: [
+    PunkMenuItem(value: true, label: l10n.clipTagMatchAll),
+    PunkMenuItem(value: false, label: l10n.clipTagMatchAny),
+  ],
+)
+```
+
+For actions, give the trigger a `label` or an `icon` with a descriptive `tooltip`. An action can show its own `checked` state.
+
+```dart
+PunkMenu<String>(
+  icon: PunkGlyph.movie,
+  tooltip: 'Clip actions',
+  onSelected: handleAction,
+  items: [
+    PunkMenuItem(value: 'loop', label: 'Loop', checked: looping),
+    PunkMenuItem(
+      value: 'copy',
+      label: 'Copy frame',
+      icon: PunkGlyph.copy,
+      disabledReason: hasFrame ? null : 'Select a frame first',
+    ),
+  ],
+)
+```
+
+- Use unique, non-null item values. A null `onSelected` or an empty list disables the trigger. Set `enabled: false` on an unavailable item or supply a `disabledReason` for a tooltip and screen reader hint.
+- Set `menuConstraints` and `offset` to control sizing and placement. Use `onOpen` and `onClose` to observe visibility. A selection is delivered after closing.
+- For a custom trigger, `triggerBuilder` receives the context, selected item, open flag and widget states. Return the visual content only. [`PunkDropdown`](../lib/src/app/ui/punk_dropdown.dart) uses it for an input field with a matching menu width.
+- Enter, Space or an arrow key (Up or Down) opens the focused trigger. Up and Down move between available items. Enter or Space selects. Escape or an outside click dismisses the menu.

@@ -1,152 +1,418 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import 'themes.dart';
 
-class ListenerMenuItem<T> {
-  const ListenerMenuItem({
+/// Builds the trigger's contents. The menu supplies gestures, focus and semantics.
+typedef PunkMenuTriggerBuilder<T extends Object> = Widget Function(
+  BuildContext context,
+  PunkMenuItem<T>? selected,
+  bool open,
+  Set<WidgetState> states,
+);
+
+class PunkMenuItem<T extends Object> {
+  const PunkMenuItem({
     required this.value,
     required this.label,
     this.checked,
     this.icon,
-  });
+    this.disabledReason,
+    bool enabled = true,
+  }) : enabled = enabled && disabledReason == null;
 
   final T value;
   final String label;
+
+  /// For independently checked actions. Choices use [PunkMenu.value].
   final bool? checked;
   final PunkGlyph? icon;
+
+  /// A reason disables the item and appears in a tooltip.
+  final String? disabledReason;
+  final bool enabled;
 }
 
-class ListenerMenu<T> extends StatelessWidget {
-  const ListenerMenu({
+/// An action menu. Use [PunkMenu.choice] for mutually exclusive options.
+class PunkMenu<T extends Object> extends StatefulWidget {
+  const PunkMenu({
     super.key,
     required this.items,
     this.onSelected,
     this.label,
     this.icon,
     this.tooltip,
-  }) : _inline = false,
-       assert(label != null || icon != null);
+    this.inline = false,
+    this.onOpen,
+    this.onClose,
+    this.triggerBuilder,
+    this.menuConstraints = _defaultConstraints,
+    this.offset = const Offset(0, 4),
+  }) : _choice = false,
+       value = null,
+       assert(
+         triggerBuilder != null ||
+             label != null ||
+             (icon != null && tooltip != null),
+       );
 
-  const ListenerMenu.inline({
+  /// Displays the selected item's label and icon. The caller owns the value.
+  const PunkMenu.choice({
     super.key,
     required this.items,
-    required String this.label,
+    required this.value,
     this.onSelected,
-  }) : _inline = true,
+    String? placeholder,
+    this.tooltip,
+    this.inline = false,
+    this.onOpen,
+    this.onClose,
+    this.triggerBuilder,
+    this.menuConstraints = _defaultConstraints,
+    this.offset = const Offset(0, 4),
+  }) : _choice = true,
        icon = null,
-       tooltip = '';
+       label = placeholder;
 
-  final bool _inline;
-  final List<ListenerMenuItem<T>> items;
+  static const _defaultConstraints = BoxConstraints(
+    minWidth: 144,
+    maxWidth: 320,
+    maxHeight: 360,
+  );
+
+  final bool _choice;
+
+  /// Use a compact, transparent trigger alongside other text.
+  final bool inline;
+
+  /// The selected value for [PunkMenu.choice]. Null leaves every option unselected.
+  final T? value;
+
+  /// Values must be unique. An empty list disables the trigger.
+  final List<PunkMenuItem<T>> items;
+
+  /// Called after the menu closes. Null disables the trigger.
   final ValueChanged<T>? onSelected;
   final String? label;
   final PunkGlyph? icon;
   final String? tooltip;
+  final VoidCallback? onOpen;
+
+  /// Called on dismissal or selection while the menu is mounted.
+  final VoidCallback? onClose;
+
+  final PunkMenuTriggerBuilder<T>? triggerBuilder;
+  final BoxConstraints menuConstraints;
+  final Offset offset;
+
+  @override
+  State<PunkMenu<T>> createState() => _PunkMenuState<T>();
+}
+
+class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
+  // The first matching activator wins. Consume repeats so holding the key
+  // that opened the menu can't select an item or start playback.
+  static final _activationShortcuts = <ShortcutActivator, Intent>{
+    for (final key in [
+      LogicalKeyboardKey.space,
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.numpadEnter,
+    ]) ...{
+      SingleActivator(key, includeRepeats: false): const ActivateIntent(),
+      SingleActivator(key): const DoNothingIntent(),
+    },
+  };
+
+  final _controller = MenuController();
+  final _focus = FocusNode();
+  final _states = WidgetStatesController();
+
+  bool get _enabled => widget.onSelected != null && widget.items.isNotEmpty;
+
+  @override
+  void didUpdateWidget(PunkMenu<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_enabled && _controller.isOpen) _controller.close();
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _states.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final enabled = onSelected != null && items.isNotEmpty;
-    final label = this.label;
-    final icon = this.icon;
-    final radius = BorderRadius.circular(8);
-    final color = label == null ? theme.textColorPrimary : theme.accentColor;
-    return PopupMenuButton<T>(
-      enabled: enabled,
-      onSelected: onSelected,
-      tooltip: tooltip,
-      borderRadius: radius,
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 4),
-      color: theme.surfaceSecondary,
-      shadowColor: Colors.black.withValues(alpha: theme.dark ? 0.42 : 0.12),
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(color: theme.border, width: 0.5),
-      ),
-      menuPadding: const EdgeInsets.all(4),
-      itemBuilder: (context) => [
-        for (final item in items)
-          PopupMenuItem<T>(
-            value: item.value,
-            height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Semantics(
-              checked: item.checked,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (item.icon case final icon?) ...[
-                    PunkIcon(icon, size: 16, color: theme.textColorPrimary),
-                    const SizedBox(width: 8),
-                  ],
-                  Flexible(
-                    child: Text(
-                      item.label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: theme.textColorPrimary,
-                      ),
-                    ),
-                  ),
-                  if (item.checked != null) ...[
-                    const SizedBox(width: 8),
-                    SizedBox.square(
-                      dimension: 16,
-                      child: item.checked!
-                          ? PunkIcon(
-                              PunkGlyph.check,
-                              size: 16,
-                              color: theme.textColorSecondary,
-                            )
-                          : null,
-                    ),
-                  ],
-                ],
+    assert(
+      widget.items.map((item) => item.value).toSet().length ==
+          widget.items.length,
+      'Menu values must be unique.',
+    );
+    assert(
+      !widget._choice || widget.items.every((item) => item.checked == null),
+      'Use value instead of checked in a choice menu.',
+    );
+    final selected = widget.items
+        .where((item) => item.value == widget.value)
+        .firstOrNull;
+    final initial = selected != null && selected.enabled
+        ? selected
+        : widget.items.where((item) => item.enabled).firstOrNull;
+    final hasIcons = widget.items.any((item) => item.icon != null);
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        // A shortcut can move focus outside the menu without a pointer event.
+        if (!focused && _controller.isOpen) _controller.close();
+      },
+      child: Shortcuts(
+        shortcuts: _activationShortcuts,
+        child: MenuAnchor(
+          controller: _controller,
+          onOpen: widget.onOpen,
+          onClose: widget.onClose,
+          childFocusNode: _focus,
+          consumeOutsideTap: true,
+          crossAxisUnconstrained: false,
+          clipBehavior: Clip.antiAlias,
+          alignmentOffset: widget.offset,
+          style: _menuStyle(theme),
+          builder: (context, controller, _) => Shortcuts(
+            shortcuts: const {
+              SingleActivator(LogicalKeyboardKey.arrowDown): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.arrowUp): ActivateIntent(),
+            },
+            child: _trigger(theme, controller.isOpen, selected),
+          ),
+          menuChildren: [
+            for (final item in widget.items)
+              _MenuRow(
+                key: ValueKey(item.value),
+                item: item,
+                selected: widget._choice ? item == selected : null,
+                reserveIcon: hasIcons,
+                autofocus: item == initial,
+                onSelected: _select,
               ),
-            ),
-          ),
-      ],
-      child: Ink(
-        decoration: BoxDecoration(
-          color: _inline || label == null
-              ? Colors.transparent
-              : theme.accentSubtle,
-          borderRadius: radius,
-        ),
-        child: Opacity(
-          opacity: enabled ? 1 : 0.45,
-          child: Padding(
-            padding: _inline
-                ? const EdgeInsets.symmetric(vertical: 2)
-                : const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) PunkIcon(icon, size: 16, color: color),
-                if (label != null) ...[
-                  if (icon != null) const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      label,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: _inline ? FontWeight.w600 : FontWeight.w500,
-                        color: color,
-                      ),
-                    ),
-                  ),
-                  SizedBox(width: _inline ? 2 : 6),
-                  PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
-                ],
-              ],
-            ),
-          ),
+          ],
         ),
       ),
     );
   }
+
+  MenuStyle _menuStyle(ThemeData theme) => MenuStyle(
+    alignment: AlignmentDirectional.bottomStart,
+    visualDensity: VisualDensity.standard,
+    minimumSize: WidgetStatePropertyAll(widget.menuConstraints.smallest),
+    maximumSize: WidgetStatePropertyAll(widget.menuConstraints.biggest),
+    backgroundColor: WidgetStatePropertyAll(theme.surfaceSecondary),
+    surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+    shadowColor: WidgetStatePropertyAll(
+      Colors.black.withValues(alpha: theme.dark ? .42 : .16),
+    ),
+    elevation: const WidgetStatePropertyAll(6),
+    padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
+    side: WidgetStatePropertyAll(BorderSide(color: theme.border)),
+    shape: WidgetStatePropertyAll(_bevel(9)),
+  );
+
+  Widget _trigger(ThemeData theme, bool open, PunkMenuItem<T>? selected) {
+    final builder = widget.triggerBuilder;
+    final iconOnly = !widget._choice && widget.label == null && builder == null;
+    final filled = builder == null && (open || !widget.inline && !iconOnly);
+    final trigger = Semantics(
+      container: true,
+      enabled: _enabled,
+      button: true,
+      expanded: open,
+      label: iconOnly ? widget.tooltip : null,
+      child: Material(
+        color: filled ? theme.accentSubtle : Colors.transparent,
+        shape: _bevel(builder == null ? 5 : 0),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusNode: _focus,
+          statesController: _states,
+          hoverColor: theme.accentColor.withValues(alpha: .10),
+          focusColor: theme.accentColor.withValues(alpha: .22),
+          onTap: !_enabled
+              ? null
+              : open
+              ? _controller.close
+              : _controller.open,
+          child: builder == null
+              ? _button(theme, open, selected)
+              : ValueListenableBuilder(
+                  valueListenable: _states,
+                  builder: (context, states, _) =>
+                      builder(context, selected, open, states),
+                ),
+        ),
+      ),
+    );
+    final tooltip = widget.tooltip;
+    return tooltip == null
+        ? trigger
+        : Tooltip(
+            message: tooltip,
+            excludeFromSemantics: iconOnly,
+            child: trigger,
+          );
+  }
+
+  Widget _button(ThemeData theme, bool open, PunkMenuItem<T>? selected) {
+    final label =
+        selected?.label ??
+        widget.label ??
+        (widget._choice
+            ? MaterialLocalizations.of(context).showMenuTooltip
+            : null);
+    final inline = widget.inline;
+    final accent = theme.accentColor;
+    final color = !_enabled
+        ? theme.textColorDisabled
+        : label == null && !open
+        ? theme.textColorPrimary
+        : accent;
+    return Padding(
+      padding: inline
+          ? const EdgeInsets.symmetric(horizontal: 5, vertical: 3)
+          : const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (selected?.icon ?? widget.icon case final icon?) ...[
+            PunkIcon(icon, size: 16, color: color),
+            if (label != null) const SizedBox(width: 6),
+          ],
+          if (label != null) ...[
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ),
+            SizedBox(width: inline ? 2 : 6),
+            RotatedBox(
+              quarterTurns: open ? 2 : 0,
+              child: PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // MenuItemButton dispatches after the overlay closes. Recheck the current
+  // options in case closing the menu changed the available actions.
+  void _select(T value) {
+    if (mounted &&
+        widget.items.any((item) => item.value == value && item.enabled)) {
+      widget.onSelected?.call(value);
+    }
+  }
+}
+
+class _MenuRow<T extends Object> extends StatelessWidget {
+  const _MenuRow({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.reserveIcon,
+    required this.autofocus,
+    required this.onSelected,
+  });
+
+  final PunkMenuItem<T> item;
+  final bool? selected;
+  final bool reserveIcon;
+  final bool autofocus;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final active = selected ?? item.checked ?? false;
+    final color = !item.enabled
+        ? theme.textColorDisabled
+        : active
+        ? theme.accentColor
+        : theme.textColorPrimary;
+    final button = MenuItemButton(
+      autofocus: autofocus,
+      onPressed: item.enabled ? () => onSelected(item.value) : null,
+      onFocusChange: (focused) {
+        if (focused && autofocus) {
+          Scrollable.of(context).position.ensureVisible(
+            context.findRenderObject()!,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
+      },
+      style: ButtonStyle(
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        ),
+        shape: WidgetStatePropertyAll(_bevel(5)),
+        backgroundColor: WidgetStatePropertyAll(
+          active ? theme.accentSubtle : Colors.transparent,
+        ),
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          final focused = states.contains(WidgetState.focused);
+          return theme.accentColor.withValues(alpha: focused ? .18 : .09);
+        }),
+      ),
+      leadingIcon: switch (item.icon) {
+        final icon? => PunkIcon(icon, size: 16, color: color),
+        null when reserveIcon => const SizedBox.square(dimension: 16),
+        null => null,
+      },
+      trailingIcon: selected == null && item.checked == null
+          ? null
+          : SizedBox.square(
+              dimension: 16,
+              child: active
+                  ? PunkIcon(PunkGlyph.check, size: 16, color: color)
+                  : null,
+            ),
+      child: Semantics(
+        hint: item.disabledReason,
+        button: true,
+        selected: selected,
+        inMutuallyExclusiveGroup: selected != null,
+        checked: item.checked,
+        child: Text(
+          item.label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: color,
+          ),
+        ),
+      ),
+    );
+    final reason = item.disabledReason;
+    return reason == null
+        ? button
+        : Tooltip(message: reason, excludeFromSemantics: true, child: button);
+  }
+}
+
+BeveledRectangleBorder _bevel(double cut) {
+  final radius = Radius.circular(cut);
+  return BeveledRectangleBorder(
+    borderRadius: BorderRadius.only(topRight: radius, bottomLeft: radius),
+  );
 }
