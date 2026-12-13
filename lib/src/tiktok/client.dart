@@ -10,6 +10,7 @@ import '../platform/windows/tiktok_session_store.dart';
 import 'client_transport.dart';
 import 'desktop_login.dart';
 import 'session_store.dart';
+import 'video_limits.dart';
 
 export 'client_transport.dart' show TikTokException;
 
@@ -377,7 +378,7 @@ final class DesktopTikTokClient implements TikTokClient {
     }
     if (!path.toLowerCase().endsWith('.mp4') ||
         size <= 0 ||
-        size > TikTokTransport.maxVideoBytes ||
+        size > TikTokVideoLimits.maxBytes ||
         post.durationMs <= 0) {
       throw const TikTokException('invalid_media');
     }

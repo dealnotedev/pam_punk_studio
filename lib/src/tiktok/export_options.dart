@@ -1,7 +1,5 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../export/export_card.dart';
 import 'client.dart';
 import 'post_form.dart';
 import 'post_panel.dart';
@@ -17,40 +15,25 @@ class TikTokExportOptions extends StatelessWidget {
     required this.draft,
     required this.duration,
     required this.onReview,
-    required this.summary,
   });
 
   final TikTokClient client;
   final TikTokDraft draft;
   final Duration duration;
   final VoidCallback? onReview;
-  final Widget summary;
 
   @override
   Widget build(BuildContext context) {
-    return Shortcuts(
-      shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ExportCard(child: summary),
-          const SizedBox(height: 12),
-          TikTokPostPanel.options(
-            key: ObjectKey(draft),
-            client: client,
-            draft: draft,
-            builder: (creator, disconnect) => TikTokPostForm.options(
-              creator: creator,
-              onDisconnect: disconnect,
-              draft: draft,
-              duration: duration,
-              onReview: onReview,
-            ),
-          ),
-        ],
+    return TikTokPostPanel.options(
+      key: ObjectKey(draft),
+      client: client,
+      draft: draft,
+      builder: (creator, disconnect) => TikTokPostForm.options(
+        creator: creator,
+        onDisconnect: disconnect,
+        draft: draft,
+        duration: duration,
+        onReview: onReview,
       ),
     );
   }

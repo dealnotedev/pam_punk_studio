@@ -117,7 +117,7 @@ final class EncodeProgress {
 
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
-    // TikTok uses one pass with no size corrections.
+    // Each TikTok pass is a complete encode. A retry has its own progress.
     if (plan?.isTikTok ?? false) return fraction.clamp(0.0, 0.99);
     // Hardware attempts are short and more often need a size correction.
     final retryShare = plan?.encoder.isHardware ?? false ? 0.4 : 0.15;
@@ -260,8 +260,7 @@ final class VideoEngine {
   static const _probeLevel = (name: '3', idc: 90);
   static const _candidateName = 'candidate.mp4';
   static const _statsName = 'x265-pass.log';
-  // Main tier keeps short, high-bitrate exports playable on decoders that do
-  // not support the High tier.
+  // Only the higher TikTok ceilings need Level 5.1 High tier.
   static const _x265MainTier = 'high-tier=0';
   static const _probeRates = (
     targetBitRate: 2000000,
@@ -314,11 +313,13 @@ final class VideoEngine {
   static ExportPlan? planTikTokExport({
     required VideoInfo video,
     required Duration duration,
+    HevcEncoder encoder = HevcEncoder.x265,
   }) => ExportPlan.forTikTok(
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
     hasAudio: video.hasAudio,
+    encoder: encoder,
   );
 
   static Future<VideoEngine> discover() async {
@@ -884,7 +885,7 @@ final class VideoEngine {
           task._checkCancelled();
         } on VideoFailure catch (failure) {
           // Size failures mean the GPU rate control missed the budget.
-          // x265 two-pass allocates bits more accurately.
+          // Try the profile's software rate control instead.
           if (failure != VideoFailure.fileSizeLimit &&
               failure != VideoFailure.segmentTooLong &&
               failure != VideoFailure.emptyOutput) {
@@ -937,30 +938,17 @@ final class VideoEngine {
       final actualBytes = await job.candidate.length();
       task._checkCancelled();
       if (actualBytes <= 0) throw VideoFailure.emptyOutput;
-      final limit = activePlan.sizeLimitBytes;
-      if (limit == null || actualBytes < limit) {
+      if (activePlan.fitsSize(actualBytes)) {
         return _publish(job.candidate, output);
       }
       if (attempt < maxAttempts) {
-        final quality = activePlan.crf != null;
-        final hardwareEncoder = activePlan.encoder.isHardware;
-        final twoPass = !hardwareEncoder && !quality;
-        activePlan = activePlan.withVideoBitRate(
-          quality
-              ? activePlan.videoBitRate
-              : _reducedBitRate(
-                  // Reduce the rate that the encoder actually received.
-                  hardwareEncoder
-                      ? activePlan.hardwareRateControl.targetBitRate
-                      : activePlan.videoBitRate,
-                  actualBytes,
-                  job.interval,
-                  activePlan.audioBitRate,
-                ),
-        );
         // x265 statistics describe the frames, not the bitrate, so a
         // second pass alone can retarget a finished first pass.
-        firstPassReady = twoPass;
+        firstPassReady =
+            !activePlan.encoder.isHardware && activePlan.crf == null;
+        activePlan =
+            activePlan.retryForSize(actualBytes, job.interval) ??
+            (throw VideoFailure.segmentTooLong);
       }
     }
     throw VideoFailure.fileSizeLimit;
@@ -1068,7 +1056,9 @@ final class VideoEngine {
         ..._hardwareVideoArguments(
           plan.encoder,
           rates,
-          level: plan.mainTierLevel(rates.maxBitRate),
+          level: rates.maxBitRate > ExportPlan.maximumVideoBitRate
+              ? (name: '5.1', idc: 153)
+              : plan.mainTierLevel(rates.maxBitRate),
           features: hardware.features,
         )
       else
@@ -1131,7 +1121,9 @@ final class VideoEngine {
         '-bufsize',
         '${quality.bufferBits}',
         '-x265-params',
-        _x265MainTier,
+        quality.maxBitRate > ExportPlan.maximumVideoBitRate
+            ? 'level-idc=5.1:high-tier=1'
+            : _x265MainTier,
       ] else ...[
         '-b:v',
         '${plan.videoBitRate}',
@@ -1155,6 +1147,9 @@ final class VideoEngine {
     required ({String name, int idc}) level,
     required EncoderFeatures features,
   }) {
+    final tier = rates.maxBitRate > ExportPlan.maximumVideoBitRate
+        ? 'high'
+        : 'main';
     final rateControl = [
       '-b:v',
       '${rates.targetBitRate}',
@@ -1208,7 +1203,7 @@ final class VideoEngine {
         '-profile:v',
         'main',
         '-tier:v',
-        'main',
+        tier,
         '-level:v',
         level.name,
       ],
@@ -1228,7 +1223,7 @@ final class VideoEngine {
         '-profile:v',
         'main',
         '-tier:v',
-        'main',
+        tier,
         // Quick Sync numbers levels as ten times the level, such as 41.
         '-level:v',
         '${level.idc ~/ 3}',
@@ -1252,7 +1247,7 @@ final class VideoEngine {
         '-profile:v',
         'main',
         '-profile_tier:v',
-        'main',
+        tier,
         '-level:v',
         '${level.idc}',
       ],
@@ -1412,28 +1407,6 @@ final class VideoEngine {
       }
       rethrow;
     }
-  }
-
-  static int _reducedBitRate(
-    int currentBitRate,
-    int actualBytes,
-    Duration interval,
-    int audioBitRate,
-  ) {
-    final nonVideoBytes =
-        (audioBitRate + ExportPlan.containerBitRate) *
-        interval.inMicroseconds ~/
-        8000000;
-    final targetVideoBytes = ExportPlan.targetOutputBytes - nonVideoBytes;
-    final actualVideoBytes = math.max(1, actualBytes - nonVideoBytes);
-    final reduced = math.min(
-      currentBitRate - 1,
-      currentBitRate * targetVideoBytes ~/ actualVideoBytes,
-    );
-    if (reduced < ExportPlan.minimumVideoBitRate) {
-      throw VideoFailure.segmentTooLong;
-    }
-    return reduced;
   }
 
   static Duration? _parseDuration(Object? value) {

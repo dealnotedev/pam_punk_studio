@@ -8,7 +8,7 @@ The Developer Portal configuration and requirements were checked on December 12,
 
 | Area | Behavior |
 | --- | --- |
-| Export | The [export drawer](../lib/src/export/export_drawer.dart) keeps the Discord size budget separate from the constant-quality TikTok plan. [The result sheet](../lib/src/export/export_result_sheet.dart) sends only the TikTok profile's finished file to the posting preview. |
+| Export | The [export drawer](../lib/src/export/export_drawer.dart) shares the speed preference across profiles. Each profile has its own resolution and bitrate budget. [The result sheet](../lib/src/export/export_result_sheet.dart) sends only the TikTok profile's finished file to the posting preview. |
 | Sign-in | [Desktop Login Kit](../lib/src/tiktok/desktop_login.dart) opens the browser and verifies the callback. [The service](../backend/internal/service/api.go) exchanges the grant and returns an opaque session. |
 | Review | [Clip validation](../lib/src/tiktok/post_clip.dart), [preview and settings](../lib/src/tiktok/post_form.dart) and [the posting panel](../lib/src/tiktok/post_panel.dart) keep review separate from export. |
 | Publishing | [The desktop client](../lib/src/tiktok/client.dart) persists an opaque pending ID before initialization. [The upload transport](../lib/src/tiktok/client_transport.dart) streams the file directly to TikTok. [The server](../backend/internal/service/posts.go) verifies creator settings, reserves the attempt, and fetches status on demand. |
@@ -47,7 +47,9 @@ The Sandbox follows [Query Creator Info](https://developers.tiktok.com/docs/en/c
 - [x] Immediately before **Post**, show TikTok's prescribed consent with a link to **Music Usage Confirmation**. Explain processing delays. Require explicit confirmation before initialization or upload.
 - [x] Probe the actual file and check that it still matches the preview before sending. Require a readable, nonempty MP4, supported codec, 23–60 fps, 360–4096 pixels on each axis and duration within `max_video_post_duration_sec`. Test very short clips because [the editor permits 100 ms](../lib/src/editor/editor_view_model.dart#L55). Keep any unsupported export accessible locally and explain the issue. [Media requirements](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide)
 
-TikTok accepts H.265 and recommends H.264. The bundled encoder uses x265 CRF 18 with the medium preset, retains the source aspect ratio and caps the frame at 1080p60. The creator's duration limit and the 4 GB transfer limit apply. [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide)
+TikTok accepts H.265 and recommends H.264. The [TikTok export plan](../lib/src/export/encoding_plan.dart) fits the source into UHD (3840 × 2160 or its portrait equivalent) without cropping or upscaling. It preserves frame rates from 23 through 60 fps, converts lower rates to 24 fps and caps faster recordings at 60 or 59.94 fps. Audio uses AAC at a target of 256 kb/s when present. The creator's duration limit and the 4 GB transfer limit apply. [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide)
+
+**Fast** encodes HEVC with NVENC, Quick Sync or AMF. Its variable bitrate target scales with frame size and frame rate, reaching 80 Mb/s at UHD60 for short clips. **Quality** uses x265 CRF 16 with the medium preset. A hardware failure falls back to Quality. Peaks above 40 Mb/s use HEVC Level 5.1 High tier. The ceiling reaches 100 Mb/s for short UHD60 clips and drops to about 50.3 Mb/s for ten minutes with audio. Planning reserves 5% for rate variation and allows for audio, MP4 overhead and the encoder buffer. The engine checks the actual file and retries at a lower rate above 4,000,000,000 bytes.
 
 ## 4. Upload once and track the result
 

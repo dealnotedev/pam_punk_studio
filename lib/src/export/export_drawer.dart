@@ -25,7 +25,11 @@ enum ExportProfile {
     HevcEncoder encoder,
   ) => switch (this) {
     discord => VideoEngine.planExport(video, duration, encoder: encoder),
-    tiktok => VideoEngine.planTikTokExport(video: video, duration: duration),
+    tiktok => VideoEngine.planTikTokExport(
+      video: video,
+      duration: duration,
+      encoder: encoder,
+    ),
   };
 }
 

@@ -37,6 +37,7 @@ void main() {
     var open = false;
     var end = _video.duration;
     var profile = ExportProfile.discord;
+    var speed = ExportSpeed.quality;
     await tester.pumpWidget(
       MaterialApp(
         theme: Themes.dark,
@@ -53,7 +54,10 @@ void main() {
         home: Scaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
-              final plan = profile.planFor(_video, end, HevcEncoder.x265)!;
+              final encoder = speed == ExportSpeed.fast
+                  ? HevcEncoder.nvenc
+                  : HevcEncoder.x265;
+              final plan = profile.planFor(_video, end, encoder)!;
               return ClipWorkspace(
                 gallery: const Column(
                   children: [WorkspaceToolbar(child: Text('Gallery'))],
@@ -94,14 +98,15 @@ void main() {
                       ? null
                       : (choice) => setState(() => profile = choice),
                   onClose: () => setState(() => open = false),
-                  child: profile == ExportProfile.discord
-                      ? ExportPanel(
-                          plan: plan,
-                          speed: ExportSpeed.quality,
-                          onSpeedChanged: (_) {},
-                          onExport: () {},
-                        )
-                      : ExportPlanSummary(plan: plan),
+                  child: ExportPanel(
+                    plan: plan,
+                    speed: speed,
+                    onSpeedChanged: (choice) => setState(() => speed = choice),
+                    onExport: () {},
+                    postOptionsBuilder: profile == ExportProfile.tiktok
+                        ? (_) => const Text('Review post')
+                        : null,
+                  ),
                 ),
               );
             },
@@ -256,7 +261,7 @@ void main() {
     }
   });
 
-  testWidgets('profile changes remove Discord options and retain the trim', (
+  testWidgets('profile changes share the speed and retain the trim', (
     tester,
   ) async {
     await load(tester, const Size(1030, 680));
@@ -279,10 +284,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSemantics(discord), isSemantics(isSelected: false));
     expect(tester.getSemantics(tikTok), isSemantics(isSelected: true));
-    expect(find.byType(ExportToggle), findsOneWidget);
+    expect(find.byType(ExportToggle), findsNWidgets(2));
     expect(find.text('Export clip'), findsNothing);
+    expect(find.text('Review post'), findsOneWidget);
     expect(find.textContaining('< 20 MB'), findsNothing);
     expect(find.textContaining('1920 × 1080'), findsOneWidget);
+    expect(find.textContaining('x265 · CRF 16'), findsOneWidget);
+    await tester.tap(find.text('Fast'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('NVENC'), findsOneWidget);
+    expect(find.textContaining('AAC 256 kb/s'), findsOneWidget);
     expect(find.textContaining('03:00.000'), findsOneWidget);
     await closeDrawer(tester);
     expect(find.text('Gallery'), findsOneWidget);
@@ -290,6 +301,9 @@ void main() {
     expect(find.text('Export clip'), findsNothing);
     await tester.tap(discord);
     await tester.pumpAndSettle();
+    expect(find.textContaining('NVENC'), findsOneWidget);
+    expect(find.textContaining('< 20 MB'), findsOneWidget);
+    expect(find.text('Review post'), findsNothing);
     expect(find.text('Export clip'), findsOneWidget);
     expect(find.textContaining('03:00.000'), findsOneWidget);
     expect(tester.takeException(), isNull);

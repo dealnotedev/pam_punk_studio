@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../tiktok/video_limits.dart';
+
 /// HEVC encoders that exports can use.
 enum HevcEncoder {
   x265('libx265'),
@@ -31,21 +33,22 @@ final class ExportPlan {
     required this.height,
     required this.frameRate,
     required this.audioBitRate,
+    required this.videoBitRate,
+    required this.encoder,
   }) : isTikTok = true,
-       encoder = HevcEncoder.x265,
-       crf = 18,
-       videoBitRate = maximumVideoBitRate;
+       crf = encoder == HevcEncoder.x265 ? 16 : null;
 
   static const maxOutputBytes = 20000000;
   static const containerBitRate = 24000;
   static const minimumVideoBitRate = 16000;
   static const targetOutputBytes = 19000000;
 
-  /// The HEVC Level 5.1 Main tier bitrate limit. Capping peaks here keeps
-  /// short exports at a level that common hardware decoders accept.
+  /// HEVC Level 5.1 Main tier ceiling. Only higher-rate TikTok plans use
+  /// High tier. Discord always stays within Main tier.
   static const maximumVideoBitRate = 40000000;
   static const _maximumPlanningBytes = 19600000;
   static const _maximumHardwareTargetBitRate = 30000000;
+  static const _tikTokTargetBytes = TikTokVideoLimits.maxBytes * 95 ~/ 100;
 
   /// At the density gate below, CRF 18 filled about half of the size limit on
   /// a fast 8-second 1080p60 game clip, so the budget pays for the extra
@@ -62,15 +65,19 @@ final class ExportPlan {
   final double frameRate;
   final bool isTikTok;
 
-  /// A local file-size target applies only to Discord exports.
-  int? get sizeLimitBytes => isTikTok ? null : maxOutputBytes;
+  int get sizeLimitBytes =>
+      isTikTok ? TikTokVideoLimits.maxBytes : maxOutputBytes;
 
-  /// The target video bitrate, or the peak for constant-quality TikTok clips.
+  bool fitsSize(int bytes) =>
+      bytes > 0 &&
+      (isTikTok ? bytes <= sizeLimitBytes : bytes < sizeLimitBytes);
+
+  /// Discord's bitrate budget or the TikTok VBV ceiling.
   final int videoBitRate;
   final int audioBitRate;
 
   /// The x265 constant rate factor. Null selects two-pass encoding for x265.
-  /// Hardware encoders always use single-pass VBR at [videoBitRate].
+  /// Hardware encoders use single-pass VBR with [hardwareRateControl].
   final int? crf;
   final HevcEncoder encoder;
 
@@ -87,29 +94,48 @@ final class ExportPlan {
     return '$frameRate';
   }
 
-  /// Keep a constant quality and resolution across trims. The posting flow
+  /// Keep the source frame within UHD across trims. The posting flow
   /// checks the creator's duration limit independently of the encoder.
   static ExportPlan? forTikTok({
     required Duration duration,
     required ({int width, int height})? frameSize,
     required double? frameRate,
     required bool hasAudio,
+    HevcEncoder encoder = HevcEncoder.x265,
   }) {
     if (duration <= Duration.zero ||
         frameSize == null ||
-        frameSize.width < 360 ||
-        frameSize.height < 360) {
+        frameSize.width < TikTokVideoLimits.minEdge ||
+        frameSize.height < TikTokVideoLimits.minEdge) {
       return null;
     }
-    final frame = _fit(frameSize, shortEdge: 1080, longEdge: 1920);
+    final frame = _fit(frameSize, shortEdge: 2160, longEdge: 3840);
     // Do not crop or stretch very wide sources to meet the upload minimum.
-    if (frame.width < 360 || frame.height < 360) return null;
-    final fps = _outputFrameRate(_sourceFrameRate(frameRate));
+    if (frame.width < TikTokVideoLimits.minEdge ||
+        frame.height < TikTokVideoLimits.minEdge) {
+      return null;
+    }
+    final sourceFps = _outputFrameRate(_sourceFrameRate(frameRate));
+    final fps = sourceFps < TikTokVideoLimits.minFps ? 24.0 : sourceFps;
+    final audio = hasAudio ? 256000 : 0;
+    // Leave 5% for rate-control variation and reserve a full second of
+    // video for the hardware encoder's VBV buffer.
+    final bufferedUs = duration.inMicroseconds + Duration.microsecondsPerSecond;
+    final budget =
+        _tikTokTargetBytes * 8000000 ~/ bufferedUs - audio - containerBitRate;
+    if (budget < minimumVideoBitRate) return null;
+    // Keep the 40 Mb/s ceiling for HD. Allow up to 100 Mb/s for UHD60.
+    final peak = math.max(
+      maximumVideoBitRate,
+      _tikTokGpuTarget(frame.width, frame.height, fps) * 5 ~/ 4,
+    );
     return ExportPlan._tikTok(
       width: frame.width,
       height: frame.height,
-      frameRate: fps < 23 ? 24 : fps,
-      audioBitRate: hasAudio ? 128000 : 0,
+      frameRate: fps,
+      audioBitRate: audio,
+      videoBitRate: math.min(peak, budget),
+      encoder: encoder,
     );
   }
 
@@ -171,9 +197,31 @@ final class ExportPlan {
     );
   }
 
-  /// Retargets a Discord size retry. TikTok always uses constant quality.
+  /// Retarget an oversized file using the rate the encoder actually received.
+  /// Discord first switches from CRF to two passes at its original budget.
+  ExportPlan? retryForSize(int actualBytes, Duration duration) {
+    if (!isTikTok && crf != null) return withVideoBitRate(videoBitRate);
+    final target = isTikTok ? _tikTokTargetBytes : targetOutputBytes;
+    final nonVideoBytes =
+        (audioBitRate + containerBitRate) * duration.inMicroseconds ~/ 8000000;
+    final current = encoder.isHardware
+        ? hardwareRateControl.targetBitRate
+        : videoBitRate;
+    final actualVideoBytes = math.max(1, actualBytes - nonVideoBytes);
+    final reduced = math.min(
+      current - 1,
+      current * (target - nonVideoBytes) ~/ actualVideoBytes,
+    );
+    if (reduced < minimumVideoBitRate) return null;
+    // TikTok stores the VBR ceiling, which includes 25% peak headroom.
+    return withVideoBitRate(
+      isTikTok && encoder.isHardware ? reduced * 5 ~/ 4 : reduced,
+    );
+  }
+
+  /// Lower the budget for a size retry. TikTok keeps its CRF or GPU mode.
   ExportPlan withVideoBitRate(int bitRate) {
-    if (isTikTok) return this;
+    if (isTikTok) return _copyTikTok(encoder, bitRate);
     return ExportPlan(
       width: width,
       height: height,
@@ -184,9 +232,9 @@ final class ExportPlan {
     );
   }
 
-  /// Applies Discord hardware detection without changing the TikTok preset.
+  /// Keep the selected profile when detection or fallback changes encoders.
   ExportPlan withEncoder(HevcEncoder encoder) {
-    if (isTikTok) return this;
+    if (isTikTok) return _copyTikTok(encoder, videoBitRate);
     return ExportPlan(
       width: width,
       height: height,
@@ -200,6 +248,15 @@ final class ExportPlan {
     );
   }
 
+  ExportPlan _copyTikTok(HevcEncoder encoder, int rate) => ExportPlan._tikTok(
+    width: width,
+    height: height,
+    frameRate: frameRate,
+    videoBitRate: rate,
+    audioBitRate: audioBitRate,
+    encoder: encoder,
+  );
+
   ({int crf, int maxBitRate, int bufferBits})? qualityRateControl(
     Duration duration,
   ) {
@@ -207,7 +264,7 @@ final class ExportPlan {
     if (quality == null || encoder.isHardware) return null;
 
     if (isTikTok) {
-      // Enforce the decoder's peak rate, without budgeting for file size.
+      // The TikTok budget already reserves room for the VBV buffer.
       return (
         crf: quality,
         maxBitRate: videoBitRate,
@@ -302,10 +359,23 @@ final class ExportPlan {
     ),
   ];
 
+  // Scale the VBR target with pixels per second (about 20 Mb/s at 1080p60
+  // and 80 Mb/s at UHD60). Reserve peak headroom for complex frames.
+  static int _tikTokGpuTarget(int width, int height, double fps) =>
+      (width * height * fps * 0.16 / 1000000).round().clamp(4, 80) * 1000000;
+
   /// Single-pass VBR limits for hardware encoders. Hardware rate control
   /// follows the target only approximately, so the engine checks the size.
   ({int targetBitRate, int maxBitRate, int bufferBits})
   get hardwareRateControl {
+    if (isTikTok) {
+      final target = math.min(
+        _tikTokGpuTarget(width, height, frameRate),
+        videoBitRate * 4 ~/ 5,
+      );
+      final peak = math.min(target * 2, videoBitRate);
+      return (targetBitRate: target, maxBitRate: peak, bufferBits: peak);
+    }
     final target = math.min(videoBitRate, _maximumHardwareTargetBitRate);
     final peak = math.min(target * 2, maximumVideoBitRate);
     return (targetBitRate: target, maxBitRate: peak, bufferBits: peak);

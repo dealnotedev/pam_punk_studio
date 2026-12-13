@@ -2,7 +2,7 @@ import 'dart:io';
 
 import '../../l10n/app_localizations.dart';
 import '../media/video_engine.dart';
-import 'client_transport.dart';
+import 'video_limits.dart';
 
 /// Metadata for the exact export opened in the posting preview. The upload
 /// client checks size and modification time again before sending the file.
@@ -22,7 +22,7 @@ final class PostClip {
     if (stat.type != FileSystemEntityType.file ||
         !output.path.toLowerCase().endsWith('.mp4') ||
         stat.size <= 0 ||
-        stat.size > TikTokTransport.maxVideoBytes) {
+        stat.size > TikTokVideoLimits.maxBytes) {
       throw const FormatException();
     }
     final engine = await VideoEngine.discover();
@@ -42,13 +42,16 @@ final class PostClip {
       return l10n.tiktokInvalidClip;
     }
     if (frame == null ||
-        frame.width < 360 ||
-        frame.height < 360 ||
-        frame.width > 4096 ||
-        frame.height > 4096) {
+        frame.width < TikTokVideoLimits.minEdge ||
+        frame.height < TikTokVideoLimits.minEdge ||
+        frame.width > TikTokVideoLimits.maxEdge ||
+        frame.height > TikTokVideoLimits.maxEdge) {
       return l10n.tiktokFrameSize;
     }
-    if (fps == null || !fps.isFinite || fps < 23 || fps > 60) {
+    if (fps == null ||
+        !fps.isFinite ||
+        fps < TikTokVideoLimits.minFps ||
+        fps > TikTokVideoLimits.maxFps) {
       return l10n.tiktokFrameRate;
     }
     if (video.duration > Duration(seconds: maxDurationSeconds)) {

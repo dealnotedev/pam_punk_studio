@@ -51,7 +51,7 @@ Pam Punk Studio stores ratings and tags in `%LOCALAPPDATA%\Pam Punk Studio\catal
 <details>
 <summary>Export modes and file size</summary>
 
-The **Discord · 20 MB** profile remembers your export speed.
+Pam Punk Studio remembers your export speed across profiles. For **Discord · 20 MB**, choose one of these modes.
 
 - **Fast** uses NVIDIA NVENC, Intel Quick Sync or AMD AMF. A short test at startup checks for a working GPU encoder. If none passes, the panel explains why. If hardware encoding fails during export, Pam Punk Studio switches to x265.
 - **Quality** uses the x265 `slow` preset on the CPU. At 0.15 bits per pixel or higher it uses CRF with a bitrate ceiling. Tighter budgets use two passes with a fast first pass. Size retries repeat only the second pass.
@@ -64,7 +64,9 @@ The app normally budgets 19 MB for video, audio and container overhead. It check
 
 ### Optional TikTok Sandbox
 
-The [developer test build](backend/README.md) adds **TikTok** to the **Export** panel. It uses a separate H.265 profile up to 1080p and 60 fps, without the Discord file size target. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server. The default build keeps the TikTok profile hidden. Local editing and export work without a TikTok account.
+The [developer test build](backend/README.md) adds **TikTok** to the **Export** panel. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server. The default build keeps the TikTok profile hidden. Local editing and export work without a TikTok account.
+
+TikTok exports keep the original aspect ratio and fit the video within 3840 × 2160 or 2160 × 3840 at up to 60 fps. Smaller recordings keep their resolution. **Fast** uses hardware HEVC encoding. **Quality** uses x265 at CRF 16 on the CPU and also serves as the fallback if the GPU fails. Both modes use MP4 with AAC at 256 kb/s when audio is present. The panel updates the planned settings as you trim. Long clips get a lower bitrate ceiling to stay within TikTok’s 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
 
 Sign in through your browser and check the connected account. The hosted build saves your Pam Punk Studio session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session or you use the local Sandbox launcher, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 

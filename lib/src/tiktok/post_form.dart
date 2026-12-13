@@ -345,20 +345,8 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
       ),
       if (_draft._commercial)
         Padding(
-          padding: const EdgeInsetsDirectional.only(start: 14, bottom: 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _check(
-                l10n.tiktokOwnBrand,
-                _draft._ownBrand,
-                (v) => _draft._ownBrand = v,
-              ),
-              if (_draft._ownBrand) Text(l10n.tiktokPromotional, style: hint),
-              _check(l10n.tiktokBranded, false, null),
-              Text(l10n.tiktokBrandedDisabled, style: hint),
-            ],
-          ),
+          padding: const EdgeInsets.only(bottom: 6),
+          child: _brandOptions(hint),
         ),
       if (exceedsLimit) ...[
         const SizedBox(height: 10),
@@ -419,6 +407,44 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         ),
       ],
     ];
+  }
+
+  Widget _brandOptions(TextStyle? hint) {
+    final l10n = context.l10n;
+    final own = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _check(
+          l10n.tiktokOwnBrand,
+          _draft._ownBrand,
+          (v) => _draft._ownBrand = v,
+        ),
+        if (_draft._ownBrand) Text(l10n.tiktokPromotional, style: hint),
+      ],
+    );
+    final branded = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _check(l10n.tiktokBranded, false, null),
+        Text(l10n.tiktokBrandedDisabled, style: hint),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth <
+            MediaQuery.textScalerOf(context).scale(240)) {
+          return Column(children: [own, branded]);
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            Expanded(flex: 4, child: own),
+            Expanded(flex: 5, child: branded),
+          ],
+        );
+      },
+    );
   }
 
   Widget _check(String label, bool value, ValueChanged<bool>? onChanged) {

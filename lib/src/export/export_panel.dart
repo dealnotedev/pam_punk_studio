@@ -10,8 +10,7 @@ import 'export_card.dart';
 import 'export_plan_summary.dart';
 import 'export_speed_toggle.dart';
 
-/// The size-limited Discord export. The drawer stacks the same controls
-/// that share a row in wider layouts.
+/// Shared encoding controls followed by the selected profile's export action.
 class ExportPanel extends StatelessWidget {
   const ExportPanel({
     super.key,
@@ -19,6 +18,7 @@ class ExportPanel extends StatelessWidget {
     required this.speed,
     required this.onSpeedChanged,
     required this.onExport,
+    this.postOptionsBuilder,
     this.encoderLabel,
     this.fastUnavailableReason,
     this.starting = false,
@@ -28,11 +28,15 @@ class ExportPanel extends StatelessWidget {
   /// options as icons.
   static const labelledToggleWidth = 560.0;
 
-  /// Null when the selection cannot fit the size limit.
+  /// Null when the selection cannot be exported for the current profile.
   final ExportPlan? plan;
   final ExportSpeed speed;
   final ValueChanged<ExportSpeed>? onSpeedChanged;
   final VoidCallback? onExport;
+
+  /// TikTok collects post settings before starting the local export.
+  /// The callback is null while the export is unavailable or starting.
+  final Widget Function(VoidCallback? onReview)? postOptionsBuilder;
 
   /// Replaces the encoder name in the summary.
   final String? encoderLabel;
@@ -41,7 +45,7 @@ class ExportPanel extends StatelessWidget {
   /// so that the reason does not depend on hovering a disabled option.
   final String? fastUnavailableReason;
 
-  /// Shows progress on the button while the export waits for GPU detection.
+  /// Shows progress while the export waits for GPU detection.
   final bool starting;
 
   @override
@@ -51,14 +55,17 @@ class ExportPanel extends StatelessWidget {
     final plan = this.plan;
     final reason = fastUnavailableReason;
     final secondary = TextStyle(color: theme.textColorSecondary, fontSize: 12);
-    final exportButton = CustomButton(
-      style: CustomButtonStyle.primary,
-      onTap: plan != null && !starting ? onExport : null,
-      loading: starting,
-      tooltip: starting ? l10n.exportCheckingGpu : null,
-      prefixIcon: PunkGlyph.lightning,
-      text: l10n.exportClip,
-    );
+    final start = plan != null && !starting ? onExport : null;
+    final action =
+        postOptionsBuilder?.call(start) ??
+        CustomButton(
+          style: CustomButtonStyle.primary,
+          onTap: start,
+          loading: starting,
+          tooltip: starting ? l10n.exportCheckingGpu : null,
+          prefixIcon: PunkGlyph.lightning,
+          text: l10n.exportClip,
+        );
     Widget speedToggle(bool compact) => ExportSpeedToggle(
       value: speed,
       compact: compact,
@@ -73,9 +80,13 @@ class ExportPanel extends StatelessWidget {
           ExportPlanSummary(plan: plan, encoderLabel: encoderLabel)
         else
           Text(
-            l10n.errorSegmentTooLong,
+            postOptionsBuilder == null
+                ? l10n.errorSegmentTooLong
+                : l10n.tiktokFrameSize,
             style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
           ),
+        if (starting && postOptionsBuilder != null)
+          Text(l10n.exportCheckingGpu, style: secondary),
         if (reason != null) ...[
           const SizedBox(height: 4),
           Row(
@@ -105,7 +116,7 @@ class ExportPanel extends StatelessWidget {
         builder: (context, constraints) {
           final scaler = MediaQuery.textScalerOf(context);
           final rowWidth = constraints.maxWidth - panelPadding.horizontal;
-          if (rowWidth < 400) {
+          if (postOptionsBuilder != null || rowWidth < 400) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -126,7 +137,7 @@ class ExportPanel extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                exportButton,
+                action,
               ],
             );
           }
@@ -146,7 +157,7 @@ class ExportPanel extends StatelessWidget {
                       const SizedBox(width: 10),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 190),
-                        child: exportButton,
+                        child: action,
                       ),
                     ],
                   ),

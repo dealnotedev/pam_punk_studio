@@ -26,7 +26,6 @@ import '../catalog/clip_rating_store.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_drawer.dart';
 import '../export/export_panel.dart';
-import '../export/export_plan_summary.dart';
 import '../export/export_result_sheet.dart';
 import '../export/export_session.dart';
 import '../export/export_speed.dart';
@@ -604,7 +603,7 @@ class _ClipEditorState extends State<ClipEditor> {
       return;
     }
     final profile = _profile;
-    if (profile == ExportProfile.discord && _gpuDetectionPending) {
+    if (_gpuDetectionPending) {
       // GPU detection normally finishes during startup. Wait for it rather
       // than encoding a fast export on the CPU. Choosing Quality ends the
       // wait.
@@ -1382,29 +1381,26 @@ class _ClipEditorState extends State<ClipEditor> {
           ? (profile) => setState(() => _profile = profile)
           : null,
       onClose: _canEdit ? () => _setExportOpen(false) : null,
-      child: switch (_profile) {
-        ExportProfile.discord => ExportPanel(
-          plan: plan,
-          speed: _effectiveExportSpeed,
-          encoderLabel: _gpuDetectionPending
-              ? context.l10n.exportEncoderPending
-              : null,
-          fastUnavailableReason: _fastUnavailableReason(context.l10n),
-          onSpeedChanged: _exporting ? null : _setExportSpeed,
-          onExport: _canEdit ? _export : null,
-          starting: _startingExport,
-        ),
-        ExportProfile.tiktok => TikTokExportOptions(
-          key: ValueKey(_reviewRevision),
-          client: client!,
-          draft: _draft,
-          duration: duration,
-          onReview: _canEdit && plan != null ? _export : null,
-          summary: plan != null
-              ? ExportPlanSummary(plan: plan)
-              : Text(context.l10n.tiktokFrameSize),
-        ),
-      },
+      child: ExportPanel(
+        plan: plan,
+        speed: _effectiveExportSpeed,
+        encoderLabel: _gpuDetectionPending
+            ? context.l10n.exportEncoderPending
+            : null,
+        fastUnavailableReason: _fastUnavailableReason(context.l10n),
+        onSpeedChanged: _exporting ? null : _setExportSpeed,
+        onExport: _canEdit ? _export : null,
+        starting: _startingExport,
+        postOptionsBuilder: _profile == ExportProfile.tiktok
+            ? (review) => TikTokExportOptions(
+                key: ValueKey(_reviewRevision),
+                client: client!,
+                draft: _draft,
+                duration: duration,
+                onReview: review,
+              )
+            : null,
+      ),
     );
   }
 

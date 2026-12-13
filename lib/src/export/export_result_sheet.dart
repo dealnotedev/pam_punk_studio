@@ -17,6 +17,7 @@ import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../media/video_engine.dart' show VideoFailure;
 import '../platform/windows/windows_explorer.dart';
 import '../tiktok/client.dart';
 import '../tiktok/export_options.dart';
@@ -160,13 +161,18 @@ class _ExportSheetState extends State<_ExportSheet> {
         ),
       );
     } else if (error != null) {
+      final message = switch (error) {
+        VideoFailure.fileSizeLimit ||
+        VideoFailure.segmentTooLong when _plan.isTikTok => l10n.tiktokSizeLimit,
+        _ => localizedFailure(error, l10n),
+      };
       media = Center(
         key: const ValueKey('error'),
         heightFactor: 1,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: SelectableText(
-            localizedFailure(error, l10n),
+            message,
             style: TextStyle(color: theme.colorScheme.error),
           ),
         ),

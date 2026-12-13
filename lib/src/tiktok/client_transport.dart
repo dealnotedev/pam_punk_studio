@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'video_limits.dart';
+
 /// Never include HTTP bodies, authorization codes, tokens or upload URLs in errors.
 final class TikTokException implements Exception {
   const TikTokException(this.code, {this.httpStatus, this.terminal = false});
@@ -19,7 +21,6 @@ final class TikTokException implements Exception {
 final class TikTokTransport {
   const TikTokTransport(this.origin);
   final Uri origin;
-  static const maxVideoBytes = 4_000_000_000;
 
   Future<Map<String, dynamic>> request(
     String method,
@@ -100,7 +101,7 @@ final class TikTokTransport {
       throw const TikTokException('invalid_response');
     }
     if (size <= 0 ||
-        size > maxVideoBytes ||
+        size > TikTokVideoLimits.maxBytes ||
         chunkSize <= 0 ||
         chunkSize > size ||
         chunkSize > 64_000_000 ||

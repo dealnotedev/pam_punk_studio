@@ -59,16 +59,26 @@ class ExportPlanSummary extends StatelessWidget {
           spacing: 10,
           children: [
             Text(profile, style: primary),
-            if (plan.sizeLimitBytes case final limit?)
+            if (!plan.isTikTok)
               Text(
-                l10n.exportSizeLimit(numbers.format(limit / 1000000)),
+                l10n.exportSizeLimit(
+                  numbers.format(plan.sizeLimitBytes / 1000000),
+                ),
                 style: primary?.copyWith(color: theme.accentColor),
               ),
           ],
         ),
         const SizedBox(height: 3),
         Text(
-          [encoder, video, audio].join(' · '),
+          [
+            encoder,
+            video,
+            if (plan.isTikTok && plan.crf != null)
+              l10n.exportPeakVideoRate(
+                numbers.format(plan.videoBitRate / 1000000),
+              ),
+            audio,
+          ].join(' · '),
           style: style?.copyWith(color: theme.textColorSecondary),
         ),
       ],

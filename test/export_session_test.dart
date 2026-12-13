@@ -19,6 +19,7 @@ const _gpuVideo = VideoInfo(
   hasAudio: true,
   frameSize: (width: 3840, height: 2160),
   codedFrameSize: (width: 3840, height: 2160),
+  averageFrameRate: 60,
   videoCodec: 'av1',
 );
 const _plan = ExportPlan(
@@ -53,46 +54,123 @@ void main() {
     await outputDirectory.delete(recursive: true);
   });
 
-  test(
-    'TikTok publishes one quality pass even above the Discord limit',
-    () async {
-      final plan = VideoEngine.planTikTokExport(
-        video: _gpuVideo,
-        duration: _clipDuration,
-      )!;
-      final invocations = <List<String>>[];
-      final session = _session(
-        outputDirectory,
-        (_, arguments, {workingDirectory}) async {
-          invocations.add(arguments);
-          _writeOutput(arguments, workingDirectory!, oversized: true);
-          return _EncodeProcess()..finish();
-        },
-        video: _gpuVideo,
-        plan: plan,
-        hardware: _nvidia,
-      );
-      addTearDown(session.dispose);
-      await session.start();
+  for (final (speed, encoder) in [
+    ('Quality', HevcEncoder.x265),
+    ('Fast', HevcEncoder.nvenc),
+  ]) {
+    test(
+      'TikTok $speed encodes 4K60 in one pass above the Discord limit',
+      () async {
+        final plan = VideoEngine.planTikTokExport(
+          video: _gpuVideo,
+          duration: _clipDuration,
+          encoder: encoder,
+        )!;
+        final invocations = <List<String>>[];
+        final session = _session(
+          outputDirectory,
+          (_, arguments, {workingDirectory}) async {
+            invocations.add(arguments);
+            _writeOutput(arguments, workingDirectory!, oversized: true);
+            return _EncodeProcess()..finish();
+          },
+          video: _gpuVideo,
+          plan: plan,
+          hardware: _nvidia,
+        );
+        addTearDown(session.dispose);
+        await session.start();
 
-      expect(session.status, ExportStatus.succeeded);
-      expect(
-        session.output!.lengthSync(),
-        greaterThan(ExportPlan.maxOutputBytes),
-      );
-      final arguments = invocations.single;
-      expect(_argument(arguments, '-c:v'), 'libx265');
-      expect(_argument(arguments, '-crf'), '18');
-      expect(_argument(arguments, '-preset'), 'medium');
-      expect(_argument(arguments, '-maxrate'), '40000000');
-      expect(_argument(arguments, '-tag:v'), 'hvc1');
-      expect(_argument(arguments, '-c:a'), 'aac');
-      expect(arguments, isNot(contains('-b:v')));
-      expect(session.progress!.passCount, 1);
-      expect(session.progress!.plan, same(plan));
-      expect(session.progress!.overallFraction, .99);
-    },
-  );
+        expect(session.status, ExportStatus.succeeded);
+        expect(
+          session.output!.lengthSync(),
+          greaterThan(ExportPlan.maxOutputBytes),
+        );
+        final arguments = invocations.single;
+        expect(_argument(arguments, '-c:v'), encoder.codec);
+        expect(_argument(arguments, '-vf'), contains('fps=60,'));
+        expect(_argument(arguments, '-tag:v'), 'hvc1');
+        expect(_argument(arguments, '-c:a'), 'aac');
+        expect(_argument(arguments, '-b:a'), '256000');
+        expect(
+          int.parse(_argument(arguments, '-maxrate')),
+          allOf(greaterThan(40_000_000), lessThanOrEqualTo(100_000_000)),
+        );
+        if (encoder.isHardware) {
+          final rates = plan.hardwareRateControl;
+          expect(
+            _argument(arguments, '-vf'),
+            contains('scale_cuda=w=3840:h=2160'),
+          );
+          expect(_argument(arguments, '-rc'), 'vbr');
+          expect(_argument(arguments, '-tier:v'), 'high');
+          expect(_argument(arguments, '-level:v'), '5.1');
+          expect(_argument(arguments, '-b:v'), '${rates.targetBitRate}');
+          expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
+          expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');
+          expect(arguments, isNot(contains('-crf')));
+        } else {
+          final rates = plan.qualityRateControl(_clipDuration)!;
+          expect(_argument(arguments, '-vf'), contains('pad=3840:2160:'));
+          expect(_argument(arguments, '-crf'), '16');
+          expect(_argument(arguments, '-x265-params'), contains('high-tier=1'));
+          expect(_argument(arguments, '-preset'), 'medium');
+          expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
+          expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');
+          expect(arguments, isNot(contains('-b:v')));
+        }
+        expect(session.progress!.passCount, 1);
+        expect(session.progress!.plan, same(plan));
+        expect(session.progress!.overallFraction, .99);
+      },
+    );
+  }
+
+  for (final (issue, hardware) in [
+    ('missing', HardwareSupport.none),
+    ('failing', const HardwareSupport(encoder: HevcEncoder.nvenc)),
+  ]) {
+    test(
+      'a $issue GPU encoder preserves TikTok quality on CPU fallback',
+      () async {
+        final plan = VideoEngine.planTikTokExport(
+          video: _gpuVideo,
+          duration: _clipDuration,
+          encoder: HevcEncoder.nvenc,
+        )!;
+        final invocations = <List<String>>[];
+        final session = _session(
+          outputDirectory,
+          (_, arguments, {workingDirectory}) async {
+            invocations.add(arguments);
+            if (arguments.contains('hevc_nvenc')) {
+              return _EncodeProcess()..finish(1);
+            }
+            _writeOutput(arguments, workingDirectory!, oversized: true);
+            return _EncodeProcess()..finish();
+          },
+          video: _gpuVideo,
+          plan: plan,
+          hardware: hardware,
+        );
+        addTearDown(session.dispose);
+        await session.start();
+
+        expect(session.status, ExportStatus.succeeded);
+        expect(invocations.map((args) => _argument(args, '-c:v')), [
+          if (hardware.encoder != null) 'hevc_nvenc',
+          'libx265',
+        ]);
+        final fallback = session.progress!.plan!;
+        expect(fallback.isTikTok, isTrue);
+        expect(fallback.encoder, HevcEncoder.x265);
+        expect(fallback.sizeLimitBytes, 4_000_000_000);
+        expect(_argument(invocations.last, '-vf'), contains('pad=3840:2160:'));
+        expect(_argument(invocations.last, '-crf'), '16');
+        expect(_argument(invocations.last, '-b:a'), '256000');
+      },
+    );
+  }
 
   test('cancelling during preparation skips process startup', () async {
     final preparing = Completer<void>();

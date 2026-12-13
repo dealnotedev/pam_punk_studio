@@ -8,8 +8,11 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export/export_card.dart';
 import 'package:pam_punk_studio/src/export/export_drawer.dart';
+import 'package:pam_punk_studio/src/export/export_panel.dart';
+import 'package:pam_punk_studio/src/export/export_speed.dart';
 import 'package:pam_punk_studio/src/export/export_toggle.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/tiktok/client.dart';
@@ -169,10 +172,14 @@ Future<void> _showDrawer(
   int seconds = 10,
   VoidCallback? review,
   double scale = 1,
+  double width = 300,
+  String? fastUnavailableReason,
+  bool starting = false,
 }) async {
   final duration = Duration(seconds: seconds);
   final video = _clip(duration: duration).video;
   var profile = ExportProfile.tiktok;
+  var speed = starting ? ExportSpeed.fast : ExportSpeed.quality;
   await tester.pumpWidget(
     MaterialApp(
       theme: Themes.dark,
@@ -185,7 +192,7 @@ Future<void> _showDrawer(
         body: MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(scale)),
           child: SizedBox(
-            width: 300,
+            width: width,
             child: CallbackShortcuts(
               bindings: {
                 const SingleActivator(LogicalKeyboardKey.space): () =>
@@ -201,15 +208,29 @@ Future<void> _showDrawer(
                   tikTokAvailable: true,
                   onProfileChanged: (value) => setState(() => profile = value),
                   onClose: () {},
-                  child: profile == ExportProfile.discord
-                      ? const Text('Export clip')
-                      : TikTokExportOptions(
-                          client: client,
-                          draft: draft,
-                          duration: duration,
-                          onReview: review ?? () {},
-                          summary: Text('Plan for $seconds seconds'),
-                        ),
+                  child: ExportPanel(
+                    plan: profile.planFor(
+                      video,
+                      duration,
+                      speed == ExportSpeed.fast
+                          ? HevcEncoder.nvenc
+                          : HevcEncoder.x265,
+                    ),
+                    speed: speed,
+                    onSpeedChanged: (choice) => setState(() => speed = choice),
+                    fastUnavailableReason: fastUnavailableReason,
+                    starting: starting,
+                    encoderLabel: starting ? 'GPU' : null,
+                    onExport: review ?? () {},
+                    postOptionsBuilder: profile == ExportProfile.tiktok
+                        ? (onReview) => TikTokExportOptions(
+                            client: client,
+                            draft: draft,
+                            duration: duration,
+                            onReview: onReview,
+                          )
+                        : null,
+                  ),
                 ),
               ),
             ),
@@ -324,6 +345,50 @@ void main() {
     expect(find.text('Your brand'), findsNothing);
   });
 
+  testWidgets(
+    'brand checkboxes share a row with hints below their own option',
+    (tester) async {
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      await _showDrawer(tester, _Client(), draft, width: 368);
+      await _tap(tester, 'Promote a brand, product or service', toggle: true);
+
+      final own = find.bySemanticsLabel('Your brand');
+      final branded = find.bySemanticsLabel('Branded content');
+      final hint = find.textContaining('Third-party promotions');
+      expect(tester.getCenter(own).dy, tester.getCenter(branded).dy);
+      expect(tester.getRect(own).right, lessThan(tester.getRect(branded).left));
+      expect(
+        tester.getRect(hint).top,
+        greaterThan(tester.getRect(branded).bottom),
+      );
+      expect(
+        tester.getRect(hint).left,
+        closeTo(tester.getRect(branded).left, 2),
+      );
+
+      await _tap(tester, 'Your brand', toggle: true);
+      final notice = find.textContaining('Promotional content');
+      expect(
+        tester.getRect(notice).top,
+        greaterThan(tester.getRect(own).bottom),
+      );
+      expect(tester.getRect(notice).right, lessThan(tester.getRect(hint).left));
+      expect(tester.getCenter(own).dy, tester.getCenter(branded).dy);
+
+      await _showDrawer(tester, _Client(), draft, scale: 2);
+      expect(
+        tester.getRect(branded).top,
+        greaterThan(tester.getRect(notice).bottom),
+      );
+      expect(
+        tester.getRect(hint).top,
+        greaterThan(tester.getRect(branded).bottom),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the drawer groups account and post settings above Review post', (
     tester,
   ) async {
@@ -352,6 +417,47 @@ void main() {
 
     await _show(tester, client, draft: draft);
     expect(find.byType(ExportCard), findsNothing);
+  });
+
+  testWidgets('changing TikTok export speed keeps the draft and account', (
+    tester,
+  ) async {
+    final client = _Client();
+    final draft = TikTokDraft();
+    addTearDown(draft.dispose);
+    await _showDrawer(tester, client, draft, width: 368);
+    await tester.enterText(find.byType(TextField), 'Same clip');
+    await _audience(tester);
+    await _tap(tester, 'Fast');
+    expect(find.textContaining('NVENC'), findsOneWidget);
+    await _tap(tester, 'Quality');
+    expect(find.textContaining('x265 · CRF 16'), findsOneWidget);
+    expect(find.text('Same clip'), findsOneWidget);
+    expect(_onlyMe(tester).selected, isTrue);
+    expect(client.creatorCalls, 1);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets('TikTok waits for GPU detection and explains CPU fallback', (
+    tester,
+  ) async {
+    final client = _Client();
+    final draft = TikTokDraft();
+    addTearDown(draft.dispose);
+    await _showDrawer(tester, client, draft, starting: true);
+    final review = find.widgetWithText(CustomButton, 'Review post');
+    expect(find.textContaining('GPU ·'), findsOneWidget);
+    expect(find.text('Checking the GPU…'), findsOneWidget);
+    expect(tester.widget<CustomButton>(review).onTap, isNull);
+
+    const reason = 'No supported GPU encoder was found. Exports use the CPU.';
+    await _showDrawer(tester, client, draft, fastUnavailableReason: reason);
+    expect(find.text(reason), findsOneWidget);
+    final fast = find.widgetWithText(ExportToggleOption, 'Fast');
+    expect(tester.widget<ExportToggleOption>(fast).onTap, isNull);
+    expect(find.textContaining('x265 · CRF 16'), findsOneWidget);
+    expect(tester.widget<CustomButton>(review).onTap, isNotNull);
+    expect(client.creatorCalls, 1);
   });
 
   testWidgets('switching profiles keeps the TikTok caption and audience', (
@@ -385,7 +491,7 @@ void main() {
       var reviews = 0;
       void review() => reviews++;
       await _showDrawer(tester, client, draft, seconds: 65, review: review);
-      expect(find.text('Plan for 65 seconds'), findsOneWidget);
+      expect(find.textContaining('01:05.000'), findsOneWidget);
       await _tap(tester, 'Connect TikTok');
       expect(find.textContaining('up to 60 seconds'), findsOneWidget);
       expect(find.text('Post'), findsNothing);
@@ -396,7 +502,7 @@ void main() {
       await _audience(tester);
       await _tap(tester, 'Allow comments', toggle: true);
       await _showDrawer(tester, client, draft, review: review);
-      expect(find.text('Plan for 10 seconds'), findsOneWidget);
+      expect(find.textContaining('00:10.000'), findsOneWidget);
       expect(find.text('Final round'), findsOneWidget);
       expect(client.creatorCalls, 1);
       await _tap(tester, 'Review post');
