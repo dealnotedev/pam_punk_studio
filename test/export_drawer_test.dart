@@ -15,6 +15,7 @@ import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
 import 'package:pam_punk_studio/src/export/export_speed.dart';
 import 'package:pam_punk_studio/src/export/export_toggle.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/tiktok/client.dart';
 
 const _video = VideoInfo(
   path: 'recording.mp4',
@@ -278,7 +279,31 @@ void main() {
   });
 
   testWidgets(
-    'pending review disables TikTok, explains why on hover and keeps Discord working',
+    'the Windows TikTok profile follows the compiled PAM_TIKTOK_API setting',
+    (tester) async {
+      const endpoint = String.fromEnvironment('PAM_TIKTOK_API');
+      final client = TikTokClient.shared;
+      expect(client, endpoint.isEmpty ? isNull : isA<DesktopTikTokClient>());
+      await load(tester, const Size(1280, 760), configured: client != null);
+      await openDrawer(tester);
+
+      final tikTok = find.text('TikTok');
+      expect(
+        tester.getSemantics(tikTok),
+        isSemantics(isEnabled: endpoint.isNotEmpty, isSelected: false),
+      );
+      await tester.tap(tikTok);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Video format'),
+        endpoint.isEmpty ? findsNothing : findsOneWidget,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'offline builds explain the disabled TikTok option and keep Discord working',
     (tester) async {
       var exports = 0;
       await load(
@@ -288,8 +313,7 @@ void main() {
         onExport: () => exports++,
       );
       await openDrawer(tester);
-      const message =
-          'TikTok export is unavailable while we wait for TikTok to review our app.';
+      const message = 'TikTok export is unavailable in this build.';
       final tikTok = find.text('TikTok');
       expect(
         tester.getSemantics(tikTok),

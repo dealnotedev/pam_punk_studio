@@ -263,7 +263,7 @@ class ExportDrawer extends StatelessWidget {
           selected: profile == ExportProfile.tiktok,
           icon: PunkGlyph.musicNote,
           label: l10n.exportTikTok,
-          tooltip: tikTokAvailable ? null : l10n.exportTikTokPendingReview,
+          tooltip: tikTokAvailable ? null : l10n.exportTikTokUnavailable,
           onTap: !tikTokAvailable || changeProfile == null
               ? null
               : () => changeProfile(ExportProfile.tiktok),

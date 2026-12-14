@@ -1,4 +1,4 @@
-# One-time provisioning for the dedicated remote Sandbox service.
+# One-time provisioning for the hosted Production service.
 # Pin the server's SSH public key independently of the network connection.
 [CmdletBinding()]
 param(
@@ -29,19 +29,19 @@ try {
         return
     }
     if ($state -ne 'waiting') { throw 'Unexpected response from the server.' }
-    Write-Host "Pam Punk Studio | Windows Direct Post | Sandbox backend on $Server"
+    Write-Host "Pam Punk Studio | Windows Direct Post | Production backend on $Server"
     if ($Check) {
         Write-Host 'Pinned SSH connection verified. The service is waiting for credentials.'
         return
     }
 
-    Write-Host 'Use the Sandbox credentials from TikTok for Developers, never your password.'
+    Write-Host 'Use the credentials from TikTok for Developers > Production > Live, never your password.'
     Write-Host 'They will be sent over SSH to pamdeploy and stored in a private server file.'
-    $clientKey = (Read-Host -Prompt 'Sandbox client key').Trim()
-    $secret = Read-Host -Prompt 'Sandbox client secret (hidden)' -AsSecureString
+    $clientKey = (Read-Host -Prompt 'Production client key').Trim()
+    $secret = Read-Host -Prompt 'Production client secret (hidden)' -AsSecureString
     try {
         if ($clientKey -notmatch '^[A-Za-z0-9._~+/-]{6,256}={0,2}$' -or $secret.Length -lt 6) {
-            throw 'Both Sandbox credentials are required.'
+            throw 'Both Production credentials are required.'
         }
         # Send only via stdin. Neither value appears in command arguments.
         @($clientKey, [System.Net.NetworkCredential]::new('', $secret).Password.Trim()) |

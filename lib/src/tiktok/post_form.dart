@@ -180,7 +180,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     };
     String? disabledReason(String level) {
       if (creator.allowsAudience(level, branded: _draft._branded)) return null;
-      if (!creator.audited) return l10n.tiktokSandbox;
+      if (!creator.audited) return l10n.tiktokPrivateOnly;
       return level == TikTokAudience.onlyMe
           ? l10n.tiktokBrandedPrivate
           : l10n.tiktokBrandedDisabled;
@@ -249,7 +249,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
       _audienceDropdown(),
       if (!creator.audited) ...[
         const SizedBox(height: 6),
-        Text(l10n.tiktokSandbox, style: hint),
+        Text(l10n.tiktokPrivateOnly, style: hint),
       ],
       const SizedBox(height: 6),
       _check(

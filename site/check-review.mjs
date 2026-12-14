@@ -14,24 +14,25 @@ export async function checkTikTokReview(output, built) {
     throw new Error('The TikTok verification file differs from the registered signature.');
   }
 
-  // Revisit these notices when Direct Post becomes available in the public build.
-  const pending = 'disabled in the public Windows release while TikTok reviews the app';
+  // Keep the current posting limits visible until TikTok approves the Direct Post audit.
+  const audience = ['private TikTok account', 'Only me'];
+  const limits = [...audience, 'Direct Post audit', 'five distinct accounts in any 24-hour period'];
   const contact = 'href="mailto:dealnote.dev@gmail.com"';
   const screenshots = ['assets/tiktok-export.png', 'assets/tiktok-post.png'];
   const pages = {
     'index.html': [
-      pending, 'href="./tiktok/index.html"', 'href="./support/index.html"',
+      ...limits, 'Export → TikTok', 'href="./tiktok/index.html"', 'href="./support/index.html"',
       'href="./privacy/index.html"', 'href="./terms/index.html"', 'href="tiktok/index.html"',
     ],
-    'guide/index.html': [pending, 'id="tiktok"'],
+    'guide/index.html': [...limits, 'id="tiktok"'],
     'tiktok/index.html': [
-      pending, 'id="connect"', 'id="settings"', 'id="publish"', 'Only me',
+      ...limits, 'id="connect"', 'id="settings"', 'id="publish"', 'Connect TikTok',
       'href="../support/index.html#tiktok"', 'href="../privacy/index.html#tiktok"',
       ...screenshots.map(path => `src="../${path}"`),
     ],
-    'support/index.html': [pending, 'id="tiktok"', contact],
-    'privacy/index.html': ['id="tiktok"', 'id="requests"', contact],
-    'terms/index.html': ['id="tiktok"', contact],
+    'support/index.html': [...limits, 'id="tiktok"', contact],
+    'privacy/index.html': [...audience, 'id="tiktok"', 'id="requests"', contact],
+    'terms/index.html': [...audience, 'id="tiktok"', contact],
   };
 
   for (const path of screenshots) required(path);

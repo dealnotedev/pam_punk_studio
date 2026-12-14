@@ -9,8 +9,8 @@ if [ -e oauth.env ]; then
     echo "OAuth configuration already exists. No changes made." >&2
     exit 1
 fi
-IFS= read -rs -p 'Sandbox client key: ' key
-IFS= read -rs -p 'Sandbox client secret: ' secret
+IFS= read -rs -p 'Production client key: ' key
+IFS= read -rs -p 'Production client secret: ' secret
 key=$(printf '%s' "$key" | tr -d '\r')
 secret=$(printf '%s' "$secret" | tr -d '\r')
 pattern='^[A-Za-z0-9._~+/-]{6,256}={0,2}$'

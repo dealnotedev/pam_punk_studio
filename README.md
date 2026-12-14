@@ -68,19 +68,19 @@ The app normally budgets 19 MB for video, audio and container overhead. It check
 
 </details>
 
-### Optional TikTok Sandbox
+### Post to TikTok
 
-The public Windows release shows **TikTok** as a disabled export profile while TikTok reviews the app. Hover over the option for details. You can edit clips and export them locally with **Discord · 20 MB** without a TikTok account.
+Starting with version 1.5.1, open **Export → TikTok** in the Windows editor. Choose **Connect TikTok** and sign in with a **private TikTok account**. You can still edit clips and export locally with **Discord · 20 MB** without signing in.
 
-The [developer test build](backend/README.md) enables **TikTok** for invited testers. The [hosted Sandbox](backend/README.md#hosted-sandbox) connects over HTTPS and runs without a local server.
+While the Direct Post audit is pending, choose **Only me** for each post. [TikTok limits](https://developers.tiktok.com/docs/en/content-sharing-guidelines) posting through the entire app to **five distinct accounts in any 24-hour period**. If the limit is reached, try again later. [See the step-by-step guide](https://dealnotedev.github.io/pam_punk_studio/tiktok/).
 
 Under **Video format**, choose **Original** to keep the full frame, **1:1** for a centered square or **9:16** for a centered vertical crop. The editor previews the selected area as you trim. Switching profiles retains your format for the current editor session. Discord always uses the full frame.
 
 All three formats support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to UHD at 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
 
-Sign in through your browser and check the connected account. The hosted build saves your Pam Punk Studio session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session or you use the local Sandbox launcher, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
+Check the connected account in the editor. Pam Punk Studio saves your session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 
-Preview the selection in the editor. In the export panel, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. The Sandbox accepts **Only me** on private accounts. After Direct Post audit approval, the [service configuration](backend/README.md#service-configuration) can enable the other audiences TikTok offers for each account. Third-party promotions require **Everyone** or **Friends**. Review the linked policies above **Post to TikTok**.
+Preview the selection in the editor. In the export panel, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. Third-party promotions require **Everyone** or **Friends** and are unavailable with **Only me**. Review the linked policies above **Post to TikTok**.
 
 Choose **Post to TikTok** once to save the MP4 in your export folder and automatically upload it to TikTok after conversion. The same dialog shows encoding progress, upload progress and post status. If you lose the connection, reopen **Export → TikTok** to check the previous attempt before posting again.
 
@@ -95,6 +95,8 @@ flutter pub get
 flutter run -d windows
 flutter build windows --release
 ```
+
+These direct Flutter commands build the editor with local export only. The [Windows packaging script](tools/build_release.ps1) enables TikTok using the public HTTPS origin of the [Production service](backend/README.md#hosted-production).
 
 Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data` and `ffmpeg` folders beside it. The app uses the bundled `ffmpeg.exe` and `ffprobe.exe` from `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
 
