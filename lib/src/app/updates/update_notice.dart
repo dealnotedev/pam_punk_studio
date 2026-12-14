@@ -66,7 +66,14 @@ class _UpdateNoticeState extends State<UpdateNotice> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     return Material(
-      color: theme.accentSubtle,
+      color: theme.dark
+          ? theme.accentSubtle
+          : Color.lerp(theme.accentSubtle, theme.accentColor, 0.12),
+      shape: theme.dark
+          ? null
+          : Border(
+              top: BorderSide(color: theme.accentColor.withValues(alpha: 0.65)),
+            ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Row(
