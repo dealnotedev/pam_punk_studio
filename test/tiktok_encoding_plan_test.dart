@@ -144,6 +144,7 @@ void main() {
     expect(discord.isTikTok, isFalse);
     expect(discord.sizeLimitBytes, ExportPlan.maxOutputBytes);
     expect((discord.width, discord.height), (1280, 720));
+    expect(discord.frameRateArgument, '30000/1001');
     expect(discord.crf, isNull);
   });
 

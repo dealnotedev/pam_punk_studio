@@ -202,28 +202,35 @@ final class ExportPlan {
     );
 
     final high = _fit(source, shortEdge: 1080, longEdge: 1920);
-    final highRate = _qualityBitRate(
+    final highRateFloor = _minimumBitRateFor(
       high,
       fps,
       source,
       sourceFps,
       sourceBitRate,
     );
-    // At low rates, spend the bits on fewer pixels instead of retaining a
-    // larger frame at the expense of detail in motion.
-    final frame = videoBudget >= highRate ~/ 2
+    // Keep the higher cadence through the resolution drop. Once the smaller
+    // frame is also below its floor, halve 60 or 59.94 fps for even cadence.
+    final hasHighResolutionBudget = videoBudget >= highRateFloor;
+    final frame = hasHighResolutionBudget
         ? high
         : _fit(source, shortEdge: 720, longEdge: 1280);
+    final reduceFrameRate =
+        !hasHighResolutionBudget &&
+        (fps == 60 || fps == 60000 / 1001) &&
+        videoBudget <
+            _minimumBitRateFor(frame, fps, source, sourceFps, sourceBitRate);
+    final outputFps = reduceFrameRate ? fps / 2 : fps;
 
     return ExportPlan(
       width: frame.width,
       height: frame.height,
-      frameRate: fps,
+      frameRate: outputFps,
       videoBitRate: videoBudget,
       audioBitRate: audioBitRate,
       crf: encoder.isHardware
           ? null
-          : _crfFor(frame.width, frame.height, fps, videoBudget),
+          : _crfFor(frame.width, frame.height, outputFps, videoBudget),
       encoder: encoder,
     );
   }
@@ -484,28 +491,29 @@ final class ExportPlan {
     );
   }
 
-  static int _qualityBitRate(
+  static int _minimumBitRateFor(
     ({int width, int height}) frame,
     double fps,
     ({int width, int height}) source,
     double sourceFps,
     int? sourceBitRate,
   ) {
-    // Whole-source average bitrate is a weak estimate for a trim. Bound its
-    // influence when choosing the resolution.
+    // Whole-source average bitrate is a weak estimate for a trim. Bound how
+    // much it can move the bitrate floor for a frame size and rate.
     final baseline = math.max(
       minimumVideoBitRate,
       (frame.width * frame.height * math.max(1.0, fps) * 0.08).round(),
     );
-    if (sourceBitRate == null || sourceBitRate <= 0) return baseline;
+    if (sourceBitRate == null || sourceBitRate <= 0) return baseline ~/ 2;
     final estimate =
         sourceBitRate *
         (frame.width / source.width) *
         (frame.height / source.height) *
         (fps / sourceFps) *
         1.35;
-    return estimate
+    final boundedEstimate = estimate
         .clamp(math.max(minimumVideoBitRate, baseline ~/ 2), baseline * 3 ~/ 2)
         .round();
+    return boundedEstimate ~/ 2;
   }
 }

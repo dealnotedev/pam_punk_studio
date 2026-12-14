@@ -62,7 +62,7 @@ Pam Punk Studio remembers your export speed across profiles. For **Discord · 20
 - **Fast** uses NVIDIA NVENC, Intel Quick Sync or AMD AMF. A short test at startup checks for a working GPU encoder. If none passes, the panel explains why. If hardware encoding fails during export, Pam Punk Studio switches to x265.
 - **Quality** uses the x265 `slow` preset on the CPU. At 0.15 bits per pixel or higher it uses CRF with a bitrate ceiling. Tighter budgets use two passes with a fast first pass. Size retries repeat only the second pass.
 
-Both modes can use GPU decoding for compatible footage, including 4K AV1. Exports use H.265 (HEVC Main) in MP4. The encoder preserves the aspect ratio, selects a 720p or 1080p cap and keeps the source frame rate up to 60 fps. It rounds recorder averages such as 59.9998 fps to a standard rate.
+Both modes can use GPU decoding for compatible footage, including 4K AV1. Exports use H.265 (HEVC Main) in MP4 and preserve the aspect ratio. The Discord profile keeps up to 60 fps and lowers the resolution cap from 1080p to 720p as the bitrate budget tightens. If the budget is still too low, it reduces 60 fps to 30 fps or 59.94 fps to 29.97 fps. The export panel shows the planned resolution and frame rate as you trim. The editor rounds recorder averages such as 59.9998 fps to a standard rate. [Frame rate research](docs/discord-frame-rate-research.md)
 
 The app normally budgets 19 MB for video, audio and container overhead. It checks the file size before saving and retries if the result reaches 20,000,000 bytes. The progress dialog shows the current pass, speed and retries. Choose **Cancel** to stop, or play the finished export in the dialog.
 

@@ -59,7 +59,25 @@ void main() {
     }
   });
 
-  test('a longer high-motion selection trades resolution for detail', () {
+  test('Discord lowers resolution before halving the frame rate', () {
+    for (final (seconds, width, height, fps) in [
+      (29, 1920, 1080, 60),
+      (30, 1280, 720, 60),
+      (64, 1280, 720, 60),
+      (65, 1280, 720, 30),
+    ]) {
+      final plan = ExportPlan.forClip(
+        duration: Duration(seconds: seconds),
+        frameSize: (width: 1920, height: 1080),
+        frameRate: 60,
+        hasAudio: true,
+      )!;
+
+      expect((plan.width, plan.height, plan.frameRate), (width, height, fps));
+    }
+  });
+
+  test('a high source bitrate can move the switch to 30 fps earlier', () {
     const duration = Duration(minutes: 1);
     final plan = ExportPlan.forClip(
       duration: duration,
@@ -70,11 +88,45 @@ void main() {
     )!;
 
     expect((plan.width, plan.height), (1280, 720));
-    expect(plan.frameRate, 60);
+    expect(plan.frameRate, 30);
     expect(plan.crf, isNull);
     expect(plan.qualityRateControl(duration), isNull);
     expect(plan.audioBitRate, 128000);
     expect(_estimatedBytes(plan, duration), 18999997.5);
+  });
+
+  test('a 720p source still drops from 60 fps on a tight budget', () {
+    final plan = ExportPlan.forClip(
+      duration: const Duration(seconds: 70),
+      frameSize: (width: 1280, height: 720),
+      frameRate: 60,
+      hasAudio: true,
+    )!;
+
+    expect((plan.width, plan.height, plan.frameRate), (1280, 720, 30));
+  });
+
+  test('a tight budget halves only the 60 fps rates without cadence drift', () {
+    for (final (sourceFps, outputFps) in [
+      (59.99977, '30'),
+      (60000 / 1001, '30000/1001'),
+      (120000 / 1001, '30000/1001'),
+      (120.0, '30'),
+      (50.0, '50'),
+      (48.0, '48'),
+      (30.0, '30'),
+      (25.0, '25'),
+      (24000 / 1001, '24000/1001'),
+    ]) {
+      final plan = ExportPlan.forClip(
+        duration: const Duration(minutes: 2),
+        frameSize: (width: 1920, height: 1080),
+        frameRate: sourceFps,
+        hasAudio: true,
+      )!;
+
+      expect(plan.frameRateArgument, outputFps);
+    }
   });
 
   test('small sources keep their native rate and are not enlarged', () {

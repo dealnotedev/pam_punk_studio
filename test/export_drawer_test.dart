@@ -232,13 +232,13 @@ void main() {
       expect(tester.getRect(editor).left, original.left);
       expect(midway.width, lessThan(original.width));
       expect(midway.width, greaterThan(tester.getSize(editor).width));
-      expect(find.textContaining('1280 × 720'), findsOneWidget);
+      expect(find.text('H.265 · MP4 · 1280 × 720 · 30 fps'), findsOneWidget);
       expect(find.textContaining('< 20 MB'), findsOneWidget);
       expect(find.text('Fast'), findsOneWidget);
       expect(find.text('Quality'), findsOneWidget);
       await tester.tap(find.text('Trim'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('1920 × 1080'), findsOneWidget);
+      expect(find.text('H.265 · MP4 · 1920 × 1080 · 60 fps'), findsOneWidget);
       expect(find.textContaining('00:05.000'), findsOneWidget);
       await closeDrawer(tester);
       expect(tester.getRect(editor), original);
