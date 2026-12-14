@@ -1,8 +1,10 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -137,6 +139,84 @@ func TestStatusDistinguishesUnknownAndZeroBytes(t *testing.T) {
 		if got["uploaded_bytes"] != float64(n) || got["status"] != "PROCESSING_UPLOAD" {
 			t.Fatalf("processing status lost progress or assumed completion: %v", got)
 		}
+	}
+}
+
+func TestLegacyZeroByteUploadStopsPollingAndCanStillComplete(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts", bearer, postBody, 200)
+	f.provider.result.UploadedBytes = new(int64(0))
+	f.now = f.now.Add(119 * time.Second)
+	f.call("GET", postPath, bearer, "", 200)
+	f.now = f.now.Add(time.Second)
+	for range 2 {
+		if got := f.call("GET", postPath, bearer, "", 409); got["error"] != "status_expired" {
+			t.Fatal("legacy clients need a warning that keeps the attempt available")
+		}
+	}
+	f.call("POST", "/v1/posts", bearer, postBody, 409)
+	f.provider.result = tiktok.Result{Status: "PUBLISH_COMPLETE"}
+	if got := f.call("GET", postPath, bearer, "", 200); got["status"] != "PUBLISH_COMPLETE" || len(f.provider.posts) != 1 {
+		t.Fatal("a late success must be reachable without a second initialization")
+	}
+}
+
+func TestLegacyExpiryRequiresExplicitZeroAndPreservesLateResults(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts", bearer, postBody, 200)
+	f.provider.result.UploadedBytes = new(int64(0))
+	f.now = f.now.Add(time.Hour + 59*time.Second)
+	f.call("GET", postPath, bearer, "", 409)
+	f.now = f.now.Add(time.Second)
+	got := f.call("GET", postPath, bearer, "", 200)
+	if got["status"] != "FAILED" || got["fail_reason"] != "upload_expired" {
+		t.Fatalf("an expired empty upload kept the legacy client blocked: %v", got)
+	}
+	for _, count := range []*int64{nil, new(int64(12000)), new(int64(45678))} {
+		f.provider.result.UploadedBytes = count
+		if got := f.call("GET", postPath, bearer, "", 409); got["error"] != "status_expired" {
+			t.Fatal("the upload window alone cannot establish a failed publication")
+		}
+	}
+	f.provider.result = tiktok.Result{Status: "PUBLISH_COMPLETE"}
+	if got := f.call("GET", postPath, bearer, "", 200); got["status"] != "PUBLISH_COMPLETE" {
+		t.Fatal("legacy expiration must not hide TikTok's final result")
+	}
+}
+
+func boundedStatus(f *fixture, bearer string) map[string]any {
+	f.t.Helper()
+	r := httptest.NewRequest("GET", postPath, nil)
+	r.Header.Set("Authorization", "Bearer "+bearer)
+	r.Header.Set("X-Pam-Status-Mode", "bounded")
+	w := httptest.NewRecorder()
+	f.api.ServeHTTP(w, r)
+	var got map[string]any
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		f.t.Fatalf("unexpected status response: %d %s", w.Code, w.Body)
+	}
+	return got
+}
+
+func TestBoundedClientCanReconcileAfterLegacyPause(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts", bearer, postBody, 200)
+	f.now = f.now.Add(40 * time.Minute)
+	f.provider.result.UploadedBytes = new(int64(0))
+	f.call("GET", postPath, bearer, "", 409)
+	got := boundedStatus(f, bearer)
+	if got["status"] != "PROCESSING_UPLOAD" || got["uploaded_bytes"] != float64(0) {
+		t.Fatalf("lost the retry offset on a slow upload: %v", got)
+	}
+	f.provider.result.UploadedBytes = new(int64(45678))
+	f.call("GET", postPath, bearer, "", 200)
+	f.now = f.now.Add(22 * time.Minute)
+	got = boundedStatus(f, bearer)
+	if got["status"] != "PROCESSING_UPLOAD" || got["uploaded_bytes"] != float64(45678) {
+		t.Fatal("a late manual check must retain the confirmed offset")
 	}
 }
 

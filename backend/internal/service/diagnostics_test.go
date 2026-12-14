@@ -49,7 +49,7 @@ func TestProgressIsAuthenticatedAndAdvisory(t *testing.T) {
 	if f.provider.refreshes != 0 || f.provider.polls != 0 || len(f.provider.posts) != 1 {
 		t.Fatal("a diagnostic event contacted TikTok")
 	}
-	if got := f.call("GET", postPath, bearer, "", 200); got["status"] != "PROCESSING_UPLOAD" {
+	if got := boundedStatus(f, bearer); got["status"] != "PROCESSING_UPLOAD" {
 		t.Fatal("a diagnostic event affected publication")
 	}
 	f.now = f.now.Add(24 * time.Hour)

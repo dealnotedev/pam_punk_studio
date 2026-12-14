@@ -345,6 +345,7 @@ void main() {
       expect(progress.last, 1);
       await expectLater(api.publish(client), _fails('pending_post'));
       expect(await client.pending(), TikTokStatus.processing);
+      expect(api.statusMode, 'bounded');
       api.status = 'PUBLISH_COMPLETE';
       expect(await client.pending(), TikTokStatus.published);
       expect(await client.pending(), isNull);
@@ -1058,6 +1059,7 @@ class _Api {
   bool revoked = false;
   String status = 'PROCESSING_UPLOAD';
   int statusChecks = 0;
+  String? statusMode;
   int? uploadedBytes;
   bool losePutResponse = false;
   Completer<void>? holdPut;
@@ -1231,6 +1233,7 @@ class _Api {
     } else if (posts.isNotEmpty &&
         route == 'GET /v1/posts/${posts.last['attempt_id']}') {
       statusChecks++;
+      statusMode = request.headers.value('X-Pam-Status-Mode');
       checkStarted?.complete();
       await holdCheck?.future;
       if (statusError case (final code, final error)) {

@@ -45,6 +45,20 @@ Each [PUT](../lib/src/tiktok/upload_chunk.dart) allows 12 seconds to connect, 45
 - After a network interruption, timeout or HTTP 416, check TikTok's byte count. An exact match at the start of the range can allow a retry. A match at the end of an intermediate range allows the next chunk. A missing count or a partial range gives no safe retry point.
 - If the final body may have reached TikTok and the response was lost, do not replay it. Check the post status. Only `PUBLISH_COMPLETE` confirms publication.
 
+### Desktop compatibility
+
+Clients that limit their own polling send `X-Pam-Status-Mode: bounded` on `GET /v1/posts/{attempt}`. They receive TikTok's status and optional byte count for retry decisions and manual checks. Earlier services ignore this header.
+
+Versions 1.5.1 and 1.5.2 omit the header and poll every `PROCESSING_UPLOAD` indefinitely. For these clients the service applies the following rules to fresh TikTok responses. Age is measured from reservation. The extra minute allows for the delay between reservation and URL issuance.
+
+| Attempt age | TikTok reports zero bytes | Byte count missing, invalid or positive |
+| --- | --- | --- |
+| Under two minutes | Continue polling | Continue polling |
+| Two to 61 minutes | Pause with HTTP 409 and `status_expired` | Continue polling |
+| At least 61 minutes | Release the expired upload with `FAILED` and `upload_expired` | Pause with HTTP 409 and `status_expired` |
+
+The 409 response keeps the attempt available for a manual check and shows the existing warning to check TikTok before posting again. These compatibility responses are never saved as TikTok outcomes. A later check still retrieves a final result. The service cannot interrupt a local PUT while a legacy client is waiting for it to finish.
+
 ### Upload diagnostics
 
 The service writes structured `tiktok_upload` events. Group events by the pseudonymous `attempt` value and use `observed_at` (UTC) to measure time between observations. For the hosted systemd unit, inspect recent events with `journalctl --user -u pam-tiktok.service --since "30 minutes ago" -g tiktok_upload`.

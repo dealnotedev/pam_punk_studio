@@ -219,12 +219,15 @@ func TestStatusReportsUploadedBytesWhenKnown(t *testing.T) {
 		{`{"status":"PROCESSING_UPLOAD","uploaded_bytes":8388608}`, new(int64(8 << 20))},
 		{`{"status":"FAILED","uploaded_bytes":-1}`, nil},
 		{`{"status":"PUBLISH_COMPLETE","uploaded_bytes":4000000001}`, nil},
+		{`{"status":"PUBLISH_COMPLETE","uploaded_bytes":"0"}`, nil},
+		{`{"status":"FAILED","uploaded_bytes":99999999999999999999}`, nil},
+		{`{"status":"PROCESSING_UPLOAD","uploaded_bytes":0.5}`, nil},
 	} {
 		c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"data":%s,"error":{"code":"ok"}}`, tc.data)
 		})
 		result, err := c.Status(t.Context(), "access", "id")
-		if err != nil || !reflect.DeepEqual(result.UploadedBytes, tc.want) {
+		if err != nil || !strings.Contains(tc.data, `"status":"`+result.Status+`"`) || !reflect.DeepEqual(result.UploadedBytes, tc.want) {
 			t.Errorf("unexpected uploaded byte count for %s: %v (%v)", tc.data, result.UploadedBytes, err)
 		}
 	}

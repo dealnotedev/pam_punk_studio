@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"time"
 
 	"pampunk.studio/tiktok/internal/tiktok"
 )
@@ -143,6 +144,10 @@ func (a *API) status(w http.ResponseWriter, r *http.Request, v session) {
 		}
 	}
 	a.logStatus(v, id, result)
+	if result.Status == "PROCESSING_UPLOAD" && r.Header.Get("X-Pam-Status-Mode") != "bounded" {
+		legacyUploadStatus(w, result, a.now().Sub(time.Unix(post.created, 0)))
+		return
+	}
 	if result.Status == "PUBLISH_COMPLETE" || result.Status == "FAILED" {
 		if a.store.finish(v.account, id, result) != nil {
 			internal(w)
@@ -150,4 +155,23 @@ func (a *API) status(w http.ResponseWriter, r *http.Request, v session) {
 		}
 	}
 	reply(w, 200, result)
+}
+
+// Versions 1.5.1 and 1.5.2 poll every PROCESSING_UPLOAD indefinitely.
+// Never persist a compatibility response as TikTok's final outcome.
+func legacyUploadStatus(w http.ResponseWriter, result tiktok.Result, age time.Duration) {
+	empty := result.UploadedBytes != nil && *result.UploadedBytes == 0
+	// Reservation precedes URL issuance. Allow for the 21-second init
+	// request budget and clock rounding before releasing an empty upload.
+	expired := age >= uploadLifetime+time.Minute
+	switch {
+	case expired && empty:
+		reply(w, http.StatusOK, tiktok.Result{Status: "FAILED", FailReason: "upload_expired"})
+	case expired || (empty && age >= 2*time.Minute):
+		// 409 shows the existing warning and preserves the ID for a manual
+		// check. Age alone cannot rule out a complete or delayed transfer.
+		fail(w, http.StatusConflict, "status_expired")
+	default:
+		reply(w, http.StatusOK, result)
+	}
 }

@@ -35,6 +35,11 @@ final class TikTokTransport {
     final request = await client.openUrl(method, origin.resolve(path));
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    if (method == 'GET' && path.startsWith('/v1/posts/')) {
+      // We bound polling locally and need the original byte count to
+      // reconcile slow transfers, even after legacy polling has paused.
+      request.headers.set('X-Pam-Status-Mode', 'bounded');
+    }
     if (session != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $session');
     }

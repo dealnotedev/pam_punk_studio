@@ -150,13 +150,19 @@ func validUploadURL(raw string) bool {
 }
 
 func (c *Client) Status(ctx context.Context, accessToken, publishID string) (Result, error) {
-	var result Result
-	if err := c.publish(ctx, "status/fetch/", accessToken, map[string]string{"publish_id": publishID}, &result); err != nil {
+	var data struct {
+		Status        string          `json:"status"`
+		FailReason    string          `json:"fail_reason"`
+		UploadedBytes json.RawMessage `json:"uploaded_bytes"`
+	}
+	if err := c.publish(ctx, "status/fetch/", accessToken, map[string]string{"publish_id": publishID}, &data); err != nil {
 		return Result{}, err
 	}
-	// Missing or impossible progress must not hide the publication outcome.
-	if n := result.UploadedBytes; n != nil && (*n < 0 || *n > MaxVideoSize) {
-		result.UploadedBytes = nil
+	result := Result{Status: data.Status, FailReason: data.FailReason}
+	// Malformed progress must neither hide the outcome nor imply zero bytes.
+	var n *int64
+	if json.Unmarshal(data.UploadedBytes, &n) == nil && n != nil && *n >= 0 && *n <= MaxVideoSize {
+		result.UploadedBytes = n
 	}
 	switch result.Status {
 	case "PROCESSING_UPLOAD", "PUBLISH_COMPLETE":
