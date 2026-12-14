@@ -106,28 +106,35 @@ void main() {
     () async {
       final api = await _Api.start();
       late Map<String, String> login;
-      final statuses = <int>[];
+      final pages = <_CallbackPage>[];
       final client = api.client(
         open: (uri) async {
           login = uri.queryParameters;
           final state = login['state']!;
-          statuses.add(
-            await _callback(uri, {'state': 'wrong', 'code': 'wrong'}),
+          pages.add(
+            await _callback(uri, {'state': 'wrong-state', 'code': 'bad-code'}),
           );
-          statuses.add(
+          pages.add(
             await _callback(uri, {
               'state': [state, state],
-              'code': 'wrong',
+              'code': 'bad-code',
             }),
           );
-          statuses.add(
+          pages.add(
             await _callback(uri, {'state': state, 'code': 'one/time+'}),
           );
         },
       );
       await client.connect();
       expect(client.connected, isTrue);
-      expect(statuses, [400, 400, 200]);
+      expect(pages.map((page) => page.status), [400, 400, 200]);
+      for (final page in pages.take(2)) {
+        _expectCallbackPage(page, 'Invalid sign-in request');
+        expect(page.html, isNot(contains('bad-code')));
+      }
+      _expectCallbackPage(pages.last, 'Sign-in approved');
+      expect(pages.last.html, isNot(contains('one/time+')));
+      expect(pages.last.html, isNot(contains(login['state']!)));
       expect(login['scope'], 'user.info.basic,video.publish');
       expect(login['code_challenge_method'], 'S256');
       final redirect = Uri.parse(login['redirect_uri']!);
@@ -278,16 +285,20 @@ void main() {
   test('decline, timeout and cancellation never exchange a code', () async {
     final api = await _Api.start();
     final store = _SessionStore();
+    late _CallbackPage page;
     final denied = api.client(
       sessionStore: store,
       open: (uri) async {
-        await _callback(uri, {
+        page = await _callback(uri, {
           'state': uri.queryParameters['state']!,
           'error': 'access_denied',
         });
       },
     );
     await expectLater(denied.connect(), _fails('login_cancelled'));
+    expect(page.status, 200);
+    _expectCallbackPage(page, 'Sign-in declined');
+    expect(page.html, isNot(contains('access_denied')));
     final timeout = DesktopLogin();
     await expectLater(
       timeout.authorize(
@@ -992,14 +1003,42 @@ void main() {
 Matcher _fails(String code) =>
     throwsA(isA<TikTokException>().having((error) => error.code, 'code', code));
 
-Future<int> _callback(Uri login, Map<String, dynamic> query) async {
+typedef _CallbackPage = ({int status, HttpHeaders headers, String html});
+
+void _expectCallbackPage(_CallbackPage page, String heading) {
+  final headers = page.headers;
+  expect(headers.contentType?.mimeType, 'text/html');
+  expect(headers.contentType?.charset, 'utf-8');
+  expect(headers.value(HttpHeaders.cacheControlHeader), 'no-store');
+  expect(headers.value('Referrer-Policy'), 'no-referrer');
+  final policy = headers.value('Content-Security-Policy');
+  expect(policy, contains("default-src 'none'"));
+  final style = RegExp(
+    '<style>(.*?)</style>',
+    dotAll: true,
+  ).firstMatch(page.html);
+  final hash = base64.encode(
+    sha256.convert(utf8.encode(style!.group(1)!)).bytes,
+  );
+  expect(policy, contains("style-src 'sha256-$hash'"));
+  final body = page.html.split('<body').last.replaceAll(RegExp('<[^>]*>'), '');
+  expect(body, contains(heading));
+  expect(body, contains('TikTok'));
+  expect(body, contains('Pam Punk Studio'));
+  expect(page.html, isNot(contains(RegExp(r'<(img|script|link|svg)\b|url\('))));
+}
+
+Future<_CallbackPage> _callback(Uri login, Map<String, dynamic> query) async {
   final client = HttpClient();
   try {
     final uri = Uri.parse(login.queryParameters['redirect_uri']!)
         .replace(queryParameters: query);
     final response = await (await client.getUrl(uri)).close();
-    await response.drain<void>();
-    return response.statusCode;
+    return (
+      status: response.statusCode,
+      headers: response.headers,
+      html: await utf8.decoder.bind(response).join(),
+    );
   } finally {
     client.close();
   }

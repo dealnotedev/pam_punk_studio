@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart';
 
 import 'client_transport.dart';
+import 'login_page.dart';
 
 Future<void> openTikTokPage(Uri uri) async {
   if (!Platform.isWindows ||
@@ -63,7 +64,7 @@ final class DesktopLogin {
           try {
             params = request.uri.queryParametersAll;
           } on FormatException {
-            _reply(request, 400, 'Invalid sign-in request.').ignore();
+            LoginPage.invalid.reply(request).ignore();
             return;
           }
           final hosts = request.headers[HttpHeaders.hostHeader];
@@ -78,7 +79,7 @@ final class DesktopLogin {
               params['state']?.length == 1 &&
               params['state']!.single == state;
           if (!valid) {
-            _reply(request, 400, 'Invalid sign-in request.').ignore();
+            LoginPage.invalid.reply(request).ignore();
             return;
           }
           received = true;
@@ -88,13 +89,8 @@ final class DesktopLogin {
               code != null &&
               code.length == 1 &&
               code.single.isNotEmpty;
-          _reply(
-            request,
-            200,
-            allowed
-                ? 'Return to Pam Punk Studio to finish signing in.'
-                : 'Sign-in was declined. You can close this tab.',
-          ).whenComplete(() {
+          final page = allowed ? LoginPage.approved : LoginPage.declined;
+          page.reply(request).whenComplete(() {
             if (!callback.isCompleted) {
               callback.complete(allowed ? code.single : null);
             }
@@ -140,19 +136,5 @@ final class DesktopLogin {
   String _nonce() {
     final random = Random.secure();
     return base64Url.encode(List.generate(48, (_) => random.nextInt(256)));
-  }
-
-  Future<void> _reply(HttpRequest request, int status, String message) async {
-    final response = request.response;
-    response
-      ..persistentConnection = false
-      ..statusCode = status;
-    response.headers
-      ..contentType = ContentType.text
-      ..set(HttpHeaders.cacheControlHeader, 'no-store')
-      ..set('Referrer-Policy', 'no-referrer')
-      ..set('Content-Security-Policy', "default-src 'none'");
-    response.write(message);
-    await response.close();
   }
 }
