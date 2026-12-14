@@ -19,8 +19,9 @@ enum _Step {
   loading,
   privateAccountRequired,
   compose,
-  uploading,
   processing,
+  delayed,
+  uncertain,
   complete,
   failed,
   error,
@@ -77,11 +78,11 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
   TikTokCreator? _creator;
   String? _fileIssue;
   String _error = '';
-  double? _progress;
   Timer? _timer;
+  Timer? _deadline;
   int _pollSeconds = 3;
+  int _request = 0;
   bool _previous = false;
-  bool _uncertain = false;
 
   TikTokClient get _client => widget.client;
 
@@ -90,25 +91,25 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     super.initState();
     if (widget.submission case final submission?) {
       unawaited(_submit(submission));
-    } else if (_client.connected) {
+    } else if (_client.connected || _client.transfer.value != null) {
       unawaited(_load());
     }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _stopPolling();
     if (_step == _Step.signingIn) _client.cancelLogin();
     super.dispose();
   }
 
   void _problem(Object error) {
     if (!mounted) return;
+    _stopPolling();
     if (!_client.connected) widget.draft.clear();
     final code = error is TikTokException ? error.code : 'unavailable';
     setState(() {
       _error = code;
-      if (error is TikTokException && error.terminal) _uncertain = false;
       _step = switch (code) {
         'login_cancelled' => _Step.signedOut,
         'unaudited_client_can_only_post_to_private_accounts' =>
@@ -140,7 +141,6 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       if (mounted) {
         setState(() {
           _previous = false;
-          _uncertain = false;
           _creator = null;
           _step = _Step.signedOut;
         });
@@ -150,28 +150,33 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool manual = false}) async {
     if (_step == _Step.loading) return;
+    final request = ++_request;
+    _stopPolling();
     setState(() => _step = _Step.loading);
-    _timer?.cancel();
     _pollSeconds = 3;
     try {
-      // Check for a previous upload before offering another post.
+      // Reopening the drawer during a transfer follows the same upload.
+      final active = _client.transfer.value != null;
+      if (!active && !manual && _client.hasPending) {
+        _previous = widget.submission == null;
+        if (!_startDeadline()) return;
+      }
       final status = await _client.pending();
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       if (status != null) {
-        if (widget.submission == null) _previous = true;
         if (!_previous && status != TikTokStatus.failed) widget.draft.clear();
-        _status(status);
+        _status(status, manual: manual);
         return;
       }
+      _stopPolling();
       // Checking an uncertain upload must never restart it.
       if (widget.onBack case final back?) {
         if (ModalRoute.isCurrentOf(context) != false) back();
         return;
       }
       _previous = false;
-      _uncertain = false;
       _creator = null;
       final creator = await _client.creator();
       if (!mounted) return;
@@ -183,7 +188,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       }
       setState(() => _step = _Step.compose);
     } catch (error) {
-      _problem(error);
+      if (request == _request) _problem(error);
     }
   }
 
@@ -223,7 +228,6 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       }
       _fileIssue = clip.issue(context.l10n, creator.maxDurationSeconds);
       if (_fileIssue != null) throw const TikTokException('invalid_media');
-      setState(() => _step = _Step.uploading);
       final status = await _client.publish(
         path: file.path,
         creator: creator,
@@ -231,9 +235,6 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         durationMs: (clip.video.duration.inMicroseconds / 1000).ceil(),
         size: clip.size,
         modified: clip.modified,
-        onProgress: (value) {
-          if (mounted) setState(() => _progress = value);
-        },
       );
       if (status != TikTokStatus.failed) submission.draft.clear();
       if (mounted) _status(status);
@@ -241,43 +242,78 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       if (error is TikTokException && error.code == 'pending_post') {
         _previous = true;
       }
-      _uncertain =
-          _step == _Step.uploading &&
-          (error is! TikTokException ||
-              const {
-                'network_error',
-                'upload_failed',
-                'busy',
-                'duplicate_attempt',
-                'invalid_response',
-                'pending_post',
-                'service_unavailable',
-                'upstream_unavailable',
-              }.contains(error.code));
       _problem(error);
     }
   }
 
-  void _status(TikTokStatus status) {
-    _uncertain = status == TikTokStatus.processing;
+  void _stopPolling() {
+    _timer?.cancel();
+    _deadline?.cancel();
+    _deadline = null;
+  }
+
+  bool _startDeadline() {
+    if (_deadline != null) return true;
+    final remaining = _client.processingRemaining;
+    if (remaining <= Duration.zero) {
+      _pause();
+      return false;
+    }
+    _deadline = Timer(remaining, _pause);
+    return true;
+  }
+
+  void _pause() {
+    _stopPolling();
+    setState(() => _step = _Step.delayed);
+  }
+
+  void _status(TikTokStatus status, {bool manual = false}) {
+    // A check in flight at the deadline can still report a final result.
+    final paused = manual || _step == _Step.delayed;
     setState(
       () => _step = switch (status) {
+        TikTokStatus.processing when paused => _Step.delayed,
         TikTokStatus.processing => _Step.processing,
+        TikTokStatus.uncertain => _Step.uncertain,
         TikTokStatus.published => _Step.complete,
         TikTokStatus.failed => _Step.failed,
       },
     );
-    if (_step == _Step.processing) {
-      _timer = Timer(Duration(seconds: _pollSeconds), _poll);
-      _pollSeconds = (_pollSeconds * 2).clamp(3, 15);
+    if (_step != _Step.processing) {
+      _stopPolling();
+      return;
     }
+    if (!_startDeadline()) return;
+    _timer = Timer(Duration(seconds: _pollSeconds), _poll);
+    _pollSeconds = (_pollSeconds * 2).clamp(3, 15);
   }
 
   Future<void> _poll() async {
+    final request = _request;
     try {
       final status = await _client.pending();
+      if (!mounted || request != _request) return;
       if (status == null) throw const TikTokException('invalid_response');
-      if (mounted) _status(status);
+      _status(status);
+    } catch (error) {
+      if (request == _request) _problem(error);
+    }
+  }
+
+  void _dismiss() {
+    if (_step == _Step.loading || _client.transfer.value != null) return;
+    // Ignore late responses from a check that outlived the deadline.
+    _request++;
+    _stopPolling();
+    try {
+      _client.dismissPending();
+      if (!_previous) widget.draft.clear();
+      if (widget.onBack case final back?) {
+        back();
+      } else {
+        unawaited(_load());
+      }
     } catch (error) {
       _problem(error);
     }
@@ -379,38 +415,42 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
   }
 
   Widget _feedback(AppLocalizations l10n, ThemeData theme) {
+    if (_step == _Step.loading) {
+      return ValueListenableBuilder<TikTokTransfer?>(
+        valueListenable: _client.transfer,
+        builder: (context, transfer, _) => _progress(l10n, theme, transfer),
+      );
+    }
+    final unresolved =
+        _step == _Step.delayed ||
+        _step == _Step.uncertain ||
+        (_step == _Step.error && _client.hasPending);
     final message = switch (_step) {
       _Step.signedOut => l10n.tiktokConnectHint,
       _Step.signingIn => l10n.tiktokWaiting,
-      _Step.loading =>
-        widget.submission == null || _uncertain
-            ? l10n.tiktokLoading
-            : l10n.tiktokVerifying,
-      _Step.uploading => l10n.tiktokUploading,
       _Step.processing => l10n.tiktokProcessing,
+      _Step.delayed => l10n.tiktokProcessingDelayed,
+      _Step.uncertain => l10n.tiktokUncertain,
       _Step.complete => l10n.tiktokPublished,
       _Step.failed => l10n.tiktokFailed,
+      _Step.error when unresolved && _error == 'network_error' =>
+        l10n.tiktokStatusUnavailable,
       _Step.error => _fileIssue ?? _localizedError(l10n, _error),
-      _Step.compose || _Step.privateAccountRequired => throw StateError(
-        'This step has its own panel',
-      ),
+      _Step.loading || _Step.compose || _Step.privateAccountRequired =>
+        throw StateError('This step has its own panel'),
     };
     final failed = _step == _Step.error || _step == _Step.failed;
     final complete = _step == _Step.complete;
     final connecting = _step == _Step.signingIn;
-    final loading =
-        _step == _Step.loading || connecting || _step == _Step.processing;
     final connected = _client.connected;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (loading || _step == _Step.uploading)
-          LinearProgressIndicator(
-            value: _step == _Step.uploading ? _progress : null,
-          )
+        if (connecting || _step == _Step.processing)
+          const LinearProgressIndicator()
         else
           PunkIcon(
-            failed
+            failed || unresolved
                 ? PunkGlyph.warning
                 : complete
                 ? PunkGlyph.success
@@ -423,31 +463,52 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
             size: 34,
           ),
         const SizedBox(height: 12),
-        if (_previous && _step != _Step.loading)
-          Text(l10n.tiktokPrevious, textAlign: TextAlign.center),
+        if (_previous) ...[
+          Text(
+            l10n.tiktokPrevious,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+        ],
         Semantics(
           liveRegion: true,
           child: Text(message, textAlign: TextAlign.center),
         ),
-        if (_step == _Step.error && _uncertain)
-          Text(l10n.tiktokUncertain, textAlign: TextAlign.center),
         const SizedBox(height: 16),
-        if (connecting)
+        if (unresolved && connected && _client.transfer.value == null) ...[
+          CustomButton(
+            text: l10n.tiktokCheckStatus,
+            style: CustomButtonStyle.primary,
+            onTap: () => _load(manual: true),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            l10n.tiktokDismissWarning,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: theme.textColorSecondary),
+          ),
+          const SizedBox(height: 8),
+          CustomButton(
+            text: l10n.tiktokDismiss,
+            style: CustomButtonStyle.secondary,
+            onTap: _dismiss,
+          ),
+        ] else if (connecting)
           CustomButton(
             text: MaterialLocalizations.of(context).cancelButtonLabel,
             style: CustomButtonStyle.secondary,
             onTap: _client.cancelLogin,
           )
         else if (widget.onBack != null &&
-            (complete ||
-                (failed && (!_uncertain || !connected)) ||
-                _step == _Step.signedOut))
+            (complete || failed || unresolved || _step == _Step.signedOut))
           CustomButton(
             text: l10n.tiktokBack,
             style: CustomButtonStyle.primary,
             onTap: widget.onBack,
           )
-        else if (_step == _Step.signedOut || (failed && !connected))
+        else if (_step == _Step.signedOut ||
+            ((failed || unresolved) && !connected))
           CustomButton(
             text: l10n.tiktokConnect,
             style: CustomButtonStyle.primary,
@@ -456,7 +517,6 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         else if (failed)
           CustomButton(
             text: switch (_step) {
-              _Step.error when _uncertain => l10n.tiktokCheckStatus,
               _Step.error when _error == 'spam_risk_user_banned_from_posting' =>
                 l10n.tiktokRecheckAccount,
               _ => l10n.tiktokRetry,
@@ -470,11 +530,65 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
             style: CustomButtonStyle.primary,
             onTap: _load,
           ),
-        if (widget.onBack == null && connected && (complete || failed))
+        if (widget.onBack == null &&
+            connected &&
+            !unresolved &&
+            (complete || failed))
           TextButton(
             onPressed: _disconnect,
             child: Text(l10n.tiktokDisconnect),
           ),
+      ],
+    );
+  }
+
+  Widget _progress(
+    AppLocalizations l10n,
+    ThemeData theme,
+    TikTokTransfer? transfer,
+  ) {
+    final message = switch (transfer?.phase) {
+      null =>
+        widget.submission == null || _client.hasPending
+            ? l10n.tiktokLoading
+            : l10n.tiktokVerifying,
+      TikTokTransferPhase.initializing => l10n.tiktokInitializing,
+      TikTokTransferPhase.uploading => l10n.tiktokUploading,
+      TikTokTransferPhase.reconnecting => l10n.tiktokReconnecting(
+        transfer!.retry,
+      ),
+      TikTokTransferPhase.verifying => l10n.tiktokConfirmingUpload,
+    };
+    final progress = transfer?.phase == TikTokTransferPhase.initializing
+        ? null
+        : transfer?.progress;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        LinearProgressIndicator(value: progress),
+        const SizedBox(height: 12),
+        Semantics(
+          liveRegion: true,
+          child: Text(message, textAlign: TextAlign.center),
+        ),
+        if (progress != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            l10n.tiktokUploadProgress((progress * 100).floor()),
+            style: theme.textTheme.titleLarge?.copyWith(
+              color: theme.accentColor,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+        if (transfer != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.tiktokKeepOpen,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: theme.textColorSecondary),
+          ),
+        ],
       ],
     );
   }
@@ -498,6 +612,9 @@ String _localizedError(AppLocalizations l10n, String code) => switch (code) {
   'invalid_request' || 'invalid_param' => l10n.tiktokRejected,
   'spam_risk_text' => l10n.tiktokCaptionRejected,
   'status_expired' => l10n.tiktokStatusExpired,
+  'upload_timeout' => l10n.tiktokUploadTimeout,
+  'upload_expired' => l10n.tiktokUploadExpired,
+  'upload_failed' => l10n.tiktokUploadFailed,
   'session_cleanup_failed' => l10n.tiktokSessionCleanupFailed,
   _ => l10n.tiktokUnavailable,
 };

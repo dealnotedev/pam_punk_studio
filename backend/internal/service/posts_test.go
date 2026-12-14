@@ -118,8 +118,25 @@ func TestLargeUploadReturnsChunkSizeToDesktop(t *testing.T) {
 	body := strings.Replace(postBody, ":45678", ":4000000000", 1)
 	reply := f.call("POST", "/v1/posts", bearer, body, 200)
 	if f.provider.size != 4_000_000_000 || len(f.provider.posts) != 1 ||
-		!reflect.DeepEqual(reply, map[string]any{"upload_url": signedURL, "chunk_size": float64(32 << 20)}) {
+		!reflect.DeepEqual(reply, map[string]any{"upload_url": signedURL, "chunk_size": float64(8 << 20)}) {
 		t.Fatal("incorrect multipart initialization")
+	}
+}
+
+func TestStatusDistinguishesUnknownAndZeroBytes(t *testing.T) {
+	f := newFixture(t)
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts", bearer, postBody, 200)
+	got := f.call("GET", postPath, bearer, "", 200)
+	if _, exists := got["uploaded_bytes"]; exists {
+		t.Fatal("missing byte count was reported as known")
+	}
+	for _, n := range []int64{0, 12000, 45678} {
+		f.provider.result.UploadedBytes = &n
+		got = f.call("GET", postPath, bearer, "", 200)
+		if got["uploaded_bytes"] != float64(n) || got["status"] != "PROCESSING_UPLOAD" {
+			t.Fatalf("processing status lost progress or assumed completion: %v", got)
+		}
 	}
 }
 

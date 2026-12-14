@@ -3,15 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 import '../platform/windows/tiktok_session_store.dart';
 import 'client_transport.dart';
 import 'desktop_login.dart';
 import 'session_store.dart';
+import 'upload_state.dart';
 import 'video_limits.dart';
 
 export 'client_transport.dart' show TikTokException;
-
-enum TikTokStatus { processing, published, failed }
+export 'upload_state.dart'
+    show TikTokStatus, TikTokTransfer, TikTokTransferPhase;
 
 abstract final class TikTokAudience {
   static const onlyMe = 'SELF_ONLY';
@@ -133,6 +136,10 @@ abstract interface class TikTokClient {
 
   bool get connected;
   bool get sessionSaveFailed;
+  ValueListenable<TikTokTransfer?> get transfer;
+  bool get hasPending;
+  Duration get processingRemaining;
+  void dismissPending();
   Future<void> connect();
   void cancelLogin();
   Future<void> disconnect();
@@ -153,6 +160,15 @@ abstract interface class TikTokClient {
     required DateTime modified,
     void Function(double progress)? onProgress,
   });
+}
+
+final class _Attempt {
+  _Attempt(this.size);
+
+  final id = _attemptId();
+  final int size;
+  DateTime? receivedAt;
+  Future<TikTokStatus?>? poll;
 }
 
 final class DesktopTikTokClient implements TikTokClient {
@@ -216,10 +232,33 @@ final class DesktopTikTokClient implements TikTokClient {
   );
   bool _sessionSaveFailed = false;
   bool _disconnecting = false;
-  bool _publishing = false;
+  Future<TikTokStatus>? _publishing;
+  final _transfer = ValueNotifier<TikTokTransfer?>(null);
   // Keep attempts across sign-in renewals for the lifetime of this client.
-  final _pendingByAccount = <String, String>{};
-  Future<TikTokStatus?>? _poll;
+  final _pendingByAccount = <String, _Attempt>{};
+
+  _Attempt? get _pending => _pendingByAccount[_current?.account];
+
+  @override
+  ValueListenable<TikTokTransfer?> get transfer => _transfer;
+
+  @override
+  bool get hasPending => _pending != null;
+
+  @override
+  Duration get processingRemaining {
+    const limit = Duration(minutes: 2);
+    final received = _pending?.receivedAt;
+    if (received == null) return limit;
+    final elapsed = _now().difference(received);
+    if (elapsed.isNegative) return limit;
+    return elapsed >= limit ? Duration.zero : limit - elapsed;
+  }
+
+  @override
+  void dismissPending() {
+    if (_publishing == null) _pendingByAccount.remove(_current?.account);
+  }
 
   @override
   bool get sessionSaveFailed => _sessionSaveFailed;
@@ -290,7 +329,7 @@ final class DesktopTikTokClient implements TikTokClient {
 
   @override
   Future<void> disconnect() async {
-    if (_publishing || _disconnecting || _poll != null) {
+    if (_publishing != null || _disconnecting || _pending?.poll != null) {
       throw const TikTokException('busy');
     }
     final session = _current;
@@ -319,6 +358,7 @@ final class DesktopTikTokClient implements TikTokClient {
     String method,
     String path, {
     Map<String, Object>? body,
+    _Attempt? attempt,
   }) async {
     try {
       final response = await _api.request(
@@ -330,6 +370,9 @@ final class DesktopTikTokClient implements TikTokClient {
       if (session != _session) throw const TikTokException('unauthorized');
       return response;
     } on TikTokException catch (error) {
+      if (attempt != null && _pendingByAccount[session.account] != attempt) {
+        rethrow;
+      }
       if (error.httpStatus == 401 ||
           error.code == 'unauthorized' ||
           error.code == 'access_token_invalid' ||
@@ -346,36 +389,65 @@ final class DesktopTikTokClient implements TikTokClient {
 
   @override
   Future<TikTokStatus?> pending() async {
-    if (_publishing) return TikTokStatus.processing;
-    return _poll ??= _status(_active).whenComplete(() => _poll = null);
-  }
-
-  Future<TikTokStatus?> _status(TikTokSession session) async {
+    if (_publishing case final publishing?) return publishing;
+    final session = _active;
     final attempt = _pendingByAccount[session.account];
     if (attempt == null) return null;
+    return attempt.poll ??= _check(
+      session,
+      attempt,
+    ).then((check) => check.status).whenComplete(() => attempt.poll = null);
+  }
+
+  Future<TikTokPostCheck> _check(
+    TikTokSession session,
+    _Attempt attempt,
+  ) async {
     final Map<String, dynamic> data;
     try {
-      data = await _authorized(session, 'GET', '/v1/posts/$attempt');
+      data = await _authorized(
+        session,
+        'GET',
+        '/v1/posts/${attempt.id}',
+        attempt: attempt,
+      );
     } on TikTokException catch (error) {
+      if (_pendingByAccount[session.account] != attempt) rethrow;
       if (error.code != 'not_found' || error.httpStatus != 404) rethrow;
       // The request never arrived, or the server's retention period elapsed.
       _pendingByAccount.remove(session.account);
       throw const TikTokException('status_expired', terminal: true);
     }
+    // A manual dismissal can race a late response to an earlier poll.
+    if (_pendingByAccount[session.account] != attempt) {
+      throw const TikTokException('status_expired', terminal: true);
+    }
+    final bytes = data['uploaded_bytes'];
+    final uploaded =
+        data['status'] == 'PROCESSING_UPLOAD' &&
+            bytes is int &&
+            bytes >= 0 &&
+            bytes <= attempt.size
+        ? bytes
+        : null;
+    if (uploaded == attempt.size) attempt.receivedAt ??= _now();
     final status = switch (data['status']) {
       'PUBLISH_COMPLETE' => TikTokStatus.published,
       'FAILED' => TikTokStatus.failed,
       'INITIALIZING' ||
       'PROCESSING_UPLOAD' ||
       'PROCESSING_DOWNLOAD' ||
-      'SEND_TO_USER_INBOX' => TikTokStatus.processing,
+      'SEND_TO_USER_INBOX' =>
+        attempt.receivedAt == null
+            ? TikTokStatus.uncertain
+            : TikTokStatus.processing,
       _ => throw const TikTokException('invalid_response'),
     };
     if (status == TikTokStatus.failed &&
         data['fail_reason'] == 'auth_removed') {
       _forget(session);
     }
-    if (status != TikTokStatus.processing) {
+    if (status == TikTokStatus.published || status == TikTokStatus.failed) {
       _pendingByAccount.remove(session.account);
     }
     if (status == TikTokStatus.failed) {
@@ -385,6 +457,7 @@ final class DesktopTikTokClient implements TikTokClient {
         'frame_rate_check_failed' ||
         'picture_size_check_failed' => 'invalid_media',
         'auth_removed' => 'unauthorized',
+        'upload_expired' => 'upload_expired',
         // A failed initialization can be recovered after a lost response.
         'rate_limit_exceeded' => 'rate_limit_exceeded',
         'reached_active_user_cap' => 'reached_active_user_cap',
@@ -397,7 +470,7 @@ final class DesktopTikTokClient implements TikTokClient {
       };
       if (reason != null) throw TikTokException(reason, terminal: true);
     }
-    return status;
+    return (status: status, uploadedBytes: uploaded);
   }
 
   @override
@@ -410,7 +483,9 @@ final class DesktopTikTokClient implements TikTokClient {
     required DateTime modified,
     void Function(double progress)? onProgress,
   }) async {
-    if (_publishing || _poll != null) throw const TikTokException('busy');
+    if (_publishing != null || _pending?.poll != null) {
+      throw const TikTokException('busy');
+    }
     final session = _active;
     if (!creator.allows(post) || post.caption.length > 2200) {
       throw const TikTokException('invalid_request');
@@ -424,60 +499,131 @@ final class DesktopTikTokClient implements TikTokClient {
     if (_pendingByAccount.containsKey(session.account)) {
       throw const TikTokException('pending_post');
     }
-    _publishing = true;
+    final publishing = _send(
+      session,
+      File(path),
+      post,
+      durationMs,
+      size,
+      modified,
+      onProgress,
+    );
+    _publishing = publishing;
+    _transfer.value = const TikTokTransfer(TikTokTransferPhase.initializing);
     try {
-      final file = File(path);
-      await TikTokTransport.checkFile(file, size, modified);
-      final attempt = _attemptId();
-      // Track the attempt before initialization in case the response is lost.
-      _pendingByAccount[session.account] = attempt;
-      final Map<String, dynamic> response;
-      try {
-        response = await _authorized(
-          session,
-          'POST',
-          '/v1/posts',
-          body: {
-            'attempt_id': attempt,
-            'video_size': size,
-            'duration_ms': durationMs,
-            'post_info': post._postInfo(),
-            'consent': true,
-          },
-        );
-      } on TikTokException catch (error) {
-        final status = error.httpStatus ?? 0;
-        if (status >= 400 &&
-            status < 500 &&
-            status != 408 &&
-            error.code != 'duplicate_attempt') {
-          _pendingByAccount.remove(session.account);
-        }
-        rethrow;
-      }
-      final url = _required(response, 'upload_url');
-      // Earlier backends only initialize single-part uploads.
-      final chunkSize = response['chunk_size'] ?? size;
-      if (chunkSize is! int) throw const TikTokException('invalid_response');
-      try {
-        await _api.upload(
-          url,
-          file: file,
-          modified: modified,
-          size: size,
-          chunkSize: chunkSize,
-          onProgress: onProgress,
-        );
-      } on TikTokException catch (error) {
-        // A local read failure cannot have provided the complete PUT body.
-        if (error.code == 'file_changed') {
-          _pendingByAccount.remove(session.account);
-        }
-        rethrow;
-      }
-      return TikTokStatus.processing;
+      return await publishing;
     } finally {
-      _publishing = false;
+      _publishing = null;
+      _transfer.value = null;
+    }
+  }
+
+  Future<TikTokStatus> _send(
+    TikTokSession session,
+    File file,
+    TikTokPost post,
+    int durationMs,
+    int size,
+    DateTime modified,
+    void Function(double)? onProgress,
+  ) async {
+    await TikTokTransport.checkFile(file, size, modified);
+    final attempt = _Attempt(size);
+    // Track the attempt before initialization in case the response is lost.
+    _pendingByAccount[session.account] = attempt;
+    final path = '/v1/posts/${attempt.id}';
+    final started = Stopwatch()..start();
+    final Map<String, dynamic> response;
+    try {
+      response = await _authorized(
+        session,
+        'POST',
+        '/v1/posts',
+        body: {
+          'attempt_id': attempt.id,
+          'video_size': size,
+          'duration_ms': durationMs,
+          'post_info': post._postInfo(),
+          'consent': true,
+        },
+      );
+    } on TikTokException catch (error) {
+      final status = error.httpStatus ?? 0;
+      if (status >= 400 &&
+          status < 500 &&
+          status != 408 &&
+          error.code != 'duplicate_attempt') {
+        _pendingByAccount.remove(session.account);
+      }
+      rethrow;
+    }
+    final url = _required(response, 'upload_url');
+    // Keep the server's negotiated plan even during a rolling deployment.
+    final chunkSize = response['chunk_size'] ?? size;
+    if (chunkSize is! int) throw const TikTokException('invalid_response');
+    var progress = 0.0;
+    var nextReport = Duration.zero;
+    try {
+      final status = await _api.upload(
+        url,
+        file: file,
+        modified: modified,
+        size: size,
+        chunkSize: chunkSize,
+        lifetime: const Duration(hours: 1) - started.elapsed,
+        checkStatus: () => _check(session, attempt),
+        onTransfer: (value) {
+          _transfer.value = value;
+          if (value.phase == TikTokTransferPhase.uploading &&
+              value.progress > progress) {
+            progress = value.progress;
+            onProgress?.call(progress);
+          }
+        },
+        report: (event, confirmed, retries, httpStatus, transportError) {
+          if (event == 'progress' && started.elapsed < nextReport) return;
+          nextReport = started.elapsed + const Duration(seconds: 10);
+          unawaited(
+            _report(session, path, {
+              'event': event,
+              'confirmed_bytes': confirmed,
+              'retries': retries,
+              'http_status': ?httpStatus,
+              'transport_error': ?transportError,
+            }),
+          );
+        },
+      );
+      if (status == TikTokStatus.processing) attempt.receivedAt ??= _now();
+      if (status == TikTokStatus.processing ||
+          status == TikTokStatus.published) {
+        onProgress?.call(1);
+      }
+      return status;
+    } on TikTokException catch (error) {
+      if (error.code == 'file_changed') {
+        _pendingByAccount.remove(session.account);
+      }
+      rethrow;
+    }
+  }
+
+  // Diagnostics must never delay a PUT, affect sign-in or change the result.
+  Future<void> _report(
+    TikTokSession session,
+    String path,
+    Map<String, Object> body,
+  ) async {
+    try {
+      await _api.request(
+        'POST',
+        '$path/progress',
+        session: session.token,
+        body: body,
+        timeout: const Duration(seconds: 5),
+      );
+    } on TikTokException {
+      // Older services do not have this endpoint.
     }
   }
 }

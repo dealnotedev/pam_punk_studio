@@ -177,12 +177,13 @@ func TestPublicPaidPartnership(t *testing.T) {
 func TestFileUploadChunkBoundaries(t *testing.T) {
 	for _, tc := range []struct{ size, chunk, count int64 }{
 		{1, 1, 1},
-		{20_000_001, 20_000_001, 1},
-		{64_000_000, 64_000_000, 1},
-		{64_000_001, 32_000_000, 2},
-		{64 << 20, 32 << 20, 2},
-		{(96 << 20) - 1, 32 << 20, 2},
-		{4_000_000_000, 32 << 20, 119},
+		{16 << 20, 16 << 20, 1},
+		{(16 << 20) + 1, 8 << 20, 2},
+		{(24 << 20) - 1, 8 << 20, 2},
+		{24 << 20, 8 << 20, 3},
+		{64_000_001, 8 << 20, 7},
+		{64 << 20, 8 << 20, 8},
+		{4_000_000_000, 8 << 20, 476},
 	} {
 		t.Run(fmt.Sprint(tc.size), func(t *testing.T) {
 			c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +205,28 @@ func TestFileUploadChunkBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestStatusReportsUploadedBytesWhenKnown(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		want *int64
+	}{
+		{`{"status":"PROCESSING_UPLOAD"}`, nil},
+		{`{"status":"PROCESSING_UPLOAD","uploaded_bytes":null}`, nil},
+		{`{"status":"PROCESSING_UPLOAD","uploaded_bytes":0}`, new(int64(0))},
+		{`{"status":"PROCESSING_UPLOAD","uploaded_bytes":8388608}`, new(int64(8 << 20))},
+		{`{"status":"FAILED","uploaded_bytes":-1}`, nil},
+		{`{"status":"PUBLISH_COMPLETE","uploaded_bytes":4000000001}`, nil},
+	} {
+		c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"data":%s,"error":{"code":"ok"}}`, tc.data)
+		})
+		result, err := c.Status(t.Context(), "access", "id")
+		if err != nil || !reflect.DeepEqual(result.UploadedBytes, tc.want) {
+			t.Errorf("unexpected uploaded byte count for %s: %v (%v)", tc.data, result.UploadedBytes, err)
+		}
 	}
 }
 

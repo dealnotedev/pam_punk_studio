@@ -350,14 +350,36 @@
   "tiktokConsentAnd": "and",
   "tiktokMusicConfirmation": "Music Usage Confirmation",
   "tiktokVerifying": "Checking the exported video and TikTok account…",
-  "tiktokUploading": "Uploading to TikTok… Keep the app open. Closing this window won’t stop the upload.",
-  "tiktokProcessing": "TikTok is processing your post. You can close this window. Keep the app open to track the result.",
-  "tiktokPrevious": "You have a previous post on this account. Its status is shown below.",
+  "tiktokInitializing": "Starting the TikTok upload…",
+  "tiktokUploading": "Uploading to TikTok…",
+  "tiktokUploadProgress": "{percentage}%",
+  "@tiktokUploadProgress": {
+    "placeholders": {
+      "percentage": { "type": "int" }
+    }
+  },
+  "tiktokReconnecting": "Reconnecting to TikTok… Retry {retry}",
+  "@tiktokReconnecting": {
+    "placeholders": {
+      "retry": { "type": "int" }
+    }
+  },
+  "tiktokConfirmingUpload": "Waiting for TikTok to confirm the upload…",
+  "tiktokKeepOpen": "Keep Pam Punk Studio open until the upload finishes.",
+  "tiktokProcessing": "TikTok received your video and is processing your post. We’ll check automatically for up to 2 minutes.",
+  "tiktokProcessingDelayed": "TikTok hasn’t confirmed publication. Automatic checks are paused.",
+  "tiktokPrevious": "Status of your previous post",
   "tiktokPublished": "TikTok published your post.",
   "tiktokFailed": "TikTok could not publish the video. Check your clip and account before trying again.",
   "tiktokRetry": "Try again",
   "tiktokCheckStatus": "Check post status",
-  "tiktokUncertain": "Check the status before posting again. Closing this window does not cancel an upload.",
+  "tiktokUncertain": "We couldn’t confirm the upload. TikTok may already have your video.",
+  "tiktokStatusUnavailable": "We couldn’t reach the publishing service. Check your connection before checking the post status again.",
+  "tiktokUploadTimeout": "The upload stopped responding.",
+  "tiktokUploadExpired": "The time to upload this video has expired.",
+  "tiktokUploadFailed": "The upload to TikTok was interrupted.",
+  "tiktokDismiss": "Dismiss",
+  "tiktokDismissWarning": "Dismissing this status does not cancel the post. Check your TikTok profile before posting again to avoid a duplicate.",
   "tiktokSignInFailed": "Sign in again and allow TikTok access to your profile and direct posts.",
   "tiktokTimeout": "Sign-in timed out. Connect again to start a new session.",
   "tiktokBrowserError": "Could not open your browser. Check your default browser settings.",

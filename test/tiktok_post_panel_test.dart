@@ -50,6 +50,14 @@ class _Client implements TikTokClient {
   bool connected = true;
   @override
   bool sessionSaveFailed = false;
+  @override
+  final ValueNotifier<TikTokTransfer?> transfer = ValueNotifier(null);
+  @override
+  Duration processingRemaining = const Duration(minutes: 2);
+  @override
+  bool get hasPending =>
+      status == TikTokStatus.processing || status == TikTokStatus.uncertain;
+  int dismissed = 0;
   int creatorCalls = 0;
   int statusCalls = 0;
   int cancellations = 0;
@@ -59,8 +67,10 @@ class _Client implements TikTokClient {
   TikTokStatus? status;
   Completer<void>? login;
   Completer<void>? upload;
+  Completer<TikTokStatus?>? nextPoll;
   String? postError;
   String? terminalError;
+  String? statusError;
   String? creatorError;
   String username = 'gameplay';
   bool audited = false;
@@ -108,9 +118,24 @@ class _Client implements TikTokClient {
   Future<void> openLink(Uri uri) async => links.add(uri);
 
   @override
+  void dismissPending() {
+    expect(transfer.value, isNull);
+    dismissed++;
+    status = null;
+    statusError = null;
+  }
+
+  @override
   Future<TikTokStatus?> pending() async {
     statusCalls++;
+    if (transfer.value != null) await upload!.future;
+    if (nextPoll case final poll?) {
+      nextPoll = null;
+      return poll.future;
+    }
+    if (statusError case final code?) throw TikTokException(code);
     if (terminalError case final code?) {
+      status = null;
       throw TikTokException(code, terminal: true);
     }
     return status;
@@ -131,13 +156,21 @@ class _Client implements TikTokClient {
     expect(path, _path);
     expect(size, _clip().size);
     expect(modified, _clip().modified);
-    if (postError case final code?) throw TikTokException(code);
-    if (upload case final transfer?) {
+    if (postError case final code?) {
+      if (code == 'network_error') status = TikTokStatus.uncertain;
+      throw TikTokException(code);
+    }
+    if (upload case final active?) {
+      transfer.value = const TikTokTransfer(
+        TikTokTransferPhase.uploading,
+        progress: 0.5,
+      );
       onProgress?.call(0.5);
-      await transfer.future;
+      await active.future;
+      transfer.value = null;
     }
     onProgress?.call(1);
-    return TikTokStatus.processing;
+    return status = TikTokStatus.processing;
   }
 }
 
@@ -834,6 +867,7 @@ void main() {
       expect(client.posts.single.aiGenerated, isTrue);
       expect(client.durations.single, 10001);
       expect(find.textContaining('Uploading to TikTok'), findsOneWidget);
+      expect(find.text('50%'), findsOneWidget);
       expect(
         tester
             .widget<LinearProgressIndicator>(
@@ -1076,6 +1110,178 @@ void main() {
       await _tap(tester, 'Try again');
       expect(client.creatorCalls, 1);
       expect(client.posts, isEmpty);
+      expect(_post(tester).onTap, isNull);
+    },
+  );
+
+  testWidgets('closing the dialog tracks the same live upload in the drawer', (
+    tester,
+  ) async {
+    final active = Completer<void>();
+    final client = _Client()..upload = active;
+    await _show(tester, client);
+    await _audience(tester);
+    await _tap(tester, 'Post to TikTok');
+    expect(find.text('50%'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.textContaining('Uploading to TikTok'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
+    expect(find.textContaining('previous post'), findsNothing);
+    expect(find.textContaining('processing your post'), findsNothing);
+    client.transfer.value = const TikTokTransfer(
+      TikTokTransferPhase.reconnecting,
+      progress: 0.5,
+      retry: 2,
+    );
+    await tester.pump();
+    expect(find.textContaining('Reconnecting'), findsOneWidget);
+    expect(find.textContaining('Retry 2'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 3));
+    expect(find.text('Dismiss'), findsNothing);
+    expect(find.text('50%'), findsOneWidget);
+    client.transfer.value = const TikTokTransfer(
+      TikTokTransferPhase.verifying,
+      progress: 1,
+    );
+    await tester.pump();
+    expect(find.textContaining('confirm the upload'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    active.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('previous post'), findsNothing);
+    expect(find.textContaining('processing your post'), findsOneWidget);
+    client.status = TikTokStatus.published;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('TikTok published your post.'), findsOneWidget);
+    expect(client.posts, hasLength(1));
+  });
+
+  testWidgets(
+    'two minutes of processing stop automatic checks and allow a single recheck',
+    (tester) async {
+      final client = _Client()..status = TikTokStatus.processing;
+      await _show(tester, client);
+      for (final seconds in [3, 6, 12, ...List.filled(6, 15), 8]) {
+        await tester.pump(Duration(seconds: seconds));
+        await tester.pump();
+      }
+      expect(find.textContaining('processing your post'), findsOneWidget);
+      expect(client.statusCalls, 10);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.textContaining('Automatic checks'), findsOneWidget);
+      expect(find.textContaining('does not cancel'), findsOneWidget);
+      expect(find.textContaining('duplicate'), findsOneWidget);
+      expect(find.text('Post to TikTok'), findsNothing);
+      await _tap(tester, 'Check post status');
+      await tester.pump(const Duration(minutes: 3));
+      expect(client.statusCalls, 11);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      client.status = TikTokStatus.published;
+      await _tap(tester, 'Check post status');
+      expect(find.text('TikTok published your post.'), findsOneWidget);
+      expect(client.posts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'reopening uses the remaining time and can dismiss during an outstanding poll',
+    (tester) async {
+      final client = _Client()
+        ..status = TikTokStatus.processing
+        ..processingRemaining = const Duration(seconds: 4);
+      await _show(tester, client);
+      final poll = client.nextPoll = Completer<TikTokStatus?>();
+      await tester.pump(const Duration(seconds: 3));
+      expect(client.statusCalls, 2);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await _tap(tester, 'Dismiss');
+      expect(client.dismissed, 1);
+      expect(find.text('Post to TikTok'), findsOneWidget);
+      poll.complete(TikTokStatus.processing);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 3));
+      expect(find.text('Post to TikTok'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(client.statusCalls, 3);
+      expect(client.posts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a final result arriving after checks pause still updates the drawer',
+    (tester) async {
+      final pending = Completer<TikTokStatus?>();
+      final client = _Client()
+        ..status = TikTokStatus.processing
+        ..processingRemaining = const Duration(seconds: 1)
+        ..nextPoll = pending;
+      await _show(tester, client);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Dismiss'), findsOneWidget);
+      pending.complete(TikTokStatus.published);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('TikTok published your post.'), findsOneWidget);
+      expect(find.text('Dismiss'), findsNothing);
+      expect(client.statusCalls, 1);
+    },
+  );
+
+  testWidgets('reopening after the deadline immediately offers manual checks', (
+    tester,
+  ) async {
+    final client = _Client()
+      ..status = TikTokStatus.processing
+      ..processingRemaining = Duration.zero;
+    await _show(tester, client, scale: 2);
+    await tester.pump(const Duration(minutes: 3));
+    expect(client.statusCalls, 0);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('Check post status'), findsOneWidget);
+    await _tap(tester, 'Dismiss');
+    expect(find.text('Post to TikTok'), findsOneWidget);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets(
+    'an unconfirmed upload and failed manual checks offer safe dismissal',
+    (tester) async {
+      final client = _Client()..status = TikTokStatus.uncertain;
+      await _show(tester, client);
+      expect(find.textContaining('confirm the upload'), findsOneWidget);
+      expect(find.textContaining('processing your post'), findsNothing);
+      await tester.pump(const Duration(minutes: 3));
+      expect(client.statusCalls, 1);
+      client.statusError = 'network_error';
+      await _tap(tester, 'Check post status');
+      expect(find.text('Check post status'), findsOneWidget);
+      expect(find.textContaining('duplicate'), findsOneWidget);
+      await _tap(tester, 'Dismiss');
+      expect(find.text('Post to TikTok'), findsOneWidget);
+      expect(client.posts, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a lost upload can be dismissed directly from the progress dialog',
+    (tester) async {
+      final client = _Client()..postError = 'network_error';
+      await _show(tester, client);
+      await _audience(tester);
+      await _tap(tester, 'Post to TikTok');
+      expect(find.text('Check post status'), findsOneWidget);
+      await _tap(tester, 'Dismiss');
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Post to TikTok'), findsOneWidget);
+      expect(client.dismissed, 1);
+      expect(client.posts, hasLength(1));
       expect(_post(tester).onTap, isNull);
     },
   );

@@ -55,11 +55,11 @@ void main() {
       expect(sink.uploaded, [1, 2, 3, 4, 5]);
       expect(sink.uploadAuth, isNull);
       expect(await client.pending(), TikTokStatus.published);
-      // At this boundary the backend deliberately picks a size below
-      // 32 MiB. Using a hard-coded PUT range would violate the contract.
+      // Use the server's plan and merge the remainder into the final PUT.
       const size = 64_000_001;
-      final modified = await sink.writeLargeClip(size: size, split: 32_000_000);
-      sink.uploadReplies.addAll([206, 201]);
+      const chunk = 8 << 20;
+      final modified = await sink.writeLargeClip(size: size, split: chunk);
+      sink.uploadReplies.addAll([...List.filled(6, 206), 201]);
       await HttpOverrides.runWithHttpOverrides(() async {
         expect(
           await publish(size: size, modifiedAt: modified),
@@ -67,8 +67,11 @@ void main() {
         );
       }, _LocalNetwork(sink.origin));
       expect(sink.parts.skip(1), [
-        ('bytes 0-31999999/64000001', 32_000_000, 10, 11),
-        ('bytes 32000000-64000000/64000001', 32_000_001, 12, 13),
+        ('bytes 0-8388607/64000001', chunk, 10, 11),
+        ('bytes 8388608-16777215/64000001', chunk, 12, 0),
+        for (var i = 2; i < 6; i++)
+          ('bytes ${i * chunk}-${(i + 1) * chunk - 1}/64000001', chunk, 0, 0),
+        ('bytes 50331648-64000000/64000001', 13_668_353, 0, 13),
       ]);
       expect(await client.pending(), TikTokStatus.published);
       await client.disconnect();
@@ -151,50 +154,47 @@ void main() {
     },
   );
 
-  test(
-    'restart restores the session and forgets the pending post',
-    () async {
-      final api = await _Api.start();
-      final store = _SessionStore();
-      final client = api.client(sessionStore: store);
-      await client.connect();
-      expect(store.value, isNotNull);
-      api.initError = (502, 'upstream_unavailable');
-      await expectLater(api.publish(client), _fails('upstream_unavailable'));
-      expect(await client.pending(), TikTokStatus.processing);
-      await expectLater(api.publish(client), _fails('pending_post'));
-      expect(await SharedPreferencesAsync().getAll(), isEmpty);
+  test('restart restores the session and forgets the pending post', () async {
+    final api = await _Api.start();
+    final store = _SessionStore();
+    final client = api.client(sessionStore: store);
+    await client.connect();
+    expect(store.value, isNotNull);
+    api.initError = (502, 'upstream_unavailable');
+    await expectLater(api.publish(client), _fails('upstream_unavailable'));
+    expect(await client.pending(), TikTokStatus.uncertain);
+    await expectLater(api.publish(client), _fails('pending_post'));
+    expect(await SharedPreferencesAsync().getAll(), isEmpty);
 
-      final other = DesktopTikTokClient.configured(
-        'https://other.invalid',
-        sessionStore: store,
-      )!;
-      expect(other.connected, isFalse);
-      final restarted = api.client(
-        sessionStore: store,
-        open: (_) async => fail('Restoring a session opened the browser'),
-      );
-      expect(restarted.connected, isTrue);
-      await restarted.connect();
-      await HttpOverrides.runWithHttpOverrides(
-        () => expectLater(restarted.creator(), _fails('network_error')),
-        _LocalNetwork(api.origin, offline: true),
-      );
-      expect(api.client(sessionStore: store).connected, isTrue);
-      expect((await restarted.creator()).username, 'creator');
-      expect(await restarted.pending(), isNull);
-      expect(api.exchanges, hasLength(1));
-      expect(api.posts, hasLength(1));
-      expect(api.uploaded, isEmpty);
+    final other = DesktopTikTokClient.configured(
+      'https://other.invalid',
+      sessionStore: store,
+    )!;
+    expect(other.connected, isFalse);
+    final restarted = api.client(
+      sessionStore: store,
+      open: (_) async => fail('Restoring a session opened the browser'),
+    );
+    expect(restarted.connected, isTrue);
+    await restarted.connect();
+    await HttpOverrides.runWithHttpOverrides(
+      () => expectLater(restarted.creator(), _fails('network_error')),
+      _LocalNetwork(api.origin, offline: true),
+    );
+    expect(api.client(sessionStore: store).connected, isTrue);
+    expect((await restarted.creator()).username, 'creator');
+    expect(await restarted.pending(), isNull);
+    expect(api.exchanges, hasLength(1));
+    expect(api.posts, hasLength(1));
+    expect(api.uploaded, isEmpty);
 
-      api.initError = null;
-      await HttpOverrides.runWithHttpOverrides(() async {
-        expect(await api.publish(restarted), TikTokStatus.processing);
-      }, _LocalNetwork(api.origin));
-      expect(api.posts, hasLength(2));
-      expect(await SharedPreferencesAsync().getAll(), isEmpty);
-    },
-  );
+    api.initError = null;
+    await HttpOverrides.runWithHttpOverrides(() async {
+      expect(await api.publish(restarted), TikTokStatus.processing);
+    }, _LocalNetwork(api.origin));
+    expect(api.posts, hasLength(2));
+    expect(await SharedPreferencesAsync().getAll(), isEmpty);
+  });
 
   test(
     'an old session cannot erase a newer account on authentication failure',
@@ -540,17 +540,240 @@ void main() {
     },
   );
 
+  test('416 advances only past a chunk TikTok confirms as received', () async {
+    const chunk = 8 << 20;
+    const size = 2 * chunk + 3;
+    final api = await _Api.start();
+    final client = api.client();
+    await client.connect();
+    final modified = await api.writeLargeClip(size: size, split: chunk);
+    api.chunkSize = chunk;
+    api.uploadReplies.addAll([416, 201]);
+    api.uploadedBytes = chunk;
+    await HttpOverrides.runWithHttpOverrides(() async {
+      expect(
+        await api.publish(client, size: size, modifiedAt: modified),
+        TikTokStatus.processing,
+      );
+    }, _LocalNetwork(api.origin));
+    expect(api.posts, hasLength(1));
+    expect(api.statusChecks, 1);
+    expect(api.parts, [
+      ('bytes 0-${chunk - 1}/$size', chunk, 10, 11),
+      ('bytes $chunk-${size - 1}/$size', chunk + 3, 12, 13),
+    ]);
+  });
+
   test('a partial response to the final PUT keeps the pending post', () async {
     final api = await _Api.start();
     final client = api.client();
     await client.connect();
     api.uploadReplies.add(206);
     await HttpOverrides.runWithHttpOverrides(() async {
-      await expectLater(api.publish(client), _fails('upload_failed'));
+      expect(await api.publish(client), TikTokStatus.uncertain);
     }, _LocalNetwork(api.origin));
     expect(api.parts, hasLength(1));
-    expect(await client.pending(), TikTokStatus.processing);
+    expect(api.statusChecks, 1);
+    expect(await client.pending(), TikTokStatus.uncertain);
     await expectLater(api.publish(client), _fails('pending_post'));
+  });
+
+  test(
+    'reopening follows a live PUT and shares the processing deadline',
+    () async {
+      final api = await _Api.start();
+      var now = DateTime.utc(2026);
+      final client = api.client(now: () => now);
+      await client.connect();
+      final verifying = Completer<void>();
+      client.transfer.addListener(() {
+        if (client.transfer.value?.phase == TikTokTransferPhase.verifying &&
+            !verifying.isCompleted) {
+          verifying.complete();
+        }
+      });
+      final release = api.holdPut = Completer<void>();
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final upload = api.publish(client);
+        expect(client.transfer.value?.phase, TikTokTransferPhase.initializing);
+        await verifying.future.timeout(const Duration(seconds: 5));
+        expect(client.transfer.value?.phase, TikTokTransferPhase.verifying);
+        final watching = client.pending();
+        client.dismissPending();
+        expect(client.hasPending, isTrue);
+        expect(api.statusChecks, 0);
+        release.complete();
+        expect(await upload, TikTokStatus.processing);
+        expect(await watching, TikTokStatus.processing);
+      }, _LocalNetwork(api.origin));
+      expect(client.transfer.value, isNull);
+      now = now.add(const Duration(seconds: 85));
+      expect(await client.pending(), TikTokStatus.processing);
+      expect(client.processingRemaining, const Duration(seconds: 35));
+      now = now.add(const Duration(minutes: 1));
+      expect(client.processingRemaining, Duration.zero);
+      expect(api.parts, hasLength(1));
+      expect(api.posts, hasLength(1));
+    },
+  );
+
+  test(
+    'reports a lost response without secrets and ignores a rejected report',
+    () async {
+      final api = await _Api.start();
+      final client = api.client();
+      await client.connect();
+      api.losePutResponse = true;
+      api.uploadedBytes = 2;
+      final report = api.report = Completer<Map<String, dynamic>>();
+      await HttpOverrides.runWithHttpOverrides(() async {
+        expect(await api.publish(client), TikTokStatus.uncertain);
+      }, _LocalNetwork(api.origin));
+      expect(await report.future.timeout(const Duration(seconds: 3)), {
+        'event': 'interrupted',
+        'confirmed_bytes': 2,
+        'retries': 0,
+        'transport_error': 'network_error',
+      });
+      expect(client.connected, isTrue);
+      expect(await client.pending(), TikTokStatus.uncertain);
+    },
+  );
+
+  for (final bytes in [null, 0, 2, 5, 9]) {
+    test(
+      'lost final response with uploaded_bytes=$bytes never replays the PUT',
+      () async {
+        final api = await _Api.start();
+        final client = api.client();
+        await client.connect();
+        api.losePutResponse = true;
+        api.uploadedBytes = bytes;
+        final phases = <TikTokTransferPhase>[];
+        client.transfer.addListener(() {
+          if (client.transfer.value case final state?) phases.add(state.phase);
+        });
+        await HttpOverrides.runWithHttpOverrides(() async {
+          expect(
+            await api.publish(client),
+            bytes == 5 ? TikTokStatus.processing : TikTokStatus.uncertain,
+          );
+        }, _LocalNetwork(api.origin));
+        expect(phases.last, TikTokTransferPhase.verifying);
+        expect(api.statusChecks, 1);
+        expect(api.posts, hasLength(1));
+        expect(api.parts, hasLength(1));
+        await expectLater(api.publish(client), _fails('pending_post'));
+        api.status = 'PUBLISH_COMPLETE';
+        expect(await client.pending(), TikTokStatus.published);
+        expect(client.hasPending, isFalse);
+      },
+    );
+  }
+
+  for (final code in [403, 404, 416]) {
+    test(
+      'HTTP $code with missing progress only checks the existing post',
+      () async {
+        final api = await _Api.start();
+        final client = api.client();
+        await client.connect();
+        api.uploadReplies.add(code);
+        await HttpOverrides.runWithHttpOverrides(() async {
+          expect(await api.publish(client), TikTokStatus.uncertain);
+        }, _LocalNetwork(api.origin));
+        expect(api.statusChecks, 1);
+        expect(api.posts, hasLength(1));
+        expect(api.parts, hasLength(1));
+        client.dismissPending();
+        expect(await client.pending(), isNull);
+        expect(client.connected, isTrue);
+      },
+    );
+  }
+
+  test('a late result after dismissal cannot clear a new attempt', () async {
+    final api = await _Api.start();
+    final client = api.client();
+    await client.connect();
+    api.initError = (502, 'upstream_unavailable');
+    await expectLater(api.publish(client), _fails('upstream_unavailable'));
+    final started = api.checkStarted = Completer<void>();
+    final release = api.holdCheck = Completer<void>();
+    final oldCheck = client.pending();
+    await started.future;
+    client.dismissPending();
+    await expectLater(api.publish(client), _fails('upstream_unavailable'));
+    api.status = 'PUBLISH_COMPLETE';
+    release.complete();
+    await expectLater(oldCheck, _fails('status_expired'));
+    expect(client.hasPending, isTrue);
+    expect(api.posts, hasLength(2));
+    expect(api.posts.first['attempt_id'], isNot(api.posts.last['attempt_id']));
+  });
+
+  test(
+    'offline recovery retries status before sending a confirmed range',
+    () async {
+      final api = await _Api.start();
+      final delays = <Duration>[];
+      final transport = TikTokTransport(
+        api.origin,
+        delay: (value) async => delays.add(value),
+      );
+      final network = _LocalNetwork(api.origin)..refusedPuts = 1;
+      var checks = 0;
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final result = await transport.upload(
+          api.uploadUrl,
+          file: api.file,
+          modified: api.modified,
+          size: 5,
+          chunkSize: 5,
+          checkStatus: () async {
+            expect(network.urls, hasLength(1));
+            if (++checks == 1) throw const TikTokException('network_error');
+            return (status: TikTokStatus.uncertain, uploadedBytes: 0);
+          },
+        );
+        expect(result, TikTokStatus.processing);
+      }, network);
+      expect(checks, 2);
+      expect(delays.map((d) => d.inSeconds), [2, 5]);
+      expect(network.urls, hasLength(2));
+      expect(api.parts, hasLength(1));
+    },
+  );
+
+  test('5xx retries the same range three times with bounded backoff', () async {
+    final api = await _Api.start();
+    api.uploadReplies.addAll([503, 502, 500, 503]);
+    final delays = <Duration>[];
+    final retries = <int>[];
+    final transport = TikTokTransport(
+      api.origin,
+      delay: (value) async => delays.add(value),
+    );
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final result = await transport.upload(
+        api.uploadUrl,
+        file: api.file,
+        modified: api.modified,
+        size: 5,
+        chunkSize: 5,
+        onTransfer: (state) {
+          if (state.phase == TikTokTransferPhase.reconnecting) {
+            retries.add(state.retry);
+          }
+        },
+        checkStatus: () async =>
+            (status: TikTokStatus.uncertain, uploadedBytes: 0),
+      );
+      expect(result, TikTokStatus.uncertain);
+    }, _LocalNetwork(api.origin));
+    expect(delays.map((d) => d.inSeconds), [2, 5, 10]);
+    expect(retries, [1, 2, 3]);
+    expect(api.parts.map((p) => p.$1), List.filled(4, 'bytes 0-4/5'));
   });
 
   test(
@@ -570,7 +793,7 @@ void main() {
       await client.disconnect();
       api.account = 'original';
       await client.connect();
-      expect(await client.pending(), TikTokStatus.processing);
+      expect(await client.pending(), TikTokStatus.uncertain);
       await expectLater(api.publish(client), _fails('pending_post'));
       api.status = 'FAILED';
       expect(await client.pending(), TikTokStatus.failed);
@@ -597,7 +820,7 @@ void main() {
       expect(store.value, isNull);
       api.statusError = null;
       await client.connect();
-      expect(await client.pending(), TikTokStatus.processing);
+      expect(await client.pending(), TikTokStatus.uncertain);
       await expectLater(api.publish(client), _fails('pending_post'));
       api.status = 'FAILED';
       api.reason = 'spam_risk_text';
@@ -683,7 +906,7 @@ void main() {
     await expectLater(client.disconnect(), _fails('service_unavailable'));
     expect(client.connected, isTrue);
     expect(api.client(sessionStore: store).connected, isTrue);
-    expect(await client.pending(), TikTokStatus.processing);
+    expect(await client.pending(), TikTokStatus.uncertain);
     api.logoutFailure = false;
     await client.disconnect();
     expect(store.value, isNull);
@@ -834,6 +1057,13 @@ class _Api {
   int? length;
   bool revoked = false;
   String status = 'PROCESSING_UPLOAD';
+  int statusChecks = 0;
+  int? uploadedBytes;
+  bool losePutResponse = false;
+  Completer<void>? holdPut;
+  Completer<void>? checkStarted;
+  Completer<void>? holdCheck;
+  Completer<Map<String, dynamic>>? report;
   (int, String)? initError;
   (int, String)? statusError;
   String? reason;
@@ -951,6 +1181,11 @@ class _Api {
       expect(auth, isNull);
       expect(type, 'video/mp4');
       parts.add((range, received, first, last));
+      await holdPut?.future;
+      if (losePutResponse) {
+        (await response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
       response.statusCode = uploadReplies.isEmpty
           ? 201
           : uploadReplies.removeAt(0);
@@ -988,13 +1223,25 @@ class _Api {
           if (chunkSize != null) 'chunk_size': chunkSize,
         });
       }
+    } else if (report != null &&
+        posts.isNotEmpty &&
+        route == 'POST /v1/posts/${posts.last['attempt_id']}/progress') {
+      report!.complete(await body());
+      response.statusCode = 401;
     } else if (posts.isNotEmpty &&
         route == 'GET /v1/posts/${posts.last['attempt_id']}') {
+      statusChecks++;
+      checkStarted?.complete();
+      await holdCheck?.future;
       if (statusError case (final code, final error)) {
         response.statusCode = code;
         send({'error': error});
       } else {
-        send({'status': status, 'fail_reason': reason});
+        send({
+          'status': status,
+          'fail_reason': reason,
+          if (uploadedBytes != null) 'uploaded_bytes': uploadedBytes,
+        });
       }
     } else {
       response.statusCode = 404;
@@ -1010,6 +1257,7 @@ class _LocalNetwork extends HttpOverrides {
   final Uri origin;
   final bool offline;
   final urls = <Uri>[];
+  int refusedPuts = 0;
 
   @override
   HttpClient createHttpClient(SecurityContext? context) =>
@@ -1039,6 +1287,10 @@ class _LocalClient implements HttpClient {
   @override
   Future<HttpClientRequest> putUrl(Uri url) {
     network.urls.add(url);
+    if (network.refusedPuts > 0) {
+      network.refusedPuts--;
+      throw const SocketException('Offline');
+    }
     return inner.putUrl(
       network.origin.replace(path: url.path, query: url.query),
     );

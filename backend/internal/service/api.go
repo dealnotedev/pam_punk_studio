@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"regexp"
@@ -34,6 +35,7 @@ type API struct {
 	key      string
 	audited  bool
 	now      func() time.Time
+	logger   *slog.Logger
 	// Bound parallel upstream requests and serialize refresh, disconnect
 	// and publishing for the same account. Never lock across a video upload.
 	slots  chan struct{}
@@ -47,7 +49,7 @@ type fields map[string]string
 func New(store *Store, provider Provider, clientKey string, audited bool) *API {
 	a := &API{
 		store: store, provider: provider, key: clientKey, audited: audited,
-		now: time.Now, slots: make(chan struct{}, 12), mux: http.NewServeMux(),
+		now: time.Now, logger: slog.Default(), slots: make(chan struct{}, 12), mux: http.NewServeMux(),
 	}
 	a.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if a.store.db.PingContext(r.Context()) != nil {
@@ -62,6 +64,7 @@ func New(store *Store, provider Provider, clientKey string, audited bool) *API {
 	a.mux.HandleFunc("GET /v1/creator", a.auth(a.creator))
 	a.mux.HandleFunc("POST /v1/posts", a.auth(a.start))
 	a.mux.HandleFunc("GET /v1/posts/{attempt}", a.auth(a.status))
+	a.mux.HandleFunc(progressPattern, a.auth(a.progress))
 	return a
 }
 
@@ -215,6 +218,12 @@ func (a *API) auth(next func(http.ResponseWriter, *http.Request, session)) http.
 		v, err := a.store.lookup(bearer, a.now())
 		if err != nil {
 			authError(w, err)
+			return
+		}
+		// Desktop reports only read the session and attempt. They must
+		// never rotate tokens or hold the account lock while reading a body.
+		if r.Pattern == progressPattern {
+			next(w, r, v)
 			return
 		}
 		unlock := a.lock(v.account)

@@ -12,6 +12,7 @@ import (
 const (
 	SelfOnly         = "SELF_ONLY"
 	PublicToEveryone = "PUBLIC_TO_EVERYONE"
+	MaxVideoSize     = 4_000_000_000
 )
 
 type Creator struct {
@@ -42,8 +43,9 @@ type Upload struct {
 }
 
 type Result struct {
-	Status     string `json:"status"`
-	FailReason string `json:"fail_reason,omitempty"`
+	Status        string `json:"status"`
+	FailReason    string `json:"fail_reason,omitempty"`
+	UploadedBytes *int64 `json:"uploaded_bytes,omitempty"`
 }
 
 func (c *Client) publish(ctx context.Context, path, accessToken string, request, response any) error {
@@ -89,7 +91,7 @@ func (c *Client) CreatorInfo(ctx context.Context, accessToken string) (Creator, 
 
 // The service separately checks audit status, consent and fresh creator permissions.
 func (post Post) ValidForUpload(size int64) bool {
-	if size <= 0 || size > 4_000_000_000 || len(utf16.Encode([]rune(post.Title))) > 2200 {
+	if size <= 0 || size > MaxVideoSize || len(utf16.Encode([]rune(post.Title))) > 2200 {
 		return false
 	}
 	switch post.PrivacyLevel {
@@ -102,14 +104,13 @@ func (post Post) ValidForUpload(size int64) bool {
 	}
 }
 
-// UploadChunkSize is shared by video/init and the desktop response. Use a
-// single PUT through 64 MB. Larger files need at least two chunks even in
-// the gap between 64 decimal MB and 64 MiB.
+// UploadChunkSize is shared by video/init and the desktop response.
+// Larger files use 8 MiB chunks with the remainder in the last PUT.
 func UploadChunkSize(size int64) int64 {
-	if size <= 64_000_000 {
+	if size <= 16<<20 {
 		return size
 	}
-	return min(32<<20, size/2)
+	return 8 << 20
 }
 
 func (c *Client) Init(ctx context.Context, accessToken string, post Post, size int64) (Upload, error) {
@@ -152,6 +153,10 @@ func (c *Client) Status(ctx context.Context, accessToken, publishID string) (Res
 	var result Result
 	if err := c.publish(ctx, "status/fetch/", accessToken, map[string]string{"publish_id": publishID}, &result); err != nil {
 		return Result{}, err
+	}
+	// Missing or impossible progress must not hide the publication outcome.
+	if n := result.UploadedBytes; n != nil && (*n < 0 || *n > MaxVideoSize) {
+		result.UploadedBytes = nil
 	}
 	switch result.Status {
 	case "PROCESSING_UPLOAD", "PUBLISH_COMPLETE":

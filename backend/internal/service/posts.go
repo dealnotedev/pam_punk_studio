@@ -55,6 +55,7 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 
 	creator, err := a.provider.CreatorInfo(r.Context(), v.Access)
 	if err != nil {
+		a.logUploadError(v, q.Attempt, "creator_error", err)
 		upstream(w, err)
 		return
 	}
@@ -79,8 +80,12 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 		return
 	}
 
+	chunkSize := tiktok.UploadChunkSize(q.Size)
+	a.uploadLog(v, q.Attempt).Info("tiktok_upload", "event", "init", "video_size", q.Size,
+		"chunk_size", chunkSize, "chunk_count", q.Size/chunkSize)
 	upload, err := a.provider.Init(r.Context(), v.Access, q.Info, q.Size)
 	if err != nil {
+		a.logUploadError(v, q.Attempt, "init_error", err)
 		// No bytes could be sent without a signed URL. Retain the ID so
 		// resending this request cannot cause another initialization.
 		if a.store.finish(v.account, q.Attempt, tiktok.Result{Status: "FAILED", FailReason: tiktok.ErrorCode(err)}) != nil {
@@ -96,7 +101,7 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 	}
 	reply(w, 200, map[string]any{
 		"upload_url": upload.UploadURL,
-		"chunk_size": tiktok.UploadChunkSize(q.Size),
+		"chunk_size": chunkSize,
 	})
 }
 
@@ -122,11 +127,14 @@ func (a *API) status(w http.ResponseWriter, r *http.Request, v session) {
 	if post.publishID == "" {
 		// Init holds this account's lock until the ID has been committed.
 		// An empty ID here means an interrupted init, never a handed-out URL.
-		reply(w, 200, tiktok.Result{Status: "FAILED", FailReason: "initialization_interrupted"})
+		result := tiktok.Result{Status: "FAILED", FailReason: "initialization_interrupted"}
+		a.logStatus(v, id, result)
+		reply(w, 200, result)
 		return
 	}
 	result, err := a.provider.Status(r.Context(), v.Access, post.publishID)
 	if err != nil {
+		a.logUploadError(v, id, "status_error", err)
 		if tiktok.ErrorCode(err) == "invalid_publish_id" && a.now().Unix()-post.created >= int64(uploadLifetime.Seconds()) {
 			result = tiktok.Result{Status: "FAILED", FailReason: "upload_expired"}
 		} else {
@@ -134,6 +142,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request, v session) {
 			return
 		}
 	}
+	a.logStatus(v, id, result)
 	if result.Status == "PUBLISH_COMPLETE" || result.Status == "FAILED" {
 		if a.store.finish(v.account, id, result) != nil {
 			internal(w)

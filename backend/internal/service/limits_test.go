@@ -59,6 +59,7 @@ func TestRateLimitsAreIndependent(t *testing.T) {
 		count, status int
 	}{
 		{"POST", "/v1/session", 30, 415},
+		{"POST", progressPath, 60, 401},
 		{"GET", "/v1/creator", 120, 401},
 		{"GET", "/v1/config", 60, 200},
 	} {

@@ -29,13 +29,36 @@ flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=http://127
 2. Trim a short original clip. Open **Export**, choose **TikTok** under **Export profile**, then select **Connect TikTok**. Authorize the two requested scopes in the browser. The desktop redirect registered in Login Kit must be `http://127.0.0.1:*/callback/` with the trailing slash.
 3. Preview the selection in the editor and check the connected creator. Enter an optional caption, choose **Only me**, set interactions and complete any AI or brand disclosures. Review the **Music Usage Confirmation** link. **Post to TikTok** authorizes a real post to that account. The app encodes locally, rechecks the creator and MP4, then uploads automatically if the checks pass. Cancelling during encoding stops the post.
 4. Follow encoding, upload and processing in the same dialog. While the app is running, reopen **Export → TikTok** and sign in with the same account if prompted. Checking status never starts another upload. After a restart or if the result is uncertain, check TikTok before posting again.
-5. **Disconnect** revokes access and deletes that account's server records upon success. Closing the editor ends the local service and discards the desktop session. It does not retract uploads.
+5. **Disconnect** revokes access and deletes that account's database records upon success. Closing the editor ends the local service and discards the desktop session. It does not retract uploads.
 
 The launcher uses Windows DPAPI for a random database encryption key in `%LOCALAPPDATA%\Pam Punk Studio\TikTok Sandbox`. Never ship the local service, credentials, keys or database with the desktop release. Use an HTTPS service for all distributed builds.
 
 ### Video transfers
 
-Deploy the updated service before distributing a desktop build that sends large videos. The service accepts video metadata up to 4,000,000,000 bytes and checks the creator's current duration limit. It returns the signed upload URL and the same `chunk_size` used to initialize the upload. Windows sends one PUT through 64 MB. Above that it sends sequential PUTs of up to 32 MiB each, adding any remainder to the last one. Only a 5xx response retries a chunk, up to twice, using the same upload URL and byte range. See TikTok's [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide).
+Deploy the service first, then distribute the desktop update. The service selects the chunk size, forwards TikTok's optional `uploaded_bytes` and accepts [upload diagnostics](#upload-diagnostics). This update requires no database migration. During rollout, the desktop honors the service's negotiated chunk size and can continue without diagnostic reports.
+
+The service checks the creator's duration limit and accepts metadata for files up to 4,000,000,000 bytes. It returns the signed upload URL and the same `chunk_size` used for initialization. Windows sends a single PUT for files up to 16 MiB. Larger files use sequential 8 MiB chunks, with any remainder added to the last PUT. For example, a 21 MiB file uses an 8 MiB PUT followed by a 13 MiB PUT. See TikTok's [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide).
+
+Each [PUT](../lib/src/tiktok/upload_chunk.dart) allows 12 seconds to connect, 45 seconds without byte progress and 30 seconds to receive response headers after sending the body. All attempts share a one-hour upload window. The [desktop transport](../lib/src/tiktok/client_transport.dart) can retry the same range after 2, 5 and 10 seconds within that window.
+
+- HTTP 5xx permits retrying the same range. HTTP 206 acknowledges an intermediate chunk and HTTP 201 acknowledges the final chunk.
+- After a network interruption, timeout or HTTP 416, check TikTok's byte count. An exact match at the start of the range can allow a retry. A match at the end of an intermediate range allows the next chunk. A missing count or a partial range gives no safe retry point.
+- If the final body may have reached TikTok and the response was lost, do not replay it. Check the post status. Only `PUBLISH_COMPLETE` confirms publication.
+
+### Upload diagnostics
+
+The service writes structured `tiktok_upload` events. Group events by the pseudonymous `attempt` value and use `observed_at` (UTC) to measure time between observations. For the hosted systemd unit, inspect recent events with `journalctl --user -u pam-tiktok.service --since "30 minutes ago" -g tiktok_upload`.
+
+| Event | What it records |
+| --- | --- |
+| `init` | `video_size`, `chunk_size` in bytes and `chunk_count` before contacting TikTok |
+| `progress`, `retry`, `completed`, `interrupted` | Desktop reports with cumulative `retries`, plus `confirmed_bytes`, PUT `http_status` and `transport_error` when available |
+| `status` | Publication `status`, optional `uploaded_bytes` and `fail_reason` |
+| `creator_error`, `init_error`, `status_error` | Service error code in `error` and the upstream `http_status` when available |
+
+The authenticated [`POST /v1/posts/{attempt}/progress`](internal/service/diagnostics.go) endpoint accepts reports for that account's initialized uploads. The desktop sends routine progress at most once every 10 seconds, with a 5-second request timeout. These reports are best effort and can arrive out of order. A `completed` report marks the transfer only. Compare `uploaded_bytes` with `video_size` to distinguish partial receipt from processing. A missing value means unknown.
+
+The events omit tokens, raw account, attempt and publication IDs, signed URLs, video and captions. Keep request paths out of proxy logs because they contain raw attempt IDs. Diagnostic events follow the host's system journal retention policy, separate from the 48-hour SQLite attempt lifetime.
 
 ### If TikTok requires a private account
 
@@ -96,4 +119,4 @@ go test -count=1 -timeout 3m -run TestDesktopContract ./internal/service
 Remove-Item Env:PAM_TEST_DESKTOP
 ```
 
-Run `flutter test --no-pub test/tiktok_client_test.dart test/tiktok_post_panel_test.dart test/export_result_sheet_test.dart` from the project root. To test Windows Credential Manager, run `flutter test --no-pub --dart-define=PAM_TEST_WINDOWS_VAULT=true test/windows_tiktok_session_store_test.dart`. This opt-in test creates and deletes a synthetic entry for a unique `.invalid` origin. See the [review checklist](../docs/tiktok-direct-post.md) before submitting anything for approval.
+Run `flutter test --no-pub test/upload_chunk_test.dart test/tiktok_client_test.dart test/tiktok_post_panel_test.dart test/export_result_sheet_test.dart` from the project root. To test Windows Credential Manager, run `flutter test --no-pub --dart-define=PAM_TEST_WINDOWS_VAULT=true test/windows_tiktok_session_store_test.dart`. This opt-in test creates and deletes a synthetic entry for a unique `.invalid` origin. See the [review checklist](../docs/tiktok-direct-post.md) before submitting anything for approval.

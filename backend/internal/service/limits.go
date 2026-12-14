@@ -12,7 +12,9 @@ import (
 const (
 	exchangeRoute = iota
 	accountRoute
+	progressRoute
 	otherRoute
+	routeCount
 	maxTrackedClients = 2048
 	maxExchanges      = 120
 )
@@ -22,7 +24,7 @@ const (
 type rateLimits struct {
 	mu        sync.Mutex
 	until     time.Time
-	clients   map[netip.Addr][3]uint16
+	clients   map[netip.Addr][routeCount]uint16
 	exchanges int
 }
 
@@ -49,7 +51,7 @@ func clientIP(r *http.Request) netip.Addr {
 func (l *rateLimits) resetIfExpired(now time.Time) {
 	if !now.Before(l.until) {
 		l.until = now.Add(time.Minute)
-		l.clients = make(map[netip.Addr][3]uint16)
+		l.clients = make(map[netip.Addr][routeCount]uint16)
 		l.exchanges = 0
 	}
 }
@@ -60,6 +62,9 @@ func (l *rateLimits) allowRequest(r *http.Request, now time.Time) bool {
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/session":
 		bucket, ceiling = exchangeRoute, 30
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/posts/") && strings.HasSuffix(r.URL.Path, "/progress"):
+		// Diagnostic bursts must not exhaust the budget for real posts and polls.
+		bucket = progressRoute
 	case r.URL.Path == "/v1/creator" || r.URL.Path == "/v1/posts" ||
 		strings.HasPrefix(r.URL.Path, "/v1/posts/") ||
 		(r.Method == http.MethodDelete && r.URL.Path == "/v1/session"):
