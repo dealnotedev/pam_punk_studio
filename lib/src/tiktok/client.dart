@@ -3,9 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../platform/windows/tiktok_session_store.dart';
 import 'client_transport.dart';
 import 'desktop_login.dart';
@@ -142,7 +139,7 @@ abstract interface class TikTokClient {
   Future<TikTokCreator> creator();
   Future<void> openLink(Uri uri);
 
-  /// Poll the last attempt, even after reconnecting or restarting the app.
+  /// Poll this account's last attempt from the current app run.
   /// A terminal result is returned once. No video is sent by this method.
   Future<TikTokStatus?> pending();
 
@@ -220,6 +217,8 @@ final class DesktopTikTokClient implements TikTokClient {
   bool _sessionSaveFailed = false;
   bool _disconnecting = false;
   bool _publishing = false;
+  // Keep attempts across sign-in renewals for the lifetime of this client.
+  final _pendingByAccount = <String, String>{};
   Future<TikTokStatus?>? _poll;
 
   @override
@@ -303,7 +302,7 @@ final class DesktopTikTokClient implements TikTokClient {
     try {
       await _authorized(session, 'DELETE', '/v1/session');
       final removed = _forget(session);
-      await session.remember(null);
+      _pendingByAccount.remove(session.account);
       if (!removed) throw const TikTokException('session_cleanup_failed');
     } finally {
       _disconnecting = false;
@@ -352,7 +351,7 @@ final class DesktopTikTokClient implements TikTokClient {
   }
 
   Future<TikTokStatus?> _status(TikTokSession session) async {
-    final attempt = await session.attempt();
+    final attempt = _pendingByAccount[session.account];
     if (attempt == null) return null;
     final Map<String, dynamic> data;
     try {
@@ -360,7 +359,7 @@ final class DesktopTikTokClient implements TikTokClient {
     } on TikTokException catch (error) {
       if (error.code != 'not_found' || error.httpStatus != 404) rethrow;
       // The request never arrived, or the server's retention period elapsed.
-      await session.remember(null);
+      _pendingByAccount.remove(session.account);
       throw const TikTokException('status_expired', terminal: true);
     }
     final status = switch (data['status']) {
@@ -376,7 +375,9 @@ final class DesktopTikTokClient implements TikTokClient {
         data['fail_reason'] == 'auth_removed') {
       _forget(session);
     }
-    if (status != TikTokStatus.processing) await session.remember(null);
+    if (status != TikTokStatus.processing) {
+      _pendingByAccount.remove(session.account);
+    }
     if (status == TikTokStatus.failed) {
       final reason = switch (data['fail_reason']) {
         'file_format_check_failed' ||
@@ -420,16 +421,16 @@ final class DesktopTikTokClient implements TikTokClient {
         durationMs <= 0) {
       throw const TikTokException('invalid_media');
     }
+    if (_pendingByAccount.containsKey(session.account)) {
+      throw const TikTokException('pending_post');
+    }
     _publishing = true;
     try {
-      if (await session.attempt() != null) {
-        throw const TikTokException('pending_post');
-      }
       final file = File(path);
       await TikTokTransport.checkFile(file, size, modified);
       final attempt = _attemptId();
-      // Persist before init so a lost HTTP response cannot start a second post.
-      await session.remember(attempt);
+      // Track the attempt before initialization in case the response is lost.
+      _pendingByAccount[session.account] = attempt;
       final Map<String, dynamic> response;
       try {
         response = await _authorized(
@@ -450,7 +451,7 @@ final class DesktopTikTokClient implements TikTokClient {
             status < 500 &&
             status != 408 &&
             error.code != 'duplicate_attempt') {
-          await session.remember(null);
+          _pendingByAccount.remove(session.account);
         }
         rethrow;
       }
@@ -469,7 +470,9 @@ final class DesktopTikTokClient implements TikTokClient {
         );
       } on TikTokException catch (error) {
         // A local read failure cannot have provided the complete PUT body.
-        if (error.code == 'file_changed') await session.remember(null);
+        if (error.code == 'file_changed') {
+          _pendingByAccount.remove(session.account);
+        }
         rethrow;
       }
       return TikTokStatus.processing;
@@ -488,36 +491,4 @@ String _required(Map<String, dynamic> data, String field) {
 String _attemptId() {
   final random = Random.secure();
   return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
-}
-
-// The attempt reference must survive reauthentication for this account.
-// Only this non-secret reference belongs in preferences.
-extension _PendingPost on TikTokSession {
-  String get key =>
-      'tiktok_pending_${sha256.convert(utf8.encode('${origin.origin}/$account'))}';
-
-  Future<String?> attempt() async {
-    try {
-      final value = await SharedPreferencesAsync().getString(key);
-      if (value == null || RegExp(r'^[A-Za-z0-9_-]{32}$').hasMatch(value)) {
-        return value;
-      }
-    } catch (_) {
-      throw const TikTokException('storage_error');
-    }
-    throw const TikTokException('storage_error');
-  }
-
-  Future<void> remember(String? id) async {
-    try {
-      final preferences = SharedPreferencesAsync();
-      if (id == null) {
-        await preferences.remove(key);
-      } else {
-        await preferences.setString(key, id);
-      }
-    } catch (_) {
-      throw const TikTokException('storage_error');
-    }
-  }
 }

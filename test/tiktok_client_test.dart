@@ -152,16 +152,18 @@ void main() {
   );
 
   test(
-    'restart recovers the session and pending post for the same API',
+    'restart restores the session and forgets the pending post',
     () async {
       final api = await _Api.start();
       final store = _SessionStore();
       final client = api.client(sessionStore: store);
       await client.connect();
       expect(store.value, isNotNull);
-      expect(await SharedPreferencesAsync().getAll(), isEmpty);
       api.initError = (502, 'upstream_unavailable');
       await expectLater(api.publish(client), _fails('upstream_unavailable'));
+      expect(await client.pending(), TikTokStatus.processing);
+      await expectLater(api.publish(client), _fails('pending_post'));
+      expect(await SharedPreferencesAsync().getAll(), isEmpty);
 
       final other = DesktopTikTokClient.configured(
         'https://other.invalid',
@@ -180,11 +182,17 @@ void main() {
       );
       expect(api.client(sessionStore: store).connected, isTrue);
       expect((await restarted.creator()).username, 'creator');
-      expect(await restarted.pending(), TikTokStatus.processing);
-      await expectLater(api.publish(restarted), _fails('pending_post'));
+      expect(await restarted.pending(), isNull);
       expect(api.exchanges, hasLength(1));
       expect(api.posts, hasLength(1));
       expect(api.uploaded, isEmpty);
+
+      api.initError = null;
+      await HttpOverrides.runWithHttpOverrides(() async {
+        expect(await api.publish(restarted), TikTokStatus.processing);
+      }, _LocalNetwork(api.origin));
+      expect(api.posts, hasLength(2));
+      expect(await SharedPreferencesAsync().getAll(), isEmpty);
     },
   );
 
@@ -546,25 +554,26 @@ void main() {
   });
 
   test(
-    'uncertain initialization survives restart and is scoped to the creator',
+    'an uncertain attempt stays with its creator across sign-ins in one run',
     () async {
       final api = await _Api.start();
       api.initError = (502, 'upstream_unavailable');
       final client = api.client();
       await client.connect();
       await expectLater(api.publish(client), _fails('upstream_unavailable'));
+      api.statusError = (401, 'unauthorized');
+      await expectLater(client.pending(), _fails('unauthorized'));
+      api.statusError = null;
       api.account = 'another';
-      final other = api.client();
-      await other.connect();
-      expect(await other.pending(), isNull);
+      await client.connect();
+      expect(await client.pending(), isNull);
+      await client.disconnect();
       api.account = 'original';
-      final restarted = api.client();
-      expect(restarted.connected, isFalse);
-      await restarted.connect();
-      expect(await restarted.pending(), TikTokStatus.processing);
-      await expectLater(api.publish(restarted), _fails('pending_post'));
+      await client.connect();
+      expect(await client.pending(), TikTokStatus.processing);
+      await expectLater(api.publish(client), _fails('pending_post'));
       api.status = 'FAILED';
-      expect(await restarted.pending(), TikTokStatus.failed);
+      expect(await client.pending(), TikTokStatus.failed);
       expect(api.posts, hasLength(1));
       expect(api.uploaded, isEmpty);
     },
@@ -656,12 +665,11 @@ void main() {
     await expectLater(api.publish(client), _fails('upstream_unavailable'));
     api.status = 'FAILED';
     api.reason = 'auth_removed';
-    final restarted = api.client(sessionStore: store);
-    await expectLater(restarted.pending(), _fails('unauthorized'));
-    expect(restarted.connected, isFalse);
+    await expectLater(client.pending(), _fails('unauthorized'));
+    expect(client.connected, isFalse);
     expect(store.value, isNull);
-    await restarted.connect();
-    expect(await restarted.pending(), isNull);
+    await client.connect();
+    expect(await client.pending(), isNull);
   });
 
   test('failed revocation can be retried and only successful logout forgets the attempt', () async {
@@ -674,14 +682,14 @@ void main() {
     api.logoutFailure = true;
     await expectLater(client.disconnect(), _fails('service_unavailable'));
     expect(client.connected, isTrue);
-    final restarted = api.client(sessionStore: store);
-    expect(await restarted.pending(), TikTokStatus.processing);
+    expect(api.client(sessionStore: store).connected, isTrue);
+    expect(await client.pending(), TikTokStatus.processing);
     api.logoutFailure = false;
-    await restarted.disconnect();
+    await client.disconnect();
     expect(store.value, isNull);
     expect(api.client(sessionStore: store).connected, isFalse);
-    await restarted.connect();
-    expect(await restarted.pending(), isNull);
+    await client.connect();
+    expect(await client.pending(), isNull);
   });
 
   test(

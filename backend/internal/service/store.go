@@ -123,7 +123,7 @@ func (v session) aad() []byte {
 }
 
 // Only one active desktop session per account. Reconnecting keeps the user's
-// attempt history so the app can reconcile an upload after a restart.
+// attempt history so the app can check an upload after signing in again.
 func (s *Store) save(v session) error {
 	clear, err := json.Marshal(v.credentials)
 	if err != nil {

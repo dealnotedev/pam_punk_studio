@@ -82,7 +82,7 @@ Check the connected account in the editor. Pam Punk Studio saves your session in
 
 Preview the selection in the editor. In the export panel, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. Third-party promotions require **Everyone** or **Friends** and are unavailable with **Only me**. Review the linked policies above **Post to TikTok**.
 
-Choose **Post to TikTok** once to save the MP4 in your export folder and automatically upload it to TikTok after conversion. The same dialog shows encoding progress, upload progress and post status. If you lose the connection, reopen **Export → TikTok** to check the previous attempt before posting again.
+Choose **Post to TikTok** once to save the MP4 in your export folder and automatically upload it to TikTok after conversion. The same dialog shows encoding progress, upload progress and post status. While the app is running, you can reopen **Export → TikTok** to check a pending post. Restarting the app clears that information. If you’re unsure whether the post went through, check your TikTok profile before posting again.
 
 The service processes your caption and settings and keeps encrypted account credentials for the session. The video travels directly from your PC to TikTok. See the [implementation and release checklist](docs/tiktok-direct-post.md) for testing and approval status.
 

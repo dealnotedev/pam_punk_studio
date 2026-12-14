@@ -156,7 +156,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     _timer?.cancel();
     _pollSeconds = 3;
     try {
-      // Reconcile a previous upload even when the session was restored.
+      // Check for a previous upload before offering another post.
       final status = await _client.pending();
       if (!mounted) return;
       if (status != null) {
@@ -498,7 +498,6 @@ String _localizedError(AppLocalizations l10n, String code) => switch (code) {
   'invalid_request' || 'invalid_param' => l10n.tiktokRejected,
   'spam_risk_text' => l10n.tiktokCaptionRejected,
   'status_expired' => l10n.tiktokStatusExpired,
-  'storage_error' => l10n.tiktokStorage,
   'session_cleanup_failed' => l10n.tiktokSessionCleanupFailed,
   _ => l10n.tiktokUnavailable,
 };
