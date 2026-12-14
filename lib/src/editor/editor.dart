@@ -1433,6 +1433,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 absorbing: _startingExport || _exporting,
                 child: TikTokExportOptions(
                   key: ValueKey(_postRevision),
+                  settings: _settings,
                   client: client!,
                   draft: _draft,
                   duration: duration,

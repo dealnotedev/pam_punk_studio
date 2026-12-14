@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
@@ -19,6 +21,16 @@ import 'updates/update_service.dart';
 
 Future<void> runPamPunkStudio(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    for (final entry in const {
+      'Chakra Petch': 'assets/fonts/chakra_petch/OFL.txt',
+      'Noto Color Emoji': 'assets/fonts/noto_emoji/OFL.txt',
+      'Unicode Emoji and CLDR': 'assets/emoji/LICENSE.txt',
+    }.entries) {
+      final license = await rootBundle.loadString(entry.value);
+      yield LicenseEntryWithLineBreaks([entry.key], license);
+    }
+  });
   MediaKit.ensureInitialized();
   final pendingSettings = AppSettings.load();
 

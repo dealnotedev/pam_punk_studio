@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
+import '../app/app_settings.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/punk_dropdown.dart';
+import '../app/ui/punk_emoji_picker.dart';
 import '../app/ui/punk_text_field.dart';
 import '../app/ui/punk_toggle.dart';
 import '../app/ui/themes.dart';
@@ -53,6 +57,7 @@ final class TikTokDraft {
 class TikTokPostForm extends StatefulWidget {
   const TikTokPostForm({
     super.key,
+    required this.settings,
     required this.creator,
     required this.draft,
     required this.duration,
@@ -61,6 +66,7 @@ class TikTokPostForm extends StatefulWidget {
     required this.onDisconnect,
   });
 
+  final AppSettings settings;
   final TikTokCreator creator;
   final TikTokDraft draft;
   final Duration duration;
@@ -85,12 +91,34 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
   late final TextEditingController _caption = TextEditingController(
     text: _draft._caption,
   );
+  final _captionFocus = FocusNode();
   bool _linkFailed = false;
 
   @override
   void dispose() {
+    _captionFocus.dispose();
     _caption.dispose();
     super.dispose();
+  }
+
+  void _captionChanged(String text) => setState(() => _draft._caption = text);
+
+  void _insertEmoji(String emoji) {
+    final text = _caption.text;
+    final selection = _caption.selection;
+    final start = selection.isValid ? selection.start : text.length;
+    final end = selection.isValid ? selection.end : text.length;
+    _caption.value = TextEditingValue(
+      text: text.replaceRange(start, end, emoji),
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+    // TextField.onChanged only reports edits made by the user in the field.
+    _captionChanged(_caption.text);
+    unawaited(
+      widget.settings.recordEmoji(emoji).catchError((Object error) {
+        debugPrint('Could not save recent emoji: $error');
+      }),
+    );
   }
 
   Future<void> _openTerms(Uri url) async {
@@ -233,14 +261,22 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
         onKeyEvent: (_, event) => event.logicalKey == LogicalKeyboardKey.space
             ? KeyEventResult.skipRemainingHandlers
             : KeyEventResult.ignored,
-        child: PunkTextField(
-          label: l10n.tiktokCaption,
-          hintText: l10n.tiktokCaptionHint,
-          controller: _caption,
-          limit: _maxCaption,
-          minLines: 3,
-          maxLines: 4,
-          onChanged: (caption) => setState(() => _draft._caption = caption),
+        child: PunkEmojiPicker(
+          fieldFocus: _captionFocus,
+          recent: widget.settings.recentEmoji,
+          onSelected: _insertEmoji,
+          builder: (button) => PunkTextField(
+            label: l10n.tiktokCaption,
+            labelAction: button,
+            hintText: l10n.tiktokCaptionHint,
+            controller: _caption,
+            focusNode: _captionFocus,
+            fontFamilyFallback: const [PunkEmojiPicker.fontFamily],
+            limit: _maxCaption,
+            minLines: 3,
+            maxLines: 4,
+            onChanged: _captionChanged,
+          ),
         ),
       ),
       const SizedBox(height: 12),

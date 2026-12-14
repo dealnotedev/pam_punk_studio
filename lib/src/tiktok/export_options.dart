@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_settings.dart';
 import 'client.dart';
 import 'post_form.dart';
 import 'post_panel.dart';
@@ -11,12 +12,14 @@ export 'post_panel.dart' show TikTokPostPanel, TikTokSubmission;
 class TikTokExportOptions extends StatelessWidget {
   const TikTokExportOptions({
     super.key,
+    required this.settings,
     required this.client,
     required this.draft,
     required this.duration,
     required this.onPost,
   });
 
+  final AppSettings settings;
   final TikTokClient client;
   final TikTokDraft draft;
   final Duration duration;
@@ -30,6 +33,7 @@ class TikTokExportOptions extends StatelessWidget {
       client: client,
       draft: draft,
       builder: (creator, disconnect) => TikTokPostForm(
+        settings: settings,
         creator: creator,
         onDisconnect: disconnect,
         draft: draft,

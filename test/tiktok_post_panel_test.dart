@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/app_settings.dart';
+import 'package:pam_punk_studio/src/app/emoji_catalog.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_dropdown.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
@@ -217,6 +219,7 @@ Future<void> _showDrawer(
   bool starting = false,
 }) async {
   final duration = Duration(seconds: seconds);
+  final settings = AppSettings.inMemory();
   final video = _clip(duration: duration).video;
   var profile = ExportProfile.tiktok;
   TikTokCrop? crop;
@@ -304,6 +307,7 @@ Future<void> _showDrawer(
                       postOptionsBuilder: profile == ExportProfile.tiktok
                           ? (enabled) => TikTokExportOptions(
                               key: ValueKey(revision),
+                              settings: settings,
                               client: client,
                               draft: draft,
                               duration: duration,
@@ -378,6 +382,212 @@ Future<void> _audience(WidgetTester tester, [String label = 'Only me']) async {
 }
 
 void main() {
+  testWidgets('the emoji grid scrolls edge to edge with inset end rows', (
+    tester,
+  ) async {
+    await tester.runAsync(EmojiCatalog.load);
+    await _show(tester, _Client());
+    final field = find.byType(TextField);
+    await Scrollable.ensureVisible(tester.element(field), alignment: .2);
+    await tester.pumpAndSettle();
+    final caption = tester.getRect(field);
+    await tester.tap(find.byTooltip('Insert emoji'));
+    await tester.pumpAndSettle();
+
+    final grid = find.byType(GridView);
+    final viewport = tester.getRect(grid);
+    expect(viewport.left, caption.left);
+    expect(viewport.right, caption.right);
+    final first = tester.getRect(find.bySemanticsLabel('video game'));
+    expect(first.left - viewport.left, 10);
+    expect(first.top, greaterThan(viewport.top));
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search emoji'),
+      'flags',
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    final last = tester.getRect(find.bySemanticsLabel('flag: Wales'));
+    expect(tester.getRect(grid).bottom - last.bottom, closeTo(10, .01));
+  });
+
+  testWidgets('opening emoji from the keyboard moves focus to search', (
+    tester,
+  ) async {
+    await tester.runAsync(EmojiCatalog.load);
+    await _show(tester, _Client());
+    final field = find.byType(TextField);
+    await Scrollable.ensureVisible(tester.element(field), alignment: .2);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'Edit');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    final caption = tester.widget<TextField>(field);
+    expect(caption.controller!.selection.extentOffset, 3);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(TextField, 'Search emoji');
+    expect(tester.widget<TextField>(search).focusNode!.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(caption.controller!.text, 'Edi🎮t');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(caption.focusNode!.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('emoji search fits a short drawer with enlarged text', (
+    tester,
+  ) async {
+    await tester.runAsync(EmojiCatalog.load);
+    await tester.binding.setSurfaceSize(const Size(480, 420));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _show(tester, _Client(), scale: 2);
+    final trigger = find.byTooltip('Insert emoji');
+    await Scrollable.ensureVisible(tester.element(trigger), alignment: .4);
+    await tester.pumpAndSettle();
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(TextField, 'Search emoji');
+    await tester.enterText(search, 'thumbs up medium skin tone');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('👍🏽'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gaming'), findsOneWidget);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '👍🏽',
+    );
+  });
+
+  testWidgets(
+    'emoji categories reach flags and keep over-limit drafts editable',
+    (tester) async {
+      await tester.runAsync(EmojiCatalog.load);
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      await _showDrawer(tester, _Client(), draft, width: 368);
+      await _audience(tester);
+      final field = find.byType(TextField);
+      await Scrollable.ensureVisible(tester.element(field), alignment: .2);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'x' * 2199);
+      final caption = tester.widget<TextField>(field);
+      await tester.tap(find.byTooltip('Insert emoji'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hands'));
+      await tester.pumpAndSettle();
+      expect(find.text('👋'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('More categories'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Flags'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Flags'));
+      await tester.pumpAndSettle();
+      expect(find.text('🏳️‍🌈'), findsOneWidget);
+      await tester.tap(find.text('🏳️‍🌈'));
+      await tester.pump();
+      expect(caption.controller!.text, '${'x' * 2199}🏳️‍🌈');
+      expect(find.text('2205 / 2200'), findsOneWidget);
+      expect(_post(tester).onTap, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'Back in range');
+      await tester.pump();
+      expect(_post(tester).onTap, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'emoji search accepts spaces, keyboard selection and recent picks',
+    (tester) async {
+      await tester.runAsync(EmojiCatalog.load);
+      await _show(tester, _Client());
+      final field = find.byType(TextField);
+      await Scrollable.ensureVisible(tester.element(field), alignment: .3);
+      await tester.pumpAndSettle();
+      final caption = tester.widget<TextField>(field);
+      final button = find.byTooltip('Insert emoji');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      final search = find.widgetWithText(TextField, 'Search emoji');
+      await tester.enterText(search, 'notanemoji');
+      await tester.pump();
+      expect(find.text('No emoji found'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.enterText(search, 'heart on fire');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(caption.controller!.text, '❤️‍🔥');
+      await tester.enterText(search, 'clutch');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(caption.controller!.text, '❤️‍🔥🏆');
+      await tester.tap(find.text('Esc'));
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Recent'), findsOneWidget);
+      expect(find.text('❤️‍🔥'), findsOneWidget);
+      await tester.tapAt(const Offset(750, 100));
+      await tester.pumpAndSettle();
+      expect(find.text('Search emoji'), findsNothing);
+    },
+  );
+
+  testWidgets('emoji replace the selection and stay in the posted caption', (
+    tester,
+  ) async {
+    await tester.runAsync(EmojiCatalog.load);
+    final client = _Client();
+    await _show(tester, client);
+    await _audience(tester);
+    final field = find.byType(TextField);
+    await Scrollable.ensureVisible(tester.element(field), alignment: .3);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'GG here #gameplay');
+    final caption = tester.widget<TextField>(field);
+    caption.controller!.selection = const TextSelection(
+      baseOffset: 7,
+      extentOffset: 3,
+    );
+    await tester.tap(find.byTooltip('Insert emoji'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quick picks'), findsOneWidget);
+    await tester.tap(find.text('🔥'));
+    await tester.pump();
+    await tester.tap(find.text('🎮'));
+    await tester.pump();
+    expect(find.text('GG 🔥🎮 #gameplay'), findsOneWidget);
+    expect(find.text('17 / 2200'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Search emoji'), findsNothing);
+    expect(caption.focusNode!.hasFocus, isTrue);
+    expect(
+      caption.controller!.selection,
+      const TextSelection.collapsed(offset: 7),
+    );
+    await _tap(tester, 'Post to TikTok');
+    expect(client.posts.single.caption, 'GG 🔥🎮 #gameplay');
+  });
+
   testWidgets(
     'a temporary sign-in stays usable with a visible storage warning',
     (tester) async {

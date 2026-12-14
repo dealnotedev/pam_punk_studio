@@ -4,6 +4,14 @@ TikTok approved Pam Punk Studio for Production on December 14, 2026. The [Produc
 
 A creator previews the selected segment in the editor, opens **Export → TikTok**, checks the account and chooses **Only me**. **Post to TikTok** authorizes one publication. The app encodes the selection locally, checks the account and the finished MP4, then uploads automatically. The same dialog shows conversion, upload and publishing status. The separate **Discord · 20 MB** profile and **Show in File Explorer** keep working offline.
 
+### Caption emoji
+
+Choose **Insert emoji** beside the caption counter. Each pick replaces the selection or inserts at the caret. The palette stays open for repeated picks. Search by English name or keyword, including gaming terms such as `gg` and `clutch`. Use the arrow keys to navigate results, Enter to insert and Esc to return to the caption. **More categories** opens the rest of the catalog.
+
+The app remembers the last eight distinct picks locally. The caption and search query stay out of saved preferences. Each emoji counts toward the existing 2,200 UTF-16 code unit limit. If the caption exceeds the limit, the full draft remains editable.
+
+The [offline catalog](../assets/emoji/catalog.json) uses [Unicode Emoji 18.0](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) and [CLDR 49 English annotations](https://github.com/unicode-org/cldr-json/tree/49.0.0). Run `python tools/generate_emoji_catalog.py` to reproduce it. The Windows build bundles [Noto Color Emoji 2D](https://github.com/googlefonts/noto-emoji/tree/v2026-09-24-unicode18_0/2D/fonts) for the picker and caption. Update the data and font together when upgrading Unicode.
+
 ### Video format
 
 The **Video format** selector appears below **Export profile** when TikTok is selected. It starts on **Original**. The selection survives drawer and profile changes within the editor session. The player and encoder share the same framing, and the encoding summary updates as the selection changes.

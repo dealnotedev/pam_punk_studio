@@ -14,6 +14,7 @@ final class AppSettings {
 
   static const _exportSpeedKey = 'export_speed';
   static const _themeModeKey = 'theme_mode';
+  static const _recentEmojiKey = 'recent_emoji';
   static const _recordingFoldersKey = 'recording_folders';
   static const _hiddenFoldersKey = 'hidden_recording_folders';
 
@@ -27,6 +28,7 @@ final class AppSettings {
   final _exportSpeed = ValueNotifier(ExportSpeed.fast);
   final _themeMode = ValueNotifier(ThemeMode.system);
   final _chosenBeforeLoad = <String>{};
+  List<String> _recentEmoji = const [];
   List<String> _recordingFolders = const [];
   Set<String> _hiddenRecordingFolders = const {};
   bool _foldersReady;
@@ -35,6 +37,7 @@ final class AppSettings {
 
   ValueListenable<ExportSpeed> get exportSpeed => _exportSpeed;
   ValueListenable<ThemeMode> get themeMode => _themeMode;
+  List<String> get recentEmoji => _recentEmoji;
   List<String> get recordingFolders => _recordingFolders;
   Set<String> get hiddenRecordingFolders => _hiddenRecordingFolders;
   bool get foldersReady => _foldersReady;
@@ -59,21 +62,35 @@ final class AppSettings {
         allowList: {
           _exportSpeedKey,
           _themeModeKey,
+          _recentEmojiKey,
           _recordingFoldersKey,
           _hiddenFoldersKey,
         },
       );
-      final hidden = _paths(values[_hiddenFoldersKey]);
+      final hidden = _stringList(values[_hiddenFoldersKey]);
       if (hidden == null) {
         throw const FormatException('Invalid hidden recording folders.');
       }
       _recordingFolders = List.unmodifiable(
-        (_paths(values[_recordingFoldersKey]) ?? const <String>[]).where(
+        (_stringList(values[_recordingFoldersKey]) ?? const <String>[]).where(
           (path) => path.isNotEmpty,
         ),
       );
       _hiddenRecordingFolders = Set.unmodifiable(hidden);
       _foldersReady = true;
+
+      final sessionEmoji = _recentEmoji;
+      _recentEmoji = _recent([
+        ...sessionEmoji,
+        ...?_stringList(values[_recentEmojiKey]),
+      ]);
+      if (sessionEmoji.isNotEmpty) {
+        unawaited(
+          _saveRecentEmoji(_recentEmoji).catchError((Object error) {
+            debugPrint('Could not save $_recentEmojiKey: $error');
+          }),
+        );
+      }
 
       void loadChoice<T extends Enum>(
         String key,
@@ -100,9 +117,9 @@ final class AppSettings {
     }
   }
 
-  static List<String>? _paths(Object? value) {
+  static List<String>? _stringList(Object? value) {
     if (value == null) return const [];
-    if (value is List && value.every((path) => path is String)) {
+    if (value is List && value.every((item) => item is String)) {
       return value.cast<String>();
     }
     return null;
@@ -113,6 +130,18 @@ final class AppSettings {
 
   Future<void> setThemeMode(ThemeMode mode) =>
       _setChoice(_themeModeKey, _themeMode, mode);
+
+  static List<String> _recent(Iterable<String> values) =>
+      List.unmodifiable(values.where((v) => v.isNotEmpty).toSet().take(8));
+
+  Future<void> recordEmoji(String value) {
+    _recentEmoji = _recent([value, ..._recentEmoji]);
+    return _foldersReady ? _saveRecentEmoji(_recentEmoji) : Future.value();
+  }
+
+  Future<void> _saveRecentEmoji(List<String> saved) => _write(() async {
+    await _preferences?.setStringList(_recentEmojiKey, saved);
+  });
 
   /// Applies the choice immediately and saves it in order with other changes.
   Future<void> _setChoice<T extends Enum>(

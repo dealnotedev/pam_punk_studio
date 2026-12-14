@@ -11,6 +11,9 @@ class PunkTextField extends StatefulWidget {
     required this.label,
     required this.controller,
     required this.onChanged,
+    this.labelAction,
+    this.focusNode,
+    this.fontFamilyFallback,
     this.hintText,
     this.limit,
     this.minLines = 1,
@@ -20,6 +23,9 @@ class PunkTextField extends StatefulWidget {
   final String label;
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
+  final Widget? labelAction;
+  final FocusNode? focusNode;
+  final List<String>? fontFamilyFallback;
   final String? hintText;
   final int? limit;
   final int minLines;
@@ -30,11 +36,12 @@ class PunkTextField extends StatefulWidget {
 }
 
 class _PunkTextFieldState extends State<PunkTextField> {
-  final _focus = FocusNode();
+  FocusNode? _internalFocus;
+  FocusNode get _focus => widget.focusNode ?? (_internalFocus ??= FocusNode());
 
   @override
   void dispose() {
-    _focus.dispose();
+    _internalFocus?.dispose();
     super.dispose();
   }
 
@@ -55,32 +62,40 @@ class _PunkTextFieldState extends State<PunkTextField> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
+            Row(
+              spacing: 8,
               children: [
-                ExcludeSemantics(
-                  child: Text(
-                    widget.label,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: over
-                          ? error
-                          : _focus.hasFocus
-                          ? theme.accentColor
-                          : theme.textColorPrimary,
-                    ),
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    children: [
+                      ExcludeSemantics(
+                        child: Text(
+                          widget.label,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: over
+                                ? error
+                                : _focus.hasFocus
+                                ? theme.accentColor
+                                : theme.textColorPrimary,
+                          ),
+                        ),
+                      ),
+                      if (limit != null)
+                        Text(
+                          '$length / $limit',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: over ? error : theme.textColorSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                if (limit != null)
-                  Text(
-                    '$length / $limit',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: over ? error : theme.textColorSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                ?widget.labelAction,
               ],
             ),
             const SizedBox(height: 8),
@@ -92,7 +107,9 @@ class _PunkTextFieldState extends State<PunkTextField> {
                 minLines: widget.minLines,
                 maxLines: widget.maxLines,
                 onChanged: widget.onChanged,
-                style: theme.textTheme.bodyMedium,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontFamilyFallback: widget.fontFamilyFallback,
+                ),
                 decoration: InputDecoration(
                   hintText: widget.hintText,
                   contentPadding: const EdgeInsets.symmetric(

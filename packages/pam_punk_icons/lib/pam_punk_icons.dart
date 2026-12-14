@@ -19,6 +19,7 @@ enum PunkGlyph {
   document,
   download,
   downloading,
+  emoji,
   error,
   exitFullscreen,
   folderOpen,
@@ -336,6 +337,11 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
       draw.downArrow(5, 15);
       draw.line([(5, 9), (5, 6), (8, 3), (16, 3), (19, 6), (19, 9)]);
       draw.line([(5, 15), (5, 18), (8, 21), (16, 21), (19, 18), (19, 15)]);
+    case PunkGlyph.emoji:
+      draw.beveledBox(3, 3, 21, 21, 4);
+      draw.bar(7, 8, 2, 2);
+      draw.bar(15, 8, 2, 2);
+      draw.line([(7.5, 13), (10, 15.5), (14, 15.5), (16.5, 13)]);
     case PunkGlyph.error:
       draw.statusFrame();
       draw.exclamation();

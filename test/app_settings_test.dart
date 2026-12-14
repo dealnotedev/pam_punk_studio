@@ -9,6 +9,54 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'package:shared_preferences_platform_interface/types.dart';
 
 void main() {
+  test(
+    'the last eight distinct emoji survive a restart in recency order',
+    () async {
+      _usePreferences(InMemorySharedPreferencesAsync.empty());
+      final settings = await AppSettings.load();
+      expect(settings.recentEmoji, isEmpty);
+
+      final writes = [
+        for (final emoji in [
+          '🔥',
+          '🎮',
+          '🎯',
+          '🏁',
+          '⚡',
+          '👏',
+          '🎬',
+          '🫶🏽',
+          '❤️‍🔥',
+          '🎮',
+        ])
+          settings.recordEmoji(emoji),
+      ];
+      const expected = ['🎮', '❤️‍🔥', '🫶🏽', '🎬', '👏', '⚡', '🏁', '🎯'];
+      expect(settings.recentEmoji, expected);
+      await Future.wait(writes);
+      expect((await AppSettings.load()).recentEmoji, expected);
+    },
+  );
+
+  test('retrying a load merges new emoji with the previous session', () async {
+    final preferences = _Preferences({});
+    _usePreferences(preferences);
+    final previous = await AppSettings.load();
+    await previous.recordEmoji('🦊');
+    await previous.recordEmoji('🏆');
+    preferences.failRead = true;
+    final settings = await AppSettings.load();
+    await settings.recordEmoji('🦊');
+    await settings.recordEmoji('🎮');
+    expect(settings.recentEmoji, ['🎮', '🦊']);
+
+    preferences.failRead = false;
+    expect(await settings.retryLoad(), isTrue);
+    expect(settings.recentEmoji, ['🎮', '🦊', '🏆']);
+    await settings.pendingWrite;
+    expect((await AppSettings.load()).recentEmoji, ['🎮', '🦊', '🏆']);
+  });
+
   test('theme follows the system until a saved choice overrides it', () async {
     _usePreferences(InMemorySharedPreferencesAsync.empty());
     final settings = await AppSettings.load();
