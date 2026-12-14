@@ -47,6 +47,8 @@ class PunkMenu<T extends Object> extends StatefulWidget {
     this.onOpen,
     this.onClose,
     this.triggerBuilder,
+    this.triggerShape,
+    this.triggerColor,
     this.menuConstraints = _defaultConstraints,
     this.offset = const Offset(0, 4),
   }) : _choice = false,
@@ -69,6 +71,8 @@ class PunkMenu<T extends Object> extends StatefulWidget {
     this.onOpen,
     this.onClose,
     this.triggerBuilder,
+    this.triggerShape,
+    this.triggerColor,
     this.menuConstraints = _defaultConstraints,
     this.offset = const Offset(0, 4),
   }) : _choice = true,
@@ -103,6 +107,12 @@ class PunkMenu<T extends Object> extends StatefulWidget {
   final VoidCallback? onClose;
 
   final PunkMenuTriggerBuilder<T>? triggerBuilder;
+
+  /// The trigger Material clips its ink and contents to this shape.
+  final ShapeBorder? triggerShape;
+
+  /// Overrides the trigger Material's background color.
+  final Color? triggerColor;
   final BoxConstraints menuConstraints;
   final Offset offset;
 
@@ -230,8 +240,10 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
       expanded: open,
       label: iconOnly ? widget.tooltip : null,
       child: Material(
-        color: filled ? theme.accentSubtle : Colors.transparent,
-        shape: _bevel(builder == null ? 5 : 0),
+        color:
+            widget.triggerColor ??
+            (filled ? theme.accentSubtle : Colors.transparent),
+        shape: widget.triggerShape ?? _bevel(builder == null ? 5 : 0),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           focusNode: _focus,

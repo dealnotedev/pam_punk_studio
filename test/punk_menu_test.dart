@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -185,6 +188,66 @@ void main() {
     await tester.pumpAndSettle();
     expect(changes, [1]);
     expect(find.text('Choose'), findsOneWidget);
+  });
+
+  testWidgets('dropdown hover ink follows both cut corners', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        RepaintBoundary(
+          child: SizedBox(
+            width: 240,
+            child: PunkDropdown<int>(
+              label: 'Visibility',
+              placeholder: 'Choose',
+              value: 1,
+              options: const [
+                PunkDropdownOption(
+                  value: 1,
+                  label: 'Public',
+                  icon: PunkGlyph.globe,
+                ),
+              ],
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final field = find.byType(InputDecorator);
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.ancestor(of: field, matching: find.byType(RepaintBoundary)).first,
+    );
+
+    Future<List<int>> pixels() async {
+      final samples = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final data = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          int pixel(int x, int y) => data.getUint32(4 * (y * image.width + x));
+
+          return [
+            pixel(image.width - 5, 1),
+            pixel(4, image.height - 2),
+            pixel(image.width ~/ 2, image.height ~/ 2),
+          ];
+        } finally {
+          image.dispose();
+        }
+      });
+      return samples!;
+    }
+
+    final idle = await pixels();
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(field));
+    await tester.pumpAndSettle();
+
+    final hovered = await pixels();
+    expect(hovered.take(2), idle.take(2));
+    expect(hovered[2], isNot(idle[2]));
+    await mouse.removePointer();
   });
 
   testWidgets('actions expose check states and skip unavailable entries', (

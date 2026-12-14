@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import 'menu.dart';
+import 'punk_input_border.dart';
 import 'themes.dart';
 
 class PunkDropdownOption<T extends Object> extends PunkMenuItem<T> {
@@ -38,6 +39,8 @@ class PunkDropdown<T extends Object> extends StatelessWidget {
         items: options,
         onSelected: onChanged,
         triggerBuilder: _field,
+        triggerShape: PunkInputBorder.outline,
+        triggerColor: Theme.of(context).inputDecorationTheme.fillColor,
         menuConstraints: BoxConstraints.tightFor(
           width: constraints.hasBoundedWidth ? constraints.maxWidth : null,
         ),
@@ -60,6 +63,7 @@ class PunkDropdown<T extends Object> extends StatelessWidget {
         isHovering: states.contains(WidgetState.hovered),
         decoration: InputDecoration(
           enabled: !states.contains(WidgetState.disabled),
+          filled: false,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
             vertical: 11,

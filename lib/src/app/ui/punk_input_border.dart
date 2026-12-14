@@ -4,15 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 /// The same two cut corners used by the primary action and tag chips.
 class PunkInputBorder extends ShapedInputBorder {
-  const PunkInputBorder({required super.borderSide})
-    : super(
-        shape: const BeveledRectangleBorder(
-          borderRadius: BorderRadius.only(
-            topRight: Radius.circular(8),
-            bottomLeft: Radius.circular(8),
-          ),
-        ),
-      );
+  const PunkInputBorder({required super.borderSide}) : super(shape: outline);
+
+  static const outline = BeveledRectangleBorder(
+    borderRadius: BorderRadius.only(
+      topRight: Radius.circular(8),
+      bottomLeft: Radius.circular(8),
+    ),
+  );
 
   @override
   ShapeBorder? lerpFrom(ShapeBorder? a, double t) => a is PunkInputBorder
