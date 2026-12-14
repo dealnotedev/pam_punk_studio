@@ -6,9 +6,9 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/l10n.dart';
 import 'ui/ripple_icon.dart';
+import 'ui/studio_wordmark.dart';
 import 'ui/themes.dart';
 import 'ui/title_bar_hover.dart';
-import 'ui/trim_range_wordmark.dart';
 
 class DesktopFrame extends StatelessWidget {
   const DesktopFrame({
@@ -115,7 +115,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
               ),
             ),
             const SizedBox(width: 9),
-            TrimRangeWordmark(title: l10n.appTitle),
+            StudioWordmark(title: l10n.appTitle),
           ],
         ),
       ),
@@ -215,26 +215,6 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
               ],
               const SizedBox(width: 8),
             ],
-          ),
-          PositionedDirectional(
-            start: 0,
-            bottom: 0,
-            width: 210,
-            height: 1,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: AlignmentDirectional.centerStart,
-                    end: AlignmentDirectional.centerEnd,
-                    colors: [
-                      theme.accentColor,
-                      theme.accentColor.withValues(alpha: 0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
           ),
         ],
       ),

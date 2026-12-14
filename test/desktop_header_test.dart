@@ -7,8 +7,8 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/app/desktop_header.dart';
 import 'package:pam_punk_studio/src/app/pam_punk_studio_app.dart';
+import 'package:pam_punk_studio/src/app/ui/studio_wordmark.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
-import 'package:pam_punk_studio/src/app/ui/trim_range_wordmark.dart';
 
 import 'punk_glyph_finder.dart';
 
@@ -93,7 +93,7 @@ void main() {
     final maximize = find.byTooltip('Maximize');
     final restore = find.byTooltip('Restore down');
     final close = find.byTooltip('Close');
-    final title = find.byType(TrimRangeWordmark);
+    final title = find.byType(StudioWordmark);
     expect(tester.getSize(find.byType(DesktopHeader)).height, 42);
     expect(title, findsOneWidget);
     expect(
@@ -161,7 +161,7 @@ void main() {
     ]);
   });
 
-  testWidgets('the wordmark frames the name in both themes', (tester) async {
+  testWidgets('the wordmark uses only text in both themes', (tester) async {
     for (final theme in [Themes.light, Themes.dark]) {
       await tester.pumpWidget(
         MaterialApp(
@@ -175,36 +175,26 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final wordmark = find.byType(TrimRangeWordmark);
+      final wordmark = find.byType(StudioWordmark);
       final pam = tester.getRect(findPunkGlyph(PunkGlyph.pam));
       expect(pam.size, const Size.square(30));
       expect(pam.right, lessThan(tester.getTopLeft(wordmark).dx));
       expect(pam.center.dy, tester.getCenter(wordmark).dy);
-      final trimRange = find.descendant(
-        of: wordmark,
-        matching: find.byType(CustomPaint),
-      );
-      expect(trimRange, findsOneWidget);
-      final range = tester.getRect(trimRange);
-      final name = tester.getRect(find.text('PAM PUNK'));
-      final studio = tester.getRect(find.text('STUDIO'));
-      expect(range.left, lessThan(name.left));
-      expect(range.right, greaterThan(name.right));
-      expect(range.bottom, greaterThan(name.bottom));
-      expect(studio.left, greaterThan(range.right));
-
-      final scheme = theme.colorScheme;
       expect(
-        trimRange,
-        paints
-          ..path(color: scheme.primary, style: PaintingStyle.stroke)
-          ..line(color: scheme.primary.withValues(alpha: 0.65))
-          ..path(color: scheme.secondary, style: PaintingStyle.fill),
+        find.descendant(of: wordmark, matching: find.byType(CustomPaint)),
+        findsNothing,
       );
+      final name = tester.widget<Text>(find.text('PAM PUNK')).style!;
+      final studio = tester.widget<Text>(find.text('STUDIO')).style!;
+      expect(name.fontWeight, FontWeight.bold);
+      expect(name.fontStyle, FontStyle.italic);
+      expect(studio.fontStyle, isNot(FontStyle.italic));
+      expect(studio.fontSize, lessThan(name.fontSize!));
+      expect(studio.color, theme.textColorSecondary);
     }
   });
 
-  testWidgets('Pam blinks once per hover and lets window drags through', (
+  testWidgets('only Pam blinks on hover and the whole title allows drags', (
     tester,
   ) async {
     const channel = MethodChannel('window_manager');
@@ -226,6 +216,7 @@ void main() {
 
     final pam = findPunkGlyph(PunkGlyph.pam);
     final target = tester.getCenter(pam);
+    final title = tester.getCenter(find.byType(StudioWordmark));
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     const outside = Offset(0, 100);
     await mouse.addPointer(location: outside);
@@ -257,6 +248,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 110));
     }
 
+    await hover(title);
     expectEyes(closed: false);
     await hover(target);
     expectEyes(closed: true);
@@ -277,118 +269,16 @@ void main() {
     await hover(target);
     expectEyes(closed: false);
 
-    await mouse.down(target);
-    await mouse.moveBy(const Offset(0, 50));
-    await mouse.up();
-    await tester.pump(kDoubleTapMinTime);
-    expect(dragged, isTrue);
+    for (final start in [target, title]) {
+      dragged = false;
+      await mouse.down(start);
+      await mouse.moveBy(const Offset(0, 50));
+      await mouse.up();
+      await tester.pump(kDoubleTapMinTime);
+      expect(dragged, isTrue);
+    }
     await mouse.removePointer();
   });
-
-  testWidgets(
-    'the wordmark brackets collide once per hover and respect reduced motion',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: Themes.dark,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) =>
-              DesktopFrame(customFrame: false, child: child!),
-          home: const SizedBox.expand(),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final wordmark = find.byType(TrimRangeWordmark);
-      final trimRange = find.descendant(
-        of: wordmark,
-        matching: find.byType(CustomPaint),
-      );
-      final range = tester.getSize(trimRange);
-      final scheme = Themes.dark.colorScheme;
-      final hoverTarget = tester.getCenter(wordmark);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: const Offset(0, 100));
-
-      (Rect, Rect) bracketBounds() {
-        final bounds = <Rect>[];
-        bool recordBracket(Symbol method, List<dynamic> arguments) {
-          if (method != #drawPath ||
-              (arguments[1] as Paint).style != PaintingStyle.stroke) {
-            return false;
-          }
-          bounds.add((arguments[0] as Path).getBounds());
-          return true;
-        }
-
-        expect(
-          trimRange,
-          paints
-            ..something(recordBracket)
-            ..something(recordBracket),
-        );
-        return (bounds[0], bounds[1]);
-      }
-
-      Future<void> hoverWordmark() async {
-        await mouse.moveTo(hoverTarget);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 170));
-      }
-
-      final idle = bracketBounds();
-      await hoverWordmark();
-      final (left, right) = bracketBounds();
-      expect(left.left, greaterThan(idle.$1.left));
-      expect(right.right, lessThan(idle.$2.right));
-      expect(left.left + right.right, closeTo(range.width, 0.01));
-      expect(left.right, lessThan(right.left));
-
-      await tester.pump(const Duration(milliseconds: 54));
-      final (leftAtImpact, rightAtImpact) = bracketBounds();
-      expect(leftAtImpact.right, closeTo(range.width / 2, 0.01));
-      expect(rightAtImpact.left, closeTo(range.width / 2, 0.01));
-      expect(leftAtImpact.height, lessThan(left.height));
-      expect(rightAtImpact.height, leftAtImpact.height);
-      expect(
-        trimRange,
-        paints
-          ..line(color: scheme.primary.withValues(alpha: 0.65))
-          ..path(color: scheme.secondary)
-          ..path(
-            color: scheme.secondary,
-            includes: [range.center(Offset.zero)],
-          ),
-      );
-
-      await tester.pump(const Duration(milliseconds: 95));
-      final (leftAfterImpact, rightAfterImpact) = bracketBounds();
-      expect(leftAfterImpact.right, lessThan(rightAfterImpact.left));
-      await tester.pumpAndSettle();
-      expect(bracketBounds(), idle);
-      await mouse.moveBy(const Offset(3, 0));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(bracketBounds(), idle);
-
-      await mouse.moveTo(const Offset(0, 100));
-      await hoverWordmark();
-      expect(bracketBounds(), (left, right));
-
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      await tester.pump();
-      expect(bracketBounds(), idle);
-      await mouse.moveTo(const Offset(0, 100));
-      await hoverWordmark();
-      expect(bracketBounds(), idle);
-      await mouse.removePointer();
-    },
-  );
 
   testWidgets('the trailing export folder action works above a dialog', (
     tester,
@@ -435,7 +325,7 @@ void main() {
           widget.message == 'Open export folder in File Explorer',
     );
     final exportLabel = find.text('Export folder');
-    final title = find.byType(TrimRangeWordmark);
+    final title = find.byType(StudioWordmark);
     final minimize = find.byTooltip('Minimize');
     final separator = find.byType(VerticalDivider);
 
