@@ -176,6 +176,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final wordmark = find.byType(TrimRangeWordmark);
+      final pam = tester.getRect(findPunkGlyph(PunkGlyph.pam));
+      expect(pam.size, const Size.square(30));
+      expect(pam.right, lessThan(tester.getTopLeft(wordmark).dx));
+      expect(pam.center.dy, tester.getCenter(wordmark).dy);
       final trimRange = find.descendant(
         of: wordmark,
         matching: find.byType(CustomPaint),
@@ -198,6 +202,87 @@ void main() {
           ..path(color: scheme.secondary, style: PaintingStyle.fill),
       );
     }
+  });
+
+  testWidgets('Pam blinks once per hover and lets window drags through', (
+    tester,
+  ) async {
+    const channel = MethodChannel('window_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var dragged = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'startDragging') dragged = true;
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      PamPunkStudioApp(
+        settings: AppSettings.inMemory(),
+        customFrame: true,
+        home: const SizedBox.expand(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final pam = findPunkGlyph(PunkGlyph.pam);
+    final target = tester.getCenter(pam);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    const outside = Offset(0, 100);
+    await mouse.addPointer(location: outside);
+
+    void expectEyes({required bool closed}) {
+      bool eye(Symbol method, List<dynamic> args) {
+        if (method != #drawPath) return false;
+        final paint = args[1] as Paint;
+        if (paint.color.toARGB32() != 0xFF121027 ||
+            paint.style != PaintingStyle.fill) {
+          return false;
+        }
+        final bounds = (args[0] as Path).getBounds();
+        if (bounds.top > 150) return false;
+        return closed ? bounds.height < 30 : bounds.height > 60;
+      }
+
+      expect(
+        pam,
+        paints
+          ..something(eye)
+          ..something(eye),
+      );
+    }
+
+    Future<void> hover(Offset point) async {
+      await mouse.moveTo(point);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 110));
+    }
+
+    expectEyes(closed: false);
+    await hover(target);
+    expectEyes(closed: true);
+    await tester.pump(const Duration(milliseconds: 210));
+    expectEyes(closed: false);
+    await hover(target + const Offset(2, 0));
+    expectEyes(closed: false);
+    await mouse.moveTo(outside);
+    await hover(target);
+    expectEyes(closed: true);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    expectEyes(closed: false);
+    await mouse.moveTo(outside);
+    await hover(target);
+    expectEyes(closed: false);
+
+    await mouse.down(target);
+    await mouse.moveBy(const Offset(0, 50));
+    await mouse.up();
+    await tester.pump(kDoubleTapMinTime);
+    expect(dragged, isTrue);
+    await mouse.removePointer();
   });
 
   testWidgets(

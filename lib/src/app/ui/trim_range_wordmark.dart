@@ -1,96 +1,61 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'themes.dart';
+import 'title_bar_hover.dart';
 
-class TrimRangeWordmark extends StatefulWidget {
+class TrimRangeWordmark extends StatelessWidget {
   const TrimRangeWordmark({super.key, required this.title});
 
   final String title;
 
   @override
-  State<TrimRangeWordmark> createState() => _TrimRangeWordmarkState();
-}
-
-class _TrimRangeWordmarkState extends State<TrimRangeWordmark>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 640),
-  );
-  bool _reduceMotion = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (_reduceMotion && _controller.isAnimating) _controller.reset();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Let the window drag area behind the wordmark receive pointer events.
-    return MouseRegion(
-      opaque: false,
-      hitTestBehavior: HitTestBehavior.translucent,
-      onEnter: (_) {
-        if (!_reduceMotion && !_controller.isAnimating) {
-          _controller.forward(from: 0);
-        }
-      },
-      child: Semantics(
-        label: widget.title,
+    return TitleBarHover(
+      duration: const Duration(milliseconds: 640),
+      builder: (collision) => Semantics(
+        label: title,
         excludeSemantics: true,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: AlignmentDirectional.centerStart,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            textDirection: TextDirection.ltr,
-            children: [
-              CustomPaint(
-                foregroundPainter: _TrimRangePainter(
-                  accent: theme.accentColor,
-                  playhead: theme.colorScheme.secondary,
-                  collision: _controller,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(5, 2, 5, 4),
-                  child: Text(
-                    'PAM PUNK',
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: theme.textColorPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      fontStyle: FontStyle.italic,
-                      height: 1,
-                    ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          textDirection: TextDirection.ltr,
+          children: [
+            CustomPaint(
+              foregroundPainter: _TrimRangePainter(
+                accent: theme.accentColor,
+                playhead: theme.colorScheme.secondary,
+                collision: collision,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(5, 2, 5, 4),
+                child: Text(
+                  'PAM PUNK',
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: theme.textColorPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    fontStyle: FontStyle.italic,
+                    height: 1,
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(
-                'STUDIO',
-                maxLines: 1,
-                style: TextStyle(
-                  color: theme.textColorSecondary,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.3,
-                  height: 1,
-                ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'STUDIO',
+              maxLines: 1,
+              style: TextStyle(
+                color: theme.textColorSecondary,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.3,
+                height: 1,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

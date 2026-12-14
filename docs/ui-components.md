@@ -20,7 +20,7 @@ Use these components when building or updating the Flutter UI. Shared controls l
 
 | Need | Use |
 | --- | --- |
-| Desktop frame | [`DesktopFrame` and `DesktopHeader`](../lib/src/app/desktop_header.dart) own the window controls, the system/light/dark theme button and [`TrimRangeWordmark`](../lib/src/app/ui/trim_range_wordmark.dart). |
+| Desktop frame | [`DesktopFrame` and `DesktopHeader`](../lib/src/app/desktop_header.dart) own the window controls, the theme button, Pam and the [`TrimRangeWordmark`](../lib/src/app/ui/trim_range_wordmark.dart). [`TitleBarHover`](../lib/src/app/ui/title_bar_hover.dart) plays the mascot blink and wordmark animation independently, respects reduced motion and lets users drag the window. |
 | Workspace panes | [`ClipWorkspace`](../lib/src/editor/clip_workspace.dart) lays out the gallery, editor and export drawer. [`WorkspaceToolbar` and `WorkspaceToolbarGroup`](../lib/src/app/ui/workspace_toolbar.dart) align their headers and bottom borders. |
 | Export settings | [`ExportButton` and `ExportDrawer`](../lib/src/export/export_drawer.dart) open and present the panel. Group related controls in [`ExportCard`](../lib/src/export/export_card.dart). Use [`ExportPlanSummary`](../lib/src/export/export_plan_summary.dart) for encoding details. |
 | Dialogs and progress | Follow the beveled dialog patterns in [`showClipTagsDialog`](../lib/src/editor/clip_tags_dialog.dart) and [`showExportSheet`](../lib/src/export/export_result_sheet.dart). [`EncodingEffect`](../lib/src/export/encoding_effect.dart) shows encoding progress. |

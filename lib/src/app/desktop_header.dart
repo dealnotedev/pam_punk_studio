@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../l10n/l10n.dart';
 import 'ui/ripple_icon.dart';
 import 'ui/themes.dart';
+import 'ui/title_bar_hover.dart';
 import 'ui/trim_range_wordmark.dart';
 
 class DesktopFrame extends StatelessWidget {
@@ -100,8 +101,24 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
     final l10n = context.l10n;
     final iconRadius = BorderRadius.circular(8);
     final title = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: TrimRangeWordmark(title: l10n.appTitle),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 16, 4),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TitleBarHover(
+              duration: const Duration(milliseconds: 280),
+              builder: (blink) => RepaintBoundary(
+                child: PunkIcon(PunkGlyph.pam, size: 30, blink: blink),
+              ),
+            ),
+            const SizedBox(width: 9),
+            TrimRangeWordmark(title: l10n.appTitle),
+          ],
+        ),
+      ),
     );
     final toolbar = Container(
       height: 42,

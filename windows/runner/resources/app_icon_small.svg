@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Pam Punk Studio</title>
+  <desc>Pam, a grinning lime video clip with a play button for an eye and a cyan playhead in a violet mohawk.</desc>
+  <defs>
+    <linearGradient id="lime" gradientUnits="userSpaceOnUse" x1="88" y1="72" x2="144" y2="230">
+      <stop stop-color="#e5ff76"/>
+      <stop offset=".5" stop-color="#d6fa58"/>
+      <stop offset="1" stop-color="#b2ee38"/>
+    </linearGradient>
+    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="52" y1="3" x2="193" y2="224">
+      <stop stop-color="#b399ff"/>
+      <stop offset=".55" stop-color="#a282ff"/>
+      <stop offset="1" stop-color="#6943ee"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(-1 5) rotate(-8 128 140)">
+    <path fill="url(#violet)" d="M37 82L56 38H88L69 82ZM81 82L112 12H153L121 82ZM133 82L156 32H188L165 82Z" stroke="#121027" stroke-linejoin="round" stroke-width="18"/>
+    <path fill="url(#violet)" d="M37 82L56 38H88L69 82ZM81 82L112 12H153L121 82ZM133 82L156 32H188L165 82Z"/>
+    <path fill="#56e6ff" d="M81 82L112 12H153L121 82Z"/>
+    <path fill="url(#violet)" d="M24 74H188L234 120V228H72L24 180Z" stroke="#121027" stroke-linejoin="round" stroke-width="18"/>
+    <path fill="url(#violet)" d="M24 74H188L234 120V228H72L24 180Z"/>
+    <path fill="#7345ea" d="M208 105L234 120V228L208 202Z"/>
+    <path fill="url(#lime)" d="M24 74H188L218 104V210H54L24 180Z" stroke="#121027" stroke-linejoin="round" stroke-width="18"/>
+    <path fill="url(#lime)" d="M24 74H188L218 104V210H54L24 180Z"/>
+    <path fill="#121027" d="M42 110L60 92L79 111L98 92L116 110L97 129L116 148L98 166L79 147L60 166L42 148L61 129Z"/>
+    <path fill="#121027" d="M139 90H146L203 121V133L146 164H139Z"/>
+    <path fill="#121027" d="M63 174Q122 188 179 158Q140 232 63 174Z"/>
+  </g>
+</svg>

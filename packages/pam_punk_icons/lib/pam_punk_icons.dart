@@ -1,6 +1,9 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+
+part 'src/pam.dart';
 
 enum PunkGlyph {
   add,
@@ -37,6 +40,7 @@ enum PunkGlyph {
   movie,
   musicNote,
   openVideo,
+  pam,
   pause,
   play,
   recycle,
@@ -72,12 +76,16 @@ class PunkIcon extends StatelessWidget {
     this.size,
     this.color,
     this.semanticLabel,
-  });
+    this.blink,
+  }) : assert(blink == null || glyph == PunkGlyph.pam);
 
   final PunkGlyph glyph;
   final double? size;
   final Color? color;
   final String? semanticLabel;
+
+  /// One complete blink of [PunkGlyph.pam] from 0 to 1.
+  final Animation<double>? blink;
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +112,7 @@ class PunkIcon extends StatelessWidget {
           diameter,
           tint.withValues(alpha: tint.a * opacity),
           mirror,
+          blink,
         ),
       ),
     );
@@ -111,12 +120,19 @@ class PunkIcon extends StatelessWidget {
 }
 
 class _PunkIconPainter extends CustomPainter {
-  const _PunkIconPainter(this.glyph, this.diameter, this.color, this.mirror);
+  const _PunkIconPainter(
+    this.glyph,
+    this.diameter,
+    this.color,
+    this.mirror,
+    this.blink,
+  ) : super(repaint: blink);
 
   final PunkGlyph glyph;
   final double diameter;
   final Color color;
   final bool mirror;
+  final Animation<double>? blink;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -130,7 +146,7 @@ class _PunkIconPainter extends CustomPainter {
       canvas.translate(24, 0);
       canvas.scale(-1, 1);
     }
-    _drawGlyph(_GlyphCanvas(canvas, color), glyph);
+    _drawGlyph(_GlyphCanvas(canvas, color), glyph, blink?.value ?? 0);
     canvas.restore();
   }
 
@@ -139,7 +155,8 @@ class _PunkIconPainter extends CustomPainter {
       oldDelegate.glyph != glyph ||
       oldDelegate.diameter != diameter ||
       oldDelegate.color != color ||
-      oldDelegate.mirror != mirror;
+      oldDelegate.mirror != mirror ||
+      oldDelegate.blink != blink;
 }
 
 class _GlyphCanvas {
@@ -265,7 +282,7 @@ class _GlyphCanvas {
 }
 
 // The 24-unit grid uses square terminals and the diagonal cuts of Chakra Petch.
-void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
+void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
   switch (glyph) {
     case PunkGlyph.add:
       draw.line([(5, 12), (19, 12)]);
@@ -439,6 +456,8 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph) {
       draw.line([(11, 5), (18, 5), (21, 8), (21, 19), (11, 19)]);
       draw.line([(3, 12), (15, 12)]);
       draw.line([(11, 8), (15, 12), (11, 16)]);
+    case PunkGlyph.pam:
+      _drawPam(draw, blink);
     case PunkGlyph.pause:
       draw.fill([(6, 4), (10.5, 4), (10.5, 18.5), (9, 20), (6, 20)]);
       draw.fill([(14, 4), (18.5, 4), (18.5, 18.5), (17, 20), (14, 20)]);

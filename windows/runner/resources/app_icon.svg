@@ -1,9 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <title>Pam Punk Studio</title>
-  <path d="M1 1H19.5L23 4.5V23H4.5L1 19.5Z" fill="#6441a5" stroke="#a98eff" stroke-width="1" stroke-linejoin="bevel"/>
-  <g fill="none" stroke="#f6f1ff" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="bevel">
-    <path d="M5 5H7.5L9.3 6.8V9.5H5.8L4.2 7.9V5Z"/>
-    <path d="M5.8 14.5H9.3V17.2L7.5 19H4.2V16.1Z"/>
-    <path d="M9.3 9.5L19.4 18.9M9.3 14.5L19.4 5.1"/>
+  <desc>Pam, a grinning lime video clip with a play button for an eye and a cyan playhead in a violet mohawk.</desc>
+  <defs>
+    <linearGradient id="lime" gradientUnits="userSpaceOnUse" x1="88" y1="72" x2="144" y2="230">
+      <stop stop-color="#e5ff76"/>
+      <stop offset=".5" stop-color="#d6fa58"/>
+      <stop offset="1" stop-color="#b2ee38"/>
+    </linearGradient>
+    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="52" y1="3" x2="193" y2="224">
+      <stop stop-color="#b399ff"/>
+      <stop offset=".55" stop-color="#a282ff"/>
+      <stop offset="1" stop-color="#6943ee"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(-1 5) rotate(-8 128 140)">
+    <path fill="url(#violet)" d="M37 82L56 38H88L69 82ZM81 82L112 12H153L121 82ZM133 82L156 32H188L165 82Z" stroke="#121027" stroke-linejoin="round" stroke-width="18"/>
+    <path fill="url(#violet)" d="M37 82L56 38H88L69 82ZM81 82L112 12H153L121 82ZM133 82L156 32H188L165 82Z"/>
+    <path fill="#56e6ff" d="M81 82L112 12H153L121 82Z"/>
+    <path fill="url(#violet)" d="M24 74H188L234 120V228H72L24 180Z" stroke="#121027" stroke-linejoin="round" stroke-width="18"/>
+    <path fill="url(#violet)" d="M24 74H188L234 120V228H72L24 180Z"/>
+    <path fill="#7345ea" d="M208 105L234 120V228L208 202Z"/>
+    <path fill="url(#lime)" d="M24 74H188L218 104V210H54L24 180Z" stroke="#121027" stroke-linejoin="round" stroke-width="18"/>
+    <path fill="url(#lime)" d="M24 74H188L218 104V210H54L24 180Z"/>
+    <path fill="#f7ffd0" d="M24 74H188L211 97L185 80H30L24 150Z"/>
+    <path fill="#a5df23" d="M24 180L54 210H218L218 201H58Z"/>
+    <path fill="#121027" d="M46 114L61 99L79 117L97 99L112 114L94 132L112 150L97 165L79 147L61 165L46 150L64 132Z"/>
+    <path fill="#121027" d="M141 96H148L199 126V134L148 164H141Z"/>
+    <path fill="#121027" d="M66 175Q123 193 178 159Q141 223 66 175Z"/>
+    <path fill="url(#lime)" d="M125 171L152 166L147 188Z"/>
   </g>
 </svg>
