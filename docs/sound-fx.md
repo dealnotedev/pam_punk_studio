@@ -6,7 +6,7 @@
 
 The [sound pack](../lib/src/editor/sounds/sound_pack.dart) synthesizes 40 stereo cues locally. Impacts, Moves, Game, Comedy, Reactions and Voices use combinations of oscillators, filtered noise, envelopes and short reflections. Crowd and voice cues are stylized synthetic sounds. No samples or network connection are required to generate the pack.
 
-Hover or focus a tile to listen. A short delay prevents a sweep across the panel from firing every cue. Click a tile to place it on the recording. Moving the timeline strip preserves the chosen part of the sound. Trimming its left edge changes the source offset. The inspector waveform and **Source in** and **Source out** controls edit the part of the sound that plays at the insertion point. The playhead line follows playback within that interval.
+Choose **Edit video**, then **+ → Sound FX** above the filmstrip. Hover or focus a tile to listen. A short delay prevents a sweep across the library from firing every cue. Click a tile to place it on the recording. Moving the timeline strip preserves the chosen part of the sound. Trimming its left edge changes the source offset. The inspector waveform and **Source in** and **Source out** controls edit the part of the sound that plays at the insertion point. The playhead line follows playback within that interval.
 
 Volume ranges from 0 to 200%. The two fades are linear. **Ducking** controls how much the original audio is reduced while this cue plays. The deepest requested reduction wins during overlaps. It ramps in over 12 ms and out over 80 ms within the cue. Mute and zero volume disable both the sound and its attenuation. The reset button restores the mix without changing timing.
 
@@ -18,7 +18,7 @@ The [18 Studio recipes](../lib/src/editor/fun/fun_preset.dart) include Bruh, Cri
 
 The [Time tab](speed-and-time.md) adds 16 recipes. These combine a speed change, freeze, reverse or repetition with editable titles, effects, stickers and sounds. Each tile shows the input and output lengths.
 
-An insertion adds a collection of editable layers in one history step and previews the interval. In **Fun Presets**, use the group selector to revisit a reaction. **Group start** moves the members together. Choose a member to open its editor. **Ungroup** leaves the individual layers in place. Removing a group and undoing the removal each take one action.
+Choose **+ → Fun Presets** and click a tile to insert the group and preview it. Click **Undo** above the filmstrip once to remove the entire preset. To revisit a reaction, select the group on the timeline and choose **Group → Edit group**. **Group start** moves the members together. Choose a member to open its editor. **Group → Ungroup** leaves the individual layers in place.
 
 **Create preset** can save individual layers or a combination from the current project. Choose a name of up to 40 characters. The earliest selected start becomes time zero. Relative offsets, trims and individual settings are preserved. The [library](../lib/src/editor/fun/fun_library.dart) keeps custom recipes in `%LOCALAPPDATA%\Pam Punk Studio\fun\library.json`. A saved preset references local sound and sticker assets. Deleting a recipe has no effect on existing clips. Sound or group metadata requires project version 4. Time edits use version 5. Saved recipes containing time edits use library version 2. Earlier project versions remain readable.
 

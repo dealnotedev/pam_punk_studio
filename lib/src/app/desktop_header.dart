@@ -5,12 +5,15 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/l10n.dart';
+import 'ui/buttons.dart';
 import 'ui/ripple_icon.dart';
 import 'ui/studio_wordmark.dart';
 import 'ui/themes.dart';
 import 'ui/title_bar_hover.dart';
 
-class DesktopFrame extends StatelessWidget {
+typedef EditorHeader = ({String filename, VoidCallback? onDone});
+
+class DesktopFrame extends StatefulWidget {
   const DesktopFrame({
     super.key,
     required this.customFrame,
@@ -26,6 +29,20 @@ class DesktopFrame extends StatelessWidget {
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
 
+  static ValueChanged<EditorHeader?>? editorOf(BuildContext context) =>
+      context.findAncestorStateOfType<_DesktopFrameState>()?._setEditor;
+
+  @override
+  State<DesktopFrame> createState() => _DesktopFrameState();
+}
+
+class _DesktopFrameState extends State<DesktopFrame> {
+  EditorHeader? _editor;
+
+  void _setEditor(EditorHeader? editor) {
+    if (mounted && _editor != editor) setState(() => _editor = editor);
+  }
+
   @override
   Widget build(BuildContext context) {
     // Keep title bar tooltips outside the workspace Navigator. Paint the header
@@ -35,12 +52,13 @@ class DesktopFrame extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         verticalDirection: VerticalDirection.up,
         children: [
-          Expanded(child: child),
+          Expanded(child: widget.child),
           DesktopHeader(
-            customFrame: customFrame,
-            onOpenExports: onOpenExports,
-            themeMode: themeMode,
-            onThemeModeChanged: onThemeModeChanged,
+            editor: _editor,
+            customFrame: widget.customFrame,
+            onOpenExports: widget.onOpenExports,
+            themeMode: widget.themeMode,
+            onThemeModeChanged: widget.onThemeModeChanged,
           ),
         ],
       ),
@@ -52,12 +70,14 @@ class DesktopHeader extends StatefulWidget {
   const DesktopHeader({
     super.key,
     required this.customFrame,
+    this.editor,
     this.onOpenExports,
     this.themeMode = ThemeMode.system,
     this.onThemeModeChanged,
   });
 
   final bool customFrame;
+  final EditorHeader? editor;
   final VoidCallback? onOpenExports;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
@@ -154,7 +174,46 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                   child: title,
                 ),
               ),
-              if (widget.onOpenExports case final onOpenExports?)
+              if (widget.editor case final editor?) ...[
+                if (MediaQuery.sizeOf(context).width >= 660)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * .34,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 16),
+                      child: Tooltip(
+                        message: editor.filename,
+                        child: Text(
+                          editor.filename,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontStyle: FontStyle.italic,
+                            color: theme.textColorSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                SizedBox(
+                  width: MediaQuery.textScalerOf(context)
+                      .scale(92)
+                      .clamp(92, 156),
+                  child: CustomButton(
+                    text: l10n.editDone,
+                    tooltip: l10n.editExit,
+                    prefixIcon: PunkGlyph.check,
+                    style: CustomButtonStyle.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    onTap: editor.onDone,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ] else if (widget.onOpenExports case final onOpenExports?)
                 _ExportFolderButton(
                   label: l10n.exportFolder,
                   tooltip: l10n.openExportFolderTooltip,
@@ -163,7 +222,8 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
               if (widget.onThemeModeChanged case final changeTheme?)
                 _ThemeButton(mode: widget.themeMode, onChanged: changeTheme),
               if (widget.customFrame) ...[
-                if (widget.onOpenExports != null ||
+                if (widget.editor != null ||
+                    widget.onOpenExports != null ||
                     widget.onThemeModeChanged != null)
                   SizedBox(
                     height: 16,
@@ -219,7 +279,12 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
         ],
       ),
     );
-    return Material(type: MaterialType.transparency, child: toolbar);
+    // Keep changing clip actions out of the window's accessibility node.
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Material(type: MaterialType.transparency, child: toolbar),
+    );
   }
 }
 

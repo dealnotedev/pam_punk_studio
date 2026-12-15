@@ -1707,6 +1707,7 @@ class _ClipEditorState extends State<ClipEditor> {
           video,
           (position) => EditingTimeline(
             controller: _captions,
+            onAdd: _openTool,
             filmstrip: _filmstrip(video, position),
             soundPeaks: _peaks,
             onSeek: _seekLayer,
@@ -1720,10 +1721,8 @@ class _ClipEditorState extends State<ClipEditor> {
         tool: _tool,
         inspecting: _inspecting,
         palette: _tool == null ? null : _layerTool(video),
-        onAdd: _openTool,
         onDismiss: _dismissTool,
         onDone: _finishEditing,
-        onExport: _openExport,
       );
     }
     return LayoutBuilder(

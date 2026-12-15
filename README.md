@@ -24,17 +24,18 @@ Open a recording and use **Set start** and **Set end** to keep the part you want
 
 ![The editor with seven seconds selected on the timeline and the MP4 export settings visible](docs/images/editor.png)
 
-Choose **Export** in the editor’s top toolbar to open the panel on the right. The button stays hidden until you close the panel with **×**. The **Discord · 20 MB** profile shows the planned resolution, frame rate and encoding settings as you change the selection. Choose **Fast** or **Quality**, then **Export clip** to save a separate MP4 under 20 MB. Use **Show in File Explorer** to locate the file and attach it to a message. Pam Punk Studio processes the video on your PC and leaves the original untouched.
+In the simple clip view, choose **Export** above the preview to open the panel on the right. If you’re editing layers, choose **Done** in the window title bar first. The **Discord · 20 MB** profile shows the planned resolution, frame rate and encoding settings as you change the selection. Choose **Fast** or **Quality**, then **Export clip** to save a separate MP4 under 20 MB. Use **Show in File Explorer** to locate the file and attach it to a message. Pam Punk Studio processes the video on your PC and leaves the original untouched.
 
 *The screenshots show selected frames from Hunt: Showdown recordings. Folder paths are anonymized. The tool screenshots below show the earlier side-panel layout.*
 
 ### Edit video in the current window
 
-The simple timeline shows the video and trim controls. If a clip has layers, their count appears beside **Edit video** above the timeline. Click the count or **Edit video** to open the layer tracks in the workspace below the title bar. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible. Choose **Done** to return to the same clip or **Export** to open export settings. **Esc** closes the current tool first. With no tool open, **Esc** finishes editing.
+Choose **Edit video** above the simple timeline. If a clip already has layers, you can also click the layer count beside it. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible.
 
-- **Add a layer.** Move the playhead to the insertion point. Click **Text** to start typing immediately, or open a library such as **Stickers** and click a tile. The new layer’s settings open automatically. Drag the title bar of a library or its settings to uncover the video. In narrow windows the tools appear under **Add layer**.
+- **Add a layer.** Position the playhead and click **+** beside the layer count above the filmstrip. The **Add layer** menu offers **Text**, **Stickers**, **Effects**, **Speed & Time**, **Sound FX** and **Fun Presets** at every window size. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Drag the title bar of a library or its settings to uncover the video.
 - **Edit an existing layer.** Each layer has its own timeline row, even when several overlap. Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration.
 - **Make room.** Scroll through the layers below the fixed video strip. Drag the divider above the timeline to resize it, or double-click the divider to reset its height. Choose **Trim clip** beside the video strip for exact start, playhead and end times.
+- **Finish editing.** Use **Undo** and **Redo** above the filmstrip to review changes. Choose **Done** in the window title bar to return to the clip, then **Export** when you’re ready. **Esc** closes the active tool first. With no tool open, **Esc** finishes editing.
 
 ### Group layers
 
@@ -46,17 +47,17 @@ The simple timeline shows the video and trim controls. If a clip has layers, the
 
 ![Text styles, positioning handles and a timed layer in the Windows editor](docs/images/editor-text.png)
 
-1. Pause where the words should appear. Click **Text** and type over the selected sample. A new layer lasts up to two seconds inside the trim. Click **Text** again for another layer, or duplicate the current one.
+1. Pause where the words should appear. Choose **+ → Text** and type over the selected sample. A new layer lasts up to two seconds inside the trim. Repeat to add another layer, or duplicate the current one.
 2. Choose **Style** for Studio, Meme, Clean, Neon or Comic. Customize the font, alignment, fill, outline, background and shadow. Drag the words on the paused video. The left handle changes line wrapping, the corner changes font size and the upper handle rotates the layer. **Position** includes opacity and a reset button.
 3. Drag the center of the text strip below the video timeline to move the layer. Drag either edge or edit **Text start** and **Text end** for exact timing. Layer times refer to the recording. Trimming through an animation keeps its original timing.
 4. In **Motion**, pick **Fade**, **Slide**, **Pop**, **Bounce**, **Shake** or **Spin** independently for **In** and **Out**. Set the duration and choose **Preview animation** to play just that layer's time range. For overlapping text and stickers, select a layer on the timeline and use **Bring forward** or **Send backward** to change which layer is on top.
-5. Check the framing in **Export**. Layers follow the selected frame, including square and vertical TikTok crops. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
+5. Choose **Done**, then **Export** to check the framing. Layers follow the selected frame, including square and vertical TikTok crops. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
 
 ### Add stickers, pictures and GIFs
 
 ![The sticker collection, preview handles and selected interval in Pam Punk Studio](docs/images/editor-stickers.png)
 
-- Open **Stickers** and click one of the 16 original designs. Four animate in a loop. Hover over a moving sticker to preview it. Click its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
+- Choose **+ → Stickers** and click one of the 16 original designs. Four animate in a loop. Hover over a moving sticker to preview it. Click its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
 - Choose **Import** or drop a PNG, JPEG, WebP or GIF onto an open recording. Find it again under **Imported**. Animated images repeat throughout the selected interval, keeping their frame delays when you seek, trim or export.
 - Drag a sticker on the paused video, resize it from the corner or turn it with the top handle. **Position** includes horizontal and vertical flips and opacity. Use the same timing strip, layer order, motion presets and undo history as text.
 
@@ -66,7 +67,7 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 
 ![Digital Glitch, overlapping effects and the timing controls in the Windows editor](docs/images/editor-effects.png)
 
-1. Pause at the start of the action and open **Effects**. Browse **Camera**, **Glitch**, **Light** and **Fun**. Hover over a tile to watch it, then click to insert it at the playhead.
+1. Pause at the start of the action and choose **+ → Effects**. Browse **Camera**, **Glitch**, **Light** and **Fun**. Hover over a tile to watch it, then click to insert it at the playhead.
 2. Drag the effect’s bar or its edges on the timeline, enter exact start and end times or choose a quick duration. Use the pencil on the effect’s row to reopen its settings.
 3. Adjust **Intensity** and, for zoom, impact and fisheye effects, the focus point. Use **Preview effect** to play the interval. **Bypass effect** lets you compare the original while keeping that layer's settings.
 4. Combine effects on the same interval. Text and stickers stay on top. The selected crop and effects carry through to **Copy frame** and **Export**. See [all 19 effects and performance measurements](docs/effects.md).
@@ -79,7 +80,7 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 ![The Speed Ramp graph, editable interval and output duration](docs/images/editor-time.png)
 
-1. Pause at the action and open **Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
+1. Pause at the action and choose **+ → Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
 2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed during playback. The preview updates as you drag. It uses hardware decoding and scaling when supported, with automatic software fallback. **Source** shows the original length and **Result** shows the length after editing.
 3. Use **Preview edit** to play the section. Close **Edited preview** to return to the source. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
 
@@ -89,7 +90,7 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 ![The mixer and a selected waveform below the clip timeline](docs/images/editor-sounds.png)
 
-- Open **Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Import an MP3 or WAV with **Import** or drag it onto an open clip.
+- Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Import an MP3 or WAV with **Import** or drag it onto an open clip.
 - Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
 - Set **Volume**, **Fade in** and **Fade out**. **Ducking** lowers the original soundtrack while the cue plays. A 70% setting leaves 30% of the original level. **Mute sound** keeps the layer for later. **Preview sound** plays its interval with the other layers.
 
@@ -97,9 +98,9 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 ![The Fun Presets library with reaction tiles and their component icons](docs/images/editor-presets.png)
 
-1. Open **Fun Presets** and pick one of 34 reactions. **Studio** has 18 original reactions. **Time** has 16 more, including **Instant Replay**, **Wait for it** and **Directed by...**. The reaction plays on your video as soon as it is inserted.
+1. Choose **+ → Fun Presets** and pick one of 34 reactions. **Studio** has 18 original reactions. **Time** has 16 more, including **Instant Replay**, **Wait for it** and **Directed by...**. The reaction plays on your video as soon as it is inserted.
 2. The preset appears as a [group of layers](#group-layers). Drag its bar or edit **Group start** to move the entire reaction. Click a member’s pencil to adjust just that layer. Undoing the insertion removes every member together.
-3. Choose **Fun Presets → Create preset**, give it a name and select the layers to reuse. Find it under **Saved** on any clip. Removing a saved preset leaves earlier edits intact.
+3. Choose **+ → Fun Presets → Create preset**, give it a name and select the layers to reuse. Find it under **Saved** on any clip. Removing a saved preset leaves earlier edits intact.
 
 [Watch the six-second demo](docs/images/sound-demo.mp4) with Critical Hit, Big boom and Victory. The editor exported HEVC with stereo AAC. This browser copy uses H.264 and preserves the exported audio. See [audio, preset and export details](docs/sound-fx.md).
 
@@ -116,7 +117,7 @@ Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen
 | Play or pause the selection | Space |
 | Toggle bold or italic while typing a text layer | Ctrl+B or Ctrl+I |
 | Undo a layer or group edit outside a text field | Ctrl+Z |
-| Redo a layer or group edit | Ctrl+Y or Ctrl+Shift+Z |
+| Redo a layer or group edit outside a text field | Ctrl+Y or Ctrl+Shift+Z |
 | Cancel a layer drag, close the active tool or finish editing | Esc |
 | Move a focused group, layer or layer edge by one frame | Left or Right |
 | Focus a timeline handle | Tab |

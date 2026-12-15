@@ -3,10 +3,12 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/menu.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import 'clip_timeline.dart';
+import 'editing_workspace.dart';
 import 'group_actions.dart';
 import 'text/caption.dart';
 import 'text/caption_controller.dart';
@@ -21,6 +23,7 @@ class EditingTimeline extends StatefulWidget {
     super.key,
     required this.controller,
     required this.filmstrip,
+    required this.onAdd,
     required this.onSelect,
     required this.onInspect,
     required this.onInspectGroup,
@@ -32,6 +35,7 @@ class EditingTimeline extends StatefulWidget {
 
   final CaptionController controller;
   final ClipTimeline filmstrip;
+  final ValueChanged<EditorTool> onAdd;
   final ValueChanged<Caption> onSelect;
   final ValueChanged<Caption> onInspect;
   final VoidCallback onInspectGroup;
@@ -143,57 +147,114 @@ class _EditingTimelineState extends State<EditingTimeline> {
     );
   }
 
+  Widget _addLayer(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final enabled = _clip.enabled && _controller.ready;
+    return PunkMenu<EditorTool>(
+      title: l10n.editAdd,
+      tooltip: l10n.editAdd,
+      triggerColor: enabled ? theme.buttonColorPrimary : theme.surfaceTertiary,
+      triggerShape: const BeveledRectangleBorder(
+        borderRadius: BorderRadius.only(
+          topRight: Radius.circular(7),
+          bottomLeft: Radius.circular(7),
+        ),
+      ),
+      triggerBuilder: (_, _, _, _) => SizedBox.square(
+        dimension: 34,
+        child: Center(
+          child: PunkIcon(
+            PunkGlyph.add,
+            semanticLabel: l10n.editAdd,
+            size: 21,
+            color: enabled
+                ? theme.buttonTextColorPrimary
+                : theme.textColorDisabled,
+          ),
+        ),
+      ),
+      onSelected: enabled ? widget.onAdd : null,
+      items: [
+        for (final tool in EditorTool.values)
+          if (tool != EditorTool.trim)
+            PunkMenuItem(value: tool, label: tool.label(l10n), icon: tool.icon),
+      ],
+    );
+  }
+
   Widget _actions(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final selected = _controller.selected;
     final count = _controller.layers.length;
+    final enabled = _clip.enabled && _controller.ready;
+    Widget history(PunkGlyph icon, String tooltip, VoidCallback? action) =>
+        RippleIcon(
+          size: 18,
+          padding: 6,
+          borderRadius: BorderRadius.circular(5),
+          iconWidget: PunkIcon(icon, size: 18),
+          tooltip: tooltip,
+          onTap: enabled ? action : null,
+        );
+
     return LayoutBuilder(
       builder: (context, box) {
-        final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-        final compact = box.maxWidth < 720 * scale;
-        final showTrim = box.maxWidth >= 1010 * scale;
+        final scale =
+            MediaQuery.textScalerOf(context)
+                .scale(13)
+                .clamp(13.0, double.infinity) /
+            13;
+        final tight = box.maxWidth < 540;
+        final compact = box.maxWidth < 760 * scale;
+        final showTrim = box.maxWidth >= 1060 * scale;
+        final shortCount =
+            tight && _checked.isEmpty && selected?.groupId != null;
         return Row(
-          spacing: 6,
+          spacing: tight ? 2 : 6,
           children: [
-            if (!compact)
-              SizedBox(
-                width: CaptionTimeline.labelWidth - 6,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    const SizedBox(width: 2),
-                    PunkIcon(
-                      PunkGlyph.layers,
-                      size: 17,
-                      color: theme.colorScheme.secondary,
-                    ),
-                    Expanded(
-                      child: Text(
-                        l10n.editLayerCount(count),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+            SizedBox(
+              width: shortCount
+                  ? 64
+                  : compact
+                  ? 124
+                  : CaptionTimeline.labelWidth - 6,
+              child: Row(
+                spacing: tight ? 4 : 8,
+                children: [
+                  _addLayer(context),
+                  Expanded(
+                    child: Text(
+                      shortCount ? '$count' : l10n.editLayerCount(count),
+                      semanticsLabel: l10n.editLayerCount(count),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
             if (_checked.isNotEmpty || selected?.groupId != null)
-              GroupActions(
-                controller: _controller,
-                checked: _checked,
-                onClear: () => setState(() => _checked = const {}),
-                onInspectGroup: widget.onInspectGroup,
-                compact: compact,
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: tight ? 96 : 178),
+                child: GroupActions(
+                  controller: _controller,
+                  checked: _checked,
+                  onClear: () => setState(() => _checked = const {}),
+                  onInspectGroup: widget.onInspectGroup,
+                  compact: compact,
+                ),
               ),
             if (selected != null && _checked.isEmpty) ...[
               if (compact)
                 RippleIcon(
                   iconWidget: const PunkIcon(PunkGlyph.edit, size: 17),
                   size: 17,
+                  padding: 6,
                   tooltip: l10n.funEdit,
                   onTap: () => widget.onInspect(selected),
                 )
@@ -209,23 +270,36 @@ class _EditingTimelineState extends State<EditingTimeline> {
                 reorder: selected.isForeground,
               ),
             ],
-            Expanded(
-              child: Text(
-                _checked.length > 1
-                    ? l10n.layerGroupCreate
-                    : _checked.isNotEmpty
-                    ? l10n.layerGroupHint
-                    : selected != null
-                    ? layerName(context, selected)
-                    : count > 0
-                    ? l10n.editSelectHint
-                    : l10n.clipTimeline,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.textColorSecondary,
+            if (shortCount)
+              const Spacer()
+            else
+              Expanded(
+                child: Text(
+                  _checked.length > 1
+                      ? l10n.layerGroupCreate
+                      : _checked.isNotEmpty
+                      ? l10n.layerGroupHint
+                      : selected != null
+                      ? layerName(context, selected)
+                      : count > 0
+                      ? l10n.editSelectHint
+                      : l10n.clipTimeline,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.textColorSecondary,
+                  ),
                 ),
               ),
+            history(
+              PunkGlyph.undo,
+              l10n.captionUndo,
+              _controller.canUndo ? _controller.undo : null,
+            ),
+            history(
+              PunkGlyph.redo,
+              l10n.captionRedo,
+              _controller.canRedo ? _controller.redo : null,
             ),
             if (showTrim)
               SizedBox(

@@ -5,7 +5,7 @@
   "editDone": "Done",
   "editExit": "Finish editing (Esc)",
   "editAdd": "Add layer",
-  "editEmpty": "Add a layer from the toolbar or drop an image or sound here.",
+  "editEmpty": "Click + above the timeline or drop an image or sound here.",
   "editSelectHint": "Select a layer to edit it or check layers to group them.",
   "editResize": "Drag to resize the timeline. Double-click to reset.",
   "editMove": "Drag to move",

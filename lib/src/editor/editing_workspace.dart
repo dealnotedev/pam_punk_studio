@@ -7,12 +7,9 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
-import '../app/ui/buttons.dart';
-import '../app/ui/menu.dart';
+import '../app/desktop_header.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
-import '../app/ui/workspace_toolbar.dart';
-import '../export/export_drawer.dart';
 import 'text/caption_controller.dart';
 
 enum EditorTool {
@@ -52,10 +49,8 @@ class EditingWorkspace extends StatefulWidget {
     required this.tool,
     required this.inspecting,
     required this.palette,
-    required this.onAdd,
     required this.onDismiss,
     required this.onDone,
-    required this.onExport,
   });
 
   final String filename;
@@ -67,10 +62,8 @@ class EditingWorkspace extends StatefulWidget {
   final EditorTool? tool;
   final bool inspecting;
   final Widget? palette;
-  final ValueChanged<EditorTool> onAdd;
   final VoidCallback onDismiss;
   final VoidCallback onDone;
-  final VoidCallback onExport;
 
   @override
   State<EditingWorkspace> createState() => _EditingWorkspaceState();
@@ -78,6 +71,7 @@ class EditingWorkspace extends StatefulWidget {
 
 class _EditingWorkspaceState extends State<EditingWorkspace> {
   final _scope = FocusScopeNode();
+  ValueChanged<EditorHeader?>? _header;
   double? _timelineHeight;
   Offset? _inspector;
   Offset? _library;
@@ -92,7 +86,49 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _header = DesktopFrame.editorOf(context);
+    _updateHeader();
+  }
+
+  @override
+  void didUpdateWidget(EditingWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.enabled != oldWidget.enabled ||
+        widget.filename != oldWidget.filename) {
+      _updateHeader();
+    }
+  }
+
+  void _finish() {
+    if (mounted &&
+        widget.enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true)) {
+      widget.onDone();
+    }
+  }
+
+  // The window header lives above the Navigator. Disable Done while a
+  // dialog is open and update the parent only after layout finishes.
+  void _updateHeader() {
+    final enabled = (ModalRoute.isCurrentOf(context) ?? true) && widget.enabled;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _header?.call((
+          filename: widget.filename,
+          onDone: enabled ? _finish : null,
+        ));
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    final header = _header;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      header?.call(null);
+    });
     _scope.dispose();
     super.dispose();
   }
@@ -141,199 +177,16 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     child: FocusScope(
       node: _scope,
       onKeyEvent: _historyShortcut,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          WorkspaceToolbar(
-            child: ListenableBuilder(
-              listenable: widget.controller,
-              builder: (context, _) => _toolbar(context),
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: LayoutBuilder(builder: _layout),
-            ),
-          ),
-        ],
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: LayoutBuilder(builder: _layout),
+        ),
       ),
     ),
   );
-
-  Widget _toolbar(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final controller = widget.controller;
-    final enabled = widget.enabled;
-    final tools = EditorTool.values.where((tool) => tool != EditorTool.trim);
-    final add = enabled && controller.ready ? widget.onAdd : null;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final scale = math.max(
-          1.0,
-          MediaQuery.textScalerOf(context).scale(12) / 12,
-        );
-        final compact = box.maxWidth < 610 * scale;
-        final labels = box.maxWidth >= 290 + 695 * scale;
-        final filenameWidth = (box.maxWidth - (labels ? 970 : 610) * scale)
-            .clamp(0.0, 152 * scale);
-        Widget action(PunkGlyph icon, String label, VoidCallback? onTap) =>
-            RippleIcon(
-              size: 18,
-              padding: 8,
-              borderRadius: BorderRadius.circular(6),
-              iconWidget: PunkIcon(
-                icon,
-                size: 18,
-                color: theme.textColorPrimary,
-              ),
-              tooltip: label,
-              onTap: enabled ? onTap : null,
-            );
-        return Row(
-          spacing: compact ? 4 : 8,
-          children: [
-            if (compact)
-              action(PunkGlyph.check, l10n.editExit, widget.onDone)
-            else
-              CustomButton(
-                text: l10n.editDone,
-                tooltip: l10n.editExit,
-                prefixIcon: PunkGlyph.check,
-                style: CustomButtonStyle.secondary,
-                onTap: enabled ? widget.onDone : null,
-              ),
-            if (compact)
-              Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: PunkMenu<EditorTool>(
-                    label: l10n.editAdd,
-                    icon: PunkGlyph.add,
-                    onSelected: add,
-                    items: [
-                      for (final tool in tools)
-                        PunkMenuItem(
-                          value: tool,
-                          label: tool.label(l10n),
-                          icon: tool.icon,
-                        ),
-                    ],
-                  ),
-                ),
-              )
-            else ...[
-              if (filenameWidth >= 80)
-                SizedBox(
-                  width: filenameWidth,
-                  child: Tooltip(
-                    message: widget.filename,
-                    child: Text(
-                      widget.filename,
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 8,
-                    children: [
-                      if (box.maxWidth >= 1230 * scale) ...[
-                        Text(
-                          l10n.editAdd,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: theme.textColorSecondary,
-                          ),
-                        ),
-                        SizedBox(
-                          height: 20,
-                          child: VerticalDivider(color: theme.border),
-                        ),
-                      ],
-                      for (final tool in tools) _toolButton(tool, labels, add),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            action(
-              PunkGlyph.undo,
-              l10n.captionUndo,
-              controller.canUndo ? controller.undo : null,
-            ),
-            action(
-              PunkGlyph.redo,
-              l10n.captionRedo,
-              controller.canRedo ? controller.redo : null,
-            ),
-            ExportButton(onTap: enabled ? widget.onExport : null),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _toolButton(
-    EditorTool tool,
-    bool labels,
-    ValueChanged<EditorTool>? add,
-  ) {
-    final theme = Theme.of(context);
-    final label = tool.label(context.l10n);
-    final active = widget.tool == tool && !widget.inspecting;
-    final color = active ? theme.colorScheme.secondary : theme.accentColor;
-    final button = Material(
-      color: active ? theme.accentSubtle : Colors.transparent,
-      borderRadius: BorderRadius.circular(6),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: add == null ? null : () => add(tool),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 7,
-            children: [
-              PunkIcon(
-                tool.icon,
-                size: 19,
-                color: add == null ? theme.textColorDisabled : color,
-              ),
-              if (labels)
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: add == null
-                        ? theme.textColorDisabled
-                        : theme.textColorPrimary,
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    return Semantics(
-      button: true,
-      enabled: add != null,
-      selected: active,
-      child: Tooltip(
-        message: tool == EditorTool.text ? context.l10n.captionAdd : label,
-        excludeFromSemantics: labels,
-        child: button,
-      ),
-    );
-  }
 
   Widget _layout(BuildContext context, BoxConstraints box) {
     final theme = Theme.of(context);
@@ -378,7 +231,14 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
                 ),
               ),
             ),
-            SizedBox(height: tracks, child: widget.timeline),
+            SizedBox(
+              height: tracks,
+              child: Semantics(
+                container: true,
+                explicitChildNodes: true,
+                child: widget.timeline,
+              ),
+            ),
           ],
         ),
         if (widget.tool != null && widget.palette != null)

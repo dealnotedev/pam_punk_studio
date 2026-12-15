@@ -4,7 +4,7 @@
 
 ## Edit a section
 
-Pause at the event, open **Speed & Time**, and hover over a tile for a motion preview. Click it to add an interval and play the result directly from the recording. Adjust the speed while it plays or pause to inspect a frame. Moving the speed controls preserves the current source moment. Drag the cyan strip to move the edit, drag either end to resize it, or enter exact times in the inspector. Adjacent edits can touch. An overlapping edit is rejected, including when it belongs to a group. Bypassed edits keep their position reserved.
+Choose **Edit video** and pause at the event. Open **+ → Speed & Time** above the filmstrip and hover over a tile for a motion preview. Click it to add an interval and play the result directly from the recording. Adjust the speed while it plays or pause to inspect a frame. Moving the speed controls preserves the current source moment. Drag the cyan strip to move the edit, drag either end to resize it, or enter exact times in the inspector. Adjacent edits can touch. An overlapping edit is rejected, including when it belongs to a group. Bypassed edits keep their position reserved.
 
 | Mode | What happens to the selected section |
 | --- | --- |
@@ -25,7 +25,7 @@ The source timeline keeps its original scale. **Selection** shows the input dura
 
 ![The Time library with input and output duration on every card](images/editor-time-presets.png)
 
-**Fun Presets → Time** has 16 editable recipes. **Directed by...** and **To Be Continued** combine a freeze, monochrome effects, titles and original synthesized musical cues. **Wait for it** slows down before the reveal. **Instant Replay** and **What just happened?** repeat the action with timed zooms. The other recipes are Reverse Card, Out and Back, Lag Spike, Speedrun, Slow Clap, Exhibit A, Memory Lane, Buffering, Zero to Hero, Final Boss and Double Take.
+**+ → Fun Presets → Time** has 16 editable recipes. **Directed by...** and **To Be Continued** combine a freeze, monochrome effects, titles and original synthesized musical cues. **Wait for it** slows down before the reveal. **Instant Replay** and **What just happened?** repeat the action with timed zooms. The other recipes are Reverse Card, Out and Back, Lag Spike, Speedrun, Slow Clap, Exhibit A, Memory Lane, Buffering, Zero to Hero, Final Boss and Double Take.
 
 Choosing a recipe inserts all members in a single undo step. Move the group, open a member to customize it, or save a selection as a new preset. Group members follow the relative timing of the whole reaction. For example, a zoom scheduled halfway through a two-play replay starts with the second play. Ungrouping makes the layers follow their individual source intervals.
 

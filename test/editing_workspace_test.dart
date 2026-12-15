@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/desktop_header.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_text_field.dart';
@@ -44,6 +45,90 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
+  EditingTimeline timeline(ValueChanged<EditorTool> add) => EditingTimeline(
+    controller: controller,
+    onAdd: add,
+    onSelect: (layer) => controller.select(layer.id),
+    onInspect: (_) {},
+    onInspectGroup: () {},
+    onTrim: () {},
+    onSeek: (_) {},
+    onReset: () {},
+    filmstrip: ClipTimeline(
+      duration: controller.duration,
+      position: Duration.zero,
+      start: Duration.zero,
+      end: controller.duration,
+      enabled: true,
+      thumbnails: const [],
+      onStart: (_) {},
+      onEnd: (_) {},
+      onSeek: (_) {},
+      onStep: (_, _) {},
+      onPreviewStart: () {},
+      onPreviewEnd: () {},
+    ),
+  );
+
+  Future<void> choose(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('Add layer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the title bar keeps Done clear of dialogs in a small window', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 420);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var done = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (_, child) => DesktopFrame(
+          customFrame: true,
+          onOpenExports: () {},
+          onThemeModeChanged: (_) {},
+          child: child!,
+        ),
+        home: Scaffold(
+          body: EditingWorkspace(
+            filename: 'A long video name that does not fit this window.mp4',
+            controller: controller,
+            enabled: true,
+            tool: null,
+            inspecting: false,
+            preview: const SizedBox.expand(),
+            previewAspectRatio: 16 / 9,
+            timeline: timeline((_) {}),
+            palette: null,
+            onDismiss: () {},
+            onDone: () => done = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final workspace = tester.element(find.byType(EditingWorkspace));
+    showDialog<void>(
+      context: workspace,
+      builder: (_) => const AlertDialog(title: Text('Group layers')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(done, isFalse);
+    expect(find.text('Group layers'), findsOneWidget);
+    Navigator.of(workspace).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    expect(done, isTrue);
+  });
+
   testWidgets('layer undo and redo work with Cyrillic and Latin layouts', (
     tester,
   ) async {
@@ -67,10 +152,8 @@ void main() {
             previewAspectRatio: 16 / 9,
             timeline: const TextField(),
             palette: null,
-            onAdd: (_) {},
             onDismiss: () {},
             onDone: () {},
-            onExport: () {},
           ),
         ),
       ),
@@ -122,6 +205,11 @@ void main() {
         MaterialApp(
           theme: Themes.light,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
+          builder: (_, child) => DesktopFrame(
+            customFrame: false,
+            onOpenExports: () {},
+            child: child!,
+          ),
           home: Scaffold(
             body: Focus(
               autofocus: true,
@@ -153,9 +241,9 @@ void main() {
                     enabled: true,
                     tool: writing ? EditorTool.text : null,
                     inspecting: writing,
-                    preview: const SizedBox.expand(),
+                    preview: const SizedBox.expand(key: ValueKey('preview')),
                     previewAspectRatio: 16 / 9,
-                    timeline: const SizedBox.expand(),
+                    timeline: timeline((_) => add()),
                     palette: writing
                         ? CaptionDrawer(
                             key: ValueKey(controller.selected!.id),
@@ -169,10 +257,8 @@ void main() {
                             onPreview: () {},
                           )
                         : null,
-                    onAdd: (_) => add(),
                     onDismiss: dismiss,
                     onDone: () => update(() => editing = false),
-                    onExport: () {},
                   );
                 },
               ),
@@ -182,14 +268,28 @@ void main() {
       );
       await tester.tap(find.text('Edit video'));
       await tester.pumpAndSettle();
+      final header = tester.getRect(find.byType(DesktopHeader));
+      expect(find.bySemanticsLabel('Pam Punk Studio'), findsOneWidget);
+      expect(find.bySemanticsLabel('clip.mp4'), findsOneWidget);
+      expect(header.contains(tester.getCenter(find.text('Done'))), isTrue);
+      expect(
+        tester.getCenter(find.text('Done')).dx,
+        greaterThan(header.right - 100),
+      );
+      expect(find.text('Export'), findsNothing);
+      expect(find.text('Export folder'), findsNothing);
+      expect(find.text('Text'), findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('preview'))).dy,
+        lessThanOrEqualTo(header.bottom + 8),
+      );
       for (final line in ['First caption', 'Final round']) {
-        await tester.tap(find.text('Text').first);
-        await tester.pumpAndSettle();
+        await choose(tester, 'Text');
         final field = find.descendant(
           of: find.byType(PunkTextField),
           matching: find.byType(TextField),
         );
-        expect(textFocus.hasFocus, isTrue);
+        expect(textFocus.hasFocus, isTrue, reason: 'Inserting $line');
         final content = tester.widget<TextField>(field).controller!;
         expect(content.selection.textInside(content.text), 'Your text');
         await tester.enterText(field, line);
@@ -207,9 +307,11 @@ void main() {
       expect(find.text('Edit video'), findsOneWidget);
       await tester.tap(find.text('Edit video'));
       await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
       expect(find.text('Edit video'), findsOneWidget);
+      expect(find.text('Export folder'), findsOneWidget);
+      expect(find.text('Done'), findsNothing);
       await tester.pump(const Duration(milliseconds: 500));
     },
   );
@@ -225,34 +327,7 @@ void main() {
         MaterialApp(
           theme: Themes.light,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: Scaffold(
-            body: SizedBox(
-              height: 204,
-              child: EditingTimeline(
-                controller: controller,
-                onSelect: (layer) => controller.select(layer.id),
-                onInspect: (_) {},
-                onInspectGroup: () {},
-                onTrim: () {},
-                onSeek: (_) {},
-                onReset: () {},
-                filmstrip: ClipTimeline(
-                  duration: controller.duration,
-                  position: Duration.zero,
-                  start: Duration.zero,
-                  end: controller.duration,
-                  enabled: true,
-                  thumbnails: const [],
-                  onStart: (_) {},
-                  onEnd: (_) {},
-                  onSeek: (_) {},
-                  onStep: (_, _) {},
-                  onPreviewStart: () {},
-                  onPreviewEnd: () {},
-                ),
-              ),
-            ),
-          ),
+          home: Scaffold(body: SizedBox(height: 204, child: timeline((_) {}))),
         ),
       );
       final filmstrip = find.byType(ClipTimeline);
@@ -310,26 +385,23 @@ void main() {
                     aspectRatio: 9 / 16,
                   ),
                 ),
-                timeline: const SizedBox.expand(key: ValueKey('timeline')),
+                timeline: timeline((next) => update(() => tool = next)),
                 palette: tool == null ? null : const Text('Library'),
-                onAdd: (next) => update(() => tool = next),
                 onDismiss: () => update(() => tool = null),
                 onDone: () => done = true,
-                onExport: () {},
               ),
             ),
           ),
         ),
       );
-      await tester.tap(find.text('Stickers'));
-      await tester.pumpAndSettle();
+      await choose(tester, 'Stickers');
       expect(tool, EditorTool.stickers);
       expect(find.text('Library'), findsOneWidget);
       final divider = find.byTooltip(
         'Drag to resize the timeline. Double-click to reset.',
       );
-      final timeline = find.byKey(const ValueKey('timeline'));
-      final height = tester.getSize(timeline).height;
+      final tracks = find.byType(EditingTimeline);
+      final height = tester.getSize(tracks).height;
       final handle = find.byTooltip('Drag to move');
       final portrait = tester.getRect(find.byKey(const ValueKey('portrait')));
       expect(tester.getRect(handle).left, greaterThan(portrait.right));
@@ -337,7 +409,7 @@ void main() {
       await tester.drag(handle, const Offset(-130, 0));
       await tester.pumpAndSettle();
       expect(tester.getCenter(handle).dx, lessThan(start.dx - 90));
-      expect(tester.getSize(timeline).height, height);
+      expect(tester.getSize(tracks).height, height);
       // A fast mouse drag can arrive as a single movement between down and up.
       final mouse = await tester.startGesture(
         tester.getCenter(divider),
@@ -346,14 +418,13 @@ void main() {
       await mouse.moveBy(const Offset(0, -86));
       await mouse.up();
       await tester.pumpAndSettle();
-      expect(tester.getSize(timeline).height, closeTo(height + 86, 0.01));
+      expect(tester.getSize(tracks).height, closeTo(height + 86, 0.01));
       await tester.tap(divider);
       await tester.pump(const Duration(milliseconds: 90));
       await tester.tap(divider);
       await tester.pumpAndSettle();
-      expect(tester.getSize(timeline).height, height);
-      await tester.tap(find.text('Effects'));
-      await tester.pumpAndSettle();
+      expect(tester.getSize(tracks).height, height);
+      await choose(tester, 'Effects');
       expect(tool, EditorTool.effects);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -361,10 +432,7 @@ void main() {
       expect(done, isFalse);
       tester.view.physicalSize = const Size(480, 378);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Add layer'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Text'));
-      await tester.pumpAndSettle();
+      await choose(tester, 'Text');
       expect(tool, EditorTool.text);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
