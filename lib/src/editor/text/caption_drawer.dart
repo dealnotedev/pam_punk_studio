@@ -22,10 +22,24 @@ import 'caption_controller.dart';
 import 'caption_inspector.dart';
 import 'caption_text.dart';
 import 'caption_timeline.dart';
+import 'layer_label.dart';
+
+export 'layer_label.dart';
+
+/// The floating palette separates adding layers from adjusting the selection.
+enum LayerToolMode {
+  combined,
+  insert,
+  inspect;
+
+  bool get showsLibrary => this != inspect;
+  bool get showsSettings => this != insert;
+}
 
 class CaptionDrawer extends StatefulWidget {
   const CaptionDrawer({
     super.key,
+    this.mode = LayerToolMode.combined,
     required this.controller,
     required this.onClose,
     required this.onAdd,
@@ -44,6 +58,7 @@ class CaptionDrawer extends StatefulWidget {
     this.importing = false,
   });
 
+  final LayerToolMode mode;
   final CaptionController controller;
   final VoidCallback onClose;
   final VoidCallback onAdd;
@@ -78,7 +93,7 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
     super.initState();
     _controller.addListener(_sync);
     _sync();
-    if (widget.autofocus) _focusContent();
+    if (widget.autofocus && widget.mode.showsSettings) _focusContent();
   }
 
   @override
@@ -89,7 +104,11 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
       _controller.addListener(_sync);
       _sync();
     }
-    if (widget.autofocus && !oldWidget.autofocus) _focusContent();
+    if (widget.autofocus &&
+        widget.mode.showsSettings &&
+        (!oldWidget.autofocus || !oldWidget.mode.showsSettings)) {
+      _focusContent();
+    }
   }
 
   @override
@@ -107,7 +126,9 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
     final layer = _controller.selected;
     if (_selection != layer?.id) {
       _selection = layer?.id;
-      if (layer?.isSticker == true && _scroll.hasClients) {
+      if (widget.mode.showsSettings &&
+          layer?.isSticker == true &&
+          _scroll.hasClients) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
         });
@@ -175,8 +196,16 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
       final selected = _controller.selected;
       final visual = selected?.isForeground == true ? selected : null;
       final sticker = widget.library?.sources[selected?.stickerId];
+      final missingSticker = visual?.isSticker == true && sticker == null;
+      final showControls = switch (widget.mode) {
+        LayerToolMode.combined =>
+          !widget.stickers || _controller.layers.isNotEmpty,
+        LayerToolMode.insert => false,
+        LayerToolMode.inspect => visual != null,
+      };
       final l10n = context.l10n;
       return LayerDrawerFrame(
+        mode: widget.mode,
         title: widget.stickers ? l10n.stickerTitle : l10n.captionTitle,
         icon: widget.stickers ? PunkGlyph.sticker : PunkGlyph.text,
         controller: _controller,
@@ -184,21 +213,25 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
         onClose: widget.onClose,
         onTime: widget.onTime,
         children: [
-          if (widget.stickers && _controller.ready && widget.library != null)
+          if (widget.stickers &&
+              _controller.ready &&
+              widget.library != null &&
+              (widget.mode.showsLibrary || missingSticker))
             StickerBrowser(
               library: widget.library!,
-              selection: selected?.id,
+              standalone: widget.mode != LayerToolMode.combined,
+              selection: widget.mode == LayerToolMode.insert
+                  ? null
+                  : selected?.id,
               stickerId: selected?.stickerId,
               importing: widget.importing,
               onImport: widget.onImport,
               onSticker: widget.onSticker,
               onFavorite: widget.onFavorite,
             ),
-          if (!widget.stickers ||
-              _controller.layers.isNotEmpty ||
-              !_controller.ready)
+          if (!_controller.ready || showControls)
             ExportCard(child: _layers(context, visual)),
-          if (visual != null)
+          if (widget.mode.showsSettings && visual != null)
             CaptionInspector(
               controller: _controller,
               layer: visual,
@@ -234,42 +267,44 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        if (selected == null)
-          add
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final actions = LayerActions(
-                controller: _controller,
-                reorder: true,
-              );
-              return constraints.maxWidth <
-                      176 + MediaQuery.textScalerOf(context).scale(72)
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 6,
-                      children: [add, actions],
-                    )
-                  : Row(
-                      spacing: 8,
-                      children: [
-                        Expanded(child: add),
-                        actions,
-                      ],
-                    );
-            },
-          ),
-        if (_controller.layers.isEmpty)
-          Text(
-            l10n.captionEmptyHint,
-            style: TextStyle(color: Theme.of(context).textColorSecondary),
-          )
-        else
-          LayerPicker(
-            controller: _controller,
-            onSelect: widget.onSelect,
-            textOnly: !mixed,
-          ),
+        if (widget.mode == LayerToolMode.combined) ...[
+          if (selected == null)
+            add
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final actions = LayerActions(
+                  controller: _controller,
+                  reorder: true,
+                );
+                return constraints.maxWidth <
+                        176 + MediaQuery.textScalerOf(context).scale(72)
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 6,
+                        children: [add, actions],
+                      )
+                    : Row(
+                        spacing: 8,
+                        children: [
+                          Expanded(child: add),
+                          actions,
+                        ],
+                      );
+              },
+            ),
+          if (_controller.layers.isEmpty)
+            Text(
+              l10n.captionEmptyHint,
+              style: TextStyle(color: Theme.of(context).textColorSecondary),
+            )
+          else
+            LayerPicker(
+              controller: _controller,
+              onSelect: widget.onSelect,
+              textOnly: !mixed,
+            ),
+        ],
         if (selected != null && selected.isText)
           Focus(
             canRequestFocus: false,
@@ -284,6 +319,15 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
               onSelected: _insertEmoji,
               builder: (button) => CallbackShortcuts(
                 bindings: {
+                  if (widget.mode == LayerToolMode.inspect)
+                    const SingleActivator(
+                      LogicalKeyboardKey.escape,
+                      includeRepeats: false,
+                    ): () {
+                      if (_content.value.composing.isCollapsed) {
+                        widget.onClose();
+                      }
+                    },
                   const SingleActivator(
                     LogicalKeyboardKey.keyB,
                     control: true,
@@ -327,6 +371,7 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
 class LayerDrawerFrame extends StatelessWidget {
   const LayerDrawerFrame({
     super.key,
+    this.mode = LayerToolMode.combined,
     required this.controller,
     required this.scroll,
     required this.title,
@@ -336,6 +381,7 @@ class LayerDrawerFrame extends StatelessWidget {
     required this.children,
   });
 
+  final LayerToolMode mode;
   final CaptionController controller;
   final ScrollController scroll;
   final String title;
@@ -352,29 +398,41 @@ class LayerDrawerFrame extends StatelessWidget {
     child: Material(
       color: Theme.of(context).surfacePrimary,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _toolbar(context),
-          Expanded(
+          if (mode == LayerToolMode.combined) _toolbar(context),
+          Flexible(
+            fit: mode == LayerToolMode.combined ? FlexFit.tight : FlexFit.loose,
             child: ScrollConfiguration(
               behavior: ScrollConfiguration.of(context)
                   .copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                controller: scroll,
-                primary: false,
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: children,
-                ),
-              ),
+              child: _contents(),
             ),
           ),
         ],
       ),
     ),
   );
+
+  Widget _contents() {
+    final contents = SingleChildScrollView(
+      // The next tool should start at its controls even after browsing far
+      // down the previous library. Keep the position during setting changes.
+      key: ValueKey(mode),
+      controller: scroll,
+      primary: false,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: children,
+      ),
+    );
+    return mode == LayerToolMode.combined
+        ? contents
+        : Scrollbar(controller: scroll, thumbVisibility: true, child: contents);
+  }
 
   Widget _toolbar(BuildContext context) {
     final theme = Theme.of(context);
@@ -442,6 +500,38 @@ Widget _action(PunkGlyph glyph, String label, VoidCallback? onTap) =>
       padding: 7,
       borderRadius: BorderRadius.circular(5),
     );
+
+/// Library tiles grow to fill the available width and wrap at larger font sizes.
+class LayerTileGrid extends StatelessWidget {
+  const LayerTileGrid({
+    super.key,
+    this.minimumWidth = 136,
+    required this.children,
+  });
+
+  final double minimumWidth;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      const gap = 8.0;
+      final minimum = MediaQuery.textScalerOf(context).scale(minimumWidth);
+      final columns = ((box.maxWidth + gap) / (minimum + gap)).floor().clamp(
+        1,
+        4,
+      );
+      final width = (box.maxWidth - (columns - 1) * gap) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final child in children) SizedBox(width: width, child: child),
+        ],
+      );
+    },
+  );
+}
 
 class LayerActions extends StatelessWidget {
   const LayerActions({
@@ -517,23 +607,6 @@ class LayerPicker extends StatelessWidget {
       ],
     );
   }
-}
-
-PunkGlyph layerGlyph(Caption layer) {
-  if (layer.isTime) return PunkGlyph.speedTime;
-  if (layer.isSound) return PunkGlyph.soundFx;
-  if (layer.isEffect) return PunkGlyph.effects;
-  if (layer.isSticker) return PunkGlyph.sticker;
-  return PunkGlyph.text;
-}
-
-String layerName(BuildContext context, Caption layer) {
-  final text =
-      layer.timing?.kind.label ??
-      layer.effect?.label ??
-      layer.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-  if (text.isEmpty) return context.l10n.captionUntitled;
-  return text.characters.length <= 34 ? text : '${text.characters.take(33)}…';
 }
 
 String layerLabel(BuildContext context, int index, Caption layer) {

@@ -10,6 +10,7 @@ import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
 import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
+import '../fun/fun_library.dart';
 import '../fun/fun_preset.dart';
 import '../text/caption.dart';
 import '../text/caption_controller.dart';
@@ -21,6 +22,7 @@ import 'preset_tile.dart';
 class FunPanel extends StatefulWidget {
   const FunPanel({
     super.key,
+    this.mode = LayerToolMode.combined,
     required this.controller,
     required this.presets,
     required this.onInsert,
@@ -31,6 +33,7 @@ class FunPanel extends StatefulWidget {
     required this.onSeek,
   });
 
+  final LayerToolMode mode;
   final CaptionController controller;
   final List<FunPreset> presets;
   final ValueChanged<FunPreset> onInsert;
@@ -72,6 +75,21 @@ class _FunPanelState extends State<FunPanel> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final groupSettings = _controller.selected?.groupId == null
+        ? null
+        : _GroupSettings(
+            key: ValueKey(_moveRevision),
+            showActions: widget.mode == LayerToolMode.combined,
+            controller: _controller,
+            onSelect: widget.onSelect,
+            onPreview: widget.onPreview,
+            onMove: _move,
+          );
+    if (widget.mode == LayerToolMode.inspect) {
+      return groupSettings == null
+          ? const SizedBox.shrink()
+          : ExportCard(child: groupSettings);
+    }
     if (_creating) {
       return _PresetEditor(
         controller: _controller,
@@ -83,8 +101,9 @@ class _FunPanelState extends State<FunPanel> {
       );
     }
     final groups = <int, Caption>{
-      for (final layer in _controller.layers)
-        if (layer.groupId != null) layer.groupId!: layer,
+      if (widget.mode == LayerToolMode.combined)
+        for (final layer in _controller.layers)
+          if (layer.groupId != null) layer.groupId!: layer,
     };
     final presets = widget.presets.where(
       (preset) => switch (_collection) {
@@ -121,14 +140,7 @@ class _FunPanelState extends State<FunPanel> {
                     widget.onSeek(_controller.groupStart!);
                   },
                 ),
-                if (_controller.selected?.groupId != null)
-                  _GroupSettings(
-                    key: ValueKey(_moveRevision),
-                    controller: _controller,
-                    onSelect: widget.onSelect,
-                    onPreview: widget.onPreview,
-                    onMove: _move,
-                  ),
+                ?groupSettings,
               ],
             ),
           ),
@@ -182,30 +194,16 @@ class _FunPanelState extends State<FunPanel> {
                   ),
                 )
               else
-                LayoutBuilder(
-                  builder: (context, box) {
-                    final width =
-                        box.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(284)
-                        ? box.maxWidth
-                        : (box.maxWidth - 8) / 2;
-                    return Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final preset in presets)
-                          SizedBox(
-                            key: ValueKey(preset.id),
-                            width: width,
-                            child: PresetTile(
-                              preset: preset,
-                              onTap: () => widget.onInsert(preset),
-                              onDelete: () => widget.onDelete(preset),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
+                LayerTileGrid(
+                  children: [
+                    for (final preset in presets)
+                      PresetTile(
+                        key: ValueKey(preset.id),
+                        preset: preset,
+                        onTap: () => widget.onInsert(preset),
+                        onDelete: () => widget.onDelete(preset),
+                      ),
+                  ],
                 ),
             ],
           ),
@@ -218,11 +216,13 @@ class _FunPanelState extends State<FunPanel> {
 class _GroupSettings extends StatelessWidget {
   const _GroupSettings({
     super.key,
+    required this.showActions,
     required this.controller,
     required this.onSelect,
     required this.onPreview,
     required this.onMove,
   });
+  final bool showActions;
   final CaptionController controller;
   final ValueChanged<Caption> onSelect;
   final VoidCallback onPreview;
@@ -249,7 +249,12 @@ class _GroupSettings extends StatelessWidget {
             min: Duration.zero,
             max: controller.duration - (end - start),
           ),
-          onChanged: onMove,
+          onChanged: (time) {
+            // A timeline press can change selection before this field blurs.
+            if (controller.selected?.groupId == group.first.groupId) {
+              onMove(time);
+            }
+          },
         ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -320,26 +325,27 @@ class _GroupSettings extends StatelessWidget {
           prefixIcon: PunkGlyph.play,
           onTap: onPreview,
         ),
-        Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: CustomButton(
-                text: l10n.funUngroup,
-                prefixIcon: PunkGlyph.layers,
-                style: CustomButtonStyle.secondary,
-                onTap: controller.ungroup,
+        if (showActions)
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: CustomButton(
+                  text: l10n.funUngroup,
+                  prefixIcon: PunkGlyph.layers,
+                  style: CustomButtonStyle.secondary,
+                  onTap: controller.ungroup,
+                ),
               ),
-            ),
-            RippleIcon(
-              size: 17,
-              padding: 8,
-              tooltip: l10n.funRemove,
-              iconWidget: const PunkIcon(PunkGlyph.delete, size: 17),
-              onTap: controller.removeGroup,
-            ),
-          ],
-        ),
+              RippleIcon(
+                size: 17,
+                padding: 8,
+                tooltip: l10n.funRemove,
+                iconWidget: const PunkIcon(PunkGlyph.delete, size: 17),
+                onTap: controller.removeGroup,
+              ),
+            ],
+          ),
       ],
     );
   }
@@ -370,7 +376,9 @@ class _PresetEditorState extends State<_PresetEditor> {
     super.initState();
     final controller = widget.controller;
     final group = controller.selectedGroup;
-    _name.text = controller.selected?.groupName ?? '';
+    _name.text = (controller.selected?.groupName ?? '').characters
+        .take(FunLibrary.maxNameLength)
+        .toString();
     _selected.addAll(
       (group.isEmpty ? controller.layers : group).map((layer) => layer.id),
     );
@@ -407,7 +415,7 @@ class _PresetEditorState extends State<_PresetEditor> {
           LibraryTextField(
             label: l10n.funName,
             controller: _name,
-            maxCharacters: 40,
+            maxCharacters: FunLibrary.maxNameLength,
             onChanged: (_) => setState(() {}),
           ),
           CustomButton(

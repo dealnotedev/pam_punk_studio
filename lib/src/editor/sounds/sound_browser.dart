@@ -9,13 +9,36 @@ import '../../app/ui/menu.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../export/export_card.dart';
+import '../text/caption_drawer.dart' show LayerTileGrid;
 import 'library_text_field.dart';
 import 'sound_source.dart';
 import 'waveform.dart';
 
+class SoundImportButton extends StatelessWidget {
+  const SoundImportButton({
+    super.key,
+    required this.importing,
+    required this.onImport,
+  });
+
+  final bool importing;
+  final VoidCallback onImport;
+
+  @override
+  Widget build(BuildContext context) => CustomButton(
+    text: context.l10n.soundImport,
+    prefixIcon: PunkGlyph.upload,
+    tooltip: context.l10n.soundImportHint,
+    loading: importing,
+    style: CustomButtonStyle.secondary,
+    onTap: importing ? null : onImport,
+  );
+}
+
 class SoundBrowser extends StatefulWidget {
   const SoundBrowser({
     super.key,
+    this.standalone = false,
     required this.sources,
     required this.importing,
     required this.onImport,
@@ -23,6 +46,7 @@ class SoundBrowser extends StatefulWidget {
     required this.onAudition,
   });
 
+  final bool standalone;
   final Map<String, SoundSource> sources;
   final bool importing;
   final VoidCallback onImport;
@@ -121,37 +145,33 @@ class _SoundBrowserState extends State<SoundBrowser> {
           ? s.imported
           : s.category == current,
     );
+    final importButton = SoundImportButton(
+      importing: widget.importing,
+      onImport: () {
+        _stop();
+        widget.onImport();
+      },
+    );
     return ExportCard(
       child: Column(
         spacing: 8,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            spacing: 6,
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.soundAdd,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+          if (!widget.standalone)
+            Row(
+              spacing: 6,
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.soundAdd,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
-              CustomButton(
-                text: l10n.soundImport,
-                prefixIcon: PunkGlyph.upload,
-                tooltip: l10n.soundImportHint,
-                loading: widget.importing,
-                style: CustomButtonStyle.secondary,
-                onTap: widget.importing
-                    ? null
-                    : () {
-                        _stop();
-                        widget.onImport();
-                      },
-              ),
-            ],
-          ),
+                importButton,
+              ],
+            ),
           Row(
             spacing: 6,
             children: [
@@ -207,6 +227,7 @@ class _SoundBrowserState extends State<SoundBrowser> {
                 ),
                 onTap: _toggleSearch,
               ),
+              if (widget.standalone) importButton,
             ],
           ),
           Text(
@@ -219,17 +240,22 @@ class _SoundBrowserState extends State<SoundBrowser> {
               color: theme.textColorSecondary,
             ),
           ),
-          for (final source in visible)
-            _SoundTile(
-              key: ValueKey(source.id),
-              source: source,
-              active: _playing == source.id,
-              onHover: (active) => _hover(source, active),
-              onTap: () {
-                setState(_stop);
-                widget.onAdd(source);
-              },
-            ),
+          LayerTileGrid(
+            minimumWidth: 228,
+            children: [
+              for (final source in visible)
+                _SoundTile(
+                  key: ValueKey(source.id),
+                  source: source,
+                  active: _playing == source.id,
+                  onHover: (active) => _hover(source, active),
+                  onTap: () {
+                    setState(_stop);
+                    widget.onAdd(source);
+                  },
+                ),
+            ],
+          ),
         ],
       ),
     );

@@ -20,6 +20,7 @@ import 'time_tile.dart';
 class TimeDrawer extends StatefulWidget {
   const TimeDrawer({
     super.key,
+    this.mode = LayerToolMode.combined,
     required this.controller,
     required this.onAdd,
     required this.onSelect,
@@ -29,6 +30,7 @@ class TimeDrawer extends StatefulWidget {
     required this.outputDuration,
   });
 
+  final LayerToolMode mode;
   final CaptionController controller;
   final ValueChanged<TimeKind> onAdd;
   final ValueChanged<Caption> onSelect;
@@ -89,6 +91,7 @@ class _TimeDrawerState extends State<TimeDrawer> {
       builder: (context, _) {
         final selected = _controller.selected;
         return LayerDrawerFrame(
+          mode: widget.mode,
           controller: _controller,
           scroll: _scroll,
           title: l10n.timeTitle,
@@ -104,88 +107,80 @@ class _TimeDrawerState extends State<TimeDrawer> {
                 ),
               )
             else ...[
-              ExportCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 10,
-                  children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      children: [
-                        Text(
-                          l10n.timeOutput,
-                          style: theme.textTheme.labelLarge,
+              if (widget.mode.showsSettings)
+                ExportCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 10,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        children: [
+                          Text(
+                            l10n.timeOutput,
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          Text(
+                            timecode(widget.outputDuration),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: theme.colorScheme.secondary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (widget.mode == LayerToolMode.combined &&
+                          _controller.layers.isNotEmpty)
+                        _picker(context, selected?.isTime == true),
+                      if (selected != null && selected.isTime)
+                        _TimeSettings(
+                          key: ValueKey(selected.id),
+                          controller: _controller,
+                          layer: selected,
+                          onSeek: widget.onSeek,
+                          onPreview: widget.onPreview,
                         ),
+                    ],
+                  ),
+                ),
+              if (widget.mode.showsLibrary)
+                ExportCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 10,
+                    children: [
+                      if (widget.mode == LayerToolMode.combined)
                         Text(
-                          timecode(widget.outputDuration),
+                          l10n.timeAdd,
                           style: theme.textTheme.titleMedium?.copyWith(
-                            color: theme.colorScheme.secondary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ],
-                    ),
-                    if (_controller.layers.isNotEmpty)
-                      _picker(context, selected?.isTime == true),
-                    if (selected != null && selected.isTime)
-                      _TimeSettings(
-                        key: ValueKey(selected.id),
-                        controller: _controller,
-                        layer: selected,
-                        onSeek: widget.onSeek,
-                        onPreview: widget.onPreview,
+                      LayerTileGrid(
+                        children: [
+                          for (final kind in TimeKind.values)
+                            TimeTile(
+                              key: ValueKey(kind),
+                              kind: kind,
+                              onAdd: widget.onAdd,
+                            ),
+                        ],
                       ),
-                  ],
-                ),
-              ),
-              ExportCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 10,
-                  children: [
-                    Text(
-                      l10n.timeAdd,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    LayoutBuilder(
-                      builder: (context, box) {
-                        final width =
-                            box.maxWidth <
-                                MediaQuery.textScalerOf(context).scale(270)
-                            ? box.maxWidth
-                            : (box.maxWidth - 8) / 2;
-                        return Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final kind in TimeKind.values)
-                              SizedBox(
-                                width: width,
-                                key: ValueKey(kind),
-                                child: TimeTile(
-                                  kind: kind,
-                                  onAdd: widget.onAdd,
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                    if (!MediaQuery.disableAnimationsOf(context))
-                      Text(
-                        l10n.timeHint,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.textColorSecondary,
+                      if (!MediaQuery.disableAnimationsOf(context))
+                        Text(
+                          l10n.timeHint,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.textColorSecondary,
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
             ],
           ],
         );

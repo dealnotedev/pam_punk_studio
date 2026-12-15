@@ -1,11 +1,15 @@
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../app/ui/menu.dart';
+import '../../app/ui/punk_toggle.dart';
+import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
 import '../clip_timeline.dart';
@@ -13,6 +17,9 @@ import '../timeline_position.dart';
 import '../timeline_timecodes.dart';
 import 'caption.dart';
 import 'caption_controller.dart';
+import 'layer_label.dart';
+
+part 'layer_tracks.dart';
 
 // Video edges keep one frame where possible. Sound edits are independent of
 // video frame rate and may be shorter than one frame.
@@ -160,10 +167,14 @@ class CaptionTimes extends StatelessWidget {
   }
 }
 
-enum _Part { start, span, end }
+enum _Part { start, span, end, group }
 
-/// A second track sharing the filmstrip's source-time scale.
+/// A timing strip or a scrollable layer stack sharing the filmstrip's scale.
 class CaptionTimeline extends StatefulWidget {
+  /// In expanded mode the filmstrip must start at the same horizontal offset.
+  static const labelWidth = 184.0;
+  static const rowHeight = 36.0;
+
   const CaptionTimeline({
     super.key,
     required this.controller,
@@ -174,6 +185,10 @@ class CaptionTimeline extends StatefulWidget {
     required this.onSeek,
     this.onSelect,
     this.soundPeaks,
+    this.expanded = false,
+    this.checked = const {},
+    this.onCheck,
+    this.onInspect,
   });
 
   final CaptionController controller;
@@ -184,28 +199,35 @@ class CaptionTimeline extends StatefulWidget {
   final ValueChanged<Duration> onSeek;
   final ValueChanged<Caption>? onSelect;
   final List<double>? Function(String soundId)? soundPeaks;
+  final bool expanded;
+  final Set<int> checked;
+  final ValueChanged<int>? onCheck;
+  final ValueChanged<Caption>? onInspect;
 
   @override
   State<CaptionTimeline> createState() => _CaptionTimelineState();
 }
 
 class _CaptionTimelineState extends State<CaptionTimeline> {
-  _Part? _focus;
-  ({int pointer, _Part part, Caption layer, double x})? _drag;
+  PointerDownEvent? _touch;
+  ({int pointer, _Part part, _TrackRow row, double x, bool seekOnTap})? _drag;
   bool _moved = false;
 
-  Caption _adjust(Caption layer, _Part part, Duration delta) {
-    final span = layer.end - layer.start;
-    if (part == _Part.span) {
-      final gap = layer.isTime
+  Caption _adjust(_TrackRow row, _Part part, Duration delta) {
+    final layer = row.layer;
+    if (part == _Part.span || part == _Part.group) {
+      final gap = layer.isTime && !row.isGroup
           ? widget.controller.timeBounds(layer)
           : (min: Duration.zero, max: widget.duration);
       final start = clampTimelinePosition(
         layer.start + delta,
         gap.min,
-        gap.max - span,
+        gap.max - row.duration,
       );
-      return layer.copyWith(start: start, end: start + span);
+      return layer.copyWith(
+        start: start,
+        end: layer.end + (start - layer.start),
+      );
     }
     final start = part == _Part.start;
     final bounds = _bounds(
@@ -228,19 +250,37 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   void _seek(Caption layer, _Part part) =>
       widget.onSeek(_previewTime(layer, part != _Part.end, widget.frameRate));
 
+  void _apply(Caption next, _Part part) {
+    if (part == _Part.group) {
+      if (!widget.controller.moveGroup(next.start)) return;
+    } else {
+      widget.controller.update(next, coalesceKey: part);
+    }
+    _seek(next, part);
+  }
+
   void _cancel() {
     final drag = _drag;
     _drag = null;
-    if (drag == null || widget.controller.selected?.id != drag.layer.id) return;
+    if (drag == null ||
+        !widget.controller.gestureActive ||
+        widget.controller.selected?.id != drag.row.layer.id) {
+      return;
+    }
     widget.controller.cancelGesture();
-    if (widget.enabled) _seek(drag.layer, drag.part);
+    if (widget.enabled) _seek(drag.row.layer, drag.part);
   }
 
   void _move(PointerEvent event, double trackWidth) {
     final drag = _drag;
     if (drag == null || event.pointer != drag.pointer) return;
+    // Undo can finish the gesture while the pointer is still down.
+    if (!widget.controller.gestureActive) {
+      _drag = null;
+      return;
+    }
     final current = widget.controller.selected;
-    if (!widget.enabled || current?.id != drag.layer.id) {
+    if (!widget.enabled || current?.id != drag.row.layer.id) {
       _cancel();
       return;
     }
@@ -249,7 +289,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     if (!_moved && dx.abs() < 3) return;
     final fraction = dx / trackWidth;
     final next = _adjust(
-      drag.layer,
+      drag.row,
       drag.part,
       Duration(
         microseconds: (fraction * widget.duration.inMicroseconds).round(),
@@ -257,14 +297,21 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     );
     if (current == next) return;
     _moved = true;
-    widget.controller.update(next);
-    _seek(next, drag.part);
+    _apply(next, drag.part);
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
+      if (widget.duration <= Duration.zero) return const SizedBox.shrink();
+      if (widget.expanded) {
+        return _LayerTracks(
+          timeline: widget,
+          onSelect: _selectMarker,
+          track: _track,
+        );
+      }
       final layer = widget.controller.selected;
       final times = widget.controller.layers
           .where((item) => item.isTime && item.id != layer?.id)
@@ -275,8 +322,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       final sounds = widget.controller.layers
           .where((item) => item.isSound && item.id != layer?.id)
           .toList();
-      if (layer == null && times.isEmpty && effects.isEmpty && sounds.isEmpty ||
-          widget.duration <= Duration.zero) {
+      if (layer == null && times.isEmpty && effects.isEmpty && sounds.isEmpty) {
         return const SizedBox.shrink();
       }
       return LayoutBuilder(
@@ -296,9 +342,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (times.isNotEmpty) _markers(times, x, width),
-                  if (layer != null && layer.isTime) _track(layer, x, width),
+                  if (layer != null && layer.isTime)
+                    _track(_TrackRow(layer), x, width),
                   if (effects.isNotEmpty) _markers(effects, x, width),
-                  if (layer != null && !layer.isTime) _track(layer, x, width),
+                  if (layer != null && !layer.isTime)
+                    _track(_TrackRow(layer), x, width),
                   if (sounds.isNotEmpty) _markers(sounds, x, width),
                 ],
               ),
@@ -318,20 +366,18 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     },
   );
 
-  Widget _track(Caption layer, double Function(Duration) x, double width) {
+  Widget _track(_TrackRow row, double Function(Duration) x, double width) {
+    final layer = row.layer;
     const inset = ClipTimeline.trackInset;
     final left = x(layer.start);
-    final right = x(layer.end);
+    final right = x(row.end);
     final theme = Theme.of(context);
-    final accent = !widget.enabled || layer.bypassed || layer.muted
-        ? theme.textColorDisabled
-        : layer.isTime
-        ? theme.colorScheme.secondary
-        : layer.isEffect
-        ? theme.positiveColor
-        : theme.accentColor;
+    final accent = row.color(theme, widget.enabled);
     // Keep a grabbable center between the handles on hour-long recordings.
-    final body = math.min(width, math.max(8.0, right - left));
+    final body = math.min(
+      width,
+      math.max(row.isGroup ? 18.0 : 8.0, right - left),
+    );
     final start = ((left + right - body) / 2).clamp(
       inset,
       inset + (width - body),
@@ -347,32 +393,59 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             right: inset,
             top: 3,
             bottom: 3,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.inputBackground,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: theme.border),
-              ),
+            child: _trackBackground(theme, width),
+          ),
+          if (row.isGroup)
+            _control(row, _Part.group, start, body, width, accent)
+          else ...[
+            _control(
+              row,
+              _Part.start,
+              start - inset,
+              inset + grip,
+              width,
+              accent,
             ),
-          ),
-          _control(
-            layer,
-            _Part.start,
-            start - inset,
-            inset + grip,
-            width,
-            accent,
-          ),
-          _control(
-            layer,
-            _Part.span,
-            start + grip,
-            body - 2 * grip,
-            width,
-            accent,
-          ),
-          _control(layer, _Part.end, end - grip, inset + grip, width, accent),
+            _control(
+              row,
+              _Part.span,
+              start + grip,
+              body - 2 * grip,
+              width,
+              accent,
+            ),
+            _control(row, _Part.end, end - grip, inset + grip, width, accent),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _trackBackground(ThemeData theme, double width) {
+    final background = DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.inputBackground,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: theme.border),
+      ),
+    );
+    if (!widget.expanded || !widget.enabled) return background;
+    void seek(Offset point) {
+      if (!mounted || !widget.enabled || _drag != null) return;
+      widget.onSeek(widget.duration * (point.dx / width).clamp(0.0, 1.0));
+    }
+
+    // Only the exposed track can start scrubbing. Dragging across the bar
+    // after that keeps seeking, and vertical swipes go to the scroll view.
+    return MouseRegion(
+      cursor: SystemMouseCursors.precise,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTapUp: (event) => seek(event.localPosition),
+        onHorizontalDragStart: (event) => seek(event.localPosition),
+        onHorizontalDragUpdate: (event) => seek(event.localPosition),
+        child: background,
       ),
     );
   }
@@ -385,6 +458,12 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       widget.controller.select(layer.id);
       widget.onSeek(layer.start);
     }
+  }
+
+  bool _activate(_TrackRow row) {
+    if (widget.controller.selected?.id == row.layer.id) return true;
+    (row.selectGroup ?? _selectMarker)(row.layer);
+    return widget.controller.selected?.id == row.layer.id;
   }
 
   // Group overlapping targets in a menu so even coincident flashes can be
@@ -518,39 +597,42 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       layer.text.replaceAll('\n', ' ');
 
   Widget _control(
-    Caption layer,
+    _TrackRow row,
     _Part part,
     double left,
     double width,
     double trackWidth,
     Color accent,
   ) {
+    final layer = row.layer;
     final l10n = context.l10n;
     final labels = _labels(context, layer);
     final enabled = widget.enabled;
-    final span = part == _Part.span;
+    final span = part == _Part.span || part == _Part.group;
+    String describe(String action) =>
+        widget.expanded ? '$action · ${layerName(context, layer)}' : action;
     final label = switch (part) {
-      _Part.start => labels.start,
-      _Part.end => labels.end,
-      _Part.span => labels.move,
+      _Part.start => describe(labels.start),
+      _Part.end => describe(labels.end),
+      _Part.span => describe(labels.move),
+      _Part.group => l10n.layerGroupMove(layer.groupName!),
     };
     final position = part == _Part.end ? layer.end : layer.start;
     Caption step(int direction) {
       final target = stepTimelineFrame(position, widget.frameRate, direction);
-      return _adjust(layer, part, target - position);
+      return _adjust(row, part, target - position);
     }
 
     final increased = step(1);
     final decreased = step(-1);
     void apply(Caption next) {
-      widget.controller.update(next, coalesceKey: part);
-      _seek(next, part);
+      if (_activate(row)) _apply(next, part);
     }
 
     String value(Caption layer) => span
         ? l10n.timelineSelectionLabel(
             timecode(layer.start),
-            timecode(layer.end),
+            timecode(layer.start + row.duration),
           )
         : timecode(part == _Part.end ? layer.end : layer.start);
 
@@ -562,11 +644,6 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       child: Focus(
         canRequestFocus: enabled,
         includeSemantics: false,
-        onFocusChange: (focused) {
-          if (focused || _focus == part) {
-            setState(() => _focus = focused ? part : null);
-          }
-        },
         onKeyEvent: (_, event) {
           if (!enabled || event is KeyUpEvent) return KeyEventResult.ignored;
           if (event.logicalKey == LogicalKeyboardKey.escape && _drag != null) {
@@ -584,20 +661,49 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         },
         child: Builder(
           builder: (context) {
-            final requestFocus = Focus.of(
-              context,
-              createDependency: false,
-            ).requestFocus;
+            final focus = Focus.of(context);
+            void begin(PointerDownEvent event) {
+              if (!context.mounted || !widget.enabled) return;
+              // Selecting a new bar already seeks to a visible frame. Do not
+              // replace that frame with a second seek to its entrance.
+              final seekOnTap =
+                  !span || widget.controller.selected?.id == layer.id;
+              if (!_activate(row)) return;
+              focus.requestFocus();
+              _moved = false;
+              _drag = (
+                pointer: event.pointer,
+                part: part,
+                row: row,
+                x: event.position.dx,
+                seekOnTap: seekOnTap,
+              );
+              widget.controller.beginGesture();
+            }
+
+            // Let a vertical swipe scroll across a bar without selecting it,
+            // seeking the clip or creating an undo entry.
+            void resolveTouch(PointerEvent event) {
+              final down = _touch;
+              if (down == null || down.pointer != event.pointer) return;
+              final delta = event.position - down.position;
+              if (event is PointerMoveEvent && delta.distance < 3) return;
+              _touch = null;
+              if (delta.dy.abs() < 3 || delta.dx.abs() >= delta.dy.abs()) {
+                begin(down);
+              }
+            }
+
             return Semantics(
               container: true,
               slider: true,
               focusable: enabled,
               enabled: enabled,
-              focused: _focus == part,
-              onFocus: enabled ? requestFocus : null,
+              focused: focus.hasFocus,
+              onFocus: enabled ? focus.requestFocus : null,
               label: label,
               value: value(layer),
-              hint: labels.hint,
+              hint: row.isGroup ? null : labels.hint,
               increasedValue: increased == layer ? null : value(increased),
               decreasedValue: decreased == layer ? null : value(decreased),
               onIncrease: enabled && increased != layer
@@ -615,33 +721,41 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (event) {
-                    if (!enabled || event.buttons != 1 || _drag != null) return;
-                    requestFocus();
-                    _moved = false;
-                    _drag = (
-                      pointer: event.pointer,
-                      part: part,
-                      layer: layer,
-                      x: event.position.dx,
-                    );
-                    widget.controller.beginGesture();
+                    if (!enabled ||
+                        event.buttons != 1 ||
+                        _drag != null ||
+                        _touch != null) {
+                      return;
+                    }
+                    if (widget.expanded &&
+                        event.kind == PointerDeviceKind.touch) {
+                      _touch = event;
+                    } else {
+                      begin(event);
+                    }
                   },
-                  onPointerMove: (event) => _move(event, trackWidth),
+                  onPointerMove: (event) {
+                    resolveTouch(event);
+                    _move(event, trackWidth);
+                  },
                   onPointerCancel: (event) {
+                    if (_touch?.pointer == event.pointer) _touch = null;
                     if (_drag?.pointer == event.pointer) _cancel();
                   },
                   onPointerUp: (event) {
+                    resolveTouch(event);
                     if (_drag?.pointer != event.pointer) return;
                     _move(event, trackWidth);
-                    if (_drag == null) return;
+                    final drag = _drag;
+                    if (drag == null) return;
                     _drag = null;
                     widget.controller.endGesture();
-                    if (!_moved) _seek(layer, part);
+                    if (!_moved && drag.seekOnTap) _seek(layer, part);
                   },
                   child: Tooltip(
                     message: '$label · ${value(layer)}',
                     excludeFromSemantics: true,
-                    child: _bar(layer, part, width, accent),
+                    child: _bar(row, part, width, accent, focus.hasFocus),
                   ),
                 ),
               ),
@@ -670,16 +784,30 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     );
   }
 
-  Widget _bar(Caption layer, _Part part, double width, Color accent) {
+  Widget _bar(
+    _TrackRow row,
+    _Part part,
+    double width,
+    Color accent,
+    bool focused,
+  ) {
     final theme = Theme.of(context);
+    final layer = row.layer;
     final span = part == _Part.span;
+    final group = part == _Part.group;
     const radius = Radius.circular(4);
+    final duration = row.duration;
+    final showMillis =
+        duration.inMicroseconds % Duration.microsecondsPerSecond != 0;
+    final minWidth = widget.expanded ? (showMillis ? 70 : 42) : 22;
     final label = Center(
-      child: width <= 22
+      child: width <= minWidth
           ? null
           : ExcludeSemantics(
               child: Text(
-                _name(layer),
+                widget.expanded
+                    ? timecode(duration, showMilliseconds: showMillis)
+                    : _name(layer),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -687,7 +815,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                   height: 1.1,
                   fontWeight: FontWeight.w700,
                   color: theme.textColorPrimary,
-                  decoration: layer.bypassed || layer.muted
+                  decoration: !group && (layer.bypassed || layer.muted)
                       ? TextDecoration.lineThrough
                       : null,
                 ),
@@ -698,16 +826,16 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       margin: const EdgeInsets.symmetric(vertical: 3),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: span ? accent.withValues(alpha: .25) : accent,
+        color: span || group ? accent.withValues(alpha: .25) : accent,
         borderRadius: BorderRadius.horizontal(
-          left: part == _Part.start ? radius : Radius.zero,
-          right: part == _Part.end ? radius : Radius.zero,
+          left: group || part == _Part.start ? radius : Radius.zero,
+          right: group || part == _Part.end ? radius : Radius.zero,
         ),
-        border: Border.all(
-          color: _focus == part ? theme.textColorPrimary : accent,
-        ),
+        border: Border.all(color: focused ? theme.textColorPrimary : accent),
       ),
-      child: span
+      child: group
+          ? label
+          : span
           ? _withWaveform(layer, accent, label)
           : Container(width: 2, height: 12, color: theme.colorScheme.onPrimary),
     );

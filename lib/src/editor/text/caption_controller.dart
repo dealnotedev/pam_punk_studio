@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../../catalog/clip_file_key.dart';
 import '../../media/video_engine.dart';
@@ -61,6 +62,7 @@ final class CaptionController extends ChangeNotifier {
   List<Caption> get layers => _current.layers;
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
+  bool get gestureActive => _gesture != null;
   int get _index => layers.indexWhere((l) => l.id == _current.selection);
   Caption? get selected {
     final i = _index;
@@ -308,6 +310,47 @@ final class CaptionController extends ChangeNotifier {
     _nextId += added.length;
     _nextGroupId++;
     _change(Caption.ordered(next), added.first.id);
+    return true;
+  }
+
+  static bool _validGroupName(String label) =>
+      label.isNotEmpty && label.characters.length <= Caption.maxLength;
+
+  /// Membership changes together without reordering the rendering tracks.
+  bool groupLayers(Set<int> ids, String name) {
+    final label = name.trim();
+    if (!ready || ids.length < 2 || !_validGroupName(label)) return false;
+    final members = {
+      for (final layer in layers)
+        if (layer.groupId == null && ids.contains(layer.id)) layer.id,
+    };
+    if (members.length != ids.length) return false;
+    final selection = members.contains(_current.selection)
+        ? _current.selection
+        : members.last;
+    endGesture();
+    final group = _nextGroupId++;
+    _change([
+      for (final layer in layers)
+        if (members.contains(layer.id))
+          layer.copyWith(groupId: group, groupName: label)
+        else
+          layer,
+    ], selection);
+    return true;
+  }
+
+  bool renameGroup(String name) {
+    final layer = selected;
+    final group = layer?.groupId;
+    final label = name.trim();
+    if (!ready || group == null || !_validGroupName(label)) return false;
+    if (label == layer!.groupName) return true;
+    endGesture();
+    _change([
+      for (final member in layers)
+        member.groupId == group ? member.copyWith(groupName: label) : member,
+    ], layer.id);
     return true;
   }
 

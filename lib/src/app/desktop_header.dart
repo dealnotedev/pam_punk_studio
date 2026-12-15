@@ -10,7 +10,7 @@ import 'ui/studio_wordmark.dart';
 import 'ui/themes.dart';
 import 'ui/title_bar_hover.dart';
 
-class DesktopFrame extends StatelessWidget {
+class DesktopFrame extends StatefulWidget {
   const DesktopFrame({
     super.key,
     required this.customFrame,
@@ -26,6 +26,33 @@ class DesktopFrame extends StatelessWidget {
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
 
+  static void setFullScreen(BuildContext context, bool enabled) {
+    context.findAncestorStateOfType<_DesktopFrameState>()?._setFullScreen(
+      enabled,
+    );
+  }
+
+  @override
+  State<DesktopFrame> createState() => _DesktopFrameState();
+}
+
+class _DesktopFrameState extends State<DesktopFrame> {
+  bool _fullScreen = false;
+
+  Future<void> _setFullScreen(bool enabled) async {
+    if (!widget.customFrame || enabled == _fullScreen) return;
+    setState(() => _fullScreen = enabled);
+    try {
+      await windowManager.setFullScreen(enabled);
+    } catch (error) {
+      // Windowed editing remains available without native full screen.
+      if (mounted && _fullScreen && enabled) {
+        setState(() => _fullScreen = false);
+      }
+      debugPrint('Could not change full screen mode: $error');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // Keep title bar tooltips outside the workspace Navigator. Paint the header
@@ -35,13 +62,14 @@ class DesktopFrame extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         verticalDirection: VerticalDirection.up,
         children: [
-          Expanded(child: child),
-          DesktopHeader(
-            customFrame: customFrame,
-            onOpenExports: onOpenExports,
-            themeMode: themeMode,
-            onThemeModeChanged: onThemeModeChanged,
-          ),
+          Expanded(child: widget.child),
+          if (!_fullScreen)
+            DesktopHeader(
+              customFrame: widget.customFrame,
+              onOpenExports: widget.onOpenExports,
+              themeMode: widget.themeMode,
+              onThemeModeChanged: widget.onThemeModeChanged,
+            ),
         ],
       ),
     );

@@ -14,6 +14,14 @@ class PunkCheckbox extends _PunkToggle {
     super.dense,
   }) : super(isSwitch: false);
 
+  /// A standalone indicator with an accessible name for compact layouts.
+  const PunkCheckbox.iconOnly({
+    super.key,
+    required super.label,
+    required super.value,
+    required super.onChanged,
+  }) : super(isSwitch: false, iconOnly: true);
+
   @override
   Widget _indicator(ThemeData theme, Duration duration) {
     return AnimatedContainer(
@@ -122,6 +130,7 @@ sealed class _PunkToggle extends StatelessWidget {
     required this.onChanged,
     required this.isSwitch,
     this.dense = false,
+    this.iconOnly = false,
   });
 
   final String label;
@@ -129,6 +138,7 @@ sealed class _PunkToggle extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   final bool isSwitch;
   final bool dense;
+  final bool iconOnly;
 
   Widget _indicator(ThemeData theme, Duration duration);
 
@@ -171,6 +181,9 @@ sealed class _PunkToggle extends StatelessWidget {
         ),
       ),
     );
+    if (iconOnly) {
+      return Opacity(opacity: change == null ? .55 : 1, child: control);
+    }
     final caption = Text(
       label,
       style: TextStyle(

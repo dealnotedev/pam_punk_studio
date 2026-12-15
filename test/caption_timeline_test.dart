@@ -27,7 +27,10 @@ void main() {
     bool fields = false,
     bool enabled = true,
     double width = _width,
+    double? expandedHeight,
     ValueChanged<Caption>? onSelect,
+    ValueChanged<Caption>? onInspect,
+    ValueChanged<int>? onCheck,
     List<double>? Function(String)? soundPeaks,
   }) async {
     seeks.clear();
@@ -56,6 +59,7 @@ void main() {
           body: Center(
             child: SizedBox(
               width: width,
+              height: expandedHeight,
               child: fields
                   ? ListenableBuilder(
                       listenable: controller,
@@ -73,6 +77,9 @@ void main() {
                       enabled: enabled,
                       onSeek: seeks.add,
                       onSelect: onSelect,
+                      expanded: expandedHeight != null,
+                      onInspect: onInspect,
+                      onCheck: onCheck,
                       soundPeaks: soundPeaks,
                     ),
             ),
@@ -120,6 +127,272 @@ void main() {
       isTrue,
     );
   }
+
+  testWidgets(
+    'scrolling reveals every layer and only the checkbox marks it for grouping',
+    (tester) async {
+      final checked = <int>[];
+      final inspected = <Caption>[];
+      await show(
+        tester,
+        expandedHeight: 72,
+        onCheck: checked.add,
+        onInspect: inspected.add,
+      );
+      final first = controller.selected!;
+      for (var i = 0; i < 15; i++) {
+        controller.add(
+          text: 'Title $i',
+          start: const Duration(seconds: 1),
+          end: const Duration(seconds: 2),
+        );
+      }
+      final latest = controller.selected!;
+      await tester.pumpAndSettle();
+      final checkFirst = find.bySemanticsLabel('Group layer · Hello');
+      expect(checkFirst.hitTestable(), findsNothing);
+      await tester.scrollUntilVisible(checkFirst, 80);
+      await tester.pumpAndSettle();
+      final box = tester.getRect(checkFirst);
+      expect(box.size, const Size.square(19));
+      await tester.tapAt(box.centerRight + const Offset(60, 0));
+      await tester.pump();
+      expect(checked, isEmpty);
+      expect(controller.selected, latest);
+      await tester.tap(checkFirst);
+      expect(checked, [first.id]);
+      expect(controller.selected, latest);
+      await tester.tap(find.byTooltip('Select layer · Hello'));
+      await tester.pump();
+      expect(controller.selected, first);
+      await tester.tap(find.byTooltip('Edit layer · Hello'));
+      expect(inspected, [first]);
+      controller.select(latest.id);
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsLabel('Group layer · Title 14').hitTestable(),
+        findsOneWidget,
+      );
+      expect(checkFirst.hitTestable(), findsNothing);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'empty track space scrubs on the filmstrip scale without selecting or moving a layer',
+    (tester) async {
+      await show(tester, expandedHeight: 72, width: 702);
+      sound();
+      final selected = controller.selected!;
+      final before = controller.layers;
+      await tester.pumpAndSettle();
+      final origin = tester.getTopLeft(find.byType(CaptionTimeline));
+      await tester.tapAt(origin + const Offset(643, 18));
+      await tester.pump();
+      expect(seeks.single, const Duration(seconds: 9));
+      final scrub = await tester.startGesture(
+        origin + const Offset(593, 18),
+        kind: PointerDeviceKind.mouse,
+      );
+      await scrub.moveBy(const Offset(-50, 0));
+      await scrub.moveBy(const Offset(-200, 0));
+      await scrub.up();
+      await tester.pump();
+      expect(seeks.last, const Duration(seconds: 3));
+      expect(controller.layers, before);
+      expect(controller.selected, selected);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'a direct drag on another layer selects and edits only that row',
+    (tester) async {
+      await show(tester, expandedHeight: 72, width: 702);
+      final title = controller.selected!;
+      effect(EffectKind.fisheye);
+      final effectLayer = controller.selected!;
+      await tester.pumpAndSettle();
+      final origin = tester.getTopLeft(find.byType(CaptionTimeline));
+      // 184 px for labels, 9 px of filmstrip inset and 50 px per second.
+      final body = origin + const Offset(393, 18);
+      final drag = await tester.startGesture(body);
+      await drag.moveBy(const Offset(50, 0));
+      await tester.pump();
+      await drag.moveBy(const Offset(50, 0));
+      await drag.up();
+      await tester.pump();
+      expect(controller.selected!.id, title.id);
+      expect(controller.selected!.start, const Duration(seconds: 4));
+      expect(controller.selected!.end, const Duration(seconds: 8));
+      expect(controller.layers, contains(effectLayer));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(controller.selected!.start, const Duration(microseconds: 3966667));
+      controller.undo();
+      controller.undo();
+      await tester.pump();
+      expect(controller.selected, title);
+      await tester.dragFrom(
+        origin + const Offset(493, 54),
+        const Offset(50, 0),
+      );
+      await tester.pump();
+      expect(controller.selected!.id, effectLayer.id);
+      expect(controller.selected!.end, const Duration(seconds: 7));
+      expect(controller.layers, contains(title));
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'a collapsed group moves as one interval and undo restores all offsets',
+    (tester) async {
+      await show(tester, expandedHeight: 144, width: 702);
+      final title = controller.selected!;
+      controller.addPreset('Greeting', [
+        title.copyWith(text: 'Hello again', end: const Duration(seconds: 3)),
+        title.copyWith(text: 'World', start: const Duration(seconds: 4)),
+      ]);
+      final before = controller.layers;
+      final member = controller.selectedGroup.last;
+      controller.select(title.id);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Select layer · World'), findsOneWidget);
+      await tester.tap(find.byTooltip('Collapse group · Greeting'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Select layer · World'), findsNothing);
+      final group = find.bySemanticsLabel('Move group · Greeting');
+      final drag = await tester.startGesture(tester.getCenter(group));
+      await drag.moveBy(const Offset(50, 0));
+      await tester.pump();
+      await drag.moveBy(const Offset(50, 0));
+      await drag.up();
+      await tester.pump();
+      expect(find.byTooltip('Expand group · Greeting'), findsOneWidget);
+      expect(controller.groupStart, const Duration(seconds: 4));
+      expect(controller.groupEnd, const Duration(seconds: 8));
+      expect(controller.selectedGroup.last.start, const Duration(seconds: 6));
+      expect(controller.layers, contains(title));
+      controller.undo();
+      await tester.pump();
+      expect(controller.layers, before);
+      controller.select(member.id);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Select layer · World'), findsOneWidget);
+      expect(find.byTooltip('Collapse group · Greeting'), findsOneWidget);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'nonadjacent group members show the foreground order across reordering and undo',
+    (tester) async {
+      await show(tester, expandedHeight: 180, width: 702);
+      final first = controller.selected!;
+      sound();
+      for (final title in ['Middle', 'Top']) {
+        controller.add(text: title, start: first.start, end: first.end);
+      }
+      controller.groupLayers({first.id, controller.selected!.id}, 'Pair');
+      controller.select(first.id);
+      await tester.pumpAndSettle();
+      expect(find.text('#1 · Hello'), findsOneWidget);
+      expect(find.text('#2 · Middle'), findsOneWidget);
+      expect(find.text('#3 · Top'), findsOneWidget);
+      expect(find.text('Pop'), findsOneWidget);
+      controller.moveForward();
+      await tester.pump();
+      expect(find.text('#2 · Hello'), findsOneWidget);
+      expect(find.text('#1 · Middle'), findsOneWidget);
+      controller.undo();
+      await tester.pump();
+      expect(find.text('#1 · Hello'), findsOneWidget);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'undo during a group drag survives pointer release and remains redoable',
+    (tester) async {
+      await show(tester, expandedHeight: 144, width: 702);
+      final title = controller.selected!;
+      controller.addPreset('Intro', [
+        title.copyWith(text: 'First', end: const Duration(seconds: 3)),
+        title.copyWith(text: 'Second', start: const Duration(seconds: 4)),
+      ]);
+      await tester.pumpAndSettle();
+      final before = controller.layers;
+      final group = find.bySemanticsLabel('Move group · Intro');
+      final drag = await tester.startGesture(
+        tester.getCenter(group),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(50, 0));
+      await tester.pump();
+      expect(controller.groupStart, const Duration(seconds: 3));
+      controller.undo();
+      await tester.pump();
+      expect(controller.layers, before);
+      await drag.up();
+      await tester.pump();
+      expect(controller.layers, before);
+      expect(controller.canRedo, isTrue);
+      controller.redo();
+      expect(controller.groupStart, const Duration(seconds: 3));
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'a waveform keeps keyboard focus while its interval moves, Escape cancels the drag',
+    (tester) async {
+      await show(
+        tester,
+        expandedHeight: 72,
+        width: 702,
+        soundPeaks: (_) => const [.2, 1, .3, .2, .8],
+      );
+      sound();
+      final pop = controller.selected!;
+      await tester.pumpAndSettle();
+      final waveform = find.byKey(ValueKey(('sound-waveform', pop.id)));
+      final drag = await tester.startGesture(
+        tester.getCenter(waveform),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(50, 0));
+      await tester.pump();
+      expect(controller.selected!.start, const Duration(seconds: 3));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await drag.up();
+      await tester.pump();
+      expect(controller.selected, pop);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(controller.selected!.start, const Duration(microseconds: 2033333));
+      expect(waveform, findsOneWidget);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('a one-frame layer near the last pixel needs only one seek', (
+    tester,
+  ) async {
+    await show(tester, expandedHeight: 72, width: 702);
+    final title = controller.selected!;
+    const start = Duration(microseconds: 9966667);
+    controller.add(start: start, end: _duration, text: 'Flash');
+    final flash = controller.selected!;
+    controller.select(title.id);
+    await tester.pump();
+    final origin = tester.getTopLeft(find.byType(CaptionTimeline));
+    await tester.tapAt(origin + const Offset(692.5, 18));
+    await tester.pump();
+    expect(controller.selected, flash);
+    expect(seeks, [start]);
+    await controller.flush();
+  });
 
   testWidgets('time edit moves and both edges stop at adjacent source cuts', (
     tester,

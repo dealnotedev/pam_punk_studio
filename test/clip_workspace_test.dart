@@ -14,6 +14,57 @@ import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.
 import 'punk_glyph_finder.dart';
 
 void main() {
+  testWidgets(
+    'full-screen editing keeps the clip mounted and restores the gallery',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 740);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final editing = ValueNotifier(false);
+      addTearDown(editing.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: editing,
+              builder: (context, active, _) => ClipWorkspace(
+                editing: active,
+                gallery: const Text('Gallery'),
+                exportOpen: !active,
+                exportPanel: const Text('Export'),
+                editorBuilder: (split) => SizedBox.expand(
+                  key: const ValueKey('player'),
+                  child: Text(split ? 'Split' : 'Full'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final player = find.byKey(const ValueKey('player'));
+      final element = tester.element(player);
+      final gallery = tester.element(find.text('Gallery'));
+      expect(find.text('Split'), findsOneWidget);
+      expect(find.text('Export'), findsOneWidget);
+
+      editing.value = true;
+      await tester.pump();
+      expect(find.text('Gallery'), findsNothing);
+      expect(find.text('Export'), findsNothing);
+      expect(find.text('Full'), findsOneWidget);
+      expect(tester.getSize(player), const Size(1400, 740));
+      expect(tester.element(player), same(element));
+
+      editing.value = false;
+      await tester.pumpAndSettle();
+      expect(tester.element(find.text('Gallery')), same(gallery));
+      expect(find.text('Export'), findsOneWidget);
+      expect(tester.element(player), same(element));
+    },
+  );
+
   testWidgets('split toolbars follow the taller pane and reset in one pane', (
     tester,
   ) async {

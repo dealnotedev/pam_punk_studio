@@ -16,6 +16,7 @@ import 'sound_source.dart';
 class SoundDrawer extends StatefulWidget {
   const SoundDrawer({
     super.key,
+    this.mode = LayerToolMode.combined,
     required this.controller,
     required this.fun,
     required this.onFunChanged,
@@ -36,6 +37,7 @@ class SoundDrawer extends StatefulWidget {
     this.positions,
   });
 
+  final LayerToolMode mode;
   final CaptionController controller;
   final bool fun;
   final ValueChanged<bool> onFunChanged;
@@ -78,7 +80,8 @@ class _SoundDrawerState extends State<SoundDrawer> {
       widget.controller.addListener(_followSelection);
       _selection = widget.controller.selected?.id;
     }
-    if (widget.fun != oldWidget.fun ||
+    if (widget.mode != oldWidget.mode ||
+        widget.fun != oldWidget.fun ||
         widget.controller != oldWidget.controller) {
       _showTop();
     }
@@ -94,7 +97,7 @@ class _SoundDrawerState extends State<SoundDrawer> {
     final id = widget.controller.selected?.id;
     if (id == _selection) return;
     _selection = id;
-    if (id != null) _showTop();
+    if (widget.mode.showsSettings && id != null) _showTop();
   }
 
   @override
@@ -114,27 +117,29 @@ class _SoundDrawerState extends State<SoundDrawer> {
       builder: (context, _) {
         final selected = controller.selected;
         return LayerDrawerFrame(
+          mode: widget.mode,
           controller: controller,
           scroll: _scroll,
           title: fun ? l10n.funTitle : l10n.soundTitle,
           icon: fun ? PunkGlyph.fun : PunkGlyph.soundFx,
           onClose: widget.onClose,
           children: [
-            ExportToggle(
-              label: l10n.soundAndFun,
-              options: [
-                for (final preset in [false, true])
-                  ExportToggleOption(
-                    label: preset ? l10n.funTitle : l10n.soundTitle,
-                    icon: preset ? PunkGlyph.fun : PunkGlyph.soundFx,
-                    dense: true,
-                    selected: preset == fun,
-                    onTap: () {
-                      if (preset != fun) widget.onFunChanged(preset);
-                    },
-                  ),
-              ],
-            ),
+            if (widget.mode == LayerToolMode.combined)
+              ExportToggle(
+                label: l10n.soundAndFun,
+                options: [
+                  for (final preset in [false, true])
+                    ExportToggleOption(
+                      label: preset ? l10n.funTitle : l10n.soundTitle,
+                      icon: preset ? PunkGlyph.fun : PunkGlyph.soundFx,
+                      dense: true,
+                      selected: preset == fun,
+                      onTap: () {
+                        if (preset != fun) widget.onFunChanged(preset);
+                      },
+                    ),
+                ],
+              ),
             if (!controller.ready)
               ExportCard(
                 child: Text(
@@ -145,6 +150,7 @@ class _SoundDrawerState extends State<SoundDrawer> {
               )
             else if (fun)
               FunPanel(
+                mode: widget.mode,
                 controller: controller,
                 presets: widget.presets,
                 onInsert: widget.onInsert,
@@ -155,13 +161,21 @@ class _SoundDrawerState extends State<SoundDrawer> {
                 onSeek: widget.onSeek,
               )
             else ...[
-              if (controller.layers.isNotEmpty)
+              if (widget.mode.showsSettings && controller.layers.isNotEmpty)
                 ExportCard(
                   child: Column(
                     spacing: 10,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _picker(selected?.isSound == true),
+                      if (widget.mode == LayerToolMode.combined)
+                        _picker(selected?.isSound == true),
+                      if (widget.mode == LayerToolMode.inspect &&
+                          selected?.isSound == true &&
+                          !widget.sources.containsKey(selected?.soundId))
+                        SoundImportButton(
+                          importing: widget.importing,
+                          onImport: widget.onImport,
+                        ),
                       if (selected != null && selected.isSound)
                         SoundInspector(
                           key: ValueKey(selected.id),
@@ -176,14 +190,16 @@ class _SoundDrawerState extends State<SoundDrawer> {
                     ],
                   ),
                 ),
-              SoundBrowser(
-                key: const ValueKey('sound-browser'),
-                sources: widget.sources,
-                importing: widget.importing,
-                onImport: widget.onImport,
-                onAdd: widget.onAdd,
-                onAudition: widget.onAudition,
-              ),
+              if (widget.mode.showsLibrary)
+                SoundBrowser(
+                  key: const ValueKey('sound-browser'),
+                  standalone: widget.mode == LayerToolMode.insert,
+                  sources: widget.sources,
+                  importing: widget.importing,
+                  onImport: widget.onImport,
+                  onAdd: widget.onAdd,
+                  onAudition: widget.onAudition,
+                ),
             ],
           ],
         );

@@ -17,6 +17,7 @@ import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
 import 'package:pam_punk_studio/src/editor/sounds/waveform.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -62,6 +63,7 @@ void main() {
     double height = 980,
     double scale = 1,
     bool preset = false,
+    LayerToolMode mode = LayerToolMode.combined,
     Duration playhead = const Duration(seconds: 1),
     Stream<Duration>? positions,
   }) async {
@@ -107,6 +109,7 @@ void main() {
             },
             child: StatefulBuilder(
               builder: (context, setState) => SoundDrawer(
+                mode: mode,
                 controller: controller,
                 fun: fun,
                 onFunChanged: (next) => setState(() => fun = next),
@@ -114,16 +117,25 @@ void main() {
                 presets: presets,
                 importing: false,
                 onImport: () => imports++,
-                onAdd: (source) => controller.addSound(
-                  id: source.id,
-                  label: source.label,
-                  start: playhead,
-                  end: playhead + source.duration,
-                  duration: source.duration,
-                ),
+                onAdd: (source) {
+                  controller.addSound(
+                    id: source.id,
+                    label: source.label,
+                    start: playhead,
+                    end: playhead + source.duration,
+                    duration: source.duration,
+                  );
+                  if (mode == LayerToolMode.insert) {
+                    setState(() => mode = LayerToolMode.inspect);
+                  }
+                },
                 onAudition: (source) => auditions.add(source?.id),
-                onInsert: (item) =>
-                    controller.addPreset(item.name, item.layers),
+                onInsert: (item) {
+                  final inserted = controller.addPreset(item.name, item.layers);
+                  if (inserted && mode == LayerToolMode.insert) {
+                    setState(() => mode = LayerToolMode.inspect);
+                  }
+                },
                 onSave: (name, layers) async {
                   saved = layers;
                   setState(
@@ -168,6 +180,20 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the sound palette opens the mix after adding a sound', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.insert, width: 620, height: 360);
+    expect(find.text('Add sound'), findsNothing);
+    expect(find.text('Fun Presets'), findsNothing);
+    await tap(tester, find.text('Big boom'));
+    expect(find.byTooltip('Sound category'), findsNothing);
+    expect(find.text('Mute sound'), findsOneWidget);
+    await tap(tester, find.byType(Slider).last);
+    expect(controller.selected!.duck, .5);
+    await controller.flush();
+  });
 
   testWidgets(
     'audition ignores passing pointers and stops on exit and tab change',
@@ -251,6 +277,45 @@ void main() {
     expect(sound.validSound, isTrue);
     await controller.flush();
   });
+
+  testWidgets(
+    'a preset opens group timing and member editing without a picker',
+    (tester) async {
+      await load(
+        tester,
+        mode: LayerToolMode.insert,
+        preset: true,
+        width: 640,
+        height: 360,
+      );
+      await tap(tester, find.text('Bruh'));
+      expect(find.text('Critical Hit'), findsNothing);
+      expect(find.byTooltip('Fun Presets'), findsNothing);
+      await enterTime(tester, 0, '1.5');
+      expect(controller.groupStart, const Duration(milliseconds: 1500));
+      await tap(tester, find.text('Preview group'));
+      expect(previews, 1);
+      await tap(tester, findPunkGlyph(PunkGlyph.chevronRight).first);
+      expect(selected.single, controller.selectedGroup.first);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'switching groups while editing a start time never moves the new group',
+    (tester) async {
+      await load(tester, preset: true);
+      await tap(tester, find.text('Bruh'));
+      final first = controller.selected!.id;
+      await tap(tester, find.text('Critical Hit'));
+      await tester.enterText(find.byType(TextField).first, '3');
+      controller.select(first);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(controller.groupStart, Duration.zero);
+      await controller.flush();
+    },
+  );
 
   testWidgets(
     'moving a preset preserves offsets and the picker keeps it editable',

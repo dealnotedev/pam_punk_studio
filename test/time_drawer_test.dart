@@ -41,6 +41,7 @@ void main() {
     double height = 980,
     double scale = 1,
     bool reducedMotion = false,
+    LayerToolMode mode = LayerToolMode.combined,
     Duration playhead = const Duration(seconds: 1),
   }) async {
     controller = CaptionController(store: _Store());
@@ -89,17 +90,23 @@ void main() {
 
                 return timing
                     ? TimeDrawer(
+                        mode: mode,
                         outputDuration: const Duration(seconds: 15),
                         controller: controller,
                         onClose: () {},
                         onPreview: () => previews++,
                         onSeek: seeks.add,
                         onSelect: select,
-                        onAdd: (kind) => controller.addTime(
-                          start: playhead,
-                          end: playhead + kind.duration,
-                          timing: TimeEdit.defaults(kind),
-                        ),
+                        onAdd: (kind) {
+                          final inserted = controller.addTime(
+                            start: playhead,
+                            end: playhead + kind.duration,
+                            timing: TimeEdit.defaults(kind),
+                          );
+                          if (inserted && mode == LayerToolMode.insert) {
+                            setState(() => mode = LayerToolMode.inspect);
+                          }
+                        },
                       )
                     : CaptionDrawer(
                         controller: controller,
@@ -124,6 +131,21 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the time palette switches to settings after insertion', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.insert, width: 640, height: 340);
+    expect(find.text('Add time edit'), findsNothing);
+    expect(find.text('00:15.000'), findsNothing);
+    await tap(tester, find.text('Slow Motion'));
+    expect(find.byType(TimeThumbnail), findsNothing);
+    expect(find.text('00:15.000'), findsOneWidget);
+    expect(find.text('Time edit start'), findsOneWidget);
+    await tap(tester, find.text('0.125×'));
+    expect(controller.selected!.timing!.speed, .125);
+    await controller.flush();
+  });
 
   testWidgets(
     'eight illustrated time edits insert their own default interval',

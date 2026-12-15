@@ -1,0 +1,296 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_text_field.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
+import 'package:pam_punk_studio/src/editor/editing_timeline.dart';
+import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
+
+class _MemoryStore extends CaptionStore {
+  @override
+  Future<ClipFileKey> identify(VideoInfo video) async =>
+      (pathKey: video.path, sizeBytes: 100, modifiedAtUs: 0);
+
+  @override
+  Future<List<Caption>> read(ClipFileKey key) async => const [];
+
+  @override
+  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+}
+
+void main() {
+  late CaptionController controller;
+
+  setUp(() async {
+    controller = CaptionController(store: _MemoryStore());
+    await controller.open(
+      const VideoInfo(
+        path: 'clip.mp4',
+        duration: Duration(seconds: 12),
+        hasAudio: true,
+      ),
+    );
+  });
+  tearDown(() => controller.dispose());
+
+  testWidgets(
+    'repeated text insertion selects the new placeholder and returns keyboard focus on Escape',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final textFocus = FocusNode();
+      addTearDown(textFocus.dispose);
+      var editing = false;
+      var writing = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.light,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: Focus(
+              autofocus: true,
+              child: StatefulBuilder(
+                builder: (context, update) {
+                  if (!editing) {
+                    return GestureDetector(
+                      onTap: () => update(() => editing = true),
+                      child: const Text('Edit video'),
+                    );
+                  }
+                  void add() {
+                    controller.add(
+                      text: 'Your text',
+                      start: const Duration(seconds: 4),
+                      end: const Duration(seconds: 6),
+                    );
+                    update(() => writing = true);
+                  }
+
+                  void dismiss() {
+                    textFocus.unfocus();
+                    update(() => writing = false);
+                  }
+
+                  return EditingWorkspace(
+                    filename: 'clip.mp4',
+                    controller: controller,
+                    enabled: true,
+                    tool: writing ? EditorTool.text : null,
+                    inspecting: writing,
+                    preview: const SizedBox.expand(),
+                    timeline: const SizedBox.expand(),
+                    palette: writing
+                        ? CaptionDrawer(
+                            key: ValueKey(controller.selected!.id),
+                            controller: controller,
+                            mode: LayerToolMode.inspect,
+                            textFocus: textFocus,
+                            autofocus: true,
+                            onClose: dismiss,
+                            onAdd: add,
+                            onSelect: (_) {},
+                            onPreview: () {},
+                          )
+                        : null,
+                    onAdd: (_) => add(),
+                    onDismiss: dismiss,
+                    onDone: () => update(() => editing = false),
+                    onExport: () {},
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Edit video'));
+      await tester.pumpAndSettle();
+      for (final line in ['First caption', 'Final round']) {
+        await tester.tap(find.text('Text').first);
+        await tester.pumpAndSettle();
+        final field = find.descendant(
+          of: find.byType(PunkTextField),
+          matching: find.byType(TextField),
+        );
+        expect(textFocus.hasFocus, isTrue);
+        final content = tester.widget<TextField>(field).controller!;
+        expect(content.selection.textInside(content.text), 'Your text');
+        await tester.enterText(field, line);
+        await tester.pumpAndSettle();
+      }
+      expect(controller.layers.map((l) => l.text), [
+        'First caption',
+        'Final round',
+      ]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(PunkTextField), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit video'), findsOneWidget);
+      await tester.tap(find.text('Edit video'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit video'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+    },
+  );
+
+  testWidgets(
+    'adding layers keeps the filmstrip fixed and the group selection follows undo',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(480, 378);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.light,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: SizedBox(
+              height: 204,
+              child: EditingTimeline(
+                controller: controller,
+                onSelect: (layer) => controller.select(layer.id),
+                onInspect: (_) {},
+                onInspectGroup: () {},
+                onTrim: () {},
+                onSeek: (_) {},
+                onReset: () {},
+                filmstrip: ClipTimeline(
+                  duration: controller.duration,
+                  position: Duration.zero,
+                  start: Duration.zero,
+                  end: controller.duration,
+                  enabled: true,
+                  thumbnails: const [],
+                  onStart: (_) {},
+                  onEnd: (_) {},
+                  onSeek: (_) {},
+                  onStep: (_, _) {},
+                  onPreviewStart: () {},
+                  onPreviewEnd: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final filmstrip = find.byType(ClipTimeline);
+      final original = tester.getRect(filmstrip);
+      for (final text in ['First', 'Second']) {
+        controller.add(
+          text: text,
+          start: const Duration(seconds: 1),
+          end: const Duration(seconds: 3),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(PunkCheckbox).first);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('Create group'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(controller.selectedGroup, hasLength(2));
+      expect(tester.getRect(filmstrip), original);
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(controller.selectedGroup, isEmpty);
+      expect(find.byTooltip('Create group'), findsNothing);
+      expect(tester.getRect(filmstrip), original);
+      await tester.pump(const Duration(milliseconds: 500));
+    },
+  );
+
+  testWidgets(
+    'tools stay available while editing, Escape dismisses tools before leaving',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      EditorTool? tool;
+      var done = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.dark,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, update) => EditingWorkspace(
+                filename: 'clip.mp4',
+                controller: controller,
+                enabled: true,
+                tool: tool,
+                inspecting: false,
+                preview: const SizedBox.expand(),
+                timeline: const SizedBox.expand(key: ValueKey('timeline')),
+                palette: tool == null ? null : const Text('Library'),
+                onAdd: (next) => update(() => tool = next),
+                onDismiss: () => update(() => tool = null),
+                onDone: () => done = true,
+                onExport: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Stickers'));
+      await tester.pumpAndSettle();
+      expect(tool, EditorTool.stickers);
+      expect(find.text('Library'), findsOneWidget);
+      final divider = find.byTooltip(
+        'Drag to resize the timeline. Double-click to reset.',
+      );
+      final timeline = find.byKey(const ValueKey('timeline'));
+      final height = tester.getSize(timeline).height;
+      final handle = find.byTooltip('Drag to move');
+      final start = tester.getCenter(handle);
+      await tester.drag(handle, const Offset(130, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(handle).dx, greaterThan(start.dx + 90));
+      expect(tester.getSize(timeline).height, height);
+      await tester.drag(divider, const Offset(0, -86));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(timeline).height, greaterThan(height + 46));
+      await tester.tap(divider);
+      await tester.pump(const Duration(milliseconds: 90));
+      await tester.tap(divider);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(timeline).height, height);
+      await tester.tap(find.text('Effects'));
+      await tester.pumpAndSettle();
+      expect(tool, EditorTool.effects);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Library'), findsNothing);
+      expect(done, isFalse);
+      tester.view.physicalSize = const Size(480, 378);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add layer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Text'));
+      await tester.pumpAndSettle();
+      expect(tool, EditorTool.text);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(done, isTrue);
+    },
+  );
+}

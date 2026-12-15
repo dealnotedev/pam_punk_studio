@@ -41,6 +41,7 @@ void main() {
     double height = 980,
     double scale = 1,
     bool reducedMotion = false,
+    LayerToolMode mode = LayerToolMode.combined,
     Duration playhead = const Duration(seconds: 1),
   }) async {
     controller = CaptionController(store: _Store());
@@ -89,16 +90,22 @@ void main() {
 
                 return effects
                     ? EffectDrawer(
+                        mode: mode,
                         controller: controller,
                         onClose: () {},
                         onPreview: () => previews++,
                         onSeek: seeks.add,
                         onSelect: select,
-                        onAdd: (effect) => controller.add(
-                          start: playhead,
-                          end: playhead + effect.duration,
-                          effect: effect,
-                        ),
+                        onAdd: (effect) {
+                          controller.add(
+                            start: playhead,
+                            end: playhead + effect.duration,
+                            effect: effect,
+                          );
+                          if (mode == LayerToolMode.insert) {
+                            setState(() => mode = LayerToolMode.inspect);
+                          }
+                        },
                       )
                     : CaptionDrawer(
                         controller: controller,
@@ -122,6 +129,20 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('an effect opens its controls in place of the library', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.insert, width: 640, height: 310);
+    expect(find.text('Add effect'), findsNothing);
+    await tap(tester, find.text('Punch Zoom'));
+    expect(find.byType(EffectThumbnail), findsNothing);
+    expect(find.byTooltip('Layers'), findsNothing);
+    expect(find.text('Intensity').hitTestable(), findsOneWidget);
+    await tap(tester, find.text('0.25 s'));
+    expect(controller.selected!.end, const Duration(milliseconds: 1250));
+    await controller.flush();
+  });
 
   testWidgets(
     'the four groups expose each effect once without inserting anything',

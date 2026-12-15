@@ -66,6 +66,7 @@ void main() {
     double width = 368,
     double height = 980,
     double scale = 1,
+    LayerToolMode mode = LayerToolMode.combined,
     _Library? library,
   }) async {
     previews = playback = imports = 0;
@@ -105,27 +106,33 @@ void main() {
             bindings: {
               const SingleActivator(LogicalKeyboardKey.space): () => playback++,
             },
-            child: CaptionDrawer(
-              controller: controller,
-              library: library,
-              stickers: library != null,
-              onImport: () => imports++,
-              onFavorite: library?.star,
-              onSticker: (id) {
-                library!.recent.add(id);
-                controller.add(
-                  start: const Duration(seconds: 1),
-                  end: const Duration(seconds: 3),
-                  text: library.labelFor(id),
-                  stickerId: id,
-                );
-              },
-              textFocus: focus,
-              autofocus: !empty,
-              onPreview: () => previews++,
-              onSelect: (layer) => controller.select(layer.id),
-              onClose: () {},
-              onAdd: add,
+            child: StatefulBuilder(
+              builder: (context, setState) => CaptionDrawer(
+                mode: mode,
+                controller: controller,
+                library: library,
+                stickers: library != null,
+                onImport: () => imports++,
+                onFavorite: library?.star,
+                onSticker: (id) {
+                  library!.recent.add(id);
+                  controller.add(
+                    start: const Duration(seconds: 1),
+                    end: const Duration(seconds: 3),
+                    text: library.labelFor(id),
+                    stickerId: id,
+                  );
+                  if (mode == LayerToolMode.insert) {
+                    setState(() => mode = LayerToolMode.inspect);
+                  }
+                },
+                textFocus: focus,
+                autofocus: !empty,
+                onPreview: () => previews++,
+                onSelect: (layer) => controller.select(layer.id),
+                onClose: () {},
+                onAdd: add,
+              ),
             ),
           ),
         ),
@@ -145,6 +152,27 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the text inspector opens ready to replace the inserted text', (
+    tester,
+  ) async {
+    await load(tester, height: 340, mode: LayerToolMode.inspect);
+    expect(find.text('Add text'), findsNothing);
+    expect(find.byTooltip('Text layers'), findsNothing);
+    expect(findPunkGlyph(PunkGlyph.undo), findsNothing);
+    expect(focus.hasFocus, isTrue);
+    final field = tester.widget<TextField>(content).controller!;
+    expect(field.selection.textInside(field.text), 'Your text');
+    await tester.enterText(content, 'Now playing');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Motion'));
+    await tap(tester, find.byTooltip('In'));
+    await tap(tester, find.text('Slide'));
+    await tap(tester, find.text('Preview animation'));
+    expect(previews, 1);
+    expect(controller.selected!.text, 'Now playing');
+    await controller.flush();
+  });
 
   testWidgets('text editing stays local to each layer and supports undo', (
     tester,
@@ -297,6 +325,46 @@ void main() {
     await tap(tester, find.byTooltip('In'));
     await tap(tester, find.text('Pop'));
     expect(controller.selected!.entrance, CaptionMotion.pop);
+    await controller.flush();
+  });
+
+  testWidgets('a wide sticker palette fits a full page without scrolling', (
+    tester,
+  ) async {
+    await load(
+      tester,
+      library: _Library(),
+      mode: LayerToolMode.insert,
+      width: 664,
+      height: 300,
+    );
+    final sticker = stickerPack.take(16).last;
+    expect(find.text(sticker.label).hitTestable(), findsOneWidget);
+    await tester.tap(find.text(sticker.label));
+    await tester.pumpAndSettle();
+    expect(controller.selected!.stickerId, sticker.id);
+    await controller.flush();
+  });
+
+  testWidgets('the sticker palette reveals timing after adding a sticker', (
+    tester,
+  ) async {
+    await load(
+      tester,
+      library: _Library(),
+      mode: LayerToolMode.insert,
+      width: 392,
+      height: 245,
+    );
+    expect(find.text('Content'), findsNothing);
+    expect(find.text('Add sticker'), findsNothing);
+    final sticker = stickerPack.take(16).last;
+    await tap(tester, find.text(sticker.label));
+    expect(controller.selected!.stickerId, sticker.id);
+    expect(find.text('Studio'), findsNothing);
+    expect(find.text('Sticker start').hitTestable(), findsOneWidget);
+    await tap(tester, find.byTooltip('Flip horizontally'));
+    expect(controller.selected!.flipX, isTrue);
     await controller.flush();
   });
 

@@ -9,12 +9,14 @@ class ClipWorkspace extends StatefulWidget {
     super.key,
     required this.gallery,
     this.editorBuilder,
+    this.editing = false,
     this.exportPanel,
     this.exportOpen = false,
   });
 
   final Widget gallery;
   final Widget Function(bool split)? editorBuilder;
+  final bool editing;
   final Widget? exportPanel;
   final bool exportOpen;
 
@@ -36,7 +38,9 @@ class _ClipWorkspaceState extends State<ClipWorkspace> {
       builder: (context, constraints) {
         final buildEditor = widget.editorBuilder;
         final sideBySide =
-            buildEditor != null && constraints.maxWidth >= _splitWidth;
+            buildEditor != null &&
+            !widget.editing &&
+            constraints.maxWidth >= _splitWidth;
         final showGallery = buildEditor == null || sideBySide;
         if (showGallery) {
           _lastVisibleGalleryWidth = sideBySide
@@ -48,15 +52,16 @@ class _ClipWorkspaceState extends State<ClipWorkspace> {
         final overlay = width < _minimumEditorPaneWidth + panelWidth;
         final hideGallery =
             sideBySide && !overlay && width < _splitWidth + panelWidth;
-        final open = widget.exportOpen && widget.exportPanel != null;
+        final open =
+            !widget.editing && widget.exportOpen && widget.exportPanel != null;
         final split = sideBySide && !(open && hideGallery);
         return TweenAnimationBuilder<double>(
           tween: Tween(end: open ? 1 : 0),
-          duration: MediaQuery.disableAnimationsOf(context)
+          duration: widget.editing || MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 250),
           curve: Curves.easeInOutCubic,
-          child: widget.exportPanel,
+          child: widget.editing ? null : widget.exportPanel,
           builder: (context, progress, panel) {
             final fraction = panel == null ? 0.0 : progress;
             final blocked = open && overlay;

@@ -27,6 +27,7 @@ enum PunkGlyph {
   document,
   download,
   downloading,
+  edit,
   effects,
   emoji,
   error,
@@ -446,6 +447,11 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.downArrow(5, 15);
       draw.line([(5, 9), (5, 6), (8, 3), (16, 3), (19, 6), (19, 9)]);
       draw.line([(5, 15), (5, 18), (8, 21), (16, 21), (19, 18), (19, 15)]);
+    case PunkGlyph.edit:
+      draw.outline([(3, 21), (4, 15), (16, 3), (21, 8), (9, 20)]);
+      draw.line([(13, 6), (18, 11)]);
+      draw.fill([(3, 21), (4, 15), (9, 20)]);
+      draw.bar(13, 19, 8, 2);
     case PunkGlyph.effects:
       draw.outline([
         (9, 5),

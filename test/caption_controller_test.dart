@@ -333,6 +333,104 @@ void main() {
     },
   );
 
+  test('grouping preserves track order, timing and selection', () async {
+    final c = controller();
+    await c.open(first);
+    insert(c);
+    final text = c.selected!;
+    c.add(start: seconds(1), end: seconds(2), stickerId: 'heart');
+    final sticker = c.selected!;
+    c.addSound(
+      id: 'pop',
+      label: 'Pop',
+      start: seconds(3),
+      end: seconds(5),
+      duration: seconds(3),
+    );
+    final pop = c.selected!;
+    c.addTime(timing: reverse, start: seconds(2), end: seconds(4));
+    final time = c.selected!;
+    c.select(text.id);
+    final before = c.layers;
+    expect(c.groupLayers({pop.id, time.id, text.id}, '  Reveal  '), isTrue);
+    final group = c.selected!.groupId!;
+    expect(c.selected!.id, text.id);
+    Caption member(Caption layer) =>
+        layer.copyWith(groupId: group, groupName: 'Reveal');
+    final grouped = [member(time), member(pop), member(text), sticker];
+    expect(c.layers, grouped);
+    c.undo();
+    expect(c.layers, before);
+    expect(c.selected, text);
+    c.redo();
+    expect(c.layers, grouped);
+    await c.open(null);
+    final restored = controller();
+    await restored.open(first);
+    expect(restored.layers, grouped);
+    restored.select(pop.id);
+    restored.ungroup();
+    expect(restored.layers, before);
+    restored.undo();
+    expect(restored.layers, grouped);
+    await restored.flush();
+    expect(errors, isEmpty);
+  });
+
+  test('invalid grouping leaves existing groups and redo intact', () async {
+    final c = controller();
+    await c.open(first);
+    insert(c);
+    final text = c.selected!;
+    c.duplicate();
+    final copy = c.selected!;
+    c.addPreset('Cue', [sound]);
+    final cue = c.selected!;
+    final before = c.layers;
+    final ids = {text.id, copy.id};
+    expect(c.groupLayers(ids, 'Title'), isTrue);
+    expect(c.selected!.id, copy.id);
+    expect(c.selected!.groupId, isNot(cue.groupId));
+    c.undo();
+    expect(c.groupLayers({text.id}, 'One'), isFalse);
+    expect(c.groupLayers({...ids, 999}, 'Missing'), isFalse);
+    expect(c.groupLayers({...ids, cue.id}, 'Nested'), isFalse);
+    expect(c.groupLayers(ids, '   '), isFalse);
+    expect(c.groupLayers(ids, 'x' * (Caption.maxLength + 1)), isFalse);
+    expect(c.layers, before);
+    expect(c.selected, cue);
+    c.redo();
+    expect(c.selected!.groupName, 'Title');
+    await c.flush();
+  });
+
+  test('renaming a group changes all its members in one edit', () async {
+    final c = controller();
+    await c.open(first);
+    insert(c);
+    final text = c.selected!;
+    expect(c.renameGroup('Missing'), isFalse);
+    c.addPreset('Cue', [sound, timed(1, 2)]);
+    final before = c.layers;
+    final selected = c.selected!;
+    final name = 'e\u0301' * Caption.maxLength;
+    expect(c.renameGroup('  $name  '), isTrue);
+    final renamed = c.layers;
+    expect(renamed.last, text);
+    expect(c.selected!.id, selected.id);
+    expect(c.selectedGroup.map((l) => l.groupName), [name, name]);
+    expect(c.renameGroup(name), isTrue);
+    expect(c.renameGroup('   '), isFalse);
+    expect(c.renameGroup('${name}x'), isFalse);
+    c.undo();
+    expect(c.layers, before);
+    c.redo();
+    await c.open(second);
+    await c.open(first);
+    expect(c.layers, renamed);
+    expect(errors, isEmpty);
+  });
+
   test(
     'preset insertion, editing, group moves and removal undo independently',
     () async {

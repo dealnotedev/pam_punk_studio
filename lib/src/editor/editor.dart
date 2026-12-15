@@ -14,6 +14,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/app_settings.dart';
+import '../app/desktop_header.dart';
 import '../app/preview_quality.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
@@ -53,6 +54,8 @@ import 'effects/effect_drawer.dart';
 import 'effects/effect_frame.dart';
 import 'effects/effect_kind.dart';
 import 'effects/effect_preview.dart';
+import 'editing_timeline.dart';
+import 'editing_workspace.dart';
 import 'editor_view_model.dart';
 import 'fun/fun_library.dart';
 import 'fun/fun_preset.dart';
@@ -87,17 +90,15 @@ const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
 typedef _RelinkTarget = ({String path, ClipFileKey? expectedKey});
 
-enum _EditorPanel { text, stickers, effects, time, sounds, fun, export }
-
-_EditorPanel _panelFor(Caption layer) => layer.isTime
-    ? _EditorPanel.time
+EditorTool _toolFor(Caption layer) => layer.isTime
+    ? EditorTool.time
     : layer.isEffect
-    ? _EditorPanel.effects
+    ? EditorTool.effects
     : layer.isSound
-    ? _EditorPanel.sounds
+    ? EditorTool.sounds
     : layer.isSticker
-    ? _EditorPanel.stickers
-    : _EditorPanel.text;
+    ? EditorTool.stickers
+    : EditorTool.text;
 
 Duration _displayPosition(Duration position, Duration duration) {
   if (position.isNegative) return Duration.zero;
@@ -171,15 +172,14 @@ class _ClipEditorState extends State<ClipEditor> {
   static const _stickerExtensions = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
   bool _importing = false;
   final _textFocus = FocusNode();
-  _EditorPanel _panel = _EditorPanel.export;
+  bool _editing = false;
+  bool _exportOpen = false;
+  EditorTool? _tool;
+  bool _inspecting = false;
+  int? _typingLayer;
+  int _toolRequest = 0;
   bool _warnedAboutEffects = false;
   bool _warnedAboutAudio = false;
-  bool _panelOpen = false;
-  bool get _exportOpen => _panelOpen && _panel == _EditorPanel.export;
-  bool get _layersOpen => _panelOpen && !_exportOpen;
-  bool get _soundPanelOpen =>
-      _layersOpen &&
-      (_panel == _EditorPanel.sounds || _panel == _EditorPanel.fun);
   ExportProfile _profile = ExportProfile.discord;
   TikTokCrop? _tikTokCrop;
   VideoInfo? _draftSource;
@@ -293,8 +293,8 @@ class _ClipEditorState extends State<ClipEditor> {
         _draft = TikTokDraft();
         _draftSource = editorState.video;
         _monitor.open(_draftSource);
-        _panelOpen = false;
-        _panel = _EditorPanel.export;
+        _exportOpen = false;
+        _setEditing(false);
         _warnedAboutAudio = false;
         _audio.stop();
         _stickers.retain(const {});
@@ -713,12 +713,11 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _followSelection() {
     final layer = _captions.selected;
-    if (!_layersOpen || layer == null || !mounted) return;
-    if (_panel == _EditorPanel.fun && layer.groupId != null) return;
-    final panel = _panelFor(layer);
-    if (_panel == panel) return;
-    _textFocus.unfocus();
-    setState(() => _panel = panel);
+    if (_typingLayer != layer?.id) _typingLayer = null;
+    if (!_inspecting || !mounted) return;
+    if (_tool == EditorTool.fun && layer?.groupId != null) return;
+    final tool = layer == null ? null : _toolFor(layer);
+    if (_tool != tool) _showTool(tool, inspect: layer != null);
   }
 
   bool _missingSticker(Caption layer) =>
@@ -815,10 +814,7 @@ class _ClipEditorState extends State<ClipEditor> {
     } else {
       _addLayer(sticker: source);
     }
-    setState(() {
-      _panel = _EditorPanel.stickers;
-      _panelOpen = true;
-    });
+    _showTool(EditorTool.stickers, inspect: true);
     unawaited(_updateLibrary(_stickers.recordUse(source.id)));
   }
 
@@ -897,15 +893,12 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     if (!mounted || !_canEdit || !identical(video, _draftSource)) return;
     final restored = missing.where((l) => l.soundId == sound.id).firstOrNull;
-    setState(() {
-      _panel = _EditorPanel.sounds;
-      _panelOpen = true;
-    });
     if (restored == null) {
       _addSound(sound);
     } else {
       _player.updateLayers(_captions.layers, _sources, force: true);
       _selectLayer(restored);
+      _showTool(EditorTool.sounds, inspect: true);
     }
   }
 
@@ -994,6 +987,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _notify(context.l10n.timeCollision);
       return;
     }
+    _showTool(EditorTool.time, inspect: true);
   }
 
   void _timingChanged() {
@@ -1009,7 +1003,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (layer != null &&
         layer.isTime &&
         !layer.bypassed &&
-        _panel == _EditorPanel.time &&
+        _tool == EditorTool.time &&
         !previous.contains(layer)) {
       _playTimed(
         TimeMap(layers: _captions.layers, start: layer.start, end: layer.end),
@@ -1065,6 +1059,7 @@ class _ClipEditorState extends State<ClipEditor> {
       duration: sound.duration,
     );
     _seekSource(start);
+    _showTool(EditorTool.sounds, inspect: true);
   }
 
   Future<void> _insertPreset(FunPreset preset) async {
@@ -1104,6 +1099,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _notify(context.l10n.timeCollision);
       return;
     }
+    _showTool(EditorTool.fun, inspect: true);
     _previewLayer();
   }
 
@@ -1177,7 +1173,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   TikTokCrop? get _previewCrop =>
       _profile == ExportProfile.tiktok &&
-          (_panelOpen || _captions.layers.isNotEmpty)
+          (_exportOpen || _editing || _captions.layers.isNotEmpty)
       ? _tikTokCrop
       : null;
 
@@ -1221,116 +1217,123 @@ class _ClipEditorState extends State<ClipEditor> {
       effect: effect,
     );
     final added = _captions.selected;
-    _viewModel.seekPrecisely(
-      effect != null && added != null ? _samplePosition(added) : from,
-    );
+    if (added == null) return;
+    _viewModel.seekPrecisely(effect != null ? _samplePosition(added) : from);
+    _showTool(_toolFor(added), inspect: true, typeText: added.isText);
   }
 
   void _selectLayer(Caption layer) {
     _returnToSource();
-    if (_layersOpen && _panel != _panelFor(layer)) {
-      _textFocus.unfocus();
-      setState(() => _panel = _panelFor(layer));
-    }
+    if (_tool != null && !_inspecting) _dismissTool();
     _captions.select(layer.id);
     final time = _position;
     final inside = layer.visibleAt(time) && layer.motionAt(time).opacity > 0;
     _viewModel.seekPrecisely(inside ? time : _samplePosition(layer));
   }
 
-  Future<void> _openLayers(_EditorPanel panel) async {
+  void _inspectLayer(Caption layer) {
+    if (!_canEdit) return;
+    _selectLayer(layer);
+    if (_typingLayer == layer.id) {
+      _textFocus.requestFocus();
+      return;
+    }
+    _showTool(_toolFor(layer), inspect: true, typeText: layer.isText);
+  }
+
+  void _setEditing(bool editing) {
+    if (_editing == editing) return;
+    DesktopFrame.setFullScreen(context, editing);
+    _editing = editing;
+    _exportOpen = false;
+    _toolRequest++;
+    _tool = null;
+    _inspecting = false;
+    _typingLayer = null;
+    _textFocus.unfocus();
+    _audio.audition(null);
+  }
+
+  Future<void> _enterEditing() async {
     if (!_canEdit || _captions.loading) return;
-    _returnToSource();
-    final video = _viewModel.state.current.video;
+    final video = _draftSource;
     if (!_captions.ready) await _captions.open(video);
     if (!mounted ||
         !_canEdit ||
         !_captions.ready ||
-        video != _viewModel.state.current.video) {
+        !identical(video, _draftSource)) {
       return;
     }
-    final stickers = panel == _EditorPanel.stickers;
-    if (panel == _EditorPanel.sounds || panel == _EditorPanel.fun) {
-      try {
-        await _openAudio();
-      } catch (error) {
-        if (mounted) _notify(context.l10n.soundLibraryFailed);
-        return;
-      }
-      if (!mounted || !_canEdit || !identical(video, _draftSource)) return;
-    }
+    _returnToSource();
+    setState(() => _setEditing(true));
+  }
+
+  void _finishEditing() {
+    if (!_canEdit) return;
+    _returnToSource();
+    _captions.endGesture();
+    setState(() => _setEditing(false));
+    _captions.select(null);
+  }
+
+  void _showTool(
+    EditorTool? tool, {
+    bool inspect = false,
+    bool typeText = false,
+  }) {
+    _textFocus.unfocus();
     _audio.audition(null);
-    if (panel == _EditorPanel.fun) {
-      _textFocus.unfocus();
-      setState(() {
-        _panel = panel;
-        _panelOpen = true;
-      });
-      if (_captions.selected?.groupId == null) {
-        _captions.select(
-          _captions.layers
-              .where((l) => l.groupId != null && l.visibleAt(_position))
-              .firstOrNull
-              ?.id,
-        );
-      }
-      return;
-    }
-    if (stickers) {
-      try {
-        await _stickers.open();
-      } catch (error) {
-        if (mounted) _notify(context.l10n.stickerLibraryFailed);
-      }
-      if (!mounted || !_canEdit || !identical(video, _draftSource)) return;
-    }
-    final matching = _captions.layers.reversed.where(
-      (l) => _panelFor(l) == panel,
-    );
-    if (matching.isNotEmpty) {
-      final time = _position;
-      final current = _captions.selected;
-      final visible = matching.where((l) => l.visibleAt(time)).firstOrNull;
-      // Opening the effects library between intervals must preserve the
-      // intended insertion point for the next effect.
-      if (panel == _EditorPanel.effects ||
-          panel == _EditorPanel.sounds ||
-          panel == _EditorPanel.time) {
-        _captions.select(
-          current != null &&
-                  _panelFor(current) == panel &&
-                  current.visibleAt(time)
-              ? current.id
-              : visible?.id,
-        );
-      } else {
-        _selectLayer(
-          current != null && _panelFor(current) == panel
-              ? current
-              : visible ?? matching.first,
-        );
-      }
-    } else {
-      _captions.select(null);
-    }
     setState(() {
-      _panel = panel;
-      _panelOpen = true;
+      if (tool != null) _setEditing(true);
+      _toolRequest++;
+      _tool = tool;
+      _inspecting = inspect;
+      // Only explicit insertion or inspection moves focus off the timeline.
+      _typingLayer = typeText ? _captions.selected?.id : null;
     });
   }
 
-  void _closePanel() {
+  void _dismissTool() => _showTool(null);
+
+  Future<void> _openTool(EditorTool tool) async {
+    if (!_canEdit || !_captions.ready) return;
+    if (_tool == tool && !_inspecting) {
+      _dismissTool();
+      return;
+    }
+    // Stop at the requested insertion point. Browsing never seeks to a
+    // previously inserted layer, even when that layer is still selected.
     _returnToSource();
-    _audio.audition(null);
-    _textFocus.unfocus();
-    _captions.select(null);
-    setState(() => _panelOpen = false);
+    if (_isPlaying) _viewModel.seekPrecisely(_position);
+    if (tool == EditorTool.text) {
+      _addLayer();
+      return;
+    }
+    _dismissTool();
+    final request = _toolRequest;
+    try {
+      if (tool == EditorTool.sounds || tool == EditorTool.fun) {
+        await _openAudio();
+      } else if (tool == EditorTool.stickers) {
+        await _stickers.open();
+      }
+    } catch (error) {
+      if (!mounted || request != _toolRequest) return;
+      if (tool != EditorTool.stickers) {
+        _notify(context.l10n.soundLibraryFailed);
+        return;
+      }
+      _notify(context.l10n.stickerLibraryFailed);
+    }
+    if (mounted && _canEdit && _editing && request == _toolRequest) {
+      _showTool(tool);
+    }
   }
 
   void _previewLayer() {
     _textFocus.unfocus();
     _audio.audition(null);
-    final group = _panel == _EditorPanel.fun && _captions.groupStart != null;
+    final group = _tool == EditorTool.fun && _captions.groupStart != null;
     final layer = _captions.selected;
     if (!group && layer == null) return;
     final start = group ? _captions.groupStart! : layer!.start;
@@ -1344,67 +1347,88 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  Widget _layerDrawer() => _panel == _EditorPanel.time
-      ? ListenableBuilder(
-          listenable: _captions,
-          builder: (context, _) => TimeDrawer(
-            controller: _captions,
-            onAdd: _addTime,
-            onSelect: _selectLayer,
-            onPreview: _previewLayer,
-            onClose: _closePanel,
-            onSeek: _seekLayer,
-            outputDuration: _selectionMap().duration,
+  Widget _layerTool(VideoInfo video) {
+    if (_tool == EditorTool.trim) {
+      return SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.all(14),
+        child: _positionBuilder(
+          video,
+          (time) => Column(
+            spacing: 18,
+            children: [_trimControls(time), _timecodes(video, time)],
           ),
-        )
-      : _panel == _EditorPanel.sounds || _panel == _EditorPanel.fun
-      ? SoundDrawer(
-          controller: _captions,
-          fun: _panel == _EditorPanel.fun,
-          onFunChanged: (fun) =>
-              _openLayers(fun ? _EditorPanel.fun : _EditorPanel.sounds),
-          sources: _sources,
-          presets: _fun.presets,
-          importing: _importing,
-          onImport: _importSound,
-          onAdd: _addSound,
-          onAudition: _audio.audition,
-          onInsert: _insertPreset,
-          onSave: _savePreset,
-          onDelete: _deletePreset,
-          onSelect: _selectLayer,
-          onPreview: _previewLayer,
-          onSeek: _seekSource,
-          onClose: _closePanel,
-          position: _position,
-          positions: _positions.map(_sourcePosition),
-        )
-      : _panel == _EditorPanel.effects
-      ? EffectDrawer(
-          controller: _captions,
-          onClose: _closePanel,
-          onAdd: (kind) => _addLayer(effect: kind),
-          onSelect: _selectLayer,
-          onPreview: _previewLayer,
-          onSeek: _seekSource,
-        )
-      : CaptionDrawer(
-          onTime: () => _openLayers(_EditorPanel.time),
-          controller: _captions,
-          settings: _settings,
-          textFocus: _textFocus,
-          onClose: _closePanel,
-          onAdd: _addLayer,
-          onSelect: _selectLayer,
-          stickers: _panel == _EditorPanel.stickers,
-          library: _stickers,
-          importing: _importing,
-          onSticker: (id) => _addSticker(id: id),
-          onImport: _addSticker,
-          onFavorite: (id) => _updateLibrary(_stickers.toggleFavorite(id)),
-          onSeek: _seekSource,
-          onPreview: _previewLayer,
-        );
+        ),
+      );
+    }
+    final mode = _inspecting ? LayerToolMode.inspect : LayerToolMode.insert;
+    return _tool == EditorTool.time
+        ? ListenableBuilder(
+            listenable: _captions,
+            builder: (context, _) => TimeDrawer(
+              mode: mode,
+              controller: _captions,
+              onAdd: _addTime,
+              onSelect: _inspectLayer,
+              onPreview: _previewLayer,
+              onClose: _dismissTool,
+              onSeek: _seekLayer,
+              outputDuration: _selectionMap().duration,
+            ),
+          )
+        : _tool == EditorTool.sounds || _tool == EditorTool.fun
+        ? SoundDrawer(
+            mode: mode,
+            controller: _captions,
+            fun: _tool == EditorTool.fun,
+            onFunChanged: (fun) =>
+                _openTool(fun ? EditorTool.fun : EditorTool.sounds),
+            sources: _sources,
+            presets: _fun.presets,
+            importing: _importing,
+            onImport: _importSound,
+            onAdd: _addSound,
+            onAudition: _audio.audition,
+            onInsert: _insertPreset,
+            onSave: _savePreset,
+            onDelete: _deletePreset,
+            onSelect: _inspectLayer,
+            onPreview: _previewLayer,
+            onSeek: _seekSource,
+            onClose: _dismissTool,
+            position: _position,
+            positions: _positions.map(_sourcePosition),
+          )
+        : _tool == EditorTool.effects
+        ? EffectDrawer(
+            mode: mode,
+            controller: _captions,
+            onClose: _dismissTool,
+            onAdd: (kind) => _addLayer(effect: kind),
+            onSelect: _inspectLayer,
+            onPreview: _previewLayer,
+            onSeek: _seekSource,
+          )
+        : CaptionDrawer(
+            key: ValueKey((_tool, _inspecting ? _captions.selected?.id : null)),
+            mode: mode,
+            autofocus: _typingLayer != null,
+            controller: _captions,
+            settings: _settings,
+            textFocus: _textFocus,
+            onClose: _dismissTool,
+            onAdd: _addLayer,
+            onSelect: _inspectLayer,
+            stickers: _tool == EditorTool.stickers,
+            library: _stickers,
+            importing: _importing,
+            onSticker: (id) => _addSticker(id: id),
+            onImport: _addSticker,
+            onFavorite: (id) => _updateLibrary(_stickers.toggleFavorite(id)),
+            onSeek: _seekSource,
+            onPreview: _previewLayer,
+          );
+  }
 
   Future<void> _copyPreviewFrame() async {
     if (!_canEdit || _isPlaying || _copyingFrame) return;
@@ -1441,12 +1465,11 @@ class _ClipEditorState extends State<ClipEditor> {
     _returnToSource();
     _audio.audition(null);
     if (!_canEdit) return;
-    _textFocus.unfocus();
-    _captions.select(null);
     setState(() {
-      _panel = _EditorPanel.export;
-      _panelOpen = true;
+      _setEditing(false);
+      _exportOpen = true;
     });
+    _captions.select(null);
   }
 
   Future<void> _export([TikTokSubmission? submission]) async {
@@ -1573,7 +1596,7 @@ class _ClipEditorState extends State<ClipEditor> {
             unawaited(_pickVideo()),
         const SingleActivator(LogicalKeyboardKey.space): () =>
             unawaited(_togglePlayback()),
-        if (_layersOpen) ...{
+        if (_editing) ...{
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
               _captions.undo,
           const SingleActivator(LogicalKeyboardKey.keyY, control: true):
@@ -1627,11 +1650,10 @@ class _ClipEditorState extends State<ClipEditor> {
               fit: StackFit.expand,
               children: [
                 ClipWorkspace(
-                  exportOpen: _panelOpen && openingPath == null,
-                  exportPanel: video == null || openingPath != null
+                  editing: _editing,
+                  exportOpen: _exportOpen && openingPath == null,
+                  exportPanel: video == null || openingPath != null || _editing
                       ? null
-                      : _panel != _EditorPanel.export
-                      ? _layerDrawer()
                       : ListenableBuilder(
                           listenable: _captions,
                           builder: (context, _) => _exportDrawer(video),
@@ -1688,6 +1710,35 @@ class _ClipEditorState extends State<ClipEditor> {
   }) {
     final path = openingPath ?? video!.path;
     final filename = File(path).uri.pathSegments.last;
+    if (_editing && openingPath == null && video != null) {
+      return EditingWorkspace(
+        filename: filename,
+        controller: _captions,
+        enabled: _canEdit,
+        preview: _playerPane(video),
+        timeline: _positionBuilder(
+          video,
+          (position) => EditingTimeline(
+            controller: _captions,
+            filmstrip: _filmstrip(video, position),
+            soundPeaks: _peaks,
+            onSeek: _seekLayer,
+            onSelect: _selectLayer,
+            onInspect: _inspectLayer,
+            onInspectGroup: () => _showTool(EditorTool.fun, inspect: true),
+            onTrim: () => _openTool(EditorTool.trim),
+            onReset: _resetTrim,
+          ),
+        ),
+        tool: _tool,
+        inspecting: _inspecting,
+        palette: _tool == null ? null : _layerTool(video),
+        onAdd: _openTool,
+        onDismiss: _dismissTool,
+        onDone: _finishEditing,
+        onExport: _openExport,
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxHeight < 420;
@@ -1701,10 +1752,9 @@ class _ClipEditorState extends State<ClipEditor> {
                   filename,
                   video: openingPath == null ? video : null,
                   compact: compact,
-                  combineAudio: constraints.maxWidth < 640,
                   compactTools:
-                      compact ||
-                      constraints.maxWidth < (_layersOpen ? 910 : 1000),
+                      constraints.maxWidth < 560 ||
+                      MediaQuery.textScalerOf(context).scale(14) > 19,
                   split: split,
                   state: state,
                 ),
@@ -1848,7 +1898,6 @@ class _ClipEditorState extends State<ClipEditor> {
     required VideoInfo? video,
     required bool compact,
     required bool compactTools,
-    required bool combineAudio,
     required bool split,
     required ClipCatalogState state,
   }) {
@@ -1942,58 +1991,40 @@ class _ClipEditorState extends State<ClipEditor> {
                   },
                 ),
         ),
-        if (video != null)
-          for (final (panel, icon, label) in [
-            (_EditorPanel.text, PunkGlyph.text, l10n.captionTitle),
-            (_EditorPanel.stickers, PunkGlyph.sticker, l10n.stickerTitle),
-            (_EditorPanel.effects, PunkGlyph.effects, l10n.effectTitle),
-            (_EditorPanel.time, PunkGlyph.speedTime, l10n.timeTitle),
-            if (!_soundPanelOpen)
-              (
-                _EditorPanel.sounds,
-                PunkGlyph.soundFx,
-                combineAudio ? l10n.soundAndFun : l10n.soundTitle,
-              ),
-            if (!_soundPanelOpen && !combineAudio)
-              (_EditorPanel.fun, PunkGlyph.fun, l10n.funTitle),
-          ])
-            if (!_panelOpen || _panel != panel) ...[
-              const SizedBox(width: 8),
-              ListenableBuilder(
-                listenable: _captions,
-                builder: (context, _) {
-                  final enabled = _canEdit && !_captions.loading;
-                  final hint = _captions.loading ? l10n.captionLoading : label;
-                  if (compactTools ||
-                      MediaQuery.textScalerOf(context).scale(14) > 19) {
-                    return RippleIcon(
-                      size: 19,
-                      padding: 9,
-                      borderRadius: buttonRadius,
-                      background: theme.surfaceTertiary,
-                      tooltip: hint,
-                      onTap: enabled ? () => _openLayers(panel) : null,
-                      iconWidget: PunkIcon(
-                        icon,
-                        size: 19,
-                        color: theme.textColorPrimary,
-                      ),
-                    );
-                  }
-                  return CustomButton(
-                    text: label,
-                    prefixIcon: icon,
-                    style: CustomButtonStyle.secondary,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    tooltip: _captions.loading ? hint : null,
-                    onTap: enabled ? () => _openLayers(panel) : null,
-                  );
-                },
-              ),
-            ],
+        if (video != null) ...[
+          const SizedBox(width: 8),
+          ListenableBuilder(
+            listenable: _captions,
+            builder: (context, _) {
+              final enabled = _canEdit && !_captions.loading;
+              final hint = _captions.loading
+                  ? l10n.captionLoading
+                  : l10n.editFullScreen;
+              if (compactTools) {
+                return RippleIcon(
+                  size: 19,
+                  padding: 9,
+                  borderRadius: buttonRadius,
+                  background: theme.surfaceTertiary,
+                  tooltip: hint,
+                  onTap: enabled ? _enterEditing : null,
+                  iconWidget: const PunkIcon(PunkGlyph.edit, size: 19),
+                );
+              }
+              return CustomButton(
+                text: l10n.editVideo,
+                prefixIcon: PunkGlyph.edit,
+                style: CustomButtonStyle.secondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                tooltip: hint,
+                onTap: enabled ? _enterEditing : null,
+              );
+            },
+          ),
+        ],
         if (video != null && !_exportOpen) ...[
           const SizedBox(width: 12),
           ExportButton(onTap: _canEdit ? _openExport : null),
@@ -2002,23 +2033,24 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  List<double>? _peaks(String id) => _sources[id]?.peaks;
+
+  Widget _positionBuilder(VideoInfo video, Widget Function(Duration) build) =>
+      StreamBuilder<Duration>(
+        stream: _positions,
+        builder: (context, _) =>
+            build(_displayPosition(_position, video.duration)),
+      );
+
   Widget _playbackPane(VideoInfo video) {
     final theme = Theme.of(context);
     return DecoratedBox(
       decoration: theme.cardDecoration,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: StreamBuilder<Duration>(
-          key: ValueKey(_player.edited),
-          stream: _positions,
-          initialData: _monitorPosition,
-          builder: (context, snapshot) {
-            final position = _displayPosition(
-              _sourcePosition(snapshot.data ?? Duration.zero),
-              video.duration,
-            );
-            return _timeline(video, position);
-          },
+        child: _positionBuilder(
+          video,
+          (position) => _timeline(video, position),
         ),
       ),
     );
@@ -2104,20 +2136,15 @@ class _ClipEditorState extends State<ClipEditor> {
               selectedId: _captions.selected?.id,
               editing: _canEdit && !playing && !_exportOpen && !_player.edited,
               onSelect: _captions.select,
-              onChanged: _captions.update,
+              onChanged: (layer) {
+                // Undo can end the gesture before the pointer is released.
+                if (_captions.gestureActive) _captions.update(layer);
+              },
               onEditStart: _captions.beginGesture,
               onEditEnd: _captions.endGesture,
-              onDoubleTap: (id) async {
-                _captions.select(id);
-                final sticker = _captions.selected?.isSticker ?? false;
-                if (!_layersOpen) {
-                  await _openLayers(
-                    sticker ? _EditorPanel.stickers : _EditorPanel.text,
-                  );
-                }
-                if (mounted && _layersOpen && !sticker) {
-                  _textFocus.requestFocus();
-                }
+              onDoubleTap: (id) {
+                final layer = _captions.selected;
+                if (layer != null && layer.id == id) _inspectLayer(layer);
               },
             ),
           ),
@@ -2419,6 +2446,81 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  ClipTimeline _filmstrip(VideoInfo video, Duration position) {
+    final state = _viewModel.state.current;
+    return ClipTimeline(
+      key: ValueKey(video.path),
+      duration: video.duration,
+      frameRate: video.averageFrameRate,
+      minimumRange: state.minimumClip,
+      start: state.start,
+      end: state.end,
+      position: position,
+      thumbnails: state.frames,
+      enabled: _canEdit,
+      onStart: _trimStart,
+      onEnd: _trimEnd,
+      onSeek: (position) {
+        final clock = _player.editMap;
+        if (clock != null && position >= clock.start && position < clock.end) {
+          unawaited(_player.seek(clock.outputAt(position)));
+        } else {
+          _returnToSource(seek: false);
+          _viewModel.seekOnTimeline(position);
+        }
+      },
+      onStep: (target, direction) {
+        _returnToSource();
+        _viewModel.stepTimelinePosition(target, direction);
+      },
+      onPreviewStart: () {
+        final clock = _selectionMap();
+        if (clock.plan != null) {
+          _playTimed(clock);
+        } else {
+          _returnToSource();
+          _viewModel.previewStart();
+        }
+      },
+      onPreviewEnd: () {
+        final clock = _selectionMap();
+        if (clock.plan != null) {
+          final last = clock.duration - const Duration(seconds: 2);
+          _playTimed(clock, position: last.isNegative ? Duration.zero : last);
+        } else {
+          _returnToSource();
+          _viewModel.previewEnd();
+        }
+      },
+    );
+  }
+
+  Widget _trimControls(Duration position) => TrimControls(
+    onSetStart: _canEdit ? () => _trimStart(position) : null,
+    onSetEnd: _canEdit ? () => _trimEnd(position) : null,
+    onReset: _canEdit ? _resetTrim : null,
+  );
+
+  Widget _timecodes(VideoInfo video, Duration position) {
+    final state = _viewModel.state.current;
+    return ListenableBuilder(
+      listenable: _captions,
+      builder: (context, _) => TimelineTimecodes(
+        key: ValueKey(video.path),
+        outputDuration: _selectionMap().plan?.duration,
+        duration: video.duration,
+        minimumRange: state.minimumClip,
+        start: state.start,
+        end: state.end,
+        position: position,
+        enabled: _canEdit,
+        onStart: _trimStart,
+        onEnd: _trimEnd,
+        onSeek: _seekSource,
+      ),
+    );
+  }
+
   Widget _timeline(VideoInfo video, Duration position) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -2447,11 +2549,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
                 style: _timeStyle.copyWith(color: theme.textColorSecondary),
               ),
-            TrimControls(
-              onSetStart: _canEdit ? () => _trimStart(position) : null,
-              onSetEnd: _canEdit ? () => _trimEnd(position) : null,
-              onReset: _canEdit ? _resetTrim : null,
-            ),
+            _trimControls(position),
           ],
         ),
         Padding(
@@ -2484,68 +2582,11 @@ class _ClipEditorState extends State<ClipEditor> {
             ),
           ),
         ),
-        ClipTimeline(
-          key: ValueKey(video.path),
-          duration: video.duration,
-          frameRate: video.averageFrameRate,
-          minimumRange: state.minimumClip,
-          start: state.start,
-          end: state.end,
-          position: position,
-          thumbnails: state.frames,
-          enabled: _canEdit,
-          onStart: _trimStart,
-          onEnd: _trimEnd,
-          onSeek: (position) {
-            final clock = _player.editMap;
-            if (clock != null &&
-                position >= clock.start &&
-                position < clock.end) {
-              unawaited(_player.seek(clock.outputAt(position)));
-            } else {
-              _returnToSource(seek: false);
-              _viewModel.seekOnTimeline(position);
-            }
-          },
-          onStep: (target, direction) {
-            _returnToSource();
-            _viewModel.stepTimelinePosition(target, direction);
-          },
-          onPreviewStart: () {
-            final clock = _selectionMap();
-            if (clock.plan != null) {
-              _playTimed(clock);
-            } else {
-              _returnToSource();
-              _viewModel.previewStart();
-            }
-          },
-          onPreviewEnd: () {
-            final clock = _selectionMap();
-            if (clock.plan != null) {
-              final last = clock.duration - const Duration(seconds: 2);
-              _playTimed(
-                clock,
-                position: last.isNegative ? Duration.zero : last,
-              );
-            } else {
-              _returnToSource();
-              _viewModel.previewEnd();
-            }
-          },
-        ),
+        _filmstrip(video, position),
         CaptionTimeline(
           controller: _captions,
-          soundPeaks: (id) => _sources[id]?.peaks,
-          onSelect: (layer) {
-            _selectLayer(layer);
-            if (!_layersOpen) {
-              setState(() {
-                _panel = _panelFor(layer);
-                _panelOpen = true;
-              });
-            }
-          },
+          soundPeaks: _peaks,
+          onSelect: _inspectLayer,
           duration: video.duration,
           position: position,
           frameRate: video.averageFrameRate,
@@ -2554,22 +2595,7 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(9, 12, 9, 0),
-          child: ListenableBuilder(
-            listenable: _captions,
-            builder: (context, _) => TimelineTimecodes(
-              key: ValueKey(video.path),
-              outputDuration: _selectionMap().plan?.duration,
-              duration: video.duration,
-              minimumRange: state.minimumClip,
-              start: state.start,
-              end: state.end,
-              position: position,
-              enabled: _canEdit,
-              onStart: _trimStart,
-              onEnd: _trimEnd,
-              onSeek: _seekSource,
-            ),
-          ),
+          child: _timecodes(video, position),
         ),
       ],
     );
@@ -2594,7 +2620,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onProfileChanged: _canEdit
           ? (profile) => setState(() => _profile = profile)
           : null,
-      onClose: _canEdit ? _closePanel : null,
+      onClose: _canEdit ? () => setState(() => _exportOpen = false) : null,
       child: ExportPanel(
         plan: plan,
         speed: _effectiveExportSpeed,

@@ -20,6 +20,7 @@ import 'effect_thumbnail.dart';
 class EffectDrawer extends StatefulWidget {
   const EffectDrawer({
     super.key,
+    this.mode = LayerToolMode.combined,
     required this.controller,
     required this.onClose,
     required this.onAdd,
@@ -28,6 +29,7 @@ class EffectDrawer extends StatefulWidget {
     required this.onSeek,
   });
 
+  final LayerToolMode mode;
   final CaptionController controller;
   final VoidCallback onClose;
   final ValueChanged<EffectKind> onAdd;
@@ -108,6 +110,7 @@ class _EffectDrawerState extends State<EffectDrawer> {
       builder: (context, _) {
         final selected = _controller.selected;
         return LayerDrawerFrame(
+          mode: widget.mode,
           controller: _controller,
           scroll: _scroll,
           title: l10n.effectTitle,
@@ -123,13 +126,14 @@ class _EffectDrawerState extends State<EffectDrawer> {
                 ),
               )
             else ...[
-              if (_controller.layers.isNotEmpty)
+              if (widget.mode.showsSettings && _controller.layers.isNotEmpty)
                 ExportCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 10,
                     children: [
-                      _picker(context, selected?.isEffect == true),
+                      if (widget.mode == LayerToolMode.combined)
+                        _picker(context, selected?.isEffect == true),
                       if (selected != null && selected.isEffect)
                         _EffectControls(
                           key: ValueKey(selected.id),
@@ -142,7 +146,7 @@ class _EffectDrawerState extends State<EffectDrawer> {
                     ],
                   ),
                 ),
-              _browser(context),
+              if (widget.mode.showsLibrary) _browser(context),
             ],
           ],
         );
@@ -193,15 +197,16 @@ class _EffectDrawerState extends State<EffectDrawer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              l10n.effectAdd,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+          if (widget.mode == LayerToolMode.combined)
+            Semantics(
+              header: true,
+              child: Text(
+                l10n.effectAdd,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-          ),
           LayoutBuilder(
             builder: (context, constraints) {
               final compact =
@@ -233,32 +238,16 @@ class _EffectDrawerState extends State<EffectDrawer> {
               );
             },
           ),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final full =
-                  constraints.maxWidth <
-                  MediaQuery.textScalerOf(context).scale(282);
-              final width = full
-                  ? constraints.maxWidth
-                  : (constraints.maxWidth - 8) / 2;
-              return Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final kind in EffectKind.values)
-                    if (kind.group == _group)
-                      SizedBox(
-                        key: ValueKey(kind),
-                        width: width,
-                        child: _EffectTile(
-                          effect: kind,
-                          onAdd: (keyboard) =>
-                              _add(kind, fromKeyboard: keyboard),
-                        ),
-                      ),
-                ],
-              );
-            },
+          LayerTileGrid(
+            children: [
+              for (final kind in EffectKind.values)
+                if (kind.group == _group)
+                  _EffectTile(
+                    key: ValueKey(kind),
+                    effect: kind,
+                    onAdd: (keyboard) => _add(kind, fromKeyboard: keyboard),
+                  ),
+            ],
           ),
           if (!MediaQuery.disableAnimationsOf(context))
             Text(
@@ -470,7 +459,7 @@ String _seconds(Duration duration) {
 }
 
 class _EffectTile extends StatefulWidget {
-  const _EffectTile({required this.effect, required this.onAdd});
+  const _EffectTile({super.key, required this.effect, required this.onAdd});
 
   final EffectKind effect;
   final ValueChanged<bool> onAdd;

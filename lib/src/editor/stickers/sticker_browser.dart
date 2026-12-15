@@ -20,6 +20,7 @@ enum _Shelf { studio, imports, favorites, recent }
 class StickerBrowser extends StatefulWidget {
   const StickerBrowser({
     super.key,
+    this.standalone = false,
     required this.library,
     required this.selection,
     required this.stickerId,
@@ -29,6 +30,7 @@ class StickerBrowser extends StatefulWidget {
     required this.onFavorite,
   });
 
+  final bool standalone;
   final StickerLibrary library;
   final int? selection;
   final String? stickerId;
@@ -74,7 +76,7 @@ class _StickerBrowserState extends State<StickerBrowser> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             if (widget.selection == null || _expanded) ...[
-              _tabs(context),
+              if (!widget.standalone) _tabs(context),
               _stickers(context),
             ],
           ],
@@ -85,15 +87,27 @@ class _StickerBrowserState extends State<StickerBrowser> {
 
   Widget _header(BuildContext context) {
     final l10n = context.l10n;
+    final importButton = CustomButton(
+      text: l10n.stickerImport,
+      tooltip: l10n.stickerImportHint,
+      prefixIcon: PunkGlyph.upload,
+      style: CustomButtonStyle.secondary,
+      loading: widget.importing,
+      onTap: widget.importing ? null : widget.onImport,
+    );
+    // A missing sticker only needs the import action for relinking.
+    if (widget.standalone && widget.selection != null) return importButton;
     final add = widget.selection == null
-        ? Semantics(
-            header: true,
-            child: Text(
-              l10n.stickerAdd,
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-          )
+        ? widget.standalone
+              ? _tabs(context)
+              : Semantics(
+                  header: true,
+                  child: Text(
+                    l10n.stickerAdd,
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                )
         : Semantics(
             expanded: _expanded,
             child: CustomButton(
@@ -104,18 +118,12 @@ class _StickerBrowserState extends State<StickerBrowser> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             ),
           );
-    final importButton = CustomButton(
-      text: l10n.stickerImport,
-      tooltip: l10n.stickerImportHint,
-      prefixIcon: PunkGlyph.upload,
-      style: CustomButtonStyle.secondary,
-      loading: widget.importing,
-      onTap: widget.importing ? null : widget.onImport,
-    );
     return LayoutBuilder(
       builder: (context, constraints) =>
           constraints.maxWidth <
-              100 + MediaQuery.textScalerOf(context).scale(138)
+              100 +
+                  MediaQuery.textScalerOf(context)
+                      .scale(widget.standalone ? 188 : 138)
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
@@ -216,10 +224,10 @@ class _StickerBrowserState extends State<StickerBrowser> {
         LayoutBuilder(
           builder: (context, constraints) {
             const gap = 6.0;
-            final columns = ((constraints.maxWidth + gap) / 80).floor().clamp(
-              1,
-              4,
-            );
+            final minimum = MediaQuery.textScalerOf(context).scale(70);
+            final columns = ((constraints.maxWidth + gap) / (minimum + gap))
+                .floor()
+                .clamp(1, 8);
             final width =
                 (constraints.maxWidth - gap * (columns - 1)) / columns;
             return Wrap(
