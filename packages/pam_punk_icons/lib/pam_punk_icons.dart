@@ -63,6 +63,7 @@ enum PunkGlyph {
   pamUpdater,
   pause,
   play,
+  preciseTrim,
   recent,
   recycle,
   redo,
@@ -300,6 +301,10 @@ class _GlyphCanvas {
   void trimMarker() {
     fill([(11, 3), (19, 3), (19, 21), (11, 21), (14, 17.5), (14, 6.5)]);
     bar(5, 10.5, 3, 3);
+  }
+
+  void trimHandle() {
+    fill([(2, 6), (8, 6), (5.5, 9), (5.5, 16), (8, 19), (2, 19)]);
   }
 
   void skipTrack() {
@@ -664,6 +669,19 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
         (20, 12.8),
         (8.2, 20.5),
         (6.5, 20.5),
+      ]);
+    case PunkGlyph.preciseTrim:
+      draw.trimHandle();
+      draw.mirrored(draw.trimHandle);
+      draw.fill([
+        (9, 2),
+        (15, 2),
+        (15, 5),
+        (13, 7),
+        (13, 22),
+        (11, 22),
+        (11, 7),
+        (9, 5),
       ]);
     case PunkGlyph.recent:
       draw.statusFrame();

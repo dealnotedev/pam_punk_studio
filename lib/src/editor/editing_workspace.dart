@@ -19,7 +19,7 @@ enum EditorTool {
   time(PunkGlyph.speedTime),
   sounds(PunkGlyph.soundFx),
   fun(PunkGlyph.fun),
-  trim(PunkGlyph.trimStart);
+  trim(PunkGlyph.preciseTrim);
 
   const EditorTool(this.icon);
   final PunkGlyph icon;
@@ -266,12 +266,14 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
           ? (space.width * .21).clamp(344.0, 392.0)
           : (margin - 16).clamp(384.0, trim ? 612.0 : 664.0),
     );
+    // Leave the toolbar toggle accessible after a resize or a palette drag.
+    final bottom = trim ? math.max(0.0, previewHeight) : space.height;
     final height = math.min(
-      space.height,
+      bottom,
       trim ? 240.0 : (previewHeight - top - 8).clamp(320.0, 680.0),
     );
     final dx = space.width - width;
-    final dy = space.height - height;
+    final dy = bottom - height;
     final initial = inspect ? _inspector : _library;
     Offset clamp(Offset value) =>
         Offset(value.dx.clamp(0, dx), value.dy.clamp(0, dy));

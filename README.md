@@ -42,7 +42,7 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 
 - **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. The menu offers **Text**, **Stickers**, **Effects**, **Speed & Time**, **Sound FX** and **Fun Presets**. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Once you add a layer, the number beside the button shows the layer count. Drag the title bar of a library or its settings to uncover the video.
 - **Edit an existing layer.** Each layer has its own timeline row, even when several overlap. Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration.
-- **Adjust timing.** Click the timecode to the left of the filmstrip to set exact start, playhead and end times.
+- **Adjust timing.** Click **Precise trim** at the right end of the toolbar to set the start, playhead and end times or reset the selection. Click the same icon again to close the panel. The timecode beside the filmstrip shows the current position.
 - **Make room.** Scroll through the layers below the fixed video strip. Drag the divider above the timeline to resize it, or double-click the divider to reset its height.
 - **Finish editing.** Use **Undo** and **Redo** above the filmstrip to review changes. Choose **Done** in the window title bar to return to the clip, then **Export** when you’re ready. **Esc** closes the active tool first. With no tool open, **Esc** finishes editing.
 

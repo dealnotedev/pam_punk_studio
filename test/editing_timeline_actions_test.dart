@@ -30,18 +30,16 @@ class _MemoryStore extends CaptionStore {
 void main() {
   late CaptionController controller;
   late CropController framing;
-  final added = <EditorTool>[];
+  final tools = <EditorTool>[];
   final inspected = <Caption>[];
-  var trims = 0;
 
   Future<void> show(WidgetTester tester, {double width = 440}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 620);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    added.clear();
+    tools.clear();
     inspected.clear();
-    trims = 0;
     controller = CaptionController(store: _MemoryStore());
     addTearDown(controller.dispose);
     framing = CropController();
@@ -67,13 +65,12 @@ void main() {
                 builder: (context, _) => EditingTimeline(
                   crop: CropControls(controller: framing, enabled: true),
                   controller: controller,
-                  onAdd: added.add,
+                  onTool: tools.add,
+                  trimOpen: false,
                   onSelect: (layer) => controller.select(layer.id),
                   onInspect: inspected.add,
                   onInspectGroup: () {},
-                  onTrim: () => trims++,
                   onSeek: (_) {},
-                  onReset: () {},
                   filmstrip: ClipTimeline(
                     duration: controller.duration,
                     position: Duration.zero,
@@ -97,7 +94,7 @@ void main() {
     );
   }
 
-  testWidgets('the playhead beside the filmstrip opens precise timing', (
+  testWidgets('only the precise trim button opens timing controls', (
     tester,
   ) async {
     await show(tester, width: 1240);
@@ -124,17 +121,21 @@ void main() {
       );
       await tester.tap(playhead);
       await tester.pumpAndSettle();
+      expect(tools, isEmpty);
+      expect(find.byType(TrimControls), findsNothing);
+      expect(
+        find.byTooltip('Edit start, playhead and end times'),
+        findsNothing,
+      );
+      expect(find.byTooltip('Precise trim').hitTestable(), findsOneWidget);
     }
-    expect(trims, 2);
-    expect(
-      find.byTooltip('Edit start, playhead and end times'),
-      findsOneWidget,
-    );
+    await tester.tap(find.byTooltip('Precise trim'));
+    expect(tools, [EditorTool.trim]);
     await tester.tap(add);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MenuItemButton, 'Text'));
     await tester.pumpAndSettle();
-    expect(added, [EditorTool.text]);
+    expect(tools, [EditorTool.trim, EditorTool.text]);
     controller.add(
       text: 'Hello',
       start: Duration.zero,
@@ -177,10 +178,10 @@ void main() {
   });
 
   testWidgets(
-    'the layer timeline applies a crop in one tap beside the trim controls',
+    'the layer timeline applies a crop in one tap beside precise trim',
     (tester) async {
       await show(tester, width: 1240);
-      final trim = find.byType(TrimControls);
+      final trim = find.byTooltip('Precise trim');
       final redo = find.byTooltip('Redo');
       final crop = find.byType(CropControls);
       final original = tester.getRect(crop);
@@ -218,7 +219,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(framing.applied, isNull);
       expect(framing.editing, isFalse);
-      expect(added, isEmpty);
+      expect(tools, isEmpty);
     },
   );
 
@@ -243,13 +244,13 @@ void main() {
       ]) {
         expect(find.text(label), findsOneWidget);
       }
-      expect(find.text('Trim clip'), findsNothing);
-      expect(added, isEmpty);
+      expect(find.text('Precise trim'), findsNothing);
+      expect(tools, isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(added, [EditorTool.stickers]);
+      expect(tools, [EditorTool.stickers]);
       expect(find.text('Stickers'), findsNothing);
     },
   );
@@ -279,7 +280,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(added, isEmpty);
+      expect(tools, isEmpty);
       await tester.tap(find.byTooltip('Create group'));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -296,6 +297,8 @@ void main() {
       for (final width in [
         416.0,
         560.0,
+        568.0,
+        570.0,
         680.0,
         780.0,
         990.0,
@@ -310,6 +313,7 @@ void main() {
           undo,
           redo,
           find.byTooltip('Duplicate layer'),
+          find.byTooltip('Precise trim'),
           find.bySemanticsLabel('Original'),
           find.bySemanticsLabel('Square · 1:1'),
           find.bySemanticsLabel('Landscape · 16:9'),
@@ -318,9 +322,7 @@ void main() {
           expect(button.hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
-        if (width >= 990) {
-          expect(find.byType(TrimControls).hitTestable(), findsOneWidget);
-        }
+        expect(find.byType(TrimControls), findsNothing);
         if (width == 416) {
           await tester.tap(find.bySemanticsLabel('Square · 1:1'));
           await tester.pumpAndSettle();

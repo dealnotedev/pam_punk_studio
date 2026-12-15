@@ -16,6 +16,7 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 class _MemoryStore extends CaptionStore {
@@ -45,15 +46,17 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
-  EditingTimeline timeline(ValueChanged<EditorTool> add) => EditingTimeline(
+  EditingTimeline timeline(
+    ValueChanged<EditorTool> onTool, {
+    bool trimOpen = false,
+  }) => EditingTimeline(
     controller: controller,
-    onAdd: add,
+    onTool: onTool,
+    trimOpen: trimOpen,
     onSelect: (layer) => controller.select(layer.id),
     onInspect: (_) {},
     onInspectGroup: () {},
-    onTrim: () {},
     onSeek: (_) {},
-    onReset: () {},
     filmstrip: ClipTimeline(
       duration: controller.duration,
       position: Duration.zero,
@@ -397,6 +400,66 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     },
   );
+
+  testWidgets('precise trim stays reachable above a short timeline', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 378);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    EditorTool? tool;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.light,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, update) => EditingWorkspace(
+              filename: 'clip.mp4',
+              controller: controller,
+              enabled: true,
+              tool: tool,
+              inspecting: false,
+              previewAspectRatio: 16 / 9,
+              preview: const SizedBox.expand(),
+              timeline: timeline(
+                (next) => update(() => tool = tool == next ? null : next),
+                trimOpen: tool == EditorTool.trim,
+              ),
+              palette: tool == null
+                  ? null
+                  : const SizedBox(
+                      height: 180,
+                      child: Center(
+                        child: TrimControls(
+                          onSetStart: null,
+                          onSetEnd: null,
+                          onReset: null,
+                        ),
+                      ),
+                    ),
+              onDismiss: () => update(() => tool = null),
+              onDone: () =>
+                  fail('Closing precise trim should keep the editor open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final toggle = find.byTooltip('Precise trim');
+    expect(find.byType(TrimControls), findsNothing);
+    for (final dismiss in [toggle, find.byTooltip('Close')]) {
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('Precise trim'), findsOneWidget);
+      expect(find.byType(TrimControls), findsOneWidget);
+      expect(toggle.hitTestable(), findsOneWidget);
+      await tester.tap(dismiss);
+      await tester.pumpAndSettle();
+      expect(find.byType(TrimControls), findsNothing);
+    }
+  });
 
   testWidgets(
     'tools stay available while editing, Escape dismisses tools before leaving',

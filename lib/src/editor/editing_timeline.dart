@@ -14,7 +14,6 @@ import 'text/caption.dart';
 import 'text/caption_controller.dart';
 import 'text/caption_drawer.dart';
 import 'text/caption_timeline.dart';
-import 'trim_controls.dart';
 
 /// The filmstrip owns the time scale. Layer selection and the set being
 /// grouped are independent so that inspecting a layer never loses a check.
@@ -23,12 +22,11 @@ class EditingTimeline extends StatefulWidget {
     super.key,
     required this.controller,
     required this.filmstrip,
-    required this.onAdd,
+    required this.onTool,
+    required this.trimOpen,
     required this.onSelect,
     required this.onInspect,
     required this.onInspectGroup,
-    required this.onTrim,
-    required this.onReset,
     required this.onSeek,
     this.crop,
     this.soundPeaks,
@@ -37,12 +35,11 @@ class EditingTimeline extends StatefulWidget {
   final CaptionController controller;
   final ClipTimeline filmstrip;
   final CropControls? crop;
-  final ValueChanged<EditorTool> onAdd;
+  final ValueChanged<EditorTool> onTool;
+  final bool trimOpen;
   final ValueChanged<Caption> onSelect;
   final ValueChanged<Caption> onInspect;
   final VoidCallback onInspectGroup;
-  final VoidCallback onTrim;
-  final VoidCallback onReset;
   final ValueChanged<Duration> onSeek;
   final List<double>? Function(String)? soundPeaks;
 
@@ -107,21 +104,11 @@ class _EditingTimelineState extends State<EditingTimeline> {
 
   Widget _timeline(BuildContext context, BoxConstraints box) {
     final theme = Theme.of(context);
-    // Keep the group actions and all four crop options reachable even when
-    // the window is too narrow for them to share the toolbar.
-    final cropByClip = box.maxWidth < 386 + CropControls.width;
+    // Keep precise trim in the toolbar even when crop moves to the filmstrip.
+    final cropByClip = box.maxWidth < 396 + CropControls.width;
     final crop = cropByClip ? null : widget.crop;
-    final scale =
-        MediaQuery.textScalerOf(context)
-            .scale(13)
-            .clamp(13.0, double.infinity) /
-        13;
-    // Reserve the right-hand controls before deciding how much text fits.
-    // Selecting a layer or grouping it must not move Add layer.
-    final available =
-        box.maxWidth - (crop == null ? 0 : CropControls.width + 6);
-    final trimWidth = available >= 810 * scale ? 305 * scale : 0.0;
-    final room = available - trimWidth;
+    final room =
+        box.maxWidth - 44 - (crop == null ? 0 : CropControls.width + 6);
     final divider = Divider(
       height: box.maxHeight >= 190 ? 9 : 1,
       color: theme.border,
@@ -138,12 +125,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
               ignoring: !_clip.enabled,
               child: ExcludeFocus(
                 excluding: !_clip.enabled,
-                child: _actions(
-                  context,
-                  room: room,
-                  crop: crop,
-                  trimWidth: trimWidth,
-                ),
+                child: _actions(context, room: room, crop: crop),
               ),
             ),
           ),
@@ -228,7 +210,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
           ],
         ),
       ),
-      onSelected: enabled ? widget.onAdd : null,
+      onSelected: enabled ? widget.onTool : null,
       items: [
         for (final tool in EditorTool.values)
           if (tool != EditorTool.trim)
@@ -240,7 +222,6 @@ class _EditingTimelineState extends State<EditingTimeline> {
   Widget _actions(
     BuildContext context, {
     required double room,
-    required double trimWidth,
     required CropControls? crop,
   }) {
     final l10n = context.l10n;
@@ -263,7 +244,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
       spacing: tight ? 2 : 6,
       children: [
         SizedBox(
-          width: tight ? 78 : CaptionTimeline.labelWidth - 6,
+          width: tight ? 70 : CaptionTimeline.labelWidth - 6,
           child: Row(
             spacing: 8,
             children: [
@@ -338,15 +319,26 @@ class _EditingTimelineState extends State<EditingTimeline> {
           _controller.canRedo ? _controller.redo : null,
         ),
         ?crop,
-        if (trimWidth > 0)
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: trimWidth),
-            child: TrimControls(
-              onSetStart: () => _clip.onStart(_clip.position),
-              onSetEnd: () => _clip.onEnd(_clip.position),
-              onReset: widget.onReset,
+        Semantics(
+          expanded: widget.trimOpen,
+          child: RippleIcon(
+            tooltip: l10n.editTrim,
+            size: 20,
+            padding: 9,
+            borderRadius: BorderRadius.circular(7),
+            background: widget.trimOpen
+                ? theme.colorScheme.secondary
+                : theme.colorScheme.secondary.withValues(alpha: .10),
+            iconWidget: PunkIcon(
+              EditorTool.trim.icon,
+              size: 20,
+              color: widget.trimOpen
+                  ? theme.colorScheme.onSecondary
+                  : theme.colorScheme.secondary,
             ),
+            onTap: enabled ? () => widget.onTool(EditorTool.trim) : null,
           ),
+        ),
       ],
     );
   }
@@ -354,45 +346,36 @@ class _EditingTimelineState extends State<EditingTimeline> {
   Widget _playhead(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
     final time = timecode(_clip.position);
-    return Tooltip(
-      message: context.l10n.editTimecodes,
-      child: TextButton(
-        onPressed: _clip.enabled ? widget.onTrim : null,
-        style: TextButton.styleFrom(
-          alignment: AlignmentDirectional.centerStart,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          foregroundColor: theme.colorScheme.secondary,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!compact)
-                Text(
-                  context.l10n.timelinePlayheadTime,
-                  style: TextStyle(
-                    color: theme.textColorSecondary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!compact)
               Text(
-                time,
-                semanticsLabel: compact
-                    ? '${context.l10n.timelinePlayheadTime} $time'
-                    : null,
+                context.l10n.timelinePlayheadTime,
                 style: TextStyle(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  fontSize: compact ? 17 : 21,
-                  fontWeight: FontWeight.w800,
+                  color: theme.textColorSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            ],
-          ),
+            Text(
+              time,
+              semanticsLabel: compact
+                  ? '${context.l10n.timelinePlayheadTime} $time'
+                  : null,
+              style: TextStyle(
+                color: theme.colorScheme.secondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                fontSize: compact ? 17 : 21,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
         ),
       ),
     );
