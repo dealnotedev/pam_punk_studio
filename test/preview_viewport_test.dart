@@ -1,9 +1,74 @@
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/src/editor/preview_viewport.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
+  testWidgets('the margins fade from the visible crop without tinting it', (
+    tester,
+  ) async {
+    const key = ValueKey('player');
+    for (final sideBars in [true, false]) {
+      final size = sideBars ? const Size(320, 160) : const Size(160, 320);
+      for (final left in [true, false]) {
+        await tester.pumpWidget(
+          Center(
+            child: RepaintBoundary(
+              key: key,
+              child: SizedBox.fromSize(
+                size: size,
+                child: PreviewViewport(
+                  available: size,
+                  sourceSize: (width: 400, height: 200),
+                  crop: VideoCrop.square.positioned(left ? 0 : 1, .5),
+                  matteColor: Colors.black,
+                  child: const Row(
+                    textDirection: TextDirection.ltr,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: ColoredBox(color: Color(0xFFFF0000))),
+                      Expanded(child: ColoredBox(color: Color(0xFF0000FF))),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final player = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(key),
+        );
+        final bytes = await tester.runAsync(() async {
+          final image = await player.toImage();
+          try {
+            return (await image.toByteData())!;
+          } finally {
+            image.dispose();
+          }
+        });
+        int channel(int distance, int color) {
+          final x = sideBars ? distance : 80;
+          final y = sideBars ? 80 : distance;
+          return bytes!.getUint8((y * size.width.toInt() + x) * 4 + color);
+        }
+
+        final visible = left ? 0 : 2;
+        final hidden = left ? 2 : 0;
+        for (final edge in [78, 241]) {
+          expect(channel(edge, visible), inExclusiveRange(32, 255));
+          expect(channel(edge, hidden), 0);
+        }
+        for (final inside in [80, 160, 239]) {
+          expect(channel(inside, visible), 255);
+          expect(channel(inside, hidden), 0);
+        }
+        expect(channel(0, visible), lessThan(5));
+        expect(channel(319, visible), lessThan(5));
+      }
+    }
+  });
+
   testWidgets('the effect input excludes bars and cropped source pixels', (
     tester,
   ) async {

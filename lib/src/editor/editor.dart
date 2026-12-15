@@ -1828,6 +1828,7 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _playerPane(VideoInfo video) {
     final theme = Theme.of(context);
     final state = _viewModel.state.current;
+    final preview = _preview(video);
     const frame = BeveledRectangleBorder(
       borderRadius: BorderRadius.only(bottomRight: Radius.circular(12)),
     );
@@ -1845,12 +1846,9 @@ class _ClipEditorState extends State<ClipEditor> {
                   side: BorderSide(color: theme.border, width: 1),
                 ),
               ),
-              child: ColoredBox(
-                color: state.previewError != null
-                    ? theme.inputBackground
-                    : const Color(0xFF0D0D23),
-                child: _preview(video),
-              ),
+              child: state.previewError == null
+                  ? preview
+                  : ColoredBox(color: theme.inputBackground, child: preview),
             ),
           ),
         ),
@@ -2158,10 +2156,10 @@ class _ClipEditorState extends State<ClipEditor> {
               (headingSharesPlaybackRow ? playbackRadius : 0),
         );
         final size = video.frameSize;
+        final adjusting = _framing.editing && size != null;
+        final applied = adjusting ? null : _framing.applied;
         if (size != null) {
-          final crop = _framing.editing
-              ? size
-              : _framing.applied?.sourceSize(size) ?? size;
+          final crop = applied?.sourceSize(size) ?? size;
           final scale = math.min(
             constraints.maxWidth / crop.width,
             constraints.maxHeight / crop.height,
@@ -2174,11 +2172,19 @@ class _ClipEditorState extends State<ClipEditor> {
         } else {
           _monitor.layout(960);
         }
-        if (_framing.editing && size != null) {
+        final viewport = PreviewViewport(
+          available: constraints.biggest,
+          sourceSize: size,
+          crop: applied,
+          filter: adjusting ? null : filter,
+          matteColor: const Color(0xFF0D0D23),
+          child: _player.buildVideo(),
+        );
+        if (adjusting) {
           return Stack(
             fit: StackFit.expand,
             children: [
-              _player.buildVideo(),
+              viewport,
               ValueListenableBuilder(
                 valueListenable: _framing.draft,
                 builder: (context, draft, _) => draft == null
@@ -2215,13 +2221,7 @@ class _ClipEditorState extends State<ClipEditor> {
               excludeFromSemantics: true,
               behavior: HitTestBehavior.opaque,
               onTap: _canEdit ? _togglePlayback : null,
-              child: PreviewViewport(
-                available: constraints.biggest,
-                sourceSize: video.frameSize,
-                crop: _framing.applied,
-                filter: filter,
-                child: _player.buildVideo(),
-              ),
+              child: viewport,
             ),
             if (_visibleLayers.any((layer) => layer.isForeground))
               _textPreview(video, playing),
