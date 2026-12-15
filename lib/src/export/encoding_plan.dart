@@ -17,7 +17,9 @@ enum HevcEncoder {
   bool get isHardware => this != x265;
 }
 
-/// The crop travels over the unused margins of the displayed source frame.
+enum CropPanAxis { horizontal, vertical, none }
+
+/// The crop pans on the axis where the original frame exceeds the chosen ratio.
 /// A null crop keeps the original framing.
 final class VideoCrop {
   static const vertical = VideoCrop._(9, 16);
@@ -46,6 +48,14 @@ final class VideoCrop {
 
   String get aspectRatioLabel => '$_width:$_height';
 
+  /// Compare ratios before even-size rounding can leave margins on both axes.
+  CropPanAxis panAxis(({int width, int height}) source) {
+    final difference = source.width * _height - source.height * _width;
+    if (difference > 0) return CropPanAxis.horizontal;
+    if (difference < 0) return CropPanAxis.vertical;
+    return CropPanAxis.none;
+  }
+
   /// Keep the largest exact rectangle with even edges for 4:2:0 video.
   ({int width, int height}) sourceSize(({int width, int height}) source) {
     final units =
@@ -56,9 +66,16 @@ final class VideoCrop {
   /// Round only once, before scaling to the preview or output resolution.
   ({int x, int y}) origin(({int width, int height}) source) {
     final size = sourceSize(source);
+    final axis = panAxis(source);
     return (
-      x: ((source.width - size.width) * x).round(),
-      y: ((source.height - size.height) * y).round(),
+      x:
+          ((source.width - size.width) *
+                  (axis == CropPanAxis.horizontal ? x : .5))
+              .round(),
+      y:
+          ((source.height - size.height) *
+                  (axis == CropPanAxis.vertical ? y : .5))
+              .round(),
     );
   }
 

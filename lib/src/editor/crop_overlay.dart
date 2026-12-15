@@ -63,7 +63,8 @@ class _CropOverlayState extends State<CropOverlay> {
   // Always measure from pointer down so snapping never accumulates an offset.
   // Keep both edges reachable even when there is very little room to pan.
   double _shift(double initial, double delta, double travel) {
-    if (travel == 0 || delta == 0) return initial;
+    if (travel == 0) return .5;
+    if (delta == 0) return initial;
     final fromCenter = (initial - .5) * travel + delta;
     if (fromCenter.abs() <= math.min(6.0, travel / 4)) return .5;
     return .5 + fromCenter / travel;
@@ -76,7 +77,9 @@ class _CropOverlayState extends State<CropOverlay> {
   }
 
   Widget _target(Size room, double scale) {
-    final movable = room.width > 0 || room.height > 0;
+    final horizontal = room.width > 0;
+    final vertical = room.height > 0;
+    final movable = horizontal || vertical;
     final origin = widget.crop.origin(widget.source);
     void nudge(int dx, int dy) {
       if (_drag != null) return;
@@ -132,13 +135,17 @@ class _CropOverlayState extends State<CropOverlay> {
             focusable: movable,
             focused: focus.hasFocus,
             onFocus: movable ? focus.requestFocus : null,
-            onScrollLeft: origin.x > 0 ? () => nudge(-1, 0) : null,
+            onScrollLeft: horizontal && origin.x > 0
+                ? () => nudge(-1, 0)
+                : null,
             onScrollRight: origin.x < room.width ? () => nudge(1, 0) : null,
-            onScrollUp: origin.y > 0 ? () => nudge(0, -1) : null,
+            onScrollUp: vertical && origin.y > 0 ? () => nudge(0, -1) : null,
             onScrollDown: origin.y < room.height ? () => nudge(0, 1) : null,
             child: movable
                 ? MouseRegion(
-                    cursor: SystemMouseCursors.move,
+                    cursor: horizontal
+                        ? SystemMouseCursors.resizeLeftRight
+                        : SystemMouseCursors.resizeUpDown,
                     child: Listener(
                       behavior: HitTestBehavior.opaque,
                       onPointerDown: (event) => _start(event, focus),
@@ -178,10 +185,17 @@ class _CropOverlayState extends State<CropOverlay> {
           region.width * scale,
           region.height * scale,
         );
-        final room = Size(
-          (source.width - region.width).toDouble(),
-          (source.height - region.height).toDouble(),
-        );
+        final room = switch (widget.crop.panAxis(source)) {
+          CropPanAxis.horizontal => Size(
+            (source.width - region.width).toDouble(),
+            0,
+          ),
+          CropPanAxis.vertical => Size(
+            0,
+            (source.height - region.height).toDouble(),
+          ),
+          CropPanAxis.none => Size.zero,
+        };
         return Center(
           child: SizedBox(
             width: source.width * scale,

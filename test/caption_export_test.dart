@@ -104,7 +104,7 @@ void main() {
       Canvas(recorder)
         ..drawColor(const Color(0xff000000), BlendMode.src)
         ..drawRect(
-          const Rect.fromLTWH(332, 8, 198, 352),
+          const Rect.fromLTWH(332, 4, 198, 352),
           Paint()..color = const Color(0xff00ff00),
         );
       final picture = recorder.endRecording();
@@ -295,15 +295,16 @@ Future<void> _verifyCrop() async {
   );
   final source = '${dir.path}/source.mp4';
   final rotated = '${dir.path}/rotated.mp4';
-  // The rightmost 150 samples are white (200 display pixels). After
-  // rotation this band is at the top. A centered crop is entirely black.
+  // Only the rightmost 200 display pixels are white, with black stripes
+  // above and below. An off-center rounding margin exposes a stripe.
+  // After rotation the white band is at the top of the frame.
   final fixture = await Process.run('ffmpeg', [
     '-v',
     'error',
     '-f',
     'lavfi',
     '-i',
-    'color=black:s=720x360:r=30:d=0.3,drawbox=x=570:w=150:c=white:t=fill,setsar=4/3',
+    'color=black:s=720x360:r=30:d=0.3,drawbox=x=570:y=4:w=150:h=352:c=white:t=fill,setsar=4/3',
     '-c:v',
     'libx264',
     source,

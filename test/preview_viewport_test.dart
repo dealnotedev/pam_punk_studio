@@ -51,12 +51,12 @@ void main() {
     final visible = tester.getRect(find.byKey(filter));
     await show(VideoCrop.vertical.positioned(1, 0));
     expect(tester.getRect(find.byKey(filter)), visible);
-    expect(tester.getRect(surface).topRight, visible.topRight);
+    expect(tester.getRect(surface).centerRight, visible.centerRight);
     // 2634 * .25 rounds to source pixel 659 before scaling by 1/4.
     await show(VideoCrop.vertical.positioned(.25, .75));
     expect(
       visible.topLeft - tester.getTopLeft(surface),
-      const Offset(164.75, 3),
+      const Offset(164.75, 2),
     );
     await show(VideoCrop.vertical);
     expect(tester.getRect(surface), original);

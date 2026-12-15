@@ -2,38 +2,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
-  test(
-    'crop positions use the available display pixels and reset to center',
-    () {
-      const uhd = (width: 3840, height: 2160);
-      const vertical = VideoCrop.vertical;
-      expect(vertical.origin(uhd), (x: 1317, y: 8));
-      final corner = vertical.positioned(2, -.5);
-      expect(corner.origin(uhd), (x: 2634, y: 0));
-      expect((corner.x, corner.y), (1, 0));
-      expect(corner.aspectRatioLabel, '9:16');
-      expect(corner, isNot(vertical));
-      expect(corner.positioned(.5, .5), vertical);
-      expect({corner, vertical.positioned(1, 0)}, hasLength(1));
-      expect(VideoCrop.square.origin((width: 641, height: 360)), (
-        x: 141,
-        y: 0,
-      ));
-      const portrait = (width: 2160, height: 3840);
-      final wide = VideoCrop.wide.positioned(.25, .75);
-      expect(wide.sourceSize(portrait), (width: 2144, height: 1206));
-      expect(wide.origin(portrait), (x: 4, y: 1976));
-      expect(wide.aspectRatioLabel, '16:9');
-      expect(wide.outputSize((width: 7680, height: 4320)), (
-        width: 3840,
-        height: 2160,
-      ));
-      expect(wide.outputSize((width: 360, height: 640)), (
-        width: 640,
-        height: 360,
-      ));
-    },
-  );
+  test('a crop pans on the excess axis and centers the rounding margin', () {
+    const uhd = (width: 3840, height: 2160);
+    const vertical = VideoCrop.vertical;
+    expect(vertical.origin(uhd), (x: 1317, y: 8));
+    final corner = vertical.positioned(2, -.5);
+    expect(corner.origin(uhd), (x: 2634, y: 8));
+    expect((corner.x, corner.y), (1, 0));
+    expect(corner.aspectRatioLabel, '9:16');
+    expect(corner, isNot(vertical));
+    expect(corner.positioned(.5, .5), vertical);
+    // 608:1080 is wider than 9:16 even though rounding leaves more
+    // spare pixels vertically than horizontally.
+    expect(corner.origin((width: 608, height: 1080)), (x: 14, y: 12));
+    expect({corner, vertical.positioned(1, 0)}, hasLength(1));
+    expect(VideoCrop.square.origin((width: 641, height: 360)), (x: 141, y: 0));
+    const portrait = (width: 2160, height: 3840);
+    final wide = VideoCrop.wide.positioned(.25, .75);
+    expect(wide.sourceSize(portrait), (width: 2144, height: 1206));
+    expect(wide.origin(portrait), (x: 8, y: 1976));
+    // Matching ratios leave only the margin of the even-sized crop.
+    expect(wide.origin((width: 1904, height: 1071)), (x: 8, y: 5));
+    expect(wide.aspectRatioLabel, '16:9');
+    expect(wide.outputSize((width: 7680, height: 4320)), (
+      width: 3840,
+      height: 2160,
+    ));
+    expect(wide.outputSize((width: 360, height: 640)), (
+      width: 640,
+      height: 360,
+    ));
+  });
 
   test(
     'Discord plans preserve the crop through budget and encoder changes',

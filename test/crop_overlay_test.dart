@@ -72,6 +72,34 @@ void main() {
     expect(tester.getRect(frame).left, player.left);
   });
 
+  testWidgets('9:16 on UHD stays vertically centered during diagonal drags', (
+    tester,
+  ) async {
+    const source = (width: 3840, height: 2160);
+    await show(tester, source: source, initial: VideoCrop.vertical);
+    final center = tester.getCenter(frame);
+    await tester.drag(frame, const Offset(90, 40));
+    await tester.pump();
+    expect(tester.getCenter(frame), center + const Offset(90, 0));
+    expect(crop.value.y, .5);
+    expect(
+      tester.getSemantics(frame),
+      isSemantics(
+        hasScrollLeftAction: true,
+        hasScrollRightAction: true,
+        hasScrollUpAction: false,
+        hasScrollDownAction: false,
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(crop.value.origin(source), (x: 1858, y: 8));
+    await tester.drag(frame, const Offset(-90, -60));
+    await tester.pump();
+    expect(crop.value, VideoCrop.vertical);
+  });
+
   testWidgets(
     'center snap releases at the raw pointer position in either direction',
     (tester) async {
@@ -102,36 +130,39 @@ void main() {
   testWidgets(
     'a wide crop moves vertically and keyboard nudges preserve pixel precision',
     (tester) async {
-      const portrait = (width: 1280, height: 1600);
+      const portrait = (width: 1296, height: 1600);
       await show(tester, source: portrait, initial: VideoCrop.wide);
       final player = tester.getRect(find.byType(CropOverlay));
       expect(tester.getSize(frame), const Size(384, 216));
       await tester.drag(frame, const Offset(100, 66));
       await tester.pump();
-      expect(crop.value.origin(portrait), (x: 0, y: 660));
+      expect(crop.value.origin(portrait), (x: 8, y: 660));
+      expect(crop.value.x, .5);
       expect(
         tester.getSemantics(frame),
         isSemantics(
           isFocused: true,
+          hasScrollLeftAction: false,
+          hasScrollRightAction: false,
           hasScrollUpAction: true,
           hasScrollDownAction: true,
         ),
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pump();
-      expect(crop.value.origin(portrait), (x: 0, y: 659));
+      expect(crop.value.origin(portrait), (x: 8, y: 659));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
       await tester.pump();
-      expect(crop.value.origin(portrait), (x: 0, y: 669));
+      expect(crop.value.origin(portrait), (x: 8, y: 669));
       await tester.sendKeyEvent(LogicalKeyboardKey.home);
       await tester.pump();
       expect(crop.value, VideoCrop.wide);
       expect(tester.getCenter(frame), player.center);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(crop.value.origin(portrait), (x: 0, y: 441));
+      expect(crop.value.origin(portrait), (x: 8, y: 441));
     },
   );
 

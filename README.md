@@ -32,7 +32,7 @@ In the simple clip view, choose **Export** above the preview to open the panel o
 
 In either editor, hover over the four frame icons near the trim controls to see their names. Click **Square · 1:1**, **Landscape · 16:9** or **Portrait · 9:16** to apply that crop immediately. **Original** restores the full frame.
 
-To reposition a crop, click its highlighted icon again. Drag the frame over the subject. It snaps to the center as you drag. The controls over the preview let you center the frame, keep the new position with the checkmark or cancel with **×** or **Esc**.
+To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. The controls over the preview let you center the frame, keep the new position with the checkmark or cancel with **×** or **Esc**.
 
 For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop while this clip is open.
 
