@@ -17,9 +17,9 @@ These are upper limits. For other aspect ratios the long edge determines the sca
 
 [PreviewMonitor](../lib/src/editor/preview_monitor.dart) accounts for display scaling, the visible crop and the graphics adapter's remaining local memory budget. [PreviewResolution](../lib/src/editor/preview_resolution.dart) picks the smallest step that covers the physical player area within those limits. Auto shows the target short edge in the menu. On a wide player it also appears on the button.
 
-The player checks playback pressure about once a second. For the recording it samples mpv's decoder and renderer drop counters. For edits it measures missed output deadlines and requests still decoding at the next deadline. Two consecutive overloaded samples lower Auto by one step. Six consecutive stable samples restore one step up to the current ceiling. Fixed choices ignore this feedback.
+The [player](../lib/src/editor/source_player.dart) uses the same decoder, frame cache and output clock for the recording and its time edits. About once a second it checks missed output deadlines and requests still decoding at the next deadline. Two consecutive overloaded samples lower Auto by one step. Six consecutive stable samples restore one step up to the current ceiling. Fixed choices ignore this feedback.
 
-The Windows runner queries the Flutter adapter's DXGI budget when a clip opens and during playback. The edited player sizes its cache using the budget left after current usage.
+The Windows runner queries the Flutter adapter's DXGI budget when a clip opens and during playback. The editor sizes its cache using the budget left after current usage.
 
 | Available memory | Under 1 GiB | 1–2 GiB | 2–4 GiB | 4–8 GiB | 8 GiB or more | Unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -27,7 +27,9 @@ The Windows runner queries the Flutter adapter's DXGI budget when a clip opens a
 
 Each cached BGRA frame costs four bytes per pixel. The worker allocates slots on demand, up to 180. Software playback targets at most 192 MiB. A minimum of two slots preserves the preceding image across variable frame rate gaps. At very high resolutions these two images alone can exceed the target. Decoder surfaces, the shared display image and driver allocations use additional memory.
 
-The [native decoder](../windows/ffmpeg/pam_preview.c) can replace the scaling surfaces without reopening the recording. The previous shared texture stays registered until Flutter can display its replacement. The edited player supports up to 60 fps. Preview dimensions are limited to 16,384 pixels per side and 64 × 1,024² pixels in total. When ordinary playback falls back to media_kit's Windows software renderer, the available buffer is at most 1920 × 1080, including on pause.
+The [native decoder](../windows/ffmpeg/pam_preview.c) can replace the scaling surfaces without reopening the recording. The previous shared texture stays registered until Flutter can display its replacement. The frame grid supports input rates up to 240 fps. The display refresh rate and decoding speed determine how many frames reach the screen. Preview dimensions are limited to 16,384 pixels per side and 64 × 1,024² pixels in total.
+
+The gallery uses a 960-pixel long edge and a 32 MiB cache. The export window uses 1280 pixels and 64 MiB. Both retain their playback resolution when paused. The editor restores the source resolution on pause for inspection and **Copy frame**, including on the software path.
 
 ## Windows measurements
 

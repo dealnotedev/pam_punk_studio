@@ -22,7 +22,9 @@ final class PreviewFormat {
     final output = previewSize(size, longEdge);
     width = output.width;
     height = output.height;
-    fps = (video.averageFrameRate ?? 30).clamp(1.0, 60.0);
+    // Keep individual frames addressable on high-refresh gameplay captures.
+    // The display ticker can still skip work between presentation deadlines.
+    fps = (video.averageFrameRate ?? 30).clamp(1.0, 240.0);
   }
 
   final int cacheBytes;
@@ -204,8 +206,11 @@ final class _Decoder {
 /// a surface handle crosses the isolate boundary on GPU. Reverse fills the
 /// preceding window in normal decode order while the current one plays.
 final class _FrameCache {
-  _FrameCache(this.decoder, this.format);
-  final _Decoder decoder;
+  _FrameCache(this._config, this._adapter, this.format)
+    : decoder = _Decoder(_config, _adapter, format);
+  final _Config _config;
+  final int? _adapter;
+  _Decoder decoder;
   PreviewFormat format;
   int get capacity =>
       decoder.surface == 0 ? format.softwareCapacity : format.capacity;
@@ -213,6 +218,8 @@ final class _FrameCache {
   // A cached image covers a missing timestamp only if we decoded its
   // successor in sequence. Nearby cached frames may come from other seeks.
   final _holdUntil = <int, int>{};
+  bool _atStart = true;
+  int? _firstImage;
   int _cursor = -1;
   bool _eof = false;
   int _focus = 0;
@@ -241,12 +248,17 @@ final class _FrameCache {
 
   void _seek(int first) {
     decoder.seek(format.micros(first));
+    _atStart = false;
     _cursor = -1;
     _eof = false;
   }
 
   int? _cached(int index) {
     if (_cache.containsKey(index)) return index;
+    final first = _firstImage;
+    if (first != null && index < first && _cache.containsKey(first)) {
+      return first;
+    }
     if (_holdUntil.isEmpty) return null;
     final before = _cache.lastKeyBefore(index);
     return (_holdUntil[before] ?? 0) > index ? before : null;
@@ -260,6 +272,12 @@ final class _FrameCache {
       return;
     }
     final next = (pts * format.fps / 1000000).round();
+    // A soundtrack can start before the first picture. Only a fresh read
+    // from the beginning proves that the leading interval has no image.
+    if (_atStart) {
+      _firstImage = next;
+      _atStart = false;
+    }
     if (_cursor >= first && next > _cursor + 1 && _cache.containsKey(_cursor)) {
       _holdUntil[_cursor] = next;
     }
@@ -276,6 +294,35 @@ final class _FrameCache {
     }
     decoder.store(slot);
     _cache[_cursor] = slot;
+  }
+
+  int? _recover(int index) {
+    // A transport stream seek can land between keyframes, returning a
+    // future picture or EOF. Seek farther back independently of cache size.
+    // Read consecutive frames here to distinguish a real variable-rate gap.
+    for (final seconds in const [1, 4, 16]) {
+      final from = index - (format.fps * seconds).ceil();
+      if (from > 0) {
+        _seek(from);
+      } else {
+        // Seeking to the first PTS can skip the first keyframe's earlier
+        // decode timestamp. Reopen to read the original packets in order.
+        final previous = decoder;
+        decoder = _Decoder(_config, _adapter, format);
+        previous.dispose();
+        _cache.clear();
+        _holdUntil.clear();
+        _atStart = true;
+        _cursor = -1;
+        _eof = false;
+      }
+      while (_cursor < index && !_eof) {
+        _read(0);
+      }
+      final key = _cached(index);
+      if (key != null || from <= 0) return key;
+    }
+    return _cache.firstKeyAfter(index);
   }
 
   DecodedFrame frame(int index, bool reverse, {required bool copy}) {
@@ -298,16 +345,7 @@ final class _FrameCache {
       while (_cursor < index && !_eof) {
         _read(first);
       }
-      key = _cached(index);
-      if (key == null) {
-        // A seek or a fast jump skipped the image spanning a variable-rate
-        // gap. Decode the preceding keyframe range once to recover it.
-        _seek(math.max(0, index - _window));
-        while (_cursor < index && !_eof) {
-          _read(0);
-        }
-        key = _cached(index) ?? _cache.firstKeyAfter(index);
-      }
+      key = _cached(index) ?? _recover(index);
     }
     if (key == null) throw StateError('Empty video stream');
     final output = decoder.output(_cache[key]!, copy: copy);
@@ -401,7 +439,7 @@ void _worker(_Config config) {
 
   var format = config.format;
   void open() {
-    cache = _FrameCache(_Decoder(config, adapter, format), format);
+    cache = _FrameCache(config, adapter, format);
   }
 
   void software() {
@@ -505,7 +543,7 @@ final class FrameDecoder {
       ),
       onExit: _port.sendPort,
       onError: _port.sendPort,
-      debugName: 'Speed & Time decoder',
+      debugName: 'Video preview decoder',
     );
   }
 

@@ -4,14 +4,23 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart';
 
+abstract interface class PcmOutput {
+  int get pendingFrames;
+  bool pump(bool Function(Int16List) render);
+  void reset();
+  void close();
+}
+
 /// Small queue of native PCM buffers. winmm consumes each one asynchronously.
 /// Headers and sample storage stay pinned until WHDR_DONE or waveOutReset.
-final class WindowsPcmOutput {
+final class WindowsPcmOutput implements PcmOutput {
   static const frames = 960;
   static const _queueSize = 3;
   static const _done = 1; // WHDR_DONE
   static const _inQueue = 16; // WHDR_INQUEUE
   HWAVEOUT? _device;
+  Pointer<MMTIME>? _position;
+  int _submitted = 0;
   final _buffers = <({Pointer<WAVEHDR> header, Pointer<Int16> pcm})>[];
 
   bool _open() {
@@ -56,6 +65,28 @@ final class WindowsPcmOutput {
       header.ref.dwFlags & (_inQueue | _done) == _inQueue;
   int get queued => _buffers.where((b) => _busy(b.header)).length;
 
+  /// Include the partially played header. Some devices report only whole
+  /// buffers or return an unsupported time format, so keep the header fallback.
+  @override
+  int get pendingFrames {
+    final device = _device;
+    final upper = queued * frames;
+    if (device == null || upper == 0) return 0;
+    final time = _position ??= calloc<MMTIME>();
+    time.ref.wType = TIME_SAMPLES;
+    if (waveOutGetPosition(device, time, sizeOf<MMTIME>()) != 0) return upper;
+    final played = switch (time.ref.wType) {
+      TIME_SAMPLES => time.ref.u.sample,
+      TIME_MS => time.ref.u.ms * 48,
+      TIME_BYTES => time.ref.u.cb ~/ 4,
+      _ => null,
+    };
+    if (played == null) return upper;
+    final pending = _submitted - played;
+    return pending < upper - frames || pending > upper ? upper : pending;
+  }
+
+  @override
   bool pump(bool Function(Int16List) render) {
     if (_device == null && !_open()) return false;
     for (final b in _buffers) {
@@ -65,15 +96,19 @@ final class WindowsPcmOutput {
         close();
         return false;
       }
+      _submitted += frames;
     }
     return true;
   }
 
+  @override
   void reset() {
     final device = _device;
     if (device != null) waveOutReset(device);
+    _submitted = 0;
   }
 
+  @override
   void close() {
     final device = _device;
     if (device == null) return;
@@ -87,5 +122,7 @@ final class WindowsPcmOutput {
     _buffers.clear();
     waveOutClose(device);
     _device = null;
+    if (_position case final time?) calloc.free(time);
+    _position = null;
   }
 }

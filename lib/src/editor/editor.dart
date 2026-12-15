@@ -9,8 +9,6 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -63,6 +61,7 @@ import 'preview_playback_controls.dart';
 import 'preview_quality_control.dart';
 import 'preview_speed_control.dart';
 import 'preview_viewport.dart';
+import 'source_player.dart';
 import 'sounds/sound_drawer.dart';
 import 'sounds/sound_library.dart';
 import 'sounds/sound_preview.dart';
@@ -80,7 +79,6 @@ import 'text/caption_timeline.dart';
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
-import 'time/time_preview.dart';
 import 'timeline_position.dart';
 import 'timeline_timecodes.dart';
 import 'trim_controls.dart';
@@ -140,8 +138,7 @@ class _ClipEditorState extends State<ClipEditor> {
     clearRecycled: _catalogStore.clearRecycled,
     backfillCreationTimes: _catalogStore.backfillCreationTimes,
   );
-  late final Player _player;
-  late final VideoController _controller;
+  late final SourcePlayer _player;
   late final PreviewMonitor _monitor;
   late final EditorViewModel _viewModel;
   late final StreamSubscription<EditorState> _editorUpdates;
@@ -154,26 +151,12 @@ class _ClipEditorState extends State<ClipEditor> {
   final _fun = FunLibrary();
   SoundLibrary? _sounds;
   late final SoundPreview _audio;
-  late final TimePreview _timed = TimePreview(
-    onPressure: (slow) => _monitor.timedSample(slow),
-    onChanged: () {
-      if (mounted && !_exiting) {
-        setState(() {});
-      }
-    },
-    onAudioError: _audioUnavailable,
-    onError: () {
-      if (mounted && !_exiting) _notify(context.l10n.timePreviewFailed);
-    },
-  );
   List<Caption> _previousTiming = const [];
-  Stream<Duration> get _positions =>
-      _timed.active ? _timed.positions : _player.stream.position;
-  Duration get _monitorPosition =>
-      _timed.active ? _timed.position : _player.state.position;
-  bool get _isPlaying => _timed.active ? _timed.playing : _player.state.playing;
+  Stream<Duration> get _positions => _player.displayPositions;
+  Duration get _monitorPosition => _player.position;
+  bool get _isPlaying => _player.isPlaying;
   List<Caption> get _visibleLayers =>
-      _timed.active ? _timed.layers : _captions.layers;
+      _player.edited ? _player.editedLayers : _captions.layers;
   Future<void>? _openingAudio;
   List<Caption> _soundLayers = const [];
   Map<String, SoundSource> get _sources => _sounds?.sources ?? const {};
@@ -184,7 +167,6 @@ class _ClipEditorState extends State<ClipEditor> {
           loadSounds: _restoreSounds,
         )
         ..addListener(_followSelection)
-        ..addListener(_syncAudio)
         ..addListener(_timingChanged);
   static const _stickerExtensions = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
   bool _importing = false;
@@ -258,17 +240,21 @@ class _ClipEditorState extends State<ClipEditor> {
   void initState() {
     super.initState();
     _settings.exportSpeed.addListener(_onExportSpeedChanged);
-    _player = Player();
+    _player = SourcePlayer(
+      loadEngine: _loadEngine,
+      onPressure: (slow) => _monitor.sample(slow),
+      onChanged: () {
+        if (mounted && !_exiting) setState(() {});
+      },
+      onAudioError: _audioUnavailable,
+    );
     _audio = SoundPreview(_player, _audioUnavailable);
-    _controller = VideoController(_player);
     _monitor = PreviewMonitor(
       selection: _settings.previewQuality,
-      controller: _controller,
-      timed: _timed,
+      player: _player,
     );
     _viewModel = EditorViewModel(
-      playback: _MediaKitEditorPlayback(_player),
-      onAudioUnavailable: _audioUnavailable,
+      playback: _player,
       probe: (path) async {
         final engine = await _loadEngine();
         if (!mounted) throw StateError('The editor is closed.');
@@ -301,7 +287,6 @@ class _ClipEditorState extends State<ClipEditor> {
       if (!mounted) return;
       final editorState = _viewModel.state.current;
       if (!identical(_draftSource, editorState.video)) {
-        unawaited(_timed.clear());
         _cachedTiming = null;
         _previousTiming = const [];
         _draft.dispose();
@@ -324,7 +309,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onExitRequested: () async {
         _exiting = true;
         _audio.stop();
-        await _timed.clear();
+        await _player.stop();
         await _exportSession?.cancel();
         await _pendingRecycle?.then<void>(
           (_) {},
@@ -365,7 +350,6 @@ class _ClipEditorState extends State<ClipEditor> {
     _textFocus.dispose();
     _audio.dispose();
     _monitor.dispose();
-    unawaited(_timed.dispose());
     _captions.dispose();
     _stickers.dispose();
     _draft.dispose();
@@ -656,11 +640,6 @@ class _ClipEditorState extends State<ClipEditor> {
     try {
       final recycled = await _viewModel.recycleClip(path, () async {
         await releasePreview();
-        if (mounted &&
-            _draftSource != null &&
-            clipPathKey(path) == clipPathKey(_draftSource!.path)) {
-          await _timed.clear();
-        }
         if (!mounted || _exiting) {
           throw StateError('The editor is closed.');
         }
@@ -686,6 +665,9 @@ class _ClipEditorState extends State<ClipEditor> {
       }
     } catch (error) {
       if (!mounted || _exiting) return;
+      // A failed file move can reopen the same recording without changing
+      // the editor's selected video or triggering a project reload.
+      _player.updateLayers(_captions.layers, _sources);
       final l10n = context.l10n;
       _notify(l10n.videoRecycleFailed(filename, localizedFailure(error, l10n)));
     }
@@ -713,7 +695,6 @@ class _ClipEditorState extends State<ClipEditor> {
     final error = await (volume == null
         ? _viewModel.toggleMute()
         : _viewModel.setVolume(volume));
-    if (mounted) _timed.changeVolume(_player.state.volume);
     if (mounted && error != null) {
       final l10n = context.l10n;
       _notify(l10n.previewVolumeChangeFailed(localizedFailure(error, l10n)));
@@ -722,7 +703,6 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _changePreviewSpeed(double rate) async {
     final error = await _viewModel.setPlaybackRate(rate);
-    if (mounted && error == null) _timed.changeRate(rate);
     if (mounted && error != null) {
       final l10n = context.l10n;
       _notify(
@@ -863,13 +843,6 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  void _syncAudio({bool force = false}) {
-    final layers = _captions.layers.where((l) => l.isSound).toList();
-    if (!force && listEquals(layers, _soundLayers)) return;
-    _soundLayers = layers;
-    _audio.update(soundTrack(layers, _sources));
-  }
-
   Future<void> _restoreSounds(Set<String> ids) async {
     if (ids.isEmpty) return;
     final video = _draftSource;
@@ -931,7 +904,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (restored == null) {
       _addSound(sound);
     } else {
-      _syncAudio(force: true);
+      _player.updateLayers(_captions.layers, _sources, force: true);
       _selectLayer(restored);
     }
   }
@@ -966,39 +939,24 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _returnToSource({bool seek = true}) {
-    if (!_timed.active) return;
+    if (!_player.edited) return;
     final position = _position;
-    _timed.hide();
+    _player.returnToSource(position);
     if (seek && _canEdit) _viewModel.seekPrecisely(position);
-    if (mounted && !_exiting) setState(() {});
   }
 
   void _seekSource(Duration position) {
     _returnToSource(seek: false);
     _viewModel.seekPrecisely(position);
-    _warmPreview(position);
-  }
-
-  void _warmPreview(Duration position, {bool opening = false}) {
-    final video = _viewModel.state.current.video;
-    final engine = _engine;
-    if (video == null || engine == null || _timed.active) return;
-    if (!opening &&
-        _panel != _EditorPanel.time &&
-        _panel != _EditorPanel.fun &&
-        _previousTiming.isEmpty) {
-      return;
-    }
-    _timed.prepare(video: video, ffmpeg: engine.ffmpegPath, position: position);
   }
 
   void _seekLayer(Duration position) {
-    final clock = _timed.clock;
+    final clock = _player.editMap;
     if (clock != null &&
         _captions.selected?.isTime == true &&
         position >= clock.start &&
         position < clock.end) {
-      _timed.seek(clock.outputAt(position));
+      unawaited(_player.seek(clock.outputAt(position)));
     } else {
       _seekSource(position);
     }
@@ -1040,10 +998,9 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _timingChanged() {
     final edits = _captions.layers.where((l) => l.isTime).toList();
-    if (listEquals(_previousTiming, edits)) {
-      _timed.update(_captions.layers, _sources);
-      return;
-    }
+    _soundLayers = _captions.layers.where((l) => l.isSound).toList();
+    _player.updateLayers(_captions.layers, _sources);
+    if (listEquals(_previousTiming, edits)) return;
     final previous = _previousTiming;
     _cachedTiming = null;
     _previousTiming = edits;
@@ -1060,7 +1017,6 @@ class _ClipEditorState extends State<ClipEditor> {
       );
     } else {
       _returnToSource();
-      if (edits.any((l) => !l.bypassed)) _warmPreview(_position);
     }
   }
 
@@ -1069,45 +1025,19 @@ class _ClipEditorState extends State<ClipEditor> {
     Duration position = Duration.zero,
     bool adjust = false,
   }) {
-    final video = _viewModel.state.current.video;
-    final engine = _engine;
-    if (video == null || engine == null || !_canEdit) return;
+    if (!_canEdit) return;
     _audio.audition(null);
-    if (!_timed.active) unawaited(_pauseSource(video));
-    _timed.show(
-      video: video,
-      ffmpeg: engine.ffmpegPath,
-      map: clock,
-      layers: _captions.layers,
-      sources: _sources,
-      rate: _player.state.rate,
-      volume: _player.state.volume,
-      position: position,
-      adjust: adjust,
-    );
-  }
-
-  Future<void> _pauseSource(VideoInfo video) async {
-    try {
-      await _viewModel.prepareForExport();
-    } catch (error) {
-      debugPrint('Could not pause source playback: $error');
-      if (!mounted || _exiting || video != _draftSource || !_timed.active) {
-        return;
-      }
-      _returnToSource(seek: false);
-      _notify(context.l10n.timePreviewFailed);
-    }
+    _player.showEdit(clock, position: position, adjust: adjust);
   }
 
   Future<void> _togglePlayback() async {
     if (!_canEdit) return;
-    if (_timed.active && !_timed.completed) {
-      _timed.toggle();
+    if (_player.edited && !_player.completed) {
+      await _player.toggle();
       return;
     }
     final clock = _selectionMap();
-    if (clock.plan == null || _player.state.playing) {
+    if (clock.plan == null || _player.isPlaying) {
       _returnToSource();
       await _viewModel.togglePlayback();
       return;
@@ -1115,7 +1045,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final pos = _position;
     _playTimed(
       clock,
-      position: !_timed.active && pos >= clock.start && pos < clock.end
+      position: !_player.edited && pos >= clock.start && pos < clock.end
           ? clock.outputAt(pos)
           : Duration.zero,
     );
@@ -1229,11 +1159,12 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Duration get _position => _sourcePosition(_monitorPosition);
 
-  Duration _sourcePosition(Duration reported) =>
-      _timed.clock?.sourceAt(reported) ?? _textPosition(reported);
+  Duration _sourcePosition(Duration reported) => _player.edited
+      ? _player.sourcePositionAt(reported)
+      : _textPosition(reported);
 
   Duration _textPosition(Duration reported) {
-    if (_timed.active) {
+    if (_player.edited) {
       return playerFramePosition(
         reported,
         _viewModel.state.current.video?.averageFrameRate,
@@ -1305,7 +1236,6 @@ class _ClipEditorState extends State<ClipEditor> {
     final time = _position;
     final inside = layer.visibleAt(time) && layer.motionAt(time).opacity > 0;
     _viewModel.seekPrecisely(inside ? time : _samplePosition(layer));
-    if (layer.isTime) _warmPreview(layer.start);
   }
 
   Future<void> _openLayers(_EditorPanel panel) async {
@@ -1318,9 +1248,6 @@ class _ClipEditorState extends State<ClipEditor> {
         !_captions.ready ||
         video != _viewModel.state.current.video) {
       return;
-    }
-    if (panel == _EditorPanel.time || panel == _EditorPanel.fun) {
-      _warmPreview(_position, opening: true);
     }
     final stickers = panel == _EditorPanel.stickers;
     if (panel == _EditorPanel.sounds || panel == _EditorPanel.fun) {
@@ -1489,9 +1416,7 @@ class _ClipEditorState extends State<ClipEditor> {
       final position = _textPosition(_monitorPosition);
       final size = _canvasSize(state.video!);
       final crop = _previewCrop;
-      final frame = _timed.active
-          ? await _timed.screenshot()
-          : await _viewModel.capturePausedFrame();
+      final frame = await _viewModel.capturePausedFrame();
       if (!mounted || _exiting || frame == null) return;
       await WindowsImageClipboard.writePng(
         await captionedFrame(
@@ -2084,7 +2009,7 @@ class _ClipEditorState extends State<ClipEditor> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: StreamBuilder<Duration>(
-          key: ValueKey(_timed.active),
+          key: ValueKey(_player.edited),
           stream: _positions,
           initialData: _monitorPosition,
           builder: (context, snapshot) {
@@ -2177,7 +2102,7 @@ class _ClipEditorState extends State<ClipEditor> {
               position: _textPosition(snapshot.data ?? Duration.zero),
               canvasSize: size,
               selectedId: _captions.selected?.id,
-              editing: _canEdit && !playing && !_exportOpen && !_timed.active,
+              editing: _canEdit && !playing && !_exportOpen && !_player.edited,
               onSelect: _captions.select,
               onChanged: _captions.update,
               onEditStart: _captions.beginGesture,
@@ -2299,30 +2224,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 sourceSize: video.frameSize,
                 crop: _previewCrop,
                 filter: filter,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Video(controller: _controller, controls: NoVideoControls),
-                    if (_timed.active)
-                      ValueListenableBuilder(
-                        valueListenable: _timed.texture,
-                        builder: (context, id, child) => id == null
-                            ? child!
-                            : Texture(
-                                textureId: id,
-                                filterQuality: FilterQuality.low,
-                              ),
-                        child: ValueListenableBuilder(
-                          valueListenable: _timed.image,
-                          builder: (context, frame, _) => RawImage(
-                            image: frame,
-                            fit: BoxFit.fill,
-                            filterQuality: FilterQuality.low,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                child: _player.buildVideo(),
               ),
             ),
             if (_visibleLayers.any((layer) => layer.isForeground))
@@ -2339,10 +2241,10 @@ class _ClipEditorState extends State<ClipEditor> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       StreamBuilder<double>(
-                        stream: _player.stream.rate,
-                        initialData: _player.state.rate,
+                        stream: _player.rates,
+                        initialData: _player.rate,
                         builder: (context, snapshot) => PreviewSpeedControl(
-                          rate: snapshot.data ?? _player.state.rate,
+                          rate: snapshot.data ?? _player.rate,
                           onChanged: _canEdit ? _changePreviewSpeed : null,
                           background: overlay,
                           foreground: foreground,
@@ -2365,7 +2267,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
               ),
             ),
-            if (_timed.active)
+            if (_player.edited)
               PositionedDirectional(
                 top: headingInset,
                 end: 10,
@@ -2434,10 +2336,10 @@ class _ClipEditorState extends State<ClipEditor> {
                         timecode(
                           _displayPosition(
                             _textPosition(snapshot.data ?? Duration.zero),
-                            _timed.clock?.duration ?? video.duration,
+                            _player.editMap?.duration ?? video.duration,
                           ),
                         ),
-                        timecode(_timed.clock?.duration ?? video.duration),
+                        timecode(_player.editMap?.duration ?? video.duration),
                       ),
                       style: chipStyle,
                     ),
@@ -2448,10 +2350,10 @@ class _ClipEditorState extends State<ClipEditor> {
               start: 10,
               bottom: compact ? 4 : 10,
               child: StreamBuilder<double>(
-                stream: _player.stream.volume,
-                initialData: _player.state.volume,
+                stream: _player.volumes,
+                initialData: _player.volume,
                 builder: (context, snapshot) {
-                  final volume = (snapshot.data ?? _player.state.volume).clamp(
+                  final volume = (snapshot.data ?? _player.volume).clamp(
                     0.0,
                     100.0,
                   );
@@ -2499,8 +2401,8 @@ class _ClipEditorState extends State<ClipEditor> {
           ],
         );
         return StreamBuilder<bool>(
-          key: ValueKey(_timed.active),
-          stream: _timed.active ? _timed.playback : _player.stream.playing,
+          key: ValueKey(_player.edited),
+          stream: _player.playback,
           initialData: _isPlaying,
           builder: (context, snapshot) => PreviewPlaybackControls(
             playing: snapshot.data ?? false,
@@ -2595,15 +2497,14 @@ class _ClipEditorState extends State<ClipEditor> {
           onStart: _trimStart,
           onEnd: _trimEnd,
           onSeek: (position) {
-            final clock = _timed.clock;
+            final clock = _player.editMap;
             if (clock != null &&
                 position >= clock.start &&
                 position < clock.end) {
-              _timed.seek(clock.outputAt(position));
+              unawaited(_player.seek(clock.outputAt(position)));
             } else {
               _returnToSource(seek: false);
               _viewModel.seekOnTimeline(position);
-              _warmPreview(position);
             }
           },
           onStep: (target, direction) {
@@ -2777,63 +2678,4 @@ class _ClipEditorState extends State<ClipEditor> {
       ),
     );
   }
-}
-
-final class _MediaKitEditorPlayback implements EditorPlayback {
-  const _MediaKitEditorPlayback(this._player);
-
-  final Player _player;
-
-  @override
-  Duration get position => _player.state.position;
-
-  @override
-  Stream<Duration> get positions => _player.stream.position;
-
-  @override
-  Stream<String> get errors => _player.stream.error;
-
-  @override
-  bool get isPlaying => _player.state.playing;
-
-  @override
-  double get volume => _player.state.volume;
-
-  @override
-  Future<Uint8List?> captureFrame() async {
-    if (isPlaying) return null;
-    if (_player.platform case final NativePlayer backend) {
-      // mpv reports a settled frame after opening the source or seeking.
-      final wait = Stopwatch()..start();
-      while (await backend.getProperty('seeking') != 'no') {
-        if (isPlaying || wait.elapsed >= const Duration(seconds: 2)) {
-          return null;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-      }
-    }
-    if (isPlaying) return null;
-    return _player.screenshot(format: 'image/png');
-  }
-
-  @override
-  Future<void> open(String path) => _player.open(Media(path), play: true);
-
-  @override
-  Future<void> stop() => _player.stop();
-
-  @override
-  Future<void> pause() => _player.pause();
-
-  @override
-  Future<void> play() => _player.play();
-
-  @override
-  Future<void> seek(Duration position) => _player.seek(position);
-
-  @override
-  Future<void> setRate(double rate) => _player.setRate(rate);
-
-  @override
-  Future<void> setVolume(double volume) => _player.setVolume(volume);
 }

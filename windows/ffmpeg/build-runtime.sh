@@ -53,7 +53,7 @@ TMPDIR=. sh ./src/configure \
   --disable-filters \
   --enable-filter=split,concat,reverse,areverse,asetrate,tpad,settb,pamloop \
   --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc,overlay,pamfx \
-  --enable-filter=amix,amultiply,aformat,asetpts,apad,alimiter,volume,adelay,afade,anull,asplit,pan
+  --enable-filter=amix,amultiply,aformat,asetpts,apad,alimiter,atempo,volume,adelay,afade,anull,asplit,pan
 
 for feature in \
   FFMPEG FFPROBE SHARED AVDEVICE CUDA NVDEC NVENC D3D11VA LIBVPL AMF \
@@ -69,7 +69,7 @@ for feature in \
   OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER \
   SPLIT_FILTER CONCAT_FILTER REVERSE_FILTER AREVERSE_FILTER ASETRATE_FILTER TPAD_FILTER SETTB_FILTER PAMLOOP_FILTER \
   PCM_S16LE_ENCODER PCM_S16LE_MUXER PCM_S16LE_DEMUXER PCM_S16LE_DECODER \
-  AMIX_FILTER AMULTIPLY_FILTER AFORMAT_FILTER ASETPTS_FILTER APAD_FILTER ALIMITER_FILTER
+  AMIX_FILTER AMULTIPLY_FILTER AFORMAT_FILTER ASETPTS_FILTER APAD_FILTER ALIMITER_FILTER ATEMPO_FILTER
 do
   if ! grep -Fqx "#define CONFIG_${feature} 1" config.h config_components.h; then
     printf 'FFmpeg configure did not enable %s. See ffbuild/config.log.\n' "$feature" >&2

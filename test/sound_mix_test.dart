@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pam_punk_studio/src/editor/sounds/sound_preview.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_cursor.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_track.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';

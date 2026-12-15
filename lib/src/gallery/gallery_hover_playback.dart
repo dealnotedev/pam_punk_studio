@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+
+import '../editor/source_player.dart';
 
 class GalleryPreviewAudio extends ValueNotifier<double> {
   GalleryPreviewAudio() : super(0);
@@ -21,7 +21,7 @@ class GalleryPreviewAudio extends ValueNotifier<double> {
 
 class GalleryHoverPlayback {
   GalleryHoverPlayback({GalleryPreviewAudio? audio})
-    : this.withSession(_MediaKitGalleryHoverSession.new, audio: audio);
+    : this.withSession(_GalleryPlayer.new, audio: audio);
 
   @visibleForTesting
   GalleryHoverPlayback.withSession(
@@ -50,7 +50,6 @@ class GalleryHoverPlayback {
   StreamSubscription<Duration>? _duration;
   StreamSubscription<String>? _errors;
   Timer? _delay;
-  Timer? _frameDeadline;
   String? _requestedPath;
   ({int request, Duration position})? _queuedSeek;
   int _request = 0;
@@ -126,7 +125,6 @@ class GalleryHoverPlayback {
 
   void _clearSignals() {
     _delay?.cancel();
-    _frameDeadline?.cancel();
     unawaited(_position?.cancel());
     unawaited(_duration?.cancel());
     unawaited(_errors?.cancel());
@@ -160,22 +158,14 @@ class GalleryHoverPlayback {
           _setProgress(_progress.value.position, duration);
         }
       });
-      // Playback position restarts on each open. The texture's first-frame
-      // signal is only emitted once for a shared VideoController.
-      var firstPositionSeen = false;
       _position = session.position.listen((position) {
         if (!_isCurrent(request)) return;
         _setProgress(position, _progress.value.duration);
-        if (!firstPositionSeen && position > Duration.zero) {
-          firstPositionSeen = true;
-          unawaited(_present(session, path, request));
-        }
       });
       _setProgress(Duration.zero, session.currentDuration);
       if (!_isCurrent(request)) return;
-      _frameDeadline = Timer(_frameTimeout, () {
-        if (_isCurrent(request)) clear();
-      });
+      // Each open signals its own first frame, even on a one-frame loop.
+      unawaited(_present(session, path, request));
       await session.play();
     } catch (_) {
       if (_isCurrent(request)) clear();
@@ -190,7 +180,6 @@ class GalleryHoverPlayback {
     try {
       await session.firstFrame.timeout(_frameTimeout);
       if (!_isCurrent(request)) return;
-      _frameDeadline?.cancel();
       _visiblePath.value = path;
     } catch (_) {
       if (_isCurrent(request)) clear();
@@ -285,38 +274,27 @@ abstract interface class GalleryHoverSession {
   Widget buildVideo();
 }
 
-class _MediaKitGalleryHoverSession implements GalleryHoverSession {
-  _MediaKitGalleryHoverSession() {
-    _controller = VideoController(_player);
-    // VideoController initializes in a post-frame callback. A hover timer may
-    // run while the gallery is idle and there is no frame already scheduled.
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  final _player = Player();
-  late final VideoController _controller;
+class _GalleryPlayer implements GalleryHoverSession {
+  final _player = SourcePlayer(refineOnPause: false)
+    ..configure(longEdge: 960, cacheBytes: 32 << 20);
 
   @override
-  Stream<Duration> get position => _player.stream.position;
+  Stream<Duration> get position => _player.positions;
 
   @override
-  Stream<Duration> get durations => _player.stream.duration;
+  Stream<Duration> get durations => _player.durations;
 
   @override
-  Duration get currentDuration => _player.state.duration;
+  Duration get currentDuration => _player.duration;
 
   @override
-  Stream<String> get errors => _player.stream.error;
+  Stream<String> get errors => _player.errors;
 
   @override
-  Future<void> get firstFrame => _controller.waitUntilFirstFrameRendered;
+  Future<void> get firstFrame => _player.firstFrame;
 
   @override
-  Future<void> open(String path) async {
-    await _controller.platform.future;
-    await _player.setPlaylistMode(PlaylistMode.single);
-    await _player.open(Media(path), play: false);
-  }
+  Future<void> open(String path) => _player.open(path, play: false, loop: true);
 
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume);
@@ -334,12 +312,5 @@ class _MediaKitGalleryHoverSession implements GalleryHoverSession {
   Future<void> dispose() => _player.dispose();
 
   @override
-  Widget buildVideo() => Video(
-    controller: _controller,
-    fit: BoxFit.cover,
-    fill: const Color(0x00000000),
-    controls: NoVideoControls,
-    wakelock: false,
-    subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
-  );
+  Widget buildVideo() => _player.buildVideo(fit: BoxFit.cover);
 }

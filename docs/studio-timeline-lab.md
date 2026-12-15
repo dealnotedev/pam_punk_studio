@@ -2,11 +2,11 @@
 
 December 15, 2026 · Windows x64 · Intel Core i7-13700K · Dart VM 3.13.1
 
-**Start with an immutable, ordered list of layers.** Using a time index saved about 1.24 µs per seek in the largest sparse case. A linear scan took 2.42 µs per seek even with 64 simultaneous objects. This leaves little reason to add an index in the first release. The more significant issue was synchronization. Rounding the player timestamp the wrong way put one third of observed fractional-rate samples a frame behind.
+**Start with an immutable, ordered list of layers.** Using a time index saved about 1.24 µs per seek in the largest sparse case. A linear scan took 2.42 µs per seek even with 64 simultaneous objects. This leaves little reason to add an index in the first release. Synchronization had a larger impact. The earlier player reported one third of sampled fractional-rate timestamps just before their intended frame boundaries.
 
 ## Reproduce
 
-Use the repository root and the project's resolved Dart dependencies. The first three commands need only the Dart VM. The last two read the FFmpeg 9.1 binaries from the Windows Release build. The optional clock test also loads its libmpv DLL. These commands use generated, silent video under `build/studio_lab/timeline`.
+Use the repository root and the project's resolved Dart dependencies. The first three commands need only the Dart VM. The last two use FFmpeg and FFprobe from the Windows Release build to generate and inspect silent video under `build/studio_lab/timeline`. The `--clock` option adds source timestamp and frame-step checks to the trim tests.
 
 ```powershell
 dart analyze tools/studio_lab/timeline
@@ -57,20 +57,22 @@ The model accepts integer and fraction strings from `ExportPlan.frameRateArgumen
 
 ## Playback clock
 
-The pinned [media_kit revision](../pubspec.lock#L376-L384) observes [mpv time-pos](https://github.com/media-kit/media-kit/blob/7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f/media_kit/lib/src/player/native/player/real.dart#L2466-L2500), [truncates seconds to integer microseconds](https://github.com/media-kit/media-kit/blob/7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f/media_kit/lib/src/player/native/player/real.dart#L1573-L1582) and [suppresses adjacent duplicates](https://github.com/media-kit/media-kit/blob/7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f/media_kit/lib/src/player/platform_player.dart#L45-L58). The [mpv binding](https://github.com/media-kit/media-kit/blob/7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f/media_kit/lib/generated/libmpv/bindings.dart#L1084-L1089) documents that property events can be coalesced.
+The [editor player](../lib/src/editor/source_player.dart) uses [PlaybackClock](../lib/src/editor/time/playback_clock.dart) for both ordinary playback and time edits. It calculates positions from frame indices. The [timeline](../lib/src/editor/timeline_position.dart) can step by one frame in either direction, while the [export grid](../lib/src/media/frame_grid.dart) locates the first frame at or after a layer boundary.
 
-The optional probe uses the actual Dart `Player.stream.position` with `vid=auto`, `vo=null`, no audio, 1× speed and no Flutter surface. The table covers the middle 2.5 s of each three-second synthetic file. Gaps use a monotonic wall clock. Tick comparisons use the same input and output rate, aligned at zero.
+The optional `--clock` check decodes the timestamps of two three-second sources with FFprobe. It compares every timestamp with the production export grid and the lab sampler, then steps between adjacent timestamps in both directions with the editor's frame-step function. All 180 frames at 60000/1001 fps and 90 frames at 30000/1001 fps passed. This test runs in the Dart VM and measures timestamp accuracy. It does not start playback, render a texture or measure audio synchronization.
+
+Use the [Windows preview benchmark](../tool/preview_benchmark.dart) for live presentation measurements. To check alignment under load, record a numbered video with an overlay that alternates every frame. Capture the Windows surface at 1× and 0.5× with audio enabled.
+
+### Earlier player measurements
+
+The previous player converted floating-point seconds to microseconds by truncation. A headless probe measured position events at 1× with a monotonic wall clock and no audio or video surface. The table covers the middle 2.5 s of each three-second synthetic file. These numbers apply only to that earlier implementation. The old process also crashed during delayed native cleanup, so those measurements excluded teardown. The probe did not establish an application crash.
 
 | Source fps | Events | Gap p50 / p95 / max in ms | Previous-frame selections using strict floor | With 1 µs tolerance |
 | --- | ---: | --- | ---: | ---: |
 | 60000/1001 | 150 | 16.551 / 17.639 / 18.474 | 50 | 0 |
 | 30000/1001 | 75 | 33.386 / 34.541 / 34.694 | 25 | 0 |
 
-For instance, the first 60000/1001 tick is 16,683.333… µs. The second is 33,366.666… µs. A truncated report of 33,366 µs falls just short of the rounded second tick at 33,367. Apply the one-microsecond tolerance **only when converting native player positions to frame indices**. Exact editor and export positions keep strict boundaries. Sample the selected tick with unchanged layer bounds. Preserve the editor's [precise seek target](../lib/src/editor/editor_view_model.dart#L401-L407) because [native seek](https://github.com/media-kit/media-kit/blob/7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f/media_kit/lib/src/player/native/player/real.dart#L712-L729) uses whole milliseconds.
-
-During playback, drive a repaint from the latest media position. Repaint only on a changed output tick or an edit. If real playback shows gaps, test limited interpolation with the playback rate and reset it on pause, seek, buffering or rate changes. Verify with visible frame numbers and an overlay that alternates every tick. Capture the actual Windows surface at 1× and 0.5× under load with audio. This probe measures Dart notifications only. It cannot show whether the corresponding texture had reached the display or which source image survived frame-rate conversion.
-
-**Clock test limitation.** In standalone headless runs both JIT and AOT processes initially crashed inside `mpv_terminate_destroy` after the measurements, during the [delayed native cleanup](https://github.com/media-kit/media-kit/blob/7762e2cf540d6f14e7b1fe8f4e62e0680cb5f48f/media_kit/lib/src/player/native/player/real.dart#L97-L122). The default probe never opens a player. The optional standalone `--clock` command stops playback, awaits Dart disposal, removes its generated files and exits before the five-second native timer fires. It therefore excludes teardown. Investigate teardown separately in the Windows runner. No application crash was established by this test.
+For example, the second 60000/1001 tick is 33,366.666… µs. Truncation produced 33,366 µs, one microsecond short of the rounded timestamp. The lab keeps this case in [check.dart](../tools/studio_lab/timeline/check.dart) for regression coverage. The sampler uses strict boundaries for decoded timestamps and exact seeks.
 
 ## Sampling cost
 

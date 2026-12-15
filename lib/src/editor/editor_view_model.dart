@@ -2,14 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../media/preview_errors.dart';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
 import 'timeline_position.dart';
 
 abstract interface class EditorPlayback {
-  Duration get position;
+  Duration get sourcePosition;
   Stream<Duration> get positions;
   Stream<String> get errors;
   bool get isPlaying;
@@ -19,7 +18,7 @@ abstract interface class EditorPlayback {
   Future<Uint8List?> captureFrame();
 
   /// Opens the source and starts playback.
-  Future<void> open(String path);
+  Future<void> openVideo(VideoInfo video);
   Future<void> stop();
   Future<void> pause();
   Future<void> play();
@@ -68,16 +67,10 @@ final class EditorViewModel {
     required this._probe,
     required this._loadThumbnails,
     this._isBlocked,
-    this._onAudioUnavailable,
   }) {
     _positions = _playback.positions.listen(_stopAtOutPoint);
     _playerErrors = _playback.errors.listen((error) {
       if (_disposed || _video == null || _loading) return;
-      if (isAudioOutputUnavailable(error)) {
-        if (!_audioUnavailable) _onAudioUnavailable?.call();
-        _audioUnavailable = true;
-        return;
-      }
       _setPreviewError(error);
     });
   }
@@ -92,8 +85,6 @@ final class EditorViewModel {
   })
   _loadThumbnails;
   final bool Function()? _isBlocked;
-  final void Function()? _onAudioUnavailable;
-  bool _audioUnavailable = false;
   final _state = ObservableValue(current: const EditorState());
   late final StreamSubscription<Duration> _positions;
   late final StreamSubscription<String> _playerErrors;
@@ -155,7 +146,7 @@ final class EditorViewModel {
       _publish();
       _startFrameLoad(video);
       try {
-        await _playback.open(video.path);
+        await _playback.openVideo(video);
       } catch (error) {
         if (!_disposed) _setPreviewError(error);
       }
@@ -221,7 +212,7 @@ final class EditorViewModel {
         await _seekWork;
         if (_disposed) return false;
         wasPlaying = _playback.isPlaying;
-        position = _playback.position;
+        position = _playback.sourcePosition;
         stopAttempted = true;
         await _playback.stop();
       }
@@ -242,7 +233,7 @@ final class EditorViewModel {
     } catch (_) {
       if (stopAttempted && !_disposed) {
         try {
-          await _playback.open(video!.path);
+          await _playback.openVideo(video!);
           if (!wasPlaying) await _playback.pause();
           if (position != Duration.zero) await _playback.seek(position);
           if (!_disposed) _previewError = null;
@@ -276,7 +267,6 @@ final class EditorViewModel {
     _cancelFrameLoad();
     _video = video;
     _selectedPath = video?.path;
-    _audioUnavailable = false;
     _error = null;
     _previewError = null;
     _frames = const [];
@@ -384,7 +374,9 @@ final class EditorViewModel {
     final current = switch (target) {
       TimelineTarget.start => _start,
       TimelineTarget.playhead =>
-        _precisePosition ?? _requestedSeek?.position ?? _playback.position,
+        _precisePosition ??
+            _requestedSeek?.position ??
+            _playback.sourcePosition,
       TimelineTarget.end => _end,
     };
     final next = _clampForTarget(
@@ -414,7 +406,7 @@ final class EditorViewModel {
   }
 
   void _setPrecisePosition(Duration position) {
-    // Keep the exact edit timestamp while the native player handles the seek.
+    // Keep the exact edit timestamp while the decoder handles the seek.
     _precisePosition = position;
     _publish();
     if (_canPreview) _requestSeek(position);
@@ -496,7 +488,7 @@ final class EditorViewModel {
       }
       _playPastOutPoint = false;
       _previewEnd = null;
-      final position = _precisePosition ?? _playback.position;
+      final position = _precisePosition ?? _playback.sourcePosition;
       _clearPrecisePosition();
       if (position < _start || position >= _end) {
         _requestSeek(_start, playback: _SeekPlayback.play);

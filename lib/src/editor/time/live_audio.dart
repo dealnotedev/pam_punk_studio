@@ -1,13 +1,20 @@
+import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import '../../media/audio_mix.dart';
 import '../../media/time_plan.dart';
 import '../../media/video_engine.dart';
 import '../../platform/windows/windows_pcm_output.dart';
-import '../sounds/sound_preview.dart';
+import '../sounds/sound_cursor.dart';
+import 'linear_pcm.dart';
 import 'live_pcm.dart';
 import 'time_map.dart';
+
+part 'live_audio_worker.dart';
 
 /// A pass projected onto exact stereo sample boundaries. The first sample
 /// of a reverse pass is the final sample before the exclusive source end.
@@ -37,6 +44,7 @@ final class _AudioPass {
 final class LiveAudioMixer {
   LiveAudioMixer(TimeMap map, this.mix)
     : length = audioFrame(map.duration),
+      linearStart = map.plan == null ? audioFrame(map.start) : null,
       _passes = [
         for (final p
             in map.plan?.passes ??
@@ -52,6 +60,7 @@ final class LiveAudioMixer {
       ];
 
   final int length;
+  final int? linearStart;
   final AudioMix mix;
   final List<_AudioPass> _passes;
 
@@ -90,10 +99,23 @@ final class LiveAudioMixer {
     required double rate,
     required double volume,
     required int? Function(int frame, int channel) read,
+    Int16List? linear,
   }) {
     if (frame >= length) return false;
     final count = out.length ~/ 2;
     final cues = mix.overlaps(frame.floor(), (frame + count * rate).ceil());
+    // Most preview frames contain just the recording. Bypass pass sampling
+    // when FFmpeg has already produced a complete monitor-rate block.
+    if (linear != null && !cues && frame + count * rate <= length) {
+      if (volume == 1) {
+        out.setAll(0, linear);
+      } else {
+        for (var i = 0; i < out.length; i++) {
+          out[i] = (linear[i] * volume).round().clamp(-32768, 32767);
+        }
+      }
+      return true;
+    }
     if (cues) {
       mix.render(out, frame, rate: rate);
     } else {
@@ -117,11 +139,13 @@ final class LiveAudioMixer {
       final bed = cues ? mix.background(now) : 1.0;
       for (var ch = 0; ch < 2; ch++) {
         final pos = i * 2 + ch;
-        final a = pass.silent ? 0 : read(left, ch);
+        final a = linear?[pos] ?? (pass.silent ? 0 : read(left, ch));
         var sample = out[pos].toDouble();
         if (a != null) {
           available = true;
-          final b = fraction > 0 ? read(left + 1, ch) ?? a : a;
+          final b = linear == null && fraction > 0
+              ? read(left + 1, ch) ?? a
+              : a;
           sample += (a + (b - a) * fraction) * bed;
         }
         out[pos] = (sample * volume).round().clamp(-32768, 32767);
@@ -131,113 +155,105 @@ final class LiveAudioMixer {
   }
 }
 
+/// Create the audio worker lazily on first audible playback. No decoder
+/// starts for a paused editor or a muted gallery preview.
 final class LiveAudio {
-  LiveAudio({required this.onUnavailable});
+  LiveAudio({required this.onUnavailable}) : _output = null;
 
-  final void Function() onUnavailable;
-  final _track = WindowsPcmOutput();
-  final _cursor = SoundCursor();
-  final _pcm = LivePcm();
+  @visibleForTesting
+  LiveAudio.withOutput(PcmOutput output, {required this.onUnavailable})
+    : _output = output;
+
+  final VoidCallback onUnavailable;
+  final PcmOutput? _output;
+  VideoInfo? _video;
+  String _ffmpeg = '';
   LiveAudioMixer? _mixer;
-  bool _failed = false;
-  bool _warnedDecoder = false;
-  bool _active = false;
-  int _previous = 0;
+  _Worker? _worker;
+  Future<void> _closing = Future.value();
+  bool _disposed = false;
 
-  void prepare({
-    required VideoInfo video,
-    required String ffmpeg,
-    required Duration sourcePosition,
-  }) => _pcm.prepare(
-    video: video,
-    ffmpeg: ffmpeg,
-    sourcePosition: sourcePosition,
-  );
+  void prepare({required VideoInfo video, required String ffmpeg}) {
+    if (_disposed || (_video == video && _ffmpeg == ffmpeg)) return;
+    unawaited(clear());
+    _video = video;
+    _ffmpeg = ffmpeg;
+  }
 
   void configure({required TimeMap map, required AudioMix mix}) {
+    if (_disposed) return;
+    final previous = _mixer;
+    if (previous != null &&
+        map.plan == null &&
+        previous.linearStart == audioFrame(map.start) &&
+        previous.length == audioFrame(map.duration) &&
+        previous.mix.cues.isEmpty &&
+        mix.cues.isEmpty) {
+      return;
+    }
     reset();
     _mixer = LiveAudioMixer(map, mix);
   }
 
-  /// Driven by the preview ticker. The audio device consumes consecutive
-  /// blocks between calls so repeated video timestamps never retrigger a hit.
+  /// Start decoding in parallel with the first image without opening WinMM
+  /// or advancing the recording clock until that image is ready.
+  void prime({
+    required Duration position,
+    required double rate,
+    required double volume,
+  }) => _update(position, rate, volume, prime: true);
+
   void sync({
     required Duration position,
     required bool playing,
     required double rate,
     required double volume,
   }) {
+    if (!playing) {
+      reset();
+      return;
+    }
+    _update(position, rate, volume, prime: false);
+  }
+
+  void _update(
+    Duration position,
+    double rate,
+    double volume, {
+    required bool prime,
+  }) {
+    final video = _video;
     final mixer = _mixer;
     final frame = audioFrame(position);
-    if (mixer == null ||
-        !playing ||
+    if (_disposed ||
+        video == null ||
+        mixer == null ||
         volume <= 0 ||
         rate <= 0 ||
-        frame >= mixer.length) {
+        frame >= mixer.length ||
+        (!video.hasAudio && mixer.mix.cues.isEmpty)) {
       reset();
       return;
     }
-    if (_failed) return;
-    if (_pcm.failed && !_warnedDecoder) {
-      _warnedDecoder = true;
-      onUnavailable();
-    }
-    final horizon = frame + rate * 12000;
-    final source = _pcm.hasAudio
-        ? mixer.lookAhead(frame.toDouble(), horizon)
-        : const <int>[];
-    if (source.isNotEmpty) {
-      _pcm.request(source);
-    } else if (!mixer.mix.overlaps(frame, horizon.ceil())) {
-      // An isolated freeze or a silent gap never needs an audio device.
-      reset();
-      return;
-    }
-
-    if (frame < _previous) reset();
-    _previous = frame;
-    final queue = _track.queued;
-    if (queue == 0) _cursor.reset();
-    if (_cursor.align(frame, rate, queue * WindowsPcmOutput.frames) &&
-        queue > 0) {
-      _track.reset();
-    }
-    _active = true;
-    final gain = math.pow((volume / 100).clamp(0, 1), 3).toDouble();
-    if (!_track.pump((samples) {
-      final available = mixer.render(
-        samples,
-        frame: _cursor.next,
-        rate: rate,
-        volume: gain,
-        read: _pcm.read,
-      );
-      if (available) _cursor.advance(samples.length ~/ 2);
-      return available;
-    })) {
-      reset();
-      _failed = true;
-      onUnavailable();
-    }
+    final worker = _worker ??= _Worker(video, _ffmpeg, _output, onUnavailable);
+    worker.update(mixer, frame, rate, volume, prime);
   }
 
-  void reset() {
-    if (_active) _track.reset();
-    _cursor.reset();
-    _active = false;
-    _failed = false;
-    _previous = 0;
-  }
+  void reset() => _worker?.reset();
 
   Future<void> clear() {
-    reset();
-    _warnedDecoder = false;
+    _video = null;
     _mixer = null;
-    return _pcm.clear();
+    final worker = _worker;
+    _worker = null;
+    if (worker != null) {
+      _closing = Future.wait([_closing, worker.close()]).then((_) {});
+    }
+    return _closing;
   }
 
-  Future<void> dispose() async {
-    await clear();
-    _track.close();
+  Future<void> dispose() {
+    _disposed = true;
+    return clear();
   }
 }

@@ -35,5 +35,8 @@ Copy-Item -LiteralPath "$release/native_assets.json" -Destination $lab -Force
 Copy-Item -Path "$release/*.dll" -Destination $lab -Force
 Copy-Item -LiteralPath "$release/data/icudtl.dat" -Destination "$lab/data"
 Copy-Item -LiteralPath "$release/data/flutter_assets" -Destination "$lab/data" -Recurse -Force
-Copy-Item -LiteralPath "$release/ffmpeg","$release/licenses" -Destination $lab -Recurse -Force
+Copy-Item -LiteralPath "$release/ffmpeg" -Destination $lab -Recurse -Force
+if (Test-Path -LiteralPath "$release/licenses" -PathType Container) {
+  Copy-Item -LiteralPath "$release/licenses" -Destination $lab -Recurse -Force
+}
 Write-Output "Built $lab/$binary"

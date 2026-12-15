@@ -57,17 +57,6 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# Use libmpv with direct D3D11VA-to-ANGLE interop. Copying decoded frames back
-# to system memory stalls 4K60 previews when resuming at double speed.
-include(FetchContent)
-FetchContent_Declare(preview_libmpv
-  URL https://github.com/immuch360/libmpv-builds/releases/download/libmpv-windows-20261110-1/mpv-dev-x86_64-20261110-git-0b7ed67.7z
-  URL_HASH SHA256=f97a1e31c697ad4f4eb15c51d2d451154268c31a39dae1085418debc2e918da4
-)
-FetchContent_MakeAvailable(preview_libmpv)
-list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "/libmpv-2[.]dll$")
-list(APPEND PLUGIN_BUNDLED_LIBRARIES "${preview_libmpv_SOURCE_DIR}/libmpv-2.dll")
-
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
 # run in place. This is done instead of making a separate bundle (as on Linux)
@@ -110,6 +99,24 @@ install(CODE "
 install(DIRECTORY "${FFMPEG_CACHE_DIR}/runtime/"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/ffmpeg" COMPONENT Runtime)
 
+# Incremental builds retain files from removed plugins. Only remove the ANGLE
+# bundle when its old plugin is present, before installing current plugins.
+install(CODE "
+  set(bundle \"\$ENV{DESTDIR}${INSTALL_BUNDLE_LIB_DIR}\")
+  if(EXISTS \"\${bundle}/media_kit_libs_windows_video_plugin.dll\")
+    foreach(dll d3dcompiler_47 libEGL libGLESv2 vk_swiftshader vulkan-1 zlib)
+      file(REMOVE \"\${bundle}/\${dll}.dll\")
+    endforeach()
+  endif()
+  file(REMOVE
+    \"\${bundle}/media_kit_libs_windows_video_plugin.dll\"
+    \"\${bundle}/media_kit_video_plugin.dll\"
+    \"\${bundle}/libmpv-2.dll\")
+  if(NOT IS_SYMLINK \"\${bundle}/licenses\")
+    file(REMOVE_RECURSE \"\${bundle}/licenses/libmpv\")
+  endif()
+  " COMPONENT Runtime)
+
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
@@ -121,12 +128,6 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
-
-install(FILES "${preview_libmpv_SOURCE_DIR}/BUILDINFO.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/mpv-notice.txt"
-  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/licenses/libmpv" COMPONENT Runtime)
-install(DIRECTORY "${preview_libmpv_SOURCE_DIR}/licenses/"
-  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/licenses/libmpv" COMPONENT Runtime)
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")

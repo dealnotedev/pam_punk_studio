@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/source_player.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/frame_decoder.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
@@ -95,6 +96,103 @@ void _cases() {
     addTearDown(decoder.close);
     return decoder;
   }
+
+  SourcePlayer player({bool refine = true}) {
+    final playback = SourcePlayer(
+      loadEngine: () async => engine,
+      useHardware: false,
+      refineOnPause: refine,
+    );
+    addTearDown(playback.dispose);
+    playback.configure(longEdge: 80, cacheBytes: 16 << 20);
+    return playback;
+  }
+
+  Future<int> capture(SourcePlayer playback, {int width = 160}) async {
+    final png = await playback.captureFrame();
+    final codec = await ui.instantiateImageCodec(png!);
+    final frame = await codec.getNextFrame();
+    try {
+      expect(frame.image.width, width);
+      final bytes = (await frame.image.toByteData())!;
+      return _stripeNumber(bytes, width: width);
+    } finally {
+      frame.image.dispose();
+      codec.dispose();
+    }
+  }
+
+  test(
+    'source, time edit and paused source share the right frame and layers',
+    () async {
+      final p = player();
+      await p.openVideo(source);
+      await p.pause();
+      await p.firstFrame.timeout(const Duration(seconds: 5));
+      expect(p.duration, source.duration);
+      expect(await capture(p), 0);
+      await p.seek(const Duration(seconds: 2));
+      expect(await capture(p), 60);
+      const start = Duration(seconds: 1);
+      const end = Duration(seconds: 3);
+      final layers = [
+        Caption(
+          id: 1,
+          text: 'Reverse',
+          start: start,
+          end: end,
+          timing: TimeEdit.defaults(TimeKind.reverse),
+        ),
+        const Caption(id: 2, text: 'Caption', start: start, end: end),
+      ];
+      p.updateLayers(layers, const {});
+      final trimmed = <Duration>[];
+      final sourceEvents = p.positions.listen(trimmed.add);
+      addTearDown(sourceEvents.cancel);
+      p.showEdit(
+        TimeMap(layers: layers, start: start, end: end),
+        position: Duration.zero,
+      );
+      await p.pause();
+      expect(p.edited, isTrue);
+      expect(p.editedLayers.single.text, 'Caption');
+      expect(await capture(p), 89);
+      await p.seek(const Duration(milliseconds: 500));
+      expect(await capture(p), 74);
+      expect(p.sourcePosition, const Duration(microseconds: 2466667));
+      expect(trimmed, isEmpty);
+      p.returnToSource(p.sourcePosition);
+      expect(p.edited, isFalse);
+      expect(p.isPlaying, isFalse);
+      expect(await capture(p), 74);
+      expect(trimmed.last, const Duration(microseconds: 2466667));
+      await p.seek(p.duration);
+      expect(p.position, p.duration);
+      expect(await capture(p), 239);
+      await p.play();
+      await p.pause();
+      expect(await capture(p), 0);
+    },
+  );
+
+  test('gallery reopens at the first frame with bounded resolution and releases the file', () async {
+    final p = player(refine: false);
+    final copy = await File(source.path).copy('${work.path}/gallery.mp4');
+    for (var i = 0; i < 2; i++) {
+      await p.open(copy.path, play: false, loop: true);
+      await p.firstFrame.timeout(const Duration(seconds: 5));
+      expect(p.isPlaying, isFalse);
+      expect(await capture(p, width: 80), 0);
+      await p.seek(const Duration(seconds: 4));
+      expect(await capture(p, width: 80), 120);
+      await p.play();
+      await p.seek(p.duration);
+      expect(p.isPlaying, isTrue);
+      expect(p.position, Duration.zero);
+      await p.stop();
+    }
+    await copy.delete();
+  });
 
   test(
     'an unavailable adapter selects software and preserves the seek',
@@ -489,6 +587,22 @@ void _cases() {
             expected: 39,
             reverse: ms < 1550,
           );
+        }
+      }
+    },
+  );
+
+  test(
+    'transport stream seeks recover the first GOP and the final B frames',
+    () async {
+      final file = '${work.path}/numbered.ts';
+      await _generate(['-i', source.path, '-c:v', 'copy', file]);
+      final video = await engine.probe(file);
+      for (final adapter in <int?>[null, if (_gpu) 0]) {
+        final decoder = open(video, adapter: adapter);
+        decoder.resize(PreviewFormat(video, cacheBytes: 13 * 160 * 96 * 4));
+        for (final i in [0, 1, 179, 230, 239, 3, 4, 65, 12, 0]) {
+          await _verifyFrame(decoder, i, reverse: i == 179 || i == 12);
         }
       }
     },

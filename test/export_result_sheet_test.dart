@@ -191,6 +191,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a failed preview keeps the completed export available', (
+    tester,
+  ) async {
+    final task = _TestEncodeTask();
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: const ExportPlan(
+        width: 1920,
+        height: 1080,
+        frameRate: 60,
+        videoBitRate: 5200000,
+        audioBitRate: 128000,
+      ),
+      startEncoding: (_) => task,
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(),
+      ),
+    );
+    final context = tester.element(find.byType(Scaffold));
+    final dialog = showExportSheet(context, session: session);
+    final encoding = session.start();
+    task.completion.complete(File('exported.mp4'));
+    await encoding;
+    // Simulate an inaccessible runtime without invoking external tools.
+    await IOOverrides.runZoned(
+      () => tester.pumpAndSettle(),
+      createFile: (path) => throw FileSystemException('Unavailable', path),
+    );
+    expect(find.text('Export complete'), findsOneWidget);
+    expect(find.text('exported.mp4'), findsOneWidget);
+    expect(
+      find.text('The exported video could not be played here.'),
+      findsOneWidget,
+    );
+    expect(find.text('Show in File Explorer'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await dialog, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   _gpuProgressTest();
 }
 

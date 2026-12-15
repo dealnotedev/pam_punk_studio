@@ -24,6 +24,7 @@ final class TimePreview {
     required this.onError,
     required VoidCallback onAudioError,
     this.useHardware = true,
+    this.refineOnPause = true,
     this.onPressure,
   }) : _audio = LiveAudio(onUnavailable: onAudioError);
 
@@ -33,6 +34,7 @@ final class TimePreview {
   final _playing = StreamController<bool>.broadcast();
   final image = ValueNotifier<ui.Image?>(null);
   final bool useHardware;
+  final bool refineOnPause;
   final ValueChanged<bool>? onPressure;
   int? _longEdge = 960;
   int _cacheBytes = 192 << 20;
@@ -49,7 +51,7 @@ final class TimePreview {
 
   PreviewFormat _format(VideoInfo video) => PreviewFormat(
     video,
-    longEdge: active && !_running ? null : _longEdge,
+    longEdge: refineOnPause && active && !_running ? null : _longEdge,
     cacheBytes: _cacheBytes,
   );
 
@@ -87,7 +89,7 @@ final class TimePreview {
   double _rate = 1, _volume = 100;
   Duration _anchor = Duration.zero;
   Duration _position = Duration.zero;
-  bool _disposed = false, _running = false;
+  bool _disposed = false, _running = false, _loop = false;
   bool _drawing = false, _first = false;
   Future<void>? _pendingDraw;
   int _revision = 0, _output = -1, _displayed = -1;
@@ -97,7 +99,17 @@ final class TimePreview {
   bool get playing => _running;
   bool get completed => active && _position >= clock!.duration;
   // At EOF keep the last frame's overlays visible while the player is paused.
-  Duration get position => completed ? _clock!.timeAt(_output) : _position;
+  Duration get position =>
+      completed && clock!.plan != null ? _clock!.timeAt(_output) : _position;
+
+  /// In a reverse pass the continuous edit cursor lies just before the next
+  /// frame. Return the actual sampled frame when switching back to the source.
+  Duration sourcePositionAt(Duration output) {
+    final clock = _clock;
+    if (clock == null || clock.map.plan == null) return output;
+    return clock.timeAt(clock.sample(clock.indexAt(output)).index);
+  }
+
   Stream<Duration> get positions => _positions.stream;
   Stream<bool> get playback => _playing.stream;
   TimeMap? get clock => _clock?.map;
@@ -111,7 +123,7 @@ final class TimePreview {
   }) {
     if (_disposed) return;
     if (video != _video) {
-      unawaited(clear());
+      if (_video != null) unawaited(clear());
       _video = video;
     }
     final decoder = _decoder ??= FrameDecoder(
@@ -124,7 +136,7 @@ final class TimePreview {
       _resize(redraw: false);
       decoder.warm(position);
     }
-    _audio.prepare(video: video, ffmpeg: ffmpeg, sourcePosition: position);
+    _audio.prepare(video: video, ffmpeg: ffmpeg);
   }
 
   void show({
@@ -137,6 +149,8 @@ final class TimePreview {
     required double rate,
     required double volume,
     bool adjust = false,
+    bool play = true,
+    bool loop = false,
   }) {
     if (_disposed) return;
     prepare(
@@ -150,12 +164,13 @@ final class TimePreview {
     final continuing = adjust && previous != null && !completed;
     final start = continuing ? next.remapFrom(previous, _elapsed) : position;
     _clock = next;
+    _loop = loop;
     _rate = rate;
     _volume = volume;
     update(layers, sources, force: true);
     _start(
       start,
-      play: !continuing || playing,
+      play: continuing ? playing : play,
       waitForFrame: !continuing || _first,
     );
     onChanged();
@@ -193,7 +208,19 @@ final class TimePreview {
 
   void _start(Duration from, {required bool play, bool waitForFrame = true}) {
     final duration = clock!.duration;
-    _anchor = from < Duration.zero || from >= duration ? Duration.zero : from;
+    _anchor = from.isNegative
+        ? Duration.zero
+        : from > duration
+        ? duration
+        : from;
+    if (_anchor == duration) {
+      if (play && _loop) {
+        _anchor = Duration.zero;
+      } else {
+        play = false;
+      }
+    }
+    if (_ticker.isActive) _ticker.stop();
     _watch
       ..stop()
       ..reset();
@@ -205,8 +232,13 @@ final class TimePreview {
     _resetSamples();
     _playing.add(play);
     _audio.reset();
+    if (_first && play) _prime(_anchor);
     _render(_anchor);
     if (!_first && _running) _begin();
+  }
+
+  void _prime(Duration position) {
+    _audio.prime(position: position, rate: _rate, volume: _volume);
   }
 
   void _begin() {
@@ -240,12 +272,22 @@ final class TimePreview {
       _resize();
       _resetSamples();
       _playing.add(true);
-      if (!_first) _begin();
+      if (_first) {
+        _prime(_position);
+      } else {
+        _begin();
+      }
     }
   }
 
   void _pause({bool redraw = true}) {
     if (_ticker.isActive) _ticker.stop();
+    // A ticker may land partway through a frame. Anchor stepping, overlays
+    // and copying to the image's timestamp, preserving explicit paused seeks.
+    if (redraw && _watch.isRunning && !completed && _output >= 0) {
+      _position = _anchor = _clock!.timeAt(_output);
+      _watch.reset();
+    }
     _watch.stop();
     if (_running) _playing.add(false);
     _running = false;
@@ -259,6 +301,10 @@ final class TimePreview {
     if (!active || _first || !_running) return;
     final time = _elapsed;
     if (time >= clock!.duration) {
+      if (_loop) {
+        _start(Duration.zero, play: true);
+        return;
+      }
       _render(clock!.duration);
       _pause();
       return;
@@ -271,10 +317,8 @@ final class TimePreview {
     // Count missed deadlines once, even when several source frames are
     // intentionally skipped by a fast pass or repeated during a hold.
     if (_output != before) {
-      final steps = ((_output - before) / math.max(1, _rate)).round().clamp(
-        1,
-        60,
-      );
+      final cadence = math.max(1, _rate * _clock!.fps / 60);
+      final steps = ((_output - before) / cadence).round().clamp(1, 60);
       _wanted += steps;
       _busy += steps - 1;
       if (decoding && _target!.index != _displayed) _busy++;
@@ -289,9 +333,11 @@ final class TimePreview {
     final clock = _clock!;
     _position = time;
     final output = clock.indexAt(time);
+    final atSourceEnd = completed && clock.map.plan == null;
+    if (atSourceEnd) _positions.add(time);
     if (output == _output) return;
     _output = output;
-    _positions.add(clock.timeAt(output));
+    if (!atSourceEnd) _positions.add(clock.timeAt(output));
     _target = clock.sample(output);
     _request();
   }
@@ -441,6 +487,7 @@ final class TimePreview {
     _revision++;
     _pause(redraw: false);
     _clock = null;
+    _position = Duration.zero;
     _target = null;
     _layers = _sounds = const [];
     _displayed = -1;

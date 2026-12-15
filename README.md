@@ -156,7 +156,7 @@ The service processes your caption and settings and keeps encrypted account cred
 
 ## Build
 
-Install Flutter with Windows support and Visual Studio with the **Desktop development with C++** workload. The first Windows x64 build downloads the native video player libraries and builds the project's FFmpeg 9.1 profile with a temporary MSYS2 toolchain. Allow 3 GB of temporary disk space. Subsequent builds reuse the cached runtime.
+Install Flutter with Windows support and Visual Studio with the **Desktop development with C++** workload. The first Windows x64 build compiles the project's FFmpeg 9.1 profile and native video decoder with a temporary MSYS2 toolchain. Allow 3 GB of temporary disk space. Subsequent builds reuse the cached runtime.
 
 ```powershell
 flutter pub get
@@ -166,6 +166,6 @@ flutter build windows --release
 
 These direct Flutter commands build the editor with local export only. The [Windows packaging script](tools/build_release.ps1) enables TikTok using the public HTTPS origin of the [Production service](backend/README.md#hosted-production).
 
-Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data` and `ffmpeg` folders beside it. The app uses the bundled `ffmpeg.exe` and `ffprobe.exe` from `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
+Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data` and `ffmpeg` folders beside it. The gallery, editor and export window share [one player](lib/src/editor/source_player.dart). Its native decoder, `pam_preview.dll`, uses the same FFmpeg libraries as the bundled `ffmpeg.exe` and `ffprobe.exe` in `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
 
 See the [FFmpeg build notes](https://github.com/dealnotedev/pam_punk_studio/blob/master/docs/ffmpeg-build-research.md) for runtime features and distribution requirements. To package the app with its updater, follow the [Windows release guide](https://github.com/dealnotedev/pam_punk_studio/blob/master/docs/windows-releases.md).

@@ -8,22 +8,15 @@ import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
-  test(
-    'missing audio output keeps the video and effects preview active',
-    () async {
-      final playback = _FakePlayback();
-      final model = _editor(playback);
-      await model.loadClip('clip.mp4');
-      playback.errorsController.add(
-        'Could not open/initialize audio device -> no sound.',
-      );
-      await Future<void>.delayed(Duration.zero);
-      expect(model.state.current.previewError, isNull);
-      playback.errorsController.add('Video decoder failed');
-      await Future<void>.delayed(Duration.zero);
-      expect(model.state.current.previewError, 'Video decoder failed');
-    },
-  );
+  test('a fatal video decoder error disables preview for this clip', () async {
+    final playback = _FakePlayback();
+    final model = _editor(playback);
+    await model.loadClip('clip.mp4');
+    expect(model.state.current.previewError, isNull);
+    playback.errorsController.add('Video decoder failed');
+    await Future<void>.delayed(Duration.zero);
+    expect(model.state.current.previewError, 'Video decoder failed');
+  });
 
   test('trim clamps both handles and keeps a minimum selection', () async {
     final model = _editor(_FakePlayback());
@@ -754,8 +747,10 @@ final class _FakePlayback implements EditorPlayback {
   Object? openError;
   double rate = 1;
 
-  @override
   Duration position = Duration.zero;
+
+  @override
+  Duration get sourcePosition => position;
 
   @override
   Stream<Duration> get positions => _positions.stream;
@@ -777,8 +772,8 @@ final class _FakePlayback implements EditorPlayback {
   }
 
   @override
-  Future<void> open(String path) async {
-    openedPaths.add(path);
+  Future<void> openVideo(VideoInfo video) async {
+    openedPaths.add(video.path);
     if (openError case final error?) throw error;
     position = Duration.zero;
     isPlaying = true;

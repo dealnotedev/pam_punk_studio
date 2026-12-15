@@ -37,7 +37,7 @@ dart tools/studio_lab/fun/fun_lab.dart --check
 node --check tools/studio_lab/export.mjs
 ```
 
-The recorded suite passed 417 tests. One opt-in [Windows credential store test](../../test/windows_tiktok_session_store_test.dart) was skipped. The optional headless media clock check has a documented native teardown issue. Read the [clock limitations](../../docs/studio-timeline-lab.md#playback-clock) before enabling that separate probe.
+The recorded suite passed 417 tests. One opt-in [Windows credential store test](../../test/windows_tiktok_session_store_test.dart) was skipped. Add `--clock` to the [timeline probe](../../docs/studio-timeline-lab.md#playback-clock) to compare decoded source timestamps with the export grid and check editor frame steps in both directions.
 
 ## Repeat the benchmarks
 

@@ -46,7 +46,7 @@ final class LivePcm {
   void prepare({
     required VideoInfo video,
     required String ffmpeg,
-    required Duration sourcePosition,
+    Duration? sourcePosition,
   }) {
     if (_video != video || _ffmpeg != ffmpeg) {
       unawaited(clear());
@@ -54,7 +54,7 @@ final class LivePcm {
       _ffmpeg = ffmpeg;
       _length = video.hasAudio ? audioFrame(video.duration) : 0;
     }
-    if (hasAudio) {
+    if (hasAudio && sourcePosition != null) {
       request([audioFrame(sourcePosition).clamp(0, _length - 1)]);
     }
   }

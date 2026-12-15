@@ -18,6 +18,8 @@ final class FrameGrid {
   final int _ticks;
   final int _periodUs;
 
+  double get fps => _ticks * Duration.microsecondsPerSecond / _periodUs;
+
   int ptsUs(int frame) => (frame * _periodUs + _ticks ~/ 2) ~/ _ticks;
 
   // Matches the measured output of the editor's -t and fps filters.
@@ -28,7 +30,8 @@ final class FrameGrid {
   int previewFrame(int elapsedUs, int durationUs, {bool fromPlayer = false}) {
     final count = frameCount(durationUs);
     if (count < 1) throw StateError('Selection contains no video frame');
-    // media_kit truncates the floating-point player position to microseconds.
+    // The historical clock check also covers timestamps truncated to whole
+    // microseconds. Decoded timestamps and exact seeks use strict boundaries.
     final t = (elapsedUs + (fromPlayer ? 1 : 0)).clamp(0, durationUs);
     final candidate = frameCount(t);
     final index = ptsUs(candidate) > t ? candidate - 1 : candidate;

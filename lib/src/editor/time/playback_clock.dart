@@ -12,8 +12,10 @@ final class PlaybackClock {
 
   int _grid(Duration t) => (t.inMicroseconds * fps / 1000000).round();
 
+  // timeAt rounds to the closest microsecond. Allow that rounding error at
+  // any frame rate without mapping the last microsecond of a pass past it.
   int indexAt(Duration position) =>
-      (position.inMicroseconds * fps / 1000000 + .00005).floor().clamp(
+      ((position.inMicroseconds + .5) * fps / 1000000).floor().clamp(
         0,
         math.max(0, _grid(map.duration) - 1),
       );

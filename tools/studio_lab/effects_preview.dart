@@ -1,16 +1,15 @@
 // Windows release harness for the same native video texture and GPU filter
 // used by the editor. Run via build_lab.ps1 -Effects.
 import 'dart:convert';
-import 'dart:io';
 import 'dart:developer' show Timeline;
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_frame.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_preview.dart';
+import 'package:pam_punk_studio/src/editor/source_player.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_export.dart';
 import 'package:window_manager/window_manager.dart';
@@ -33,7 +32,6 @@ Future<void> main() async {
   try {
     final binding = WidgetsFlutterBinding.ensureInitialized();
     FlutterError.onError = (error) => throw error.exception;
-    MediaKit.ensureInitialized();
     await windowManager.ensureInitialized();
     await windowManager.setPosition(const Offset(-5000, -3000));
     await windowManager.setSize(const Size(1960, 1150));
@@ -41,11 +39,12 @@ Future<void> main() async {
       throw UnsupportedError('This renderer cannot run shader image filters.');
     }
     await EffectShader.program;
-    final player = Player();
-    final controller = VideoController(player);
+    // Hold the source texture at its original size for both viewport sizes.
+    final player = SourcePlayer()
+      ..configure(longEdge: null, cacheBytes: 192 << 20);
     final scene = ValueNotifier((width: 1280, name: 'baseline'));
     final scale = binding.platformDispatcher.views.first.devicePixelRatio;
-    final video = Video(controller: controller, controls: NoVideoControls);
+    final video = player.buildVideo();
     final key = GlobalKey();
     runApp(
       Directionality(
@@ -70,11 +69,9 @@ Future<void> main() async {
                 width: mode.width / scale,
                 height: mode.width * 9 / 16 / scale,
                 child: StreamBuilder<Duration>(
-                  stream: player.stream.position,
+                  stream: player.positions,
                   builder: (context, snapshot) => EffectPreview(
-                    frame: track?.sample(
-                      snapshot.data ?? player.state.position,
-                    ),
+                    frame: track?.sample(snapshot.data ?? player.position),
                     child: ClipRect(child: video),
                   ),
                 ),
@@ -89,8 +86,8 @@ Future<void> main() async {
     final input = File('source.mp4');
     if (!input.existsSync()) throw StateError('Missing source.mp4');
     await player.setVolume(0);
-    await player.open(Media(input.absolute.path), play: false);
-    await Future<void>.delayed(const Duration(seconds: 1));
+    await player.open(input.absolute.path, play: false);
+    await player.firstFrame.timeout(const Duration(seconds: 10));
     for (final width in [1280, 1920]) {
       for (final name in scenarios.keys) {
         scene.value = (width: width, name: name);
@@ -103,12 +100,12 @@ Future<void> main() async {
           throw StateError('Unexpected viewport $size');
         }
         var updates = 0;
-        final sub = player.stream.position.listen((_) => updates++);
-        final start = player.state.position;
+        final sub = player.positions.listen((_) => updates++);
+        final start = player.position;
         final begin = Timeline.now;
         await Future<void>.delayed(const Duration(milliseconds: 3000));
         final end = Timeline.now;
-        final elapsed = player.state.position - start;
+        final elapsed = player.position - start;
         await sub.cancel();
         await player.pause();
         // Release builds deliver FrameTiming in batches.
@@ -117,7 +114,7 @@ Future<void> main() async {
           final ts = t.timestampInMicroseconds(ui.FramePhase.buildStart);
           return ts >= begin && ts < end;
         }).toList();
-        if (samples.isEmpty || elapsed.inMilliseconds < 2500) {
+        if (samples.isEmpty || updates == 0 || elapsed.inMilliseconds < 2500) {
           throw StateError(
             'No live frames at $width $name (${timings.length}, $elapsed, $updates)',
           );
@@ -131,6 +128,7 @@ Future<void> main() async {
             values[((values.length - 1) * q).round()];
         results.add({
           'case': name,
+          'backend': player.backend,
           'width': width,
           'frames': samples.length,
           'positionUpdates': updates,

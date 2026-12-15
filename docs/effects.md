@@ -23,26 +23,28 @@ Effects change the picture without moving the audio or changing the clip length.
 
 ## Windows playback measurements
 
-Measured on December 15, 2026 on an Intel Core i7-13700K and GeForce RTX 4080 with driver 621.14. The release executable used Flutter Impeller OpenGL ES and the editor's media_kit video texture. The input was a 1920 × 1080, 60 fps H.264 test pattern. Each case ran for three seconds after 800 ms of warm-up. The smaller viewport scales the same source to 1280 × 720.
+On December 15, 2026 the Windows release harness ran on an Intel Core i7-13700K and GeForce RTX 4080 with driver 621.14. All eight cases used the editor's [SourcePlayer](../lib/src/editor/source_player.dart) with D3D11VA decoding and Flutter Impeller OpenGL ES. The silent H.264 test pattern was 1920 × 1080 at 60 fps. Both viewports used the same full-size texture. Each case ran once for three seconds after 800 ms of warm-up.
 
-| Viewport | Effect | Flutter frames | Raster median | Raster p95 | Build p95 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 720p | None | 180 | 0.481 ms | 0.619 ms | 0.040 ms |
-| 720p | Black & White | 180 | 0.569 ms | 0.698 ms | 0.045 ms |
-| 720p | Smooth Zoom | 180 | 0.548 ms | 0.722 ms | 0.045 ms |
-| 720p | Four combined | 180 | 0.543 ms | 0.694 ms | 0.044 ms |
-| 1080p | None | 180 | 0.571 ms | 1.028 ms | 0.057 ms |
-| 1080p | Black & White | 180 | 0.975 ms | 1.330 ms | 0.069 ms |
-| 1080p | Smooth Zoom | 181 | 0.800 ms | 1.175 ms | 0.076 ms |
-| 1080p | Four combined | 181 | 0.568 ms | 0.812 ms | 0.053 ms |
+| Viewport | Effect | Flutter frames | Position updates | Raster median | Raster p95 | Build p95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 720p | None | 432 | 180 | 0.484 ms | 0.622 ms | 0.070 ms |
+| 720p | Black & White | 433 | 181 | 0.690 ms | 0.950 ms | 0.087 ms |
+| 720p | Smooth Zoom | 432 | 180 | 0.551 ms | 0.723 ms | 0.076 ms |
+| 720p | Four combined | 432 | 180 | 0.518 ms | 0.752 ms | 0.102 ms |
+| 1080p | None | 432 | 180 | 0.355 ms | 0.440 ms | 0.040 ms |
+| 1080p | Black & White | 432 | 180 | 0.565 ms | 0.769 ms | 0.076 ms |
+| 1080p | Smooth Zoom | 432 | 180 | 0.496 ms | 0.697 ms | 0.074 ms |
+| 1080p | Four combined | 432 | 180 | 1.028 ms | 1.296 ms | 0.135 ms |
 
-The combined case used Smooth Zoom, Shake, RGB Split and Neon Glow at their default intensities. Each case reported 180 player position updates and three seconds of source progress. No measured Flutter raster duration exceeded 16.67 ms. These timings describe Flutter's work on an offscreen window. They exclude time spent waiting for display scanout and do not measure GPU execution directly, dropped decoder frames, gallery activity or the rest of the editor. Small differences within a millisecond can reflect scheduling and clock variation. Test on slower graphics hardware before setting a minimum specification.
+The combined case used Smooth Zoom, Shake, RGB Split and Neon Glow at their default intensities. The player advanced by about three seconds in every case. Flutter drew about 144 frames per second while the playhead advanced about 60 times per second. Multiple Flutter frames can show the same source image. No measured Flutter raster duration exceeded 16.67 ms.
+
+These timings describe Flutter's work on an offscreen window. They exclude display scanout and do not measure GPU execution directly, dropped decoder frames, audio synchronization, gallery activity or the rest of the editor. Small differences can reflect scheduling and clock variation. Test on slower graphics hardware before setting a minimum specification.
 
 [Export measurements](effects-export-benchmark.md) cover wall time, hardware encoding, x265 and the difference between a brief pulse and a continuous combination.
 
 ## Picture and timing checks
 
-On the same machine, the 19 rendered reference frames and their lossless exports differed by **0.358 sample levels out of 255** on average. The highest per-effect mean absolute error was 0.708 for Comic Book. Negative and Screen Flip matched exactly in this test. Each effect was sampled once on a high-contrast test pattern. These numbers do not describe the additional losses of a delivery encode.
+The new harness generated 19 distinct 640 × 360 shader PNGs. Each matched the SHA-256 digest of its earlier reference on the same synthetic input. In the original lossless export comparison, the reference frames and their exports differed by **0.358 sample levels out of 255** on average. The highest per-effect mean absolute error was 0.708 for Comic Book. Negative and Screen Flip matched exactly in this test. Each effect was sampled once on a high-contrast test pattern. These numbers do not describe the additional losses of a delivery encode.
 
 The editor also exported a six-second 360 × 640 clip with eight timed effects, a comic caption, an animated sticker and mono sound. Independent decoding verified all 180 video frames and a six-second AAC track. Separate integration tests verified individual frame boundaries on a two-pass landscape encode and a 29.97 fps vertical crop with overlapping text and an animated GIF.
 

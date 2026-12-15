@@ -13,4 +13,6 @@ Updates replace the contents of the installation folder with the paths in `updat
 
 If an update is interrupted, run `updater\pam_punk_studio_updater.exe` from the installation folder to recover it.
 
-The packaging script uses the files installed by the current Windows build, including FFmpeg's build and license notices. See the [FFmpeg build notes](ffmpeg-build-research.md) for distribution requirements.
+The [packaging script](../tools/build_release.ps1) reads the current CMake install manifest. Both archives include `ffmpeg/bin/ffmpeg.exe`, `ffmpeg/bin/ffprobe.exe`, `ffmpeg/bin/pam_preview.dll`, their shared libraries, `ffmpeg/BUILD-MANIFEST.txt` and `ffmpeg/licenses/`. See the [FFmpeg build notes](ffmpeg-build-research.md) for distribution requirements.
+
+For the first release with the shared preview decoder, check that both archives omit the former video plugins, `libmpv-2.dll`, its notices and the plugin's ANGLE libraries. The [updater](../updater/lib/core/installation.dart) removes those files when it replaces the old installation. For a manual upgrade, extract `Release.zip` into an empty folder to avoid keeping old DLLs. Test gallery playback, editing with audio and playback of a finished export from the extracted folder.

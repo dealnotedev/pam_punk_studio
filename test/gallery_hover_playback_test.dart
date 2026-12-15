@@ -28,7 +28,9 @@ void main() {
   ) async {
     final session = _FakeHoverSession();
     final firstOpen = Completer<void>();
+    final firstFrame = Completer<void>();
     session.openGate = firstOpen;
+    session.frame = firstFrame.future;
     var sessions = 0;
     final preview = GalleryHoverPlayback.withSession(() {
       sessions++;
@@ -53,7 +55,7 @@ void main() {
     ]);
     expect(sessions, 1);
     expect(preview.visiblePath.value, isNull);
-    session.positions.add(const Duration(milliseconds: 16));
+    firstFrame.complete();
     await tester.pump();
     expect(preview.visiblePath.value, 'second.mp4');
 
@@ -67,6 +69,47 @@ void main() {
     preview.dispose();
     await tester.pump();
     expect(session.calls.last, 'dispose');
+  });
+
+  testWidgets('each open waits for its own frame, even at position zero', (
+    tester,
+  ) async {
+    final session = _FakeHoverSession();
+    final preview = GalleryHoverPlayback.withSession(() => session);
+    preview.enter('first.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(preview.visiblePath.value, 'first.mp4');
+    expect(preview.progress.value.position, Duration.zero);
+
+    final nextFrame = Completer<void>();
+    session.frame = nextFrame.future;
+    preview.enter('second.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    session.positions.add(const Duration(milliseconds: 16));
+    await tester.pump();
+    expect(preview.visiblePath.value, isNull);
+    nextFrame.complete();
+    await tester.pump();
+    expect(preview.visiblePath.value, 'second.mp4');
+    preview.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('a stalled first frame stops playback and keeps the cover', (
+    tester,
+  ) async {
+    final frame = Completer<void>();
+    final session = _FakeHoverSession()..frame = frame.future;
+    final preview = GalleryHoverPlayback.withSession(() => session);
+    preview.enter('video.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(seconds: 5));
+    expect(session.calls.last, 'stop');
+    frame.complete();
+    await tester.pump();
+    expect(preview.visiblePath.value, isNull);
+    preview.dispose();
+    await tester.pump();
   });
 
   testWidgets('a frame that arrives after leaving cannot replace the cover', (

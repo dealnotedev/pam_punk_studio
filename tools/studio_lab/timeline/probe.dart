@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:media_kit/media_kit.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
+import 'package:pam_punk_studio/src/media/frame_grid.dart' as media;
 
 import 'scene.dart';
 
@@ -33,6 +34,24 @@ void encode(List<String> args, String output) {
   ]);
 }
 
+List<Duration> timestamps(String path) {
+  final probe = jsonDecode(
+    run('ffprobe', [
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'frame=pts_time',
+      '-of',
+      'json',
+      path,
+    ]),
+  );
+  return [
+    for (final frame in probe['frames'] as List)
+      Duration(microseconds: (double.parse(frame['pts_time']) * 1e6).round()),
+  ];
+}
+
 void checkTrim(String source, String clip) {
   for (final (rate, durations) in [
     ('60000/1001', [1001000, 1009341, 1009342]),
@@ -56,69 +75,48 @@ void checkTrim(String source, String clip) {
         '-fps_mode',
         'cfr',
       ], clip);
-      final probe = jsonDecode(
-        run('ffprobe', [
-          '-show_entries',
-          'frame=pts_time',
-          '-of',
-          'json',
-          clip,
-        ]),
-      );
-      final frames = probe['frames'] as List;
+      final frames = timestamps(clip);
       if (frames.length != grid.frameCount(us)) {
         throw StateError('Frame count mismatch at $rate for $us us');
       }
-      for (final (i, frame) in frames.indexed) {
-        final pts = (double.parse(frame['pts_time']) * 1e6).round();
-        if (pts != grid.ptsUs(i)) throw StateError('Unexpected PTS $pts');
+      for (final (i, pts) in frames.indexed) {
+        if (pts.inMicroseconds != grid.ptsUs(i)) {
+          throw StateError('Unexpected PTS $pts');
+        }
       }
       stdout.writeln('PASS $rate $us us → ${frames.length} frame timestamps');
     }
   }
 }
 
-Future<void> cadence(Player player, String source, String rate) async {
-  // No video surface or audio. Measure Dart notifications, not display vsync.
-  final watch = Stopwatch()..start();
-  final events = <({int media, int wall})>[];
-  final positions = player.stream.position.listen((p) {
-    events.add((media: p.inMicroseconds, wall: watch.elapsedMicroseconds));
-  });
-  try {
-    final done = player.stream.completed.firstWhere((done) => done);
-    await player.open(Media(File(source).absolute.path));
-    await done.timeout(const Duration(seconds: 10));
-  } finally {
-    await positions.cancel();
-    await player.stop();
-  }
+// Exercise timestamp conversion in the production timeline and export grid
+// without requiring a Flutter surface or measuring wall-clock playback.
+void checkClock(String source, String rate) {
+  const duration = Duration(seconds: 3);
   final grid = FrameGrid(rate);
-  // Discard startup and EOF notifications.
-  events.removeWhere((e) => e.media < 250000 || e.media >= 2750000);
-  if (events.length < 2) throw StateError('No media clock samples');
-  final intervals = <int>[];
-  var shifted = 0;
-  var corrected = 0;
-  for (final (i, event) in events.indexed) {
-    if (i > 0) intervals.add(event.wall - events[i - 1].wall);
-    final nearest = grid.frameCount(event.media);
-    if (grid.previewFrame(event.media, 3000000) != nearest) shifted++;
-    if (grid.previewFrame(event.media, 3000000, fromPlayer: true) != nearest) {
-      corrected++;
+  final output = media.FrameGrid(Duration.zero, duration, grid.fps);
+  final frames = timestamps(source);
+  if (frames.length != output.count) {
+    throw StateError('Source frame count mismatch at $rate');
+  }
+  for (final (i, pts) in frames.indexed) {
+    if (output.time(i) != pts ||
+        output.boundary(pts) != i ||
+        grid.previewFrame(pts.inMicroseconds, duration.inMicroseconds) != i) {
+      throw StateError('Frame boundary mismatch at $rate frame $i ($pts)');
+    }
+    if (i > 0 &&
+        (stepTimelineFrame(frames[i - 1], grid.fps, 1) != pts ||
+            stepTimelineFrame(pts, grid.fps, -1) != frames[i - 1])) {
+      throw StateError('Frame step mismatch at $rate frame $i ($pts)');
     }
   }
-  intervals.sort();
-  int percentile(double p) => intervals[((intervals.length - 1) * p).round()];
   stdout.writeln(
-    '$rate ${events.length} position events, '
-    'wall gaps p50/p95/max (us) ${percentile(.5)}/${percentile(.95)}/'
-    '${intervals.last}, differences from nearest tick '
-    'floor=$shifted, floor with 1 us tolerance=$corrected',
+    'PASS $rate ${frames.length} source timestamps, boundaries and frame steps',
   );
 }
 
-Future<void> main(List<String> args) async {
+void main(List<String> args) {
   final root = Directory('build/studio_lab/timeline')
     ..createSync(recursive: true);
   final dir = root.createTempSync('probe-');
@@ -132,32 +130,12 @@ Future<void> main(List<String> args) async {
     generate('60000/1001');
     checkTrim(source.path, clip.path);
     if (!args.contains('--clock')) return;
-    MediaKit.ensureInitialized(
-      libmpv: File('$release/libmpv-2.dll').absolute.path,
-    );
-    final player = Player(
-      configuration: const PlayerConfiguration(vo: 'null', muted: true),
-    );
-    try {
-      // media_kit disables video until a VideoController is attached.
-      await (player.platform as NativePlayer).setProperty('vid', 'auto');
-      await cadence(player, source.path, '60000/1001');
-      generate('30000/1001');
-      await cadence(player, source.path, '30000/1001');
-    } finally {
-      await player.dispose();
-    }
+    checkClock(source.path, '60000/1001');
+    generate('30000/1001');
+    checkClock(source.path, '30000/1001');
   } finally {
     if (source.existsSync()) source.deleteSync();
     if (clip.existsSync()) clip.deleteSync();
     dir.deleteSync();
   }
-  // The headless DLL crashed on the delayed native destructor, five seconds
-  // after dispose. This standalone process only checks the position stream.
-  // Let Windows reclaim the DLL after all checks and cleanup have succeeded.
-  stdout.writeln(
-    'Headless clock probe complete. Delayed native teardown excluded.',
-  );
-  await stdout.flush();
-  exit(0);
 }

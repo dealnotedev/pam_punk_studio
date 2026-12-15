@@ -4,8 +4,6 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -17,7 +15,7 @@ import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
-import '../media/preview_errors.dart';
+import '../editor/source_player.dart';
 import '../media/video_engine.dart' show VideoFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
@@ -437,8 +435,8 @@ class _ExportPreviewState extends State<_ExportPreview> {
   static const _overlay = Color(0xDC15132D);
   static const _foreground = Color(0xFFF5F4FF);
 
-  late final Player _player;
-  late final VideoController _controller;
+  final _player = SourcePlayer(refineOnPause: false)
+    ..configure(longEdge: 1280, cacheBytes: 64 << 20);
   late final StreamSubscription<String> _playerErrors;
   double _lastAudibleVolume = 100;
   bool _previewFailed = false;
@@ -446,11 +444,7 @@ class _ExportPreviewState extends State<_ExportPreview> {
   @override
   void initState() {
     super.initState();
-    _player = Player();
-    _controller = VideoController(_player);
-    _playerErrors = _player.stream.error.listen((error) {
-      if (!isAudioOutputUnavailable(error)) _previewUnavailable();
-    });
+    _playerErrors = _player.errors.listen((_) => _previewUnavailable());
     unawaited(_openPreview());
   }
 
@@ -463,7 +457,7 @@ class _ExportPreviewState extends State<_ExportPreview> {
 
   Future<void> _openPreview() async {
     try {
-      await _player.open(Media(widget.output.path), play: false);
+      await _player.open(widget.output.path, play: false);
     } catch (_) {
       _previewUnavailable();
     }
@@ -481,13 +475,13 @@ class _ExportPreviewState extends State<_ExportPreview> {
   }
 
   void _toggleMute() {
-    _setVolume(_player.state.volume == 0 ? _lastAudibleVolume : 0);
+    _setVolume(_player.volume == 0 ? _lastAudibleVolume : 0);
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
       final delta = event.scrollDelta.dy < 0 ? 5 : -5;
-      _setVolume((_player.state.volume + delta).clamp(0.0, 100.0));
+      _setVolume((_player.volume + delta).clamp(0.0, 100.0));
     }
   }
 
@@ -502,16 +496,16 @@ class _ExportPreviewState extends State<_ExportPreview> {
     }
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): _player.playOrPause,
+        const SingleActivator(LogicalKeyboardKey.space): _player.toggle,
       },
       child: Focus(
         autofocus: true,
         child: StreamBuilder<Duration>(
-          stream: _player.stream.duration,
-          initialData: _player.state.duration,
+          stream: _player.durations,
+          initialData: _player.duration,
           builder: (context, durationSnapshot) => StreamBuilder<Duration>(
-            stream: _player.stream.position,
-            initialData: _player.state.position,
+            stream: _player.positions,
+            initialData: _player.position,
             builder: (context, positionSnapshot) {
               final duration = durationSnapshot.data ?? Duration.zero;
               final position = positionSnapshot.data ?? Duration.zero;
@@ -566,16 +560,13 @@ class _ExportPreviewState extends State<_ExportPreview> {
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 excludeFromSemantics: true,
-                onTap: _player.playOrPause,
-                child: Video(
-                  controller: _controller,
-                  controls: NoVideoControls,
-                ),
+                onTap: _player.toggle,
+                child: _player.buildVideo(),
               ),
               Center(
                 child: StreamBuilder<bool>(
-                  stream: _player.stream.playing,
-                  initialData: _player.state.playing,
+                  stream: _player.playback,
+                  initialData: _player.isPlaying,
                   builder: (context, snapshot) {
                     final playing = snapshot.data ?? false;
                     return RippleIcon(
@@ -584,7 +575,7 @@ class _ExportPreviewState extends State<_ExportPreview> {
                       background: _overlay,
                       borderRadius: BorderRadius.circular(12),
                       hoverColor: _foreground.withValues(alpha: 0.16),
-                      onTap: _player.playOrPause,
+                      onTap: _player.toggle,
                       iconWidget: PunkIcon(
                         playing ? PunkGlyph.pause : PunkGlyph.play,
                         color: _foreground,
@@ -606,10 +597,10 @@ class _ExportPreviewState extends State<_ExportPreview> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: StreamBuilder<double>(
-                      stream: _player.stream.volume,
-                      initialData: _player.state.volume,
+                      stream: _player.volumes,
+                      initialData: _player.volume,
                       builder: (context, snapshot) => PreviewVolumeControl(
-                        value: (snapshot.data ?? _player.state.volume).clamp(
+                        value: (snapshot.data ?? _player.volume).clamp(
                           0.0,
                           100.0,
                         ),

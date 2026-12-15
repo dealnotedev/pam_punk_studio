@@ -56,8 +56,15 @@ void main() {
     },
   );
 
-  test('NTSC rates round once at shared pass boundaries and stop on the last frame', () {
-    for (final rate in [24000 / 1001, 30000 / 1001, 60000 / 1001]) {
+  test('fractional and high rates round once and stop on the last frame', () {
+    for (final rate in [
+      24000 / 1001,
+      30000 / 1001,
+      60000 / 1001,
+      120.0,
+      144.0,
+      240.0,
+    ]) {
       final c = clock(TimeEdit.defaults(TimeKind.boomerang), fps: rate);
       final n = (rate * 2).round();
       for (var i = 0; i < 3 * n; i++) {
