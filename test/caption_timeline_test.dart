@@ -27,6 +27,7 @@ void main() {
     bool enabled = true,
     double width = _width,
     ValueChanged<Caption>? onSelect,
+    List<double>? Function(String)? soundPeaks,
   }) async {
     seeks.clear();
     store = _Store();
@@ -71,6 +72,7 @@ void main() {
                       enabled: enabled,
                       onSeek: seeks.add,
                       onSelect: onSelect,
+                      soundPeaks: soundPeaks,
                     ),
             ),
           ),
@@ -98,6 +100,137 @@ void main() {
       effect: kind,
     );
   }
+
+  void sound({String id = 'pop'}) => controller.addSound(
+    id: id,
+    label: id == 'pop' ? 'Pop' : 'Bell',
+    start: const Duration(seconds: 2),
+    end: const Duration(seconds: 6),
+    duration: const Duration(seconds: 5),
+  );
+
+  testWidgets(
+    'sound handles trim the source and moving the bar keeps the cut',
+    (tester) async {
+      await show(tester, soundPeaks: (_) => const [.2, 1, .3, .2, .8]);
+      sound();
+      final layer = controller.selected!;
+      await tester.pump();
+      expect(
+        find.byKey(ValueKey(('sound-waveform', layer.id))),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Sound start'), findsOneWidget);
+      expect(find.bySemanticsLabel('Sound end'), findsOneWidget);
+      expect(find.bySemanticsLabel('Move sound interval'), findsOneWidget);
+      Future<void> drag(double a, double b) async {
+        final drag = await tester.startGesture(at(tester, a));
+        await drag.moveTo(at(tester, b));
+        await drag.up();
+        await tester.pump();
+      }
+
+      await drag(2, 0);
+      expect(controller.selected, layer);
+      await drag(2, 3.5);
+      final cut = controller.selected!;
+      expect(cut.start, const Duration(milliseconds: 3500));
+      expect(cut.soundOffset, const Duration(milliseconds: 1500));
+      expect(cut.end, layer.end);
+      await drag(6, 9);
+      final extended = controller.selected!;
+      expect(extended.end, const Duration(seconds: 7));
+      expect(extended.soundOffset, cut.soundOffset);
+      expect(seeks.last, const Duration(microseconds: 6966667));
+      await drag(5, 6);
+      final moved = controller.selected!;
+      expect(moved.start, const Duration(milliseconds: 4500));
+      expect(moved.end, const Duration(seconds: 8));
+      expect(moved.soundOffset, cut.soundOffset);
+      await drag(4.5, 0);
+      expect(controller.selected!.soundOffset, Duration.zero);
+      expect(controller.selected!.start, const Duration(seconds: 3));
+      controller.undo();
+      expect(controller.selected, moved);
+      controller.undo();
+      expect(controller.selected, extended);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'exact sound edges use the remaining source and preserve subframe edits',
+    (tester) async {
+      await show(tester, fields: true, width: 190);
+      sound();
+      await tester.pump();
+      expect(find.text('Sound start'), findsOneWidget);
+      expect(find.text('Sound end'), findsOneWidget);
+      final start = find.byType(TextField).first;
+      final end = find.byType(TextField).last;
+      Future<void> setTime(Finder field, String time) async {
+        await tester.enterText(field, time);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      await setTime(start, '1');
+      expect(find.textContaining('Enter a time between'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await setTime(start, '3.125456');
+      expect(
+        controller.selected!.soundOffset,
+        const Duration(microseconds: 1125456),
+      );
+      expect(seeks.single, controller.selected!.start);
+      await setTime(end, '7.000001');
+      expect(find.textContaining('Enter a time between'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await setTime(end, '3.130456');
+      final trimmed = controller.selected!;
+      expect(trimmed.end - trimmed.start, const Duration(milliseconds: 5));
+      expect(trimmed.soundOffset, const Duration(microseconds: 1125456));
+      expect(trimmed.visibleAt(seeks.last), isTrue);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'audio markers stay tappable underneath effects and the current layer',
+    (tester) async {
+      await show(tester, width: 190.6, soundPeaks: (_) => const [.2, .7, .4]);
+      final text = controller.selected!;
+      effect(EffectKind.punchZoom);
+      sound();
+      final pop = controller.selected!;
+      controller.select(text.id);
+      await tester.pump();
+      expect(tester.getSize(find.byType(CaptionTimeline)).height, 70);
+      expect(
+        find.bySemanticsLabel('Pop · 00:02.000 – 00:06.000'),
+        findsOneWidget,
+      );
+      final wave = find.byKey(ValueKey(('sound-waveform', pop.id)));
+      expect(wave, findsOneWidget);
+      await tester.tap(wave);
+      await tester.pump();
+      expect(controller.selected, pop);
+      expect(seeks.single, pop.start);
+      sound(id: 'bell');
+      controller.select(null);
+      await tester.pump();
+      await tester.tapAt(at(tester, 4) + const Offset(0, 10));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1. Pop'), findsOneWidget);
+      await tester.tap(find.textContaining('2. Bell'));
+      await tester.pumpAndSettle();
+      expect(controller.selected!.soundId, 'bell');
+      expect(tester.takeException(), isNull);
+      await controller.flush();
+    },
+  );
 
   testWidgets('effect markers select a layer even after closing the drawer', (
     tester,

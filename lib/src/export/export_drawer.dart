@@ -24,13 +24,20 @@ enum ExportProfile {
     Duration duration,
     HevcEncoder encoder, {
     TikTokCrop? crop,
+    bool addedSound = false,
   }) => switch (this) {
-    discord => VideoEngine.planExport(video, duration, encoder: encoder),
+    discord => VideoEngine.planExport(
+      video,
+      duration,
+      encoder: encoder,
+      addedSound: addedSound,
+    ),
     tiktok => VideoEngine.planTikTokExport(
       video: video,
       duration: duration,
       encoder: encoder,
       crop: crop,
+      addedSound: addedSound,
     ),
   };
 }

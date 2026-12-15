@@ -51,6 +51,289 @@ void main() {
     text: 'My caption',
   );
 
+  const sound = Caption(
+    id: 90,
+    text: 'Pop',
+    start: Duration(seconds: 2),
+    end: Duration(seconds: 4),
+    soundId: 'pop',
+    soundDuration: Duration(seconds: 3),
+    soundOffset: Duration(milliseconds: 500),
+    fadeIn: Duration(milliseconds: 120),
+    fadeOut: Duration(milliseconds: 230),
+    gain: 1.75,
+    duck: .3,
+  );
+
+  test('sound data and preset membership survive a strict JSON round trip', () {
+    final imported = sound.copyWith(
+      soundId: 'file-${'a' * 64}',
+      muted: true,
+      groupId: 5,
+      groupName: 'Reaction',
+    );
+    expect(imported.isSound, isTrue);
+    expect(imported.isText, isFalse);
+    expect(imported.isForeground, isFalse);
+    expect(imported.hasContent, isFalse);
+    expect(imported.visibleAt(imported.end), isFalse);
+    final json = imported.toJson();
+    final restored = Caption.fromJson(json);
+    expect(restored, imported);
+    expect(restored.hashCode, imported.hashCode);
+    expect(restored.copyWith(clearGroup: true), isNot(imported));
+    expect(restored.copyWith(muted: false), isNot(imported));
+    expect(restored.copyWith(duck: 0), isNot(imported));
+    expect(restored.copyWith(gain: 0), isNot(imported));
+    for (final invalid in [
+      {'soundId': '../file'},
+      {'soundId': 'file-123'},
+      {'soundDurationUs': 0},
+      {'soundOffsetUs': -1},
+      {'soundOffsetUs': 1000001},
+      {'gain': 2.01},
+      {'duck': -1},
+      {'duck': double.nan},
+      {'fadeInUs': 2000001},
+      {'fadeOutUs': -1},
+      {'muted': 'yes'},
+      {'effect': 'shake'},
+      {'stickerId': 'heart'},
+      {'groupName': '   '},
+      {'groupId': 0},
+    ]) {
+      expect(
+        () => Caption.fromJson({...json, ...invalid}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test(
+    'audio is independent of foreground order, deduplicated and saved',
+    () async {
+      final loaded = <Set<String>>[];
+      final c = CaptionController(
+        store: store,
+        loadSounds: (ids) async => loaded.add(ids),
+      );
+      addTearDown(c.dispose);
+      await c.open(first);
+      insert(c);
+      final text = c.selected!;
+      c.addSound(
+        id: 'pop',
+        label: 'Pop',
+        start: const Duration(seconds: 2),
+        end: const Duration(seconds: 10),
+        duration: const Duration(seconds: 3),
+      );
+      final added = c.selected!;
+      expect(added.end, const Duration(seconds: 5));
+      expect((added.gain, added.duck, added.muted), (1, .45, false));
+      c.update(added.copyWith(soundOffset: const Duration(milliseconds: 1)));
+      expect(c.selected, added);
+      c.update(sound.copyWith(id: added.id));
+      final adjusted = c.selected!;
+      expect(adjusted.gain, 1.75);
+      c.duplicate();
+      final copy = c.selected!;
+      expect(copy, adjusted.copyWith(id: copy.id));
+      c.add(
+        start: Duration.zero,
+        end: const Duration(seconds: 1),
+        effect: EffectKind.impact,
+      );
+      final effect = c.selected!;
+      c.select(copy.id);
+      expect(c.canMoveForward || c.canMoveBackward, isFalse);
+      c.moveForward();
+      c.moveBackward();
+      c.select(text.id);
+      expect(c.canMoveBackward, isFalse);
+      c.moveBackward();
+      final saved = [effect, adjusted, copy, text];
+      expect(c.layers, saved);
+      await c.open(null);
+      final file = await store.directory!.list().single as File;
+      expect(jsonDecode(await file.readAsString())['version'], 4);
+      await c.open(first);
+      expect(c.layers, saved);
+      expect(loaded, [
+        {'pop'},
+      ]);
+    },
+  );
+
+  test(
+    'preset insertion, editing, group moves and removal undo independently',
+    () async {
+      final c = controller();
+      await c.open(first);
+      insert(c);
+      final original = c.selected!;
+      final children = [
+        original.copyWith(
+          id: 90,
+          text: 'Hello',
+          start: const Duration(seconds: 1),
+        ),
+        sound,
+        const Caption(
+          id: 90,
+          text: 'Impact',
+          effect: EffectKind.impact,
+          start: Duration(seconds: 3),
+          end: Duration(seconds: 4),
+        ),
+        const Caption(
+          id: 90,
+          text: 'Heart',
+          stickerId: 'heart',
+          start: Duration(seconds: 3),
+          end: Duration(seconds: 5),
+        ),
+      ];
+      c.addPreset('  Reaction  ', children);
+      final child = c.selected!;
+      final group = child.groupId!;
+      expect(child.text, 'Hello');
+      expect(c.selectedGroup, hasLength(4));
+      expect(c.selectedGroup.every((l) => l.groupName == 'Reaction'), isTrue);
+      expect(c.layers.map((l) => l.id).toSet(), hasLength(5));
+      expect(c.layers.map((l) => l.text), [
+        'Impact',
+        'Pop',
+        'My caption',
+        'Hello',
+        'Heart',
+      ]);
+      final saved = c.layers;
+      c.undo();
+      expect(c.layers, [original]);
+      c.redo();
+      c.update(child.copyWith(text: 'Changed'));
+      expect(c.selected!.groupId, group);
+      c.undo();
+      expect(c.layers, saved);
+      expect(c.groupStart, const Duration(seconds: 1));
+      expect(c.groupEnd, const Duration(seconds: 7));
+      c.moveGroup(const Duration(seconds: 9));
+      expect(c.groupStart, const Duration(seconds: 4));
+      expect(c.groupEnd, c.duration);
+      final movedSound = c.layers.singleWhere((l) => l.isSound);
+      expect(movedSound.start, const Duration(seconds: 5));
+      expect(movedSound.soundOffset, sound.soundOffset);
+      expect(c.layers, contains(original));
+      c.moveGroup(const Duration(seconds: -1));
+      expect(c.groupStart, Duration.zero);
+      c.undo();
+      c.undo();
+      expect(c.layers, saved);
+      c.ungroup();
+      expect(
+        c.layers.every((l) => l.groupId == null && l.groupName == null),
+        isTrue,
+      );
+      expect(c.groupStart, isNull);
+      c.undo();
+      c.removeGroup();
+      expect(c.layers, [original]);
+      c.undo();
+      expect(c.layers, saved);
+      await c.open(null);
+      final reopened = controller();
+      await reopened.open(first);
+      expect(reopened.layers, saved);
+      reopened.addPreset('Again', children);
+      expect(reopened.selected!.groupId, isNot(group));
+      reopened.removeGroup();
+      expect(reopened.layers, saved);
+      await reopened.flush();
+    },
+  );
+
+  test(
+    'preset clipping adjusts sound offsets and rejects invalid batches',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.addPreset('Broken', [sound, sound.copyWith(duck: 2)]);
+      expect(c.layers, isEmpty);
+      expect(c.canUndo, isFalse);
+      c.addPreset('Short', [
+        sound.copyWith(
+          start: const Duration(milliseconds: -250),
+          end: const Duration(milliseconds: 50),
+        ),
+        sound.copyWith(
+          start: const Duration(milliseconds: 9900),
+          end: const Duration(seconds: 11),
+        ),
+        sound.copyWith(
+          start: const Duration(seconds: 11),
+          end: const Duration(seconds: 12),
+        ),
+      ]);
+      expect(c.layers, hasLength(2));
+      final left = c.layers.first;
+      final right = c.layers.last;
+      expect(left.start, Duration.zero);
+      expect(left.soundOffset, const Duration(milliseconds: 750));
+      expect(left.fadeOut, const Duration(milliseconds: 50));
+      expect(right.end, c.duration);
+      expect(right.soundOffset, sound.soundOffset);
+      expect(right.fadeIn, const Duration(milliseconds: 100));
+      await c.flush();
+      expect(errors, isEmpty);
+    },
+  );
+
+  test('a delayed audio restore cannot replace the next recording', () async {
+    final pending = Completer<void>();
+    final loading = Completer<void>();
+    final c = CaptionController(
+      store: store,
+      loadSounds: (_) async {
+        loading.complete();
+        await pending.future;
+      },
+    );
+    addTearDown(c.dispose);
+    await c.open(first);
+    c.addPreset('Sound', [sound]);
+    await c.open(null);
+    final old = c.open(first);
+    await loading.future;
+    expect(c.ready, isFalse);
+    await c.open(second);
+    insert(c);
+    pending.complete();
+    await old;
+    expect(c.layers.single.isText, isTrue);
+    await c.flush();
+  });
+
+  test(
+    'grouped text uses version four and saves as legacy text once ungrouped',
+    () async {
+      final c = controller();
+      await c.open(first);
+      insert(c);
+      c.addPreset('Words', [c.selected!]);
+      final layer = c.selected!;
+      await c.open(null);
+      final file = await store.directory!.list().single as File;
+      expect(jsonDecode(await file.readAsString())['version'], 4);
+      await c.open(first);
+      c.select(layer.id);
+      expect(c.selectedGroup, [layer]);
+      c.ungroup();
+      await c.flush();
+      expect(jsonDecode(await file.readAsString())['version'], 1);
+    },
+  );
+
   test('all 19 effect kinds preserve settings without drawing their names', () {
     expect(EffectKind.values, hasLength(19));
     expect(
@@ -376,7 +659,7 @@ void main() {
           .cast<File>()
           .single;
       for (final data in [
-        {'version': 4, 'layers': []},
+        {'version': 5, 'layers': []},
         {
           'version': 2,
           'layers': [effect],

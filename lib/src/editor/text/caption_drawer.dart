@@ -171,6 +171,9 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
     listenable: _controller,
     builder: (context, _) {
       final selected = _controller.selected;
+      final visual = selected != null && (selected.isText || selected.isSticker)
+          ? selected
+          : null;
       final sticker = widget.library?.sources[selected?.stickerId];
       final l10n = context.l10n;
       return LayerDrawerFrame(
@@ -193,16 +196,11 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
           if (!widget.stickers ||
               _controller.layers.isNotEmpty ||
               !_controller.ready)
-            ExportCard(
-              child: _layers(
-                context,
-                selected?.isEffect == true ? null : selected,
-              ),
-            ),
-          if (selected != null && !selected.isEffect)
+            ExportCard(child: _layers(context, visual)),
+          if (visual != null)
             CaptionInspector(
               controller: _controller,
-              layer: selected,
+              layer: visual,
               onPreview: widget.onPreview,
               animated: sticker != null && sticker.period > Duration.zero,
             ),
@@ -504,27 +502,32 @@ class LayerPicker extends StatelessWidget {
             in controller.layers.indexed.toList().reversed)
           PunkMenuItem(
             value: layer.id,
-            icon: layer.isEffect
-                ? PunkGlyph.effects
-                : layer.isSticker
-                ? PunkGlyph.sticker
-                : PunkGlyph.text,
-            label: _layerLabel(context, index, layer),
+            icon: layerGlyph(layer),
+            label: layerLabel(context, index, layer),
           ),
       ],
     );
   }
+}
 
-  String _layerLabel(BuildContext context, int index, Caption layer) {
-    if (layer.effect case final effect?) {
-      return '${index + 1} · ${effect.label} · ${timecode(layer.start)}';
-    }
-    final text = layer.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-    final label = text.isEmpty
-        ? context.l10n.captionUntitled
-        : text.characters.length <= 34
-        ? text
-        : '${text.characters.take(33)}…';
-    return '${index + 1} · ${timecode(layer.start)} · $label';
-  }
+PunkGlyph layerGlyph(Caption layer) {
+  if (layer.isSound) return PunkGlyph.soundFx;
+  if (layer.isEffect) return PunkGlyph.effects;
+  if (layer.isSticker) return PunkGlyph.sticker;
+  return PunkGlyph.text;
+}
+
+String layerName(BuildContext context, Caption layer) {
+  final text =
+      layer.effect?.label ?? layer.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (text.isEmpty) return context.l10n.captionUntitled;
+  return text.characters.length <= 34 ? text : '${text.characters.take(33)}…';
+}
+
+String layerLabel(BuildContext context, int index, Caption layer) {
+  final label = layerName(context, layer);
+  final start = timecode(layer.start);
+  return layer.isEffect || layer.isSound
+      ? '${index + 1} · $label · $start'
+      : '${index + 1} · $start · $label';
 }

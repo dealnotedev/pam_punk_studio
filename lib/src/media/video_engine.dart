@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
 import 'timeline_thumbnails.dart';
+import 'audio_mix.dart';
 import 'video_effects.dart';
 import 'video_overlay.dart';
 
@@ -228,6 +229,7 @@ final class _EncodeJob {
     required this.interval,
     required this.work,
     required this.overlayArguments,
+    required this.sound,
     required this.hardware,
     required this.onProgress,
   });
@@ -238,6 +240,7 @@ final class _EncodeJob {
   final Duration interval;
   final Directory work;
   final List<String> overlayArguments;
+  final AudioInputs? sound;
   final HardwareSupport hardware;
   final void Function(EncodeProgress progress)? onProgress;
 
@@ -282,6 +285,7 @@ final class VideoEngine {
   );
 
   final String _ffmpeg;
+  String get ffmpegPath => _ffmpeg;
   final String _ffprobe;
   final EncodeProcessStarter _startEncodeProcess;
   final Duration _probeTimeout;
@@ -305,12 +309,13 @@ final class VideoEngine {
     VideoInfo video,
     Duration duration, {
     HevcEncoder encoder = HevcEncoder.x265,
+    bool addedSound = false,
   }) => ExportPlan.forClip(
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
     sourceBitRate: video.sourceVideoBitRate,
-    hasAudio: video.hasAudio,
+    hasAudio: video.hasAudio || addedSound,
     encoder: encoder,
   );
 
@@ -319,12 +324,13 @@ final class VideoEngine {
     required Duration duration,
     HevcEncoder encoder = HevcEncoder.x265,
     TikTokCrop? crop,
+    bool addedSound = false,
   }) => ExportPlan.forTikTok(
     crop: crop,
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
-    hasAudio: video.hasAudio,
+    hasAudio: video.hasAudio || addedSound,
     encoder: encoder,
   );
 
@@ -818,6 +824,7 @@ final class VideoEngine {
     required ExportPlan plan,
     List<VideoOverlay> overlays = const [],
     VideoEffects? effects,
+    AudioMix? audio,
     void Function(EncodeProgress progress)? onProgress,
   }) {
     final task = _EncodeTask();
@@ -829,6 +836,7 @@ final class VideoEngine {
       output: File(outputPath).absolute,
       overlays: List.unmodifiable(overlays),
       effects: effects,
+      audio: audio,
       plan: plan,
       onProgress: onProgress,
     );
@@ -843,6 +851,7 @@ final class VideoEngine {
     required File output,
     required List<VideoOverlay> overlays,
     required VideoEffects? effects,
+    required AudioMix? audio,
     required ExportPlan plan,
     required void Function(EncodeProgress progress)? onProgress,
   }) async {
@@ -879,7 +888,16 @@ final class VideoEngine {
             checkCancelled: task._checkCancelled,
           ) ??
           false;
+      final sound = await audio?.prepare(
+        work: work,
+        start: start,
+        end: end,
+        original: video.hasAudio,
+        input: 1 + overlays.length,
+        checkCancelled: task._checkCancelled,
+      );
       final job = _EncodeJob(
+        sound: sound,
         task: task,
         video: video,
         start: start,
@@ -891,6 +909,7 @@ final class VideoEngine {
             ? const []
             : await VideoOverlay.prepare(
                 layers: overlays,
+                additionalInputs: sound?.inputs ?? const [],
                 work: work,
                 baseFilter:
                     _videoFilter(plan, video, gpu: false) +
@@ -1010,6 +1029,7 @@ final class VideoEngine {
           path: path,
           hardware: job.hardware,
           overlayArguments: job.overlayArguments,
+          sound: job.sound,
           pass: pass,
         ),
         work: job.work,
@@ -1047,6 +1067,7 @@ final class VideoEngine {
     required _FramePath path,
     required HardwareSupport hardware,
     required List<String> overlayArguments,
+    required AudioInputs? sound,
     required int pass,
   }) {
     final writesOutput = pass != 1;
@@ -1082,6 +1103,8 @@ final class VideoEngine {
       _timestamp(start),
       '-i',
       File(video.path).absolute.path,
+      if (overlayArguments.isEmpty && sound != null && writesOutput)
+        ...sound.inputs,
       ...overlayArguments,
       '-t',
       _timestamp(interval),
@@ -1108,11 +1131,17 @@ final class VideoEngine {
       ],
       '-fps_mode',
       'cfr',
-      if (writesOutput && video.hasAudio && plan.audioBitRate > 0) ...[
-        '-map',
-        '0:a:0',
-        '-af',
-        'atrim=start=0',
+      if (writesOutput &&
+          (video.hasAudio || sound != null) &&
+          plan.audioBitRate > 0) ...[
+        if (sound != null)
+          ...sound.mapping
+        else ...[
+          '-map',
+          '0:a:0',
+          '-af',
+          'atrim=start=0',
+        ],
         '-c:a',
         'aac',
         '-b:a',

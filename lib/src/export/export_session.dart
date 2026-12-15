@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import '../media/audio_mix.dart';
 import '../media/video_engine.dart';
 import '../media/video_effects.dart';
 import '../media/video_overlay.dart';
@@ -43,6 +44,7 @@ final class ExportSession extends ChangeNotifier {
     required Directory outputDirectory,
     List<VideoOverlay> overlays = const [],
     VideoEffects? effects,
+    AudioMix? audio,
     Future<void> Function()? prepare,
   }) {
     final sourceName = File(video.path).uri.pathSegments.last;
@@ -64,6 +66,7 @@ final class ExportSession extends ChangeNotifier {
           outputPath: path,
           overlays: overlays,
           effects: effects,
+          audio: audio,
           plan: plan,
           onProgress: report,
         );

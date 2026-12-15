@@ -86,6 +86,7 @@ final class VideoOverlay {
   /// stops that frame from leaking past the end of a layer.
   static Future<List<String>> prepare({
     required List<VideoOverlay> layers,
+    List<String> additionalInputs = const [],
     required Directory work,
     required String baseFilter,
     required String rate,
@@ -136,6 +137,7 @@ final class VideoOverlay {
         .writeAsString(graph.toString());
     return [
       ...inputs,
+      ...additionalInputs,
       '-/filter_complex',
       'layers.graph',
       '-map',

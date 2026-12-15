@@ -1,0 +1,435 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_text_field.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/editor/fun/fun_preset.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_drawer.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
+import 'package:pam_punk_studio/src/editor/sounds/waveform.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
+
+import 'punk_glyph_finder.dart';
+
+class _Store extends CaptionStore {
+  @override
+  Future<ClipFileKey> identify(VideoInfo video) async =>
+      (pathKey: video.path, sizeBytes: 1, modifiedAtUs: 0);
+  @override
+  Future<List<Caption>> read(ClipFileKey key) async => const [];
+  @override
+  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+}
+
+void main() {
+  late CaptionController controller;
+  late List<Duration> seeks;
+  late List<String?> auditions;
+  late List<Caption> saved;
+  late List<Caption> selected;
+  late List<String> deleted;
+  late int previews;
+  late int playback;
+  late int imports;
+  final sources = {
+    for (final (id, name, category) in [
+      ('boom', 'Big boom', 'Impacts'),
+      ('bass', 'Bass drop', 'Impacts'),
+      ('coin', 'Coin', 'Game'),
+    ])
+      id: SoundSource(
+        id: id,
+        label: name,
+        category: category,
+        samples: Int16List(96000),
+      ),
+  };
+
+  Future<void> load(
+    WidgetTester tester, {
+    double width = 368,
+    double height = 980,
+    double scale = 1,
+    bool preset = false,
+    Duration playhead = const Duration(seconds: 1),
+    Stream<Duration>? positions,
+  }) async {
+    controller = CaptionController(store: _Store());
+    addTearDown(controller.dispose);
+    seeks = [];
+    selected = [];
+    auditions = [];
+    deleted = [];
+    saved = [];
+    previews = playback = imports = 0;
+    await controller.open(
+      const VideoInfo(
+        path: 'clip.mp4',
+        duration: Duration(seconds: 12),
+        hasAudio: true,
+        averageFrameRate: 60,
+      ),
+    );
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = Size(width, height);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var fun = preset;
+    final presets = [...FunPreset.builtIns(sources)];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        theme: scale == 1 ? Themes.dark : Themes.light,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.space): () => playback++,
+            },
+            child: StatefulBuilder(
+              builder: (context, setState) => SoundDrawer(
+                controller: controller,
+                fun: fun,
+                onFunChanged: (next) => setState(() => fun = next),
+                sources: sources,
+                presets: presets,
+                importing: false,
+                onImport: () => imports++,
+                onAdd: (source) => controller.addSound(
+                  id: source.id,
+                  label: source.label,
+                  start: playhead,
+                  end: playhead + source.duration,
+                  duration: source.duration,
+                ),
+                onAudition: (source) => auditions.add(source?.id),
+                onInsert: (item) =>
+                    controller.addPreset(item.name, item.layers),
+                onSave: (name, layers) async {
+                  saved = layers;
+                  setState(
+                    () => presets.add(
+                      FunPreset(
+                        id: 'custom',
+                        name: name,
+                        layers: layers,
+                        custom: true,
+                      ),
+                    ),
+                  );
+                  return true;
+                },
+                onDelete: (item) => deleted.add(item.id),
+                onSelect: selected.add,
+                onPreview: () => previews++,
+                onSeek: seeks.add,
+                onClose: () {},
+                position: playhead,
+                positions: positions,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> enterTime(WidgetTester tester, int index, String time) async {
+    final field = find.byType(EditableText).at(index);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, time);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'audition ignores passing pointers and stops on exit and tab change',
+    (tester) async {
+      await load(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.text('Big boom')));
+      await tester.pump(const Duration(milliseconds: 90));
+      await mouse.moveTo(tester.getCenter(find.text('Bass drop')));
+      await tester.pump(const Duration(milliseconds: 185));
+      expect(auditions, ['bass']);
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(auditions, ['bass', null]);
+      await mouse.moveTo(tester.getCenter(find.text('Big boom')));
+      await tester.pump(const Duration(milliseconds: 185));
+      expect(auditions.last, 'boom');
+      await tap(tester, find.text('Fun Presets'));
+      expect(auditions.last, isNull);
+      await mouse.removePointer();
+      expect(controller.layers, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'categories, imports and search work without triggering playback',
+    (tester) async {
+      await load(tester);
+      await tap(tester, find.byTooltip('Sound category'));
+      await tap(tester, find.text('Game'));
+      expect(find.text('Coin'), findsOneWidget);
+      expect(find.text('Big boom'), findsNothing);
+      await tap(tester, find.byTooltip('Sound category'));
+      await tap(tester, find.text('Imported'));
+      await tap(tester, find.text('Import'));
+      expect(imports, 1);
+      await tap(tester, find.byTooltip('Find a sound'));
+      await tester.enterText(find.byType(PunkTextField), 'big ');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(playback, 0);
+      await tap(tester, find.text('Big boom'));
+      expect(controller.selected!.soundId, 'boom');
+      expect(findPunkGlyph(PunkGlyph.layerUp), findsNothing);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('category menus cancel auditions including pending hover', (
+    tester,
+  ) async {
+    await load(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.text('Big boom')));
+    await tester.pump(const Duration(milliseconds: 185));
+    await tap(tester, find.byTooltip('Sound category'));
+    expect(auditions, ['boom', null]);
+    await tap(tester, find.text('Game'));
+    await mouse.moveTo(tester.getCenter(find.text('Coin')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await mouse.removePointer();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(auditions, ['boom', null]);
+  });
+
+  testWidgets('source timecodes anchor the sound and crop overlapping fades', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('Big boom'));
+    await tap(tester, find.byType(Slider).at(1));
+    await enterTime(tester, 2, '0.25');
+    await enterTime(tester, 3, '0.555');
+    final sound = controller.selected!;
+    expect(sound.soundOffset, const Duration(milliseconds: 250));
+    expect(sound.start, const Duration(seconds: 1));
+    expect(sound.end, const Duration(milliseconds: 1305));
+    expect(sound.fadeIn, const Duration(milliseconds: 305));
+    expect(sound.validSound, isTrue);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'moving a preset preserves offsets and the picker keeps it editable',
+    (tester) async {
+      await load(tester, preset: true);
+      await tap(tester, find.text('Bruh'));
+      final original = controller.selectedGroup;
+      await enterTime(tester, 0, '2.175');
+      final delta = const Duration(milliseconds: 2175);
+      expect(
+        controller.selectedGroup.map((l) => l.start),
+        original.map((l) => l.start + delta),
+      );
+      expect(seeks.last, delta);
+      await tap(tester, find.text('Critical Hit'));
+      await tap(tester, find.byTooltip('Fun Presets'));
+      await tap(tester, find.textContaining('Bruh · #'));
+      expect(controller.groupStart, delta);
+      expect(find.text('Preview group'), findsOneWidget);
+      expect(selected, isEmpty);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'the live cursor follows source trims and clears at the exclusive end',
+    (tester) async {
+      final clock = StreamController<Duration>.broadcast(sync: true);
+      addTearDown(clock.close);
+      await load(tester, positions: clock.stream);
+      await tap(tester, find.text('Big boom'));
+      controller.update(
+        controller.selected!.trimTo(
+          const Duration(milliseconds: 1100),
+          const Duration(milliseconds: 1750),
+        ),
+      );
+      await tester.pump();
+      final waveform = find.byWidgetPredicate((w) => w is Waveform && w.trim);
+      clock.add(const Duration(milliseconds: 1250));
+      await tester.pump();
+      expect(tester.widget<Waveform>(waveform).position, .25);
+      clock.add(const Duration(milliseconds: 1750));
+      await tester.pump();
+      expect(tester.widget<Waveform>(waveform).position, isNull);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('source trims and mix changes are independent and undoable', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('Big boom'));
+    final original = controller.selected!;
+    final wave = find.byType(Waveform).first;
+    final left = tester.getTopLeft(wave) + const Offset(2, 18);
+    final width = tester.getSize(wave).width;
+    await tester.dragFrom(left, Offset(width * .25, 0));
+    await tester.pumpAndSettle();
+    final cut = controller.selected!;
+    expect(cut.soundOffset.inMilliseconds, closeTo(250, 5));
+    expect(cut.start, original.start);
+    expect(cut.end, original.end - cut.soundOffset);
+    await tap(tester, findPunkGlyph(PunkGlyph.undo));
+    expect(controller.selected, original);
+    await tap(tester, findPunkGlyph(PunkGlyph.redo));
+    await tester.dragFrom(tester.getCenter(wave), Offset(-width * .1, 0));
+    await tester.pumpAndSettle();
+    expect(controller.selected!.soundOffset.inMilliseconds, closeTo(150, 6));
+    expect(controller.selected!.end, cut.end);
+    final volume = find.byType(Slider).first;
+    await tester.tapAt(tester.getCenter(volume) + const Offset(32, 0));
+    await tester.pumpAndSettle();
+    expect(controller.selected!.gain, greaterThan(1));
+    await tap(tester, find.byType(Slider).at(1));
+    await tap(tester, find.byType(Slider).at(2));
+    await tap(tester, find.byType(Slider).last);
+    expect(controller.selected!.fadeIn.inMilliseconds, closeTo(375, 5));
+    expect(controller.selected!.fadeOut.inMilliseconds, closeTo(375, 5));
+    expect(controller.selected!.duck, .5);
+    await tap(tester, find.text('Mute sound'));
+    expect(controller.selected!.muted, isFalse);
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byType(PunkSwitch),
+        matching: find.byType(InkWell),
+      ),
+    );
+    expect(controller.selected!.muted, isTrue);
+    await tap(tester, find.byTooltip('Reset mix'));
+    expect(controller.selected!.gain, 1);
+    expect(controller.selected!.muted, isFalse);
+    expect(controller.selected!.fadeIn, Duration.zero);
+    expect(controller.selected!.end, cut.end);
+    await tap(tester, find.text('Preview sound'));
+    expect(previews, 1);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'presets expose grouped children, preview, ungroup, removal and undo',
+    (tester) async {
+      await load(tester, preset: true);
+      await tap(tester, find.text('Bruh'));
+      expect(controller.selectedGroup.length, 4);
+      await tap(tester, find.text('Bass drop'));
+      expect(selected.single.soundId, 'bass');
+      await tap(tester, find.text('Preview group'));
+      expect(previews, 1);
+      await tap(tester, find.text('Ungroup'));
+      expect(controller.layers.every((l) => l.groupId == null), isTrue);
+      await tap(tester, findPunkGlyph(PunkGlyph.undo));
+      await tap(tester, find.byTooltip('Remove group'));
+      expect(controller.layers, isEmpty);
+      await tap(tester, findPunkGlyph(PunkGlyph.undo));
+      expect(controller.selectedGroup.length, 4);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'custom preset checks only its controls and deletion never inserts',
+    (tester) async {
+      await load(tester, preset: true);
+      controller.add(
+        start: Duration.zero,
+        end: const Duration(seconds: 3),
+        text: 'First',
+      );
+      controller.add(
+        start: Duration.zero,
+        end: const Duration(seconds: 3),
+        text: 'Second',
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Create preset'));
+      await tap(tester, find.textContaining('First'));
+      expect(
+        tester.widget<PunkCheckbox>(find.byType(PunkCheckbox).first).value,
+        isTrue,
+      );
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(PunkCheckbox).last,
+          matching: find.byType(InkWell),
+        ),
+      );
+      await tester.enterText(find.byType(PunkTextField), 'My preset');
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Save preset'));
+      expect(saved.single.text, 'First');
+      expect(find.text('My preset'), findsOneWidget);
+      await tap(tester, find.byTooltip('Delete saved preset'));
+      expect(deleted, ['custom']);
+      expect(controller.layers.length, 2);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('narrow drawers scroll with enlarged labels and short sounds', (
+    tester,
+  ) async {
+    await load(
+      tester,
+      width: 240,
+      height: 430,
+      scale: 1.5,
+      playhead: const Duration(milliseconds: 11960),
+    );
+    await tap(tester, find.text('Big boom'));
+    expect(controller.selected!.end, const Duration(seconds: 12));
+    await tap(tester, find.text('Preview sound'));
+    await tap(tester, find.text('Fun Presets'));
+    await tap(tester, find.text('Critical Hit'));
+    await tap(tester, find.text('Create preset'));
+    expect(find.byType(PunkCheckbox), findsWidgets);
+    await controller.flush();
+  });
+}

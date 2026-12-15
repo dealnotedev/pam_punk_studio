@@ -22,12 +22,17 @@ final class CaptionReadFailure implements Exception {
 
 /// One editor session. Layers are ordered from back to front, in source time.
 final class CaptionController extends ChangeNotifier {
-  CaptionController({CaptionStore? store, this.onFailure, this.loadStickers})
-    : _store = store ?? CaptionStore();
+  CaptionController({
+    CaptionStore? store,
+    this.onFailure,
+    this.loadStickers,
+    this.loadSounds,
+  }) : _store = store ?? CaptionStore();
 
   final CaptionStore _store;
   final ValueChanged<Object>? onFailure;
   final Future<void> Function(Set<String> ids)? loadStickers;
+  final Future<void> Function(Set<String> ids)? loadSounds;
   final _undo = <_Snapshot>[];
   final _redo = <_Snapshot>[];
   final _unsaved = <ClipFileKey, List<Caption>>{};
@@ -42,6 +47,7 @@ final class CaptionController extends ChangeNotifier {
   Object? _coalesce;
   DateTime? _lastEdit;
   int _nextId = 1;
+  int _nextGroupId = 1;
   bool _loading = false;
 
   bool get loading => _loading;
@@ -60,6 +66,22 @@ final class CaptionController extends ChangeNotifier {
     return i < 0 ? null : layers[i];
   }
 
+  List<Caption> get selectedGroup {
+    final id = selected?.groupId;
+    if (id == null) return const [];
+    return layers.where((layer) => layer.groupId == id).toList()..sort((a, b) {
+      final order = a.start.compareTo(b.start);
+      return order == 0 ? a.id.compareTo(b.id) : order;
+    });
+  }
+
+  Duration? get groupStart => selectedGroup.firstOrNull?.start;
+  Duration? get groupEnd {
+    final group = selectedGroup;
+    if (group.isEmpty) return null;
+    return group.map((layer) => layer.end).reduce((a, b) => a > b ? a : b);
+  }
+
   bool get canMoveForward => _canMove(1);
   bool get canMoveBackward => _canMove(-1);
 
@@ -67,10 +89,10 @@ final class CaptionController extends ChangeNotifier {
     final i = _index;
     final target = i + direction;
     return i >= 0 &&
-        !layers[i].isEffect &&
+        layers[i].isForeground &&
         target >= 0 &&
         target < layers.length &&
-        !layers[target].isEffect;
+        layers[target].isForeground;
   }
 
   static bool _normalized(double value) => value >= 0 && value <= 1;
@@ -101,6 +123,8 @@ final class CaptionController extends ChangeNotifier {
           throw const FormatException('Invalid layer interval');
         }
         if (layer.id >= _nextId) _nextId = layer.id + 1;
+        final group = layer.groupId;
+        if (group != null && group >= _nextGroupId) _nextGroupId = group + 1;
       }
       final sources = restored
           .map((layer) => layer.stickerId)
@@ -108,6 +132,14 @@ final class CaptionController extends ChangeNotifier {
           .toSet();
       if (sources.isNotEmpty) {
         await loadStickers?.call(sources);
+        if (generation != _generation) return;
+      }
+      final sounds = restored
+          .map((layer) => layer.soundId)
+          .whereType<String>()
+          .toSet();
+      if (sounds.isNotEmpty) {
+        await loadSounds?.call(sounds);
         if (generation != _generation) return;
       }
       _key = key;
@@ -162,15 +194,100 @@ final class CaptionController extends ChangeNotifier {
     _insert(layer);
   }
 
-  // The video pass has a fixed composition order. Its intervals always sit
-  // below the reorderable foreground, in the order the user added them.
-  void _insert(Caption layer) {
-    final next = [...layers];
-    final index = layer.isEffect
-        ? layers.takeWhile((l) => l.isEffect).length
-        : layers.length;
-    next.insert(index, layer);
-    _change(next, layer.id);
+  void addSound({
+    required String id,
+    required String label,
+    required Duration start,
+    required Duration end,
+    required Duration duration,
+  }) {
+    if (!ready || duration <= Duration.zero) return;
+    final from = clampTimelinePosition(start, Duration.zero, this.duration);
+    final to = clampTimelinePosition(end, from, this.duration);
+    if (to <= from) return;
+    final layer = Caption(
+      id: _nextId,
+      text: label,
+      start: from,
+      end: to - from > duration ? from + duration : to,
+      soundId: id,
+      soundDuration: duration,
+    );
+    if (!layer.validSound) return;
+    _nextId++;
+    _insert(layer);
+  }
+
+  void _insert(Caption layer) =>
+      _change(Caption.ordered([...layers, layer]), layer.id);
+
+  /// Preset times are absolute. Keep only intersections with this recording,
+  /// trim the sound source at the same point, and commit all children once.
+  void addPreset(String name, List<Caption> layers) {
+    if (!ready || layers.isEmpty || name.trim().isEmpty) return;
+    final added = <Caption>[];
+    for (final layer in layers) {
+      if (layer.end <= layer.start) return;
+      final from = clampTimelinePosition(layer.start, Duration.zero, duration);
+      var to = clampTimelinePosition(layer.end, from, duration);
+      if (from == to) continue;
+      if (layer.isSound) {
+        final available = layer.soundDuration - layer.soundOffset;
+        if (available <= Duration.zero) return;
+        if (to - layer.start > available) to = layer.start + available;
+        if (to <= from) continue;
+      }
+      final item = layer
+          .trimTo(from, to)
+          .copyWith(
+            id: _nextId + added.length,
+            groupId: _nextGroupId,
+            groupName: name.trim(),
+          );
+      // Validate user-saved presets against the same schema as a reopened
+      // recording before allowing any of the children into the undo stack.
+      try {
+        added.add(Caption.fromJson(item.toJson()));
+      } on FormatException {
+        return;
+      }
+    }
+    if (added.isEmpty) return;
+    endGesture();
+    _nextId += added.length;
+    _nextGroupId++;
+    _change(Caption.ordered([...this.layers, ...added]), added.first.id);
+  }
+
+  void ungroup() {
+    final group = selected?.groupId;
+    if (group == null) return;
+    _change([
+      for (final layer in layers)
+        layer.groupId == group ? layer.copyWith(clearGroup: true) : layer,
+    ], _current.selection);
+  }
+
+  void removeGroup() {
+    final group = selected?.groupId;
+    if (group == null) return;
+    _change(layers.where((l) => l.groupId != group).toList(), null);
+  }
+
+  void moveGroup(Duration start) {
+    final group = selected?.groupId;
+    if (group == null) return;
+    final from = groupStart!;
+    final latest = duration - (groupEnd! - from);
+    final delta = clampTimelinePosition(start, Duration.zero, latest) - from;
+    if (delta == Duration.zero) return;
+    _change([
+      for (final layer in layers)
+        if (layer.groupId == group)
+          layer.copyWith(start: layer.start + delta, end: layer.end + delta)
+        else
+          layer,
+    ], _current.selection);
   }
 
   void duplicate() {
@@ -180,8 +297,8 @@ final class CaptionController extends ChangeNotifier {
     _insert(
       layer.copyWith(
         id: _nextId++,
-        x: layer.isEffect ? layer.x : shift(layer.x),
-        y: layer.isEffect ? layer.y : shift(layer.y),
+        x: layer.isForeground ? shift(layer.x) : layer.x,
+        y: layer.isForeground ? shift(layer.y) : layer.y,
       ),
     );
   }
@@ -190,11 +307,14 @@ final class CaptionController extends ChangeNotifier {
     final i = _index;
     if (i < 0) return;
     final next = [...layers]..removeAt(i);
-    final effects = layers[i].isEffect;
+    bool sameTrack(Caption? layer) =>
+        layer != null &&
+        layer.isEffect == layers[i].isEffect &&
+        layer.isSound == layers[i].isSound;
     final above = next.elementAtOrNull(i);
     final below = i > 0 ? next[i - 1] : null;
-    final adjacent = above?.isEffect == effects ? above : below;
-    _change(next, adjacent?.isEffect == effects ? adjacent?.id : null);
+    final adjacent = sameTrack(above) ? above : below;
+    _change(next, sameTrack(adjacent) ? adjacent?.id : null);
   }
 
   void moveForward() => _move(1);
@@ -216,6 +336,10 @@ final class CaptionController extends ChangeNotifier {
         layer.id != current.id ||
         layer == current ||
         layer.isEffect != current.isEffect ||
+        layer.isSound != current.isSound ||
+        layer.isSound && !layer.validSound ||
+        layer.groupId != current.groupId ||
+        layer.groupName != current.groupName ||
         layer.start < Duration.zero ||
         layer.end > duration ||
         layer.end <= layer.start) {

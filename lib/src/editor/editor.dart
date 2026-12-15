@@ -5,6 +5,7 @@ import 'dart:ui';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,9 +55,16 @@ import 'effects/effect_frame.dart';
 import 'effects/effect_kind.dart';
 import 'effects/effect_preview.dart';
 import 'editor_view_model.dart';
+import 'fun/fun_library.dart';
+import 'fun/fun_preset.dart';
 import 'preview_playback_controls.dart';
 import 'preview_speed_control.dart';
 import 'preview_viewport.dart';
+import 'sounds/sound_drawer.dart';
+import 'sounds/sound_library.dart';
+import 'sounds/sound_preview.dart';
+import 'sounds/sound_source.dart';
+import 'sounds/sound_track.dart';
 import 'stickers/sticker_library.dart';
 import 'stickers/sticker_pack.dart';
 import 'stickers/sticker_source.dart';
@@ -74,10 +82,12 @@ const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
 typedef _RelinkTarget = ({String path, ClipFileKey? expectedKey});
 
-enum _EditorPanel { text, stickers, effects, export }
+enum _EditorPanel { text, stickers, effects, sounds, fun, export }
 
 _EditorPanel _panelFor(Caption layer) => layer.isEffect
     ? _EditorPanel.effects
+    : layer.isSound
+    ? _EditorPanel.sounds
     : layer.isSticker
     ? _EditorPanel.stickers
     : _EditorPanel.text;
@@ -131,18 +141,32 @@ class _ClipEditorState extends State<ClipEditor> {
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
   final _stickers = StickerLibrary(builtIns: stickerPack);
-  late final _captions = CaptionController(
-    onFailure: _captionFailure,
-    loadStickers: _restoreStickers,
-  )..addListener(_followSelection);
+  final _fun = FunLibrary();
+  SoundLibrary? _sounds;
+  late final SoundPreview _audio;
+  Future<void>? _openingAudio;
+  List<Caption> _soundLayers = const [];
+  Map<String, SoundSource> get _sources => _sounds?.sources ?? const {};
+  late final _captions =
+      CaptionController(
+          onFailure: _captionFailure,
+          loadStickers: _restoreStickers,
+          loadSounds: _restoreSounds,
+        )
+        ..addListener(_followSelection)
+        ..addListener(_syncAudio);
   static const _stickerExtensions = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
   bool _importing = false;
   final _textFocus = FocusNode();
   _EditorPanel _panel = _EditorPanel.export;
   bool _warnedAboutEffects = false;
+  bool _warnedAboutAudio = false;
   bool _panelOpen = false;
   bool get _exportOpen => _panelOpen && _panel == _EditorPanel.export;
   bool get _layersOpen => _panelOpen && !_exportOpen;
+  bool get _soundPanelOpen =>
+      _layersOpen &&
+      (_panel == _EditorPanel.sounds || _panel == _EditorPanel.fun);
   ExportProfile _profile = ExportProfile.discord;
   TikTokCrop? _tikTokCrop;
   VideoInfo? _draftSource;
@@ -180,19 +204,35 @@ class _ClipEditorState extends State<ClipEditor> {
   };
 
   ExportPlan? _exportPlan(VideoInfo video, Duration duration) =>
-      _profile.planFor(video, duration, _plannedEncoder, crop: _tikTokCrop);
+      _profile.planFor(
+        video,
+        duration,
+        _plannedEncoder,
+        crop: _tikTokCrop,
+        addedSound: _soundLayers.any(
+          (layer) =>
+              audible(layer) &&
+              layer.start < _viewModel.state.current.end &&
+              layer.end > _viewModel.state.current.start,
+        ),
+      );
+
+  void _audioUnavailable() {
+    if (!mounted || _exiting || _warnedAboutAudio) return;
+    _warnedAboutAudio = true;
+    _notify(context.l10n.previewAudioUnavailable);
+  }
 
   @override
   void initState() {
     super.initState();
     _settings.exportSpeed.addListener(_onExportSpeedChanged);
     _player = Player();
+    _audio = SoundPreview(_player, _audioUnavailable);
     _controller = VideoController(_player);
     _viewModel = EditorViewModel(
       playback: _MediaKitEditorPlayback(_player),
-      onAudioUnavailable: () {
-        if (mounted && !_exiting) _notify(context.l10n.previewAudioUnavailable);
-      },
+      onAudioUnavailable: _audioUnavailable,
       probe: (path) async {
         final engine = await _loadEngine();
         if (!mounted) throw StateError('The editor is closed.');
@@ -230,6 +270,8 @@ class _ClipEditorState extends State<ClipEditor> {
         _draftSource = editorState.video;
         _panelOpen = false;
         _panel = _EditorPanel.export;
+        _warnedAboutAudio = false;
+        _audio.stop();
         _stickers.retain(const {});
         unawaited(_captions.open(editorState.video));
       }
@@ -241,6 +283,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onResume: _missingClips.refresh,
       onExitRequested: () async {
         _exiting = true;
+        _audio.stop();
         await _exportSession?.cancel();
         await _pendingRecycle?.then<void>(
           (_) {},
@@ -252,6 +295,8 @@ class _ClipEditorState extends State<ClipEditor> {
           _settings.pendingWrite,
           _captions.flush(),
           _stickers.pendingWrite,
+          if (_sounds != null) _sounds!.pendingWrite,
+          _fun.pendingWrite,
         ]);
         return AppExitResponse.exit;
       },
@@ -277,6 +322,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     _selectedClip.dispose();
     _textFocus.dispose();
+    _audio.dispose();
     _captions.dispose();
     _stickers.dispose();
     _draft.dispose();
@@ -628,6 +674,7 @@ class _ClipEditorState extends State<ClipEditor> {
   void _followSelection() {
     final layer = _captions.selected;
     if (!_layersOpen || layer == null || !mounted) return;
+    if (_panel == _EditorPanel.fun && layer.groupId != null) return;
     final panel = _panelFor(layer);
     if (_panel == panel) return;
     _textFocus.unfocus();
@@ -735,6 +782,205 @@ class _ClipEditorState extends State<ClipEditor> {
     unawaited(_updateLibrary(_stickers.recordUse(source.id)));
   }
 
+  static const _soundExtensions = ['mp3', 'wav'];
+
+  Future<void> _openAudio() => _openingAudio ??= _readAudio();
+
+  Future<void> _readAudio() async {
+    try {
+      final engine = await _loadEngine();
+      final library = SoundLibrary(ffmpeg: engine.ffmpegPath);
+      await library.open();
+      _sounds = library;
+      try {
+        await _fun.open(library.sources);
+      } catch (error) {
+        if (mounted && !_exiting) _notify(context.l10n.funLibraryFailed);
+      }
+    } catch (error) {
+      _openingAudio = null;
+      rethrow;
+    }
+  }
+
+  void _syncAudio({bool force = false}) {
+    final layers = _captions.layers.where((l) => l.isSound).toList();
+    if (!force && listEquals(layers, _soundLayers)) return;
+    _soundLayers = layers;
+    _audio.update(soundTrack(layers, _sources));
+  }
+
+  Future<void> _restoreSounds(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    final video = _draftSource;
+    try {
+      await _openAudio();
+    } catch (error) {
+      debugPrint('Could not open sound library: $error');
+    }
+    if (mounted &&
+        !_exiting &&
+        identical(video, _draftSource) &&
+        !ids.every(_sources.containsKey)) {
+      _notify(context.l10n.soundMissing);
+    }
+  }
+
+  Future<void> _importSound({File? file}) async {
+    if (!_canEdit || !_captions.ready) return;
+    final video = _draftSource;
+    final l10n = context.l10n;
+    final missing = _soundLayers
+        .where((l) => !_sources.containsKey(l.soundId))
+        .toList();
+    _audio.audition(null);
+    setState(() => _importing = true);
+    late final SoundSource sound;
+    try {
+      if (file == null) {
+        final chosen = await openFile(
+          acceptedTypeGroups: [
+            XTypeGroup(label: l10n.soundTitle, extensions: _soundExtensions),
+          ],
+        );
+        if (chosen == null || !mounted || _exiting) return;
+        file = File(chosen.path);
+      }
+      await _openAudio();
+      if (!mounted || _exiting) return;
+      sound = await _sounds!.importFile(file);
+    } catch (error) {
+      if (mounted && !_exiting) {
+        _notify(switch (error) {
+          SoundImportFailure.size ||
+          SoundImportFailure.duration => l10n.soundTooLarge,
+          SoundImportFailure.capacity => l10n.soundLimit,
+          _ => l10n.soundImportFailed,
+        });
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+    if (!mounted || !_canEdit || !identical(video, _draftSource)) return;
+    final restored = missing.where((l) => l.soundId == sound.id).firstOrNull;
+    setState(() {
+      _panel = _EditorPanel.sounds;
+      _panelOpen = true;
+    });
+    if (restored == null) {
+      _addSound(sound);
+    } else {
+      _syncAudio(force: true);
+      _selectLayer(restored);
+    }
+  }
+
+  Duration _insertionTime(Duration length) {
+    final state = _viewModel.state.current;
+    var from = _position;
+    if (from < state.start) from = state.start;
+    if (from > state.end) from = state.end;
+    if (state.end - from < const Duration(milliseconds: 100)) {
+      from = state.end - length;
+      if (from < state.start) from = state.start;
+    }
+    return from;
+  }
+
+  void _addSound(SoundSource sound) {
+    if (!_canEdit || !_captions.ready) return;
+    _audio.audition(null);
+    final start = _insertionTime(sound.duration);
+    final end = _viewModel.state.current.end;
+    final to = start + sound.duration;
+    _captions.addSound(
+      id: sound.id,
+      label: sound.label,
+      start: start,
+      end: to < end ? to : end,
+      duration: sound.duration,
+    );
+    _viewModel.seekPrecisely(start);
+  }
+
+  Future<void> _insertPreset(FunPreset preset) async {
+    if (!_canEdit || !_captions.ready) return;
+    final video = _draftSource;
+    final start = _insertionTime(preset.duration);
+    final end = _viewModel.state.current.end;
+    final layers = <Caption>[];
+    _audio.audition(null);
+    setState(() => _importing = true);
+    try {
+      for (final original in preset.layers) {
+        final from = start + original.start;
+        if (from >= end) continue;
+        if (original.stickerId case final id?) {
+          await _stickers.load(id);
+        }
+        if (original.isSound && !_sources.containsKey(original.soundId)) {
+          throw const FormatException('Missing sound');
+        }
+        final layer = original.copyWith(start: from, end: start + original.end);
+        layers.add(layer.end > end ? layer.trimTo(from, end) : layer);
+      }
+    } catch (error) {
+      if (mounted && !_exiting) _notify(context.l10n.funMissing);
+      return;
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+    if (!mounted ||
+        !_canEdit ||
+        !identical(video, _draftSource) ||
+        layers.isEmpty) {
+      return;
+    }
+    _captions.addPreset(preset.name, layers);
+    _previewLayer();
+  }
+
+  Future<bool> _savePreset(String name, List<Caption> layers) async {
+    try {
+      await _fun.save(name, layers);
+      if (mounted) setState(() {});
+      return true;
+    } catch (error) {
+      if (mounted && !_exiting) _notify(context.l10n.funSaveFailed);
+      return false;
+    }
+  }
+
+  Future<void> _deletePreset(FunPreset preset) async {
+    if (!_canEdit || !preset.custom) return;
+    final l10n = context.l10n;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.funConfirm),
+        content: Text('${preset.name}\n\n${l10n.funDeleteInfo}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.funDeleteAction),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _exiting) return;
+    try {
+      await _fun.delete(preset.id);
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (mounted && !_exiting) _notify(l10n.funDeleteFailed);
+    }
+  }
+
   void _captionFailure(Object error) {
     debugPrint('Layer storage failed: $error');
     if (!mounted || _exiting) return;
@@ -789,13 +1035,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!_canEdit || !_captions.ready) return;
     final state = _viewModel.state.current;
     final length = effect?.duration ?? const Duration(seconds: 2);
-    var from = _position;
-    if (from < state.start) from = state.start;
-    if (from > state.end) from = state.end;
-    if (state.end - from < const Duration(milliseconds: 100)) {
-      from = state.end - length;
-      if (from < state.start) from = state.start;
-    }
+    final from = _insertionTime(length);
     final to = from + length;
     _captions.add(
       start: from,
@@ -811,6 +1051,10 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _selectLayer(Caption layer) {
+    if (_layersOpen && _panel != _panelFor(layer)) {
+      _textFocus.unfocus();
+      setState(() => _panel = _panelFor(layer));
+    }
     _captions.select(layer.id);
     final time = _position;
     final inside = layer.visibleAt(time) && layer.motionAt(time).opacity > 0;
@@ -828,6 +1072,32 @@ class _ClipEditorState extends State<ClipEditor> {
       return;
     }
     final stickers = panel == _EditorPanel.stickers;
+    if (panel == _EditorPanel.sounds || panel == _EditorPanel.fun) {
+      try {
+        await _openAudio();
+      } catch (error) {
+        if (mounted) _notify(context.l10n.soundLibraryFailed);
+        return;
+      }
+      if (!mounted || !_canEdit || !identical(video, _draftSource)) return;
+    }
+    _audio.audition(null);
+    if (panel == _EditorPanel.fun) {
+      _textFocus.unfocus();
+      setState(() {
+        _panel = panel;
+        _panelOpen = true;
+      });
+      if (_captions.selected?.groupId == null) {
+        _captions.select(
+          _captions.layers
+              .where((l) => l.groupId != null && l.visibleAt(_position))
+              .firstOrNull
+              ?.id,
+        );
+      }
+      return;
+    }
     if (stickers) {
       try {
         await _stickers.open();
@@ -845,7 +1115,7 @@ class _ClipEditorState extends State<ClipEditor> {
       final visible = matching.where((l) => l.visibleAt(time)).firstOrNull;
       // Opening the effects library between intervals must preserve the
       // intended insertion point for the next effect.
-      if (panel == _EditorPanel.effects) {
+      if (panel == _EditorPanel.effects || panel == _EditorPanel.sounds) {
         _captions.select(
           current?.isEffect == true && current!.visibleAt(time)
               ? current.id
@@ -868,6 +1138,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _closePanel() {
+    _audio.audition(null);
     _textFocus.unfocus();
     _captions.select(null);
     setState(() => _panelOpen = false);
@@ -875,11 +1146,39 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _previewLayer() {
     _textFocus.unfocus();
+    _audio.audition(null);
+    if (_panel == _EditorPanel.fun && _captions.groupStart != null) {
+      _viewModel.previewFrom(_captions.groupStart!, until: _captions.groupEnd);
+      return;
+    }
     final layer = _captions.selected;
     if (layer != null) _viewModel.previewFrom(layer.start, until: layer.end);
   }
 
-  Widget _layerDrawer() => _panel == _EditorPanel.effects
+  Widget _layerDrawer() =>
+      _panel == _EditorPanel.sounds || _panel == _EditorPanel.fun
+      ? SoundDrawer(
+          controller: _captions,
+          fun: _panel == _EditorPanel.fun,
+          onFunChanged: (fun) =>
+              _openLayers(fun ? _EditorPanel.fun : _EditorPanel.sounds),
+          sources: _sources,
+          presets: _fun.presets,
+          importing: _importing,
+          onImport: _importSound,
+          onAdd: _addSound,
+          onAudition: _audio.audition,
+          onInsert: _insertPreset,
+          onSave: _savePreset,
+          onDelete: _deletePreset,
+          onSelect: _selectLayer,
+          onPreview: _previewLayer,
+          onSeek: _viewModel.seekPrecisely,
+          onClose: _closePanel,
+          position: _position,
+          positions: _player.stream.position.map(_textPosition),
+        )
+      : _panel == _EditorPanel.effects
       ? EffectDrawer(
           controller: _captions,
           onClose: _closePanel,
@@ -937,6 +1236,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _openExport() {
+    _audio.audition(null);
     if (!_canEdit) return;
     _textFocus.unfocus();
     _captions.select(null);
@@ -958,6 +1258,16 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     final profile = _profile;
     if (!_checkStickers()) return;
+    if (_soundLayers.any(
+      (l) =>
+          audible(l) &&
+          l.start < selection.end &&
+          l.end > selection.start &&
+          !_sources.containsKey(l.soundId),
+    )) {
+      _notify(context.l10n.soundMissing);
+      return;
+    }
     final crop = _tikTokCrop;
     if (_gpuDetectionPending) {
       // GPU detection normally finishes during startup. Wait for it rather
@@ -1002,6 +1312,7 @@ class _ClipEditorState extends State<ClipEditor> {
       plan: plan,
       outputDirectory: VideoEngine.exportDirectory,
       effects: EffectFrame.track(_captions.layers, plan.width / plan.height),
+      audio: soundTrack(_soundLayers, _sources),
       overlays: captionOverlays(
         layers: _captions.layers,
         stickers: _stickers.sources,
@@ -1083,6 +1394,12 @@ class _ClipEditorState extends State<ClipEditor> {
                   _captions.ready &&
                   details.files.length == 1) {
                 final file = details.files.single;
+                if (_soundExtensions.contains(
+                  file.name.split('.').last.toLowerCase(),
+                )) {
+                  unawaited(_importSound(file: File(file.path)));
+                  return;
+                }
                 if (_stickerExtensions.contains(
                   file.name.split('.').last.toLowerCase(),
                 )) {
@@ -1177,7 +1494,10 @@ class _ClipEditorState extends State<ClipEditor> {
                   filename,
                   video: openingPath == null ? video : null,
                   compact: compact,
-                  compactTools: compact || constraints.maxWidth < 766,
+                  combineAudio: constraints.maxWidth < 600,
+                  compactTools:
+                      compact ||
+                      constraints.maxWidth < (_layersOpen ? 800 : 856),
                   split: split,
                   state: state,
                 ),
@@ -1321,6 +1641,7 @@ class _ClipEditorState extends State<ClipEditor> {
     required VideoInfo? video,
     required bool compact,
     required bool compactTools,
+    required bool combineAudio,
     required bool split,
     required ClipCatalogState state,
   }) {
@@ -1419,6 +1740,14 @@ class _ClipEditorState extends State<ClipEditor> {
             (_EditorPanel.text, PunkGlyph.text, l10n.captionTitle),
             (_EditorPanel.stickers, PunkGlyph.sticker, l10n.stickerTitle),
             (_EditorPanel.effects, PunkGlyph.effects, l10n.effectTitle),
+            if (!_soundPanelOpen)
+              (
+                _EditorPanel.sounds,
+                PunkGlyph.soundFx,
+                combineAudio ? l10n.soundAndFun : l10n.soundTitle,
+              ),
+            if (!_soundPanelOpen && !combineAudio)
+              (_EditorPanel.fun, PunkGlyph.fun, l10n.funTitle),
           ])
             if (!_panelOpen || _panel != panel) ...[
               const SizedBox(width: 8),
@@ -1560,7 +1889,7 @@ class _ClipEditorState extends State<ClipEditor> {
             initialData: _player.state.position,
             builder: (context, snapshot) => CaptionOverlay(
               captions: _captions.layers
-                  .where((layer) => !layer.isEffect)
+                  .where((layer) => layer.isForeground)
                   .toList(),
               stickers: _stickers.sources,
               position: _textPosition(snapshot.data ?? Duration.zero),
@@ -1672,7 +2001,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
               ),
             ),
-            if (_captions.layers.any((layer) => !layer.isEffect))
+            if (_captions.layers.any((layer) => layer.isForeground))
               _textPreview(video, playing),
             PositionedDirectional(
               top: headingInset,
@@ -1896,6 +2225,7 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
         CaptionTimeline(
           controller: _captions,
+          soundPeaks: (id) => _sources[id]?.peaks,
           onSelect: (layer) {
             _selectLayer(layer);
             if (!_layersOpen) {

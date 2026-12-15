@@ -57,7 +57,25 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 3. Adjust **Intensity** and, for zoom, impact and fisheye effects, the focus point. Use **Preview effect** to play the interval. **Bypass effect** lets you compare the original while keeping that layer's settings.
 4. Combine effects on the same interval. Text and stickers stay on top. The selected crop and effects carry through to **Copy frame** and **Export**. See [all 19 effects and performance measurements](docs/effects.md).
 
-Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen the same recording to continue. Renaming, moving or modifying the recording changes its identity. The editor keeps each version's layers separately. Imported artwork is copied to `%LOCALAPPDATA%\Pam Punk Studio\stickers`, so moving the original picture is safe. If a local copy goes missing, import the exact same file again to reconnect it without losing its placement or timing.
+### Add Sound FX
+
+![The mixer and a selected waveform below the clip timeline](docs/images/editor-sounds.png)
+
+- Open **Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Import an MP3 or WAV with **Import** or drag it onto an open clip.
+- Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
+- Set **Volume**, **Fade in** and **Fade out**. **Ducking** lowers the original soundtrack while the cue plays. A 70% setting leaves 30% of the original level. **Mute sound** keeps the layer for later. **Preview sound** plays its interval with the other layers.
+
+### Insert or save a Fun Preset
+
+![The Fun Presets library with reaction tiles and their component icons](docs/images/editor-presets.png)
+
+1. Open **Fun Presets** and pick one of 18 reactions. On narrow windows the sound and preset libraries share a toolbar button. The reaction plays on your video as soon as it is inserted.
+2. Edit **Group start** to move the entire reaction. Choose a component to edit its sound, sticker, effect or text. Return to **Fun Presets** to replay, ungroup or remove the group. Undoing an insertion removes every component together.
+3. Choose **Create preset**, give it a name and select the layers to reuse. Find it under **Saved** on any clip. Removing a saved preset leaves earlier edits intact.
+
+[Watch the six-second demo](docs/images/sound-demo.mp4) with Critical Hit, Big boom and Victory. The editor exported HEVC with stereo AAC. This browser copy uses H.264 and preserves the exported audio. See [audio, preset and export details](docs/sound-fx.md).
+
+Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen the same recording to continue. Renaming, moving or modifying the recording changes its identity. The editor keeps each version's layers separately. Imported artwork and sounds are stored locally in the `stickers` and `sounds` folders under `%LOCALAPPDATA%\Pam Punk Studio`. Reimport the exact same file to reconnect missing media without losing placement or timing.
 
 <details>
 <summary>Keyboard controls</summary>
@@ -69,7 +87,7 @@ Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen
 | Move between suggestions, select a tag or close the list | Up or Down, Enter or Esc |
 | Play or pause the selection | Space |
 | Toggle bold or italic while typing a text layer | Ctrl+B or Ctrl+I |
-| Undo or redo layer edits with Text, Stickers or Effects open and the cursor outside a field | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z |
+| Undo or redo layer edits with an editing panel open and the cursor outside a field | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z |
 | Move a focused layer interval or one edge by one frame | Left or Right |
 | Focus a timeline marker | Tab |
 | Move the focused marker by one frame | Left or Right |

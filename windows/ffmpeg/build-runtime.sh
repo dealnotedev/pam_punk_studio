@@ -44,11 +44,12 @@ TMPDIR=. sh ./src/configure \
   --disable-ffplay --disable-doc --disable-debug --disable-network \
   --disable-devices --enable-indev=lavfi \
   --disable-encoders \
-  --enable-encoder=libx265,aac,mjpeg,wrapped_avframe,hevc_nvenc,hevc_qsv,hevc_amf \
-  --disable-muxers --enable-muxer=mp4,null,image2pipe \
+  --enable-encoder=libx265,aac,mjpeg,wrapped_avframe,hevc_nvenc,hevc_qsv,hevc_amf,pcm_s16le \
+  --disable-muxers --enable-muxer=mp4,null,image2pipe,pcm_s16le \
   --disable-protocols --enable-protocol=file,pipe \
   --disable-filters \
-  --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc,overlay,pamfx
+  --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc,overlay,pamfx \
+  --enable-filter=amix,amultiply,aformat,asetpts,apad,alimiter,volume,adelay,afade,anull,asplit,pan
 
 for feature in \
   FFMPEG FFPROBE SHARED AVDEVICE CUDA NVDEC NVENC D3D11VA LIBVPL AMF \
@@ -61,7 +62,9 @@ for feature in \
   SCALE_FILTER SETSAR_FILTER PAD_FILTER FPS_FILTER ARESAMPLE_FILTER \
   PREMULTIPLY_DYNAMIC_FILTER SETPTS_FILTER SCALE_CUDA_FILTER PAD_CUDA_FILTER \
   TESTSRC2_FILTER NULLSRC_FILTER TRIM_FILTER ATRIM_FILTER TRANSPOSE_FILTER \
-  OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER
+  OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER \
+  PCM_S16LE_ENCODER PCM_S16LE_MUXER PCM_S16LE_DEMUXER PCM_S16LE_DECODER \
+  AMIX_FILTER AMULTIPLY_FILTER AFORMAT_FILTER ASETPTS_FILTER APAD_FILTER ALIMITER_FILTER
 do
   if ! grep -Fqx "#define CONFIG_${feature} 1" config.h config_components.h; then
     printf 'FFmpeg configure did not enable %s. See ffbuild/config.log.\n' "$feature" >&2

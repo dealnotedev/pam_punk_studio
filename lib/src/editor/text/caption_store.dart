@@ -44,23 +44,37 @@ class CaptionStore {
     }
     final project = jsonDecode(json) as Map<String, dynamic>;
     final version = project['version'];
-    if (version is! int || version < 1 || version > 3) {
+    if (version is! int || version < 1 || version > 4) {
       throw const FormatException('Unsupported layer project version');
     }
     final ids = <int>{};
-    final effects = <Caption>[];
+    final groups = <int, String>{};
     final layers = <Caption>[];
     for (final item in project['layers'] as List) {
       final layer = Caption.fromJson(item as Map<String, dynamic>);
       if (!ids.add(layer.id)) {
         throw const FormatException('Duplicate layer');
       }
-      if (layer.isEffect && version < 3 || layer.isSticker && version < 2) {
+      if (version < _version(layer)) {
         throw const FormatException('Layer does not match project version');
       }
-      (layer.isEffect ? effects : layers).add(layer);
+      if (layer.groupId case final group?) {
+        final name = groups.putIfAbsent(group, () => layer.groupName!);
+        if (name != layer.groupName) {
+          throw const FormatException('Conflicting preset names');
+        }
+      }
+      layers.add(layer);
     }
-    return List.unmodifiable([...effects, ...layers]);
+    return List.unmodifiable(Caption.ordered(layers));
+  }
+
+  // Keep older files readable and prevent older editors from turning a
+  // layer name into visible text or silently discarding group membership.
+  static int _version(Caption layer) {
+    if (layer.isSound || layer.groupId != null) return 4;
+    if (layer.isEffect) return 3;
+    return layer.isSticker ? 2 : 1;
   }
 
   Future<void> write(ClipFileKey key, List<Caption> layers) async {
@@ -73,12 +87,7 @@ class CaptionStore {
       }
       return;
     }
-    // Older readers must not turn sticker or effect labels into visible text.
-    final version = layers.any((layer) => layer.isEffect)
-        ? 3
-        : layers.any((layer) => layer.isSticker)
-        ? 2
-        : 1;
+    final version = layers.map(_version).reduce((a, b) => a > b ? a : b);
     final json = jsonEncode({'version': version, 'layers': layers});
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.$pid.tmp');

@@ -1,0 +1,357 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_export.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/media/audio_mix.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'sound files skip excluded cues and contain only the trimmed sparse PCM',
+    () async {
+      final work = await Directory.systemTemp.createTemp('sound files ');
+      addTearDown(() => work.delete(recursive: true));
+      final mix = AudioMix([
+        SoundCue(
+          samples: Int16List.fromList([100, -100, 200, -200, 300, -300]),
+          start: _ms(850),
+          end: _ms(1000),
+          offset: const Duration(microseconds: 21),
+          duck: .7,
+        ),
+      ]);
+      Future<AudioInputs?> prepare(int end) => mix.prepare(
+        work: work,
+        start: _ms(800),
+        end: _ms(end),
+        original: false,
+        input: 3,
+        checkCancelled: () {},
+      );
+      expect(await prepare(850), isNull);
+      expect(await work.list().isEmpty, isTrue);
+      final prepared = (await prepare(1200))!;
+      expect(prepared.mapping.join(' '), contains('[3:a]'));
+      expect(prepared.inputs, isNot(contains('duck.f32')));
+      final file = (await work.list().single) as File;
+      final pcm = Int16List.sublistView(await file.readAsBytes());
+      final gap = 2 * audioFrame(_ms(50));
+      expect(pcm.take(gap), everyElement(0));
+      expect(pcm.skip(gap), [200, -200, 300, -300]);
+    },
+  );
+
+  test(
+    'cancelling the first pass removes the sound and ducking files',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('cancel sound ');
+      addTearDown(() => dir.delete(recursive: true));
+      final engine = VideoEngine.withTools(
+        ffmpeg: 'unused',
+        ffprobe: 'unused',
+        hardware: HardwareSupport.none,
+      );
+      late EncodeTask task;
+      task = engine.encode(
+        video: const VideoInfo(
+          path: 'source',
+          duration: Duration(seconds: 2),
+          hasAudio: true,
+        ),
+        start: _ms(500),
+        end: _ms(1700),
+        plan: const ExportPlan(
+          width: 640,
+          height: 360,
+          frameRate: 30,
+          videoBitRate: 800000,
+          audioBitRate: 160000,
+        ),
+        outputPath: '${dir.path}/out.mp4',
+        audio: AudioMix([
+          SoundCue(
+            samples: _tone(720, 960),
+            start: _ms(800),
+            end: _ms(1300),
+            duck: .7,
+          ),
+        ]),
+        onProgress: (_) {
+          final work = dir.listSync().whereType<Directory>().single;
+          final control = File.fromUri(work.uri.resolve('duck.f32'));
+          final pcm = File.fromUri(work.uri.resolve('sounds.pcm'));
+          expect(pcm.lengthSync(), audioFrame(_ms(800)) * 4);
+          final envelope = Float32List.sublistView(control.readAsBytesSync());
+          expect(envelope[200], 1);
+          expect(envelope[500], closeTo(.3, .0001));
+          expect(envelope[900], 1);
+          task.cancel();
+        },
+      );
+      await expectLater(task.result, throwsA(isA<EncodeCancelled>()));
+      expect(dir.listSync(), isEmpty);
+    },
+  );
+
+  // The staged Windows runtime does all encoding. A full FFmpeg on PATH
+  // generates the fixtures and decodes the result for independent checks.
+  if (!const bool.fromEnvironment('PAM_TEST_SOUND_EXPORT')) return;
+
+  for (final scenario in [
+    (
+      name: 'two-pass with text and ducking',
+      start: 1200,
+      bed: true,
+      text: true,
+    ),
+    (
+      name: 'silent clip trimmed inside a sound',
+      start: 1900,
+      bed: false,
+      text: false,
+    ),
+    (name: 'fast export with ducking', start: 900, bed: true, text: false),
+  ]) {
+    test(
+      'sound export preserves stereo and cue placement, ${scenario.name}',
+      () => _exercise(
+        start: _ms(scenario.start),
+        bed: scenario.bed,
+        text: scenario.text,
+      ),
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+}
+
+Duration _ms(int n) => Duration(milliseconds: n);
+
+Future<Uint8List> _run(String tool, List<String> args) async {
+  final result = await Process.run(tool, [
+    '-v',
+    'error',
+    ...args,
+  ], stdoutEncoding: null);
+  expect(result.exitCode, 0, reason: result.stderr.toString());
+  return result.stdout as Uint8List;
+}
+
+// Different frequencies identify the source offset, the two overlapping
+// cues and the stereo channels even after lossy AAC encoding.
+Int16List _tone(int left, int right, {bool change = false}) {
+  final frames = audioFrame(_ms(1400));
+  final pcm = Int16List(frames * 2);
+  for (var i = 0; i < frames; i++) {
+    final phase = i * 2 * math.pi / 48000;
+    final shift = !change
+        ? 0
+        : i < 19200
+        ? 480
+        : i < 38400
+        ? 0
+        : 120;
+    pcm[i * 2] = (6000 * math.sin((left + shift) * phase)).round();
+    pcm[i * 2 + 1] = (6000 * math.sin((right + shift) * phase)).round();
+  }
+  return pcm;
+}
+
+Future<void> _exercise({
+  required Duration start,
+  required bool bed,
+  required bool text,
+}) async {
+  final folder = await Directory.systemTemp.createTemp('sound export ');
+  addTearDown(() => folder.delete(recursive: true));
+  final source = '${folder.path}/source.mp4';
+  final result = '${folder.path}/out.mp4';
+  await _run('ffmpeg', [
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:s=640x360:r=30:d=4',
+    if (bed) ...[
+      '-f',
+      'lavfi',
+      '-i',
+      'aevalsrc=0.16*sin(2*PI*240*t)|0.13*sin(2*PI*360*t):s=44100:d=4',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+    ],
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    source,
+  ]);
+  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
+      .absolute
+      .path;
+  final fast = bed && !text;
+  final engine = VideoEngine.withTools(
+    ffmpeg: '$bin/ffmpeg.exe',
+    ffprobe: '$bin/ffprobe.exe',
+    hardware: fast ? null : HardwareSupport.none,
+  );
+  final video = await engine.probe(source);
+  expect(video.hasAudio, bed);
+  final encoder = (await engine.hardware).encoder ?? HevcEncoder.x265;
+  final plan = ExportPlan(
+    width: 640,
+    height: 360,
+    frameRate: 30,
+    videoBitRate: 800000,
+    audioBitRate: 160000,
+    encoder: encoder,
+  );
+  final end = _ms(3300);
+  final passes = <int>{};
+  final encoders = <HevcEncoder?>{};
+  final task = engine.encode(
+    video: video,
+    start: start,
+    end: end,
+    plan: plan,
+    outputPath: result,
+    audio: AudioMix([
+      SoundCue(
+        samples: _tone(720, 960, change: true),
+        start: _ms(1600),
+        end: _ms(2600),
+        offset: _ms(400),
+        duck: .7,
+      ),
+      SoundCue(
+        samples: _tone(1680, 1920),
+        start: _ms(2100),
+        end: _ms(2900),
+        gain: .5,
+        duck: .35,
+      ),
+    ]),
+    overlays: captionOverlays(
+      layers: [
+        if (text)
+          Caption(
+            id: 1,
+            text: 'GG!',
+            color: const Color(0xffffffff),
+            background: const Color(0xffffffff),
+            shadow: false,
+            start: _ms(1800),
+            end: _ms(2400),
+          ),
+      ],
+      start: start,
+      end: end,
+      plan: plan,
+    ),
+    onProgress: (p) {
+      passes.add(p.pass);
+      encoders.add(p.plan?.encoder);
+    },
+  );
+  try {
+    await task.result;
+  } on VideoEncodingFailure catch (e) {
+    fail(e.diagnostics);
+  }
+  expect(encoders, {encoder});
+  expect(passes, encoder.isHardware ? {1} : {1, 2});
+  if (fast) stdout.writeln('Sound export used ${encoder.codec}.');
+  final probe = await _run('ffprobe', [
+    '-show_entries',
+    'stream=codec_name,start_time,duration,channels,sample_rate',
+    '-of',
+    'json',
+    result,
+  ]);
+  final streams = jsonDecode(utf8.decode(probe))['streams'] as List;
+  expect(streams.map((s) => s['codec_name']), ['hevc', 'aac']);
+  expect(streams[1]['channels'], 2);
+  expect(streams[1]['sample_rate'], '48000');
+  for (final s in streams) {
+    expect(double.parse(s['start_time']), closeTo(0, .001));
+    expect(
+      double.parse(s['duration']),
+      closeTo((end - start).inMilliseconds / 1000, .002),
+    );
+  }
+  if (text) {
+    final pixel = await _run('ffmpeg', [
+      '-i',
+      result,
+      '-ss',
+      '0.9',
+      '-vf',
+      'crop=2:2,extractplanes=y',
+      '-frames:v',
+      '1',
+      '-f',
+      'rawvideo',
+      '-',
+    ]);
+    expect(pixel, hasLength(4));
+    expect(pixel, everyElement(greaterThan(210)));
+  }
+  final bytes = await _run('ffmpeg', [
+    '-i',
+    result,
+    '-map',
+    '0:a:0',
+    '-f',
+    's16le',
+    '-',
+  ]);
+  final pcm = Int16List.sublistView(bytes);
+  final expected = audioFrame(end - start);
+  expect(pcm.length ~/ 2, inInclusiveRange(expected, expected + 1023));
+
+  // Measure 100 ms windows away from the attack and release. Each tone
+  // completes a whole number of cycles, so the other tones cancel out.
+  void check(int ms, {double level = 1, int first = 0, bool second = false}) {
+    final offset = audioFrame(_ms(ms) - start);
+    const count = 4800;
+    for (var ch = 0; ch < 2; ch++) {
+      void tone(int hz, double amplitude) {
+        double re = 0, im = 0;
+        for (var i = 0; i < count; i++) {
+          final sample = pcm[2 * (offset + i) + ch] / 32768;
+          final phase = 2 * math.pi * hz * i / 48000;
+          re += sample * math.cos(phase);
+          im += sample * math.sin(phase);
+        }
+        expect(
+          2 * math.sqrt(re * re + im * im) / count,
+          closeTo(amplitude, .012),
+          reason: '$encoder at $ms ms, channel $ch, $hz Hz',
+        );
+      }
+
+      tone(ch == 0 ? 240 : 360, bed ? (ch == 0 ? .16 : .13) * level : 0);
+      tone(720 + 240 * ch, first == 720 ? 6000 / 32768 : 0);
+      tone(840 + 240 * ch, first == 840 ? 6000 / 32768 : 0);
+      tone(1680 + 240 * ch, second ? 3000 / 32768 : 0);
+    }
+  }
+
+  if (bed) {
+    check(1300);
+    check(1800, level: .3, first: 720);
+  } else {
+    check(1900, first: 720);
+  }
+  check(2200, level: .3, first: 840, second: true);
+  check(2700, level: .65, second: true);
+  check(3100);
+  expect(folder.listSync().whereType<Directory>(), isEmpty);
+}

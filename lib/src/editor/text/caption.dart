@@ -28,10 +28,9 @@ enum CaptionFont {
   final String family;
 }
 
-/// One text, sticker or effect interval on the source timeline. Text doubles
-/// as a display name for stickers and effects. A sticker references a reusable
-/// source by ID. Position is relative to the final crop and doubles as the
-/// focus point for effects.
+/// One interval on the source timeline. Text doubles as a display name for
+/// stickers, effects and sounds. Position is relative to the final crop and
+/// doubles as the focus point for effects.
 /// Font and stroke sizes use a 1080-unit reference width at every aspect ratio.
 @immutable
 final class Caption {
@@ -47,6 +46,16 @@ final class Caption {
     this.effect,
     this.intensity = 1,
     this.bypassed = false,
+    this.soundId,
+    this.soundDuration = Duration.zero,
+    this.soundOffset = Duration.zero,
+    this.gain = 1,
+    this.fadeIn = Duration.zero,
+    this.fadeOut = Duration.zero,
+    this.duck = .45,
+    this.muted = false,
+    this.groupId,
+    this.groupName,
     this.flipX = false,
     this.flipY = false,
     this.x = .5,
@@ -69,6 +78,7 @@ final class Caption {
     this.italic = true,
     this.alignment = TextAlign.center,
   }) : assert(effect == null || stickerId == null),
+       assert(soundId == null || stickerId == null && effect == null),
        assert(intensity >= 0 && intensity <= 1);
 
   final int id;
@@ -77,14 +87,33 @@ final class Caption {
   final EffectKind? effect;
   final double intensity;
   final bool bypassed;
+  final String? soundId;
+
+  /// Both offsets and fades are measured in the original sound's time base.
+  /// The clip clock uses [start] and the exclusive [end].
+  final Duration soundDuration, soundOffset, fadeIn, fadeOut;
+  final double gain, duck;
+  final bool muted;
+  final int? groupId;
+  final String? groupName;
   final bool flipX, flipY;
-  bool get isText => !isSticker && !isEffect;
+  bool get isText => !isSticker && !isEffect && !isSound;
   bool get isSticker => stickerId != null;
   bool get isEffect => effect != null;
+  bool get isSound => soundId != null;
+  bool get isForeground => isText || isSticker;
+
+  /// Keep the source passes underneath the freely ordered foreground.
+  /// A stable partition preserves the order within each track.
+  static List<Caption> ordered(List<Caption> layers) => [
+    ...layers.where((l) => l.isEffect),
+    ...layers.where((l) => l.isSound),
+    ...layers.where((l) => l.isForeground),
+  ];
 
   /// Whether the foreground painter has anything to draw. Source effects
   /// are applied separately, underneath both text and stickers.
-  bool get hasContent => !isEffect && (isSticker || text.trim().isNotEmpty);
+  bool get hasContent => isSticker || isText && text.trim().isNotEmpty;
   final Duration start;
   final Duration end;
   final double x, y, angle, width;
@@ -98,6 +127,44 @@ final class Caption {
   final TextAlign alignment;
 
   bool visibleAt(Duration position) => position >= start && position < end;
+
+  static final _soundId = RegExp(
+    r'^(?:(?!file-)[a-z][a-z0-9_-]{0,63}|file-[a-f0-9]{64})$',
+  );
+
+  bool get validSound {
+    final length = end - start;
+    return isSound &&
+        !isSticker &&
+        !isEffect &&
+        _soundId.hasMatch(soundId!) &&
+        length > Duration.zero &&
+        soundOffset >= Duration.zero &&
+        soundDuration >= soundOffset &&
+        soundDuration - soundOffset >= length &&
+        fadeIn >= Duration.zero &&
+        fadeIn <= length &&
+        fadeOut >= Duration.zero &&
+        fadeOut <= length &&
+        gain >= 0 &&
+        gain <= 2 &&
+        duck >= 0 &&
+        duck <= 1;
+  }
+
+  /// Trim an edge in clip time, leaving the sound fixed under the cut.
+  /// Moving the whole interval instead uses copyWith and preserves its offset.
+  Caption trimTo(Duration from, Duration to) {
+    if (!isSound) return copyWith(start: from, end: to);
+    final length = to - from;
+    return copyWith(
+      start: from,
+      end: to,
+      soundOffset: soundOffset + (from - start),
+      fadeIn: fadeIn > length ? length : fadeIn,
+      fadeOut: fadeOut > length ? length : fadeOut,
+    );
+  }
 
   int get motionMicroseconds => math.min(
     motionDuration.inMicroseconds,
@@ -225,6 +292,17 @@ final class Caption {
     EffectKind? effect,
     double? intensity,
     bool? bypassed,
+    String? soundId,
+    Duration? soundDuration,
+    Duration? soundOffset,
+    double? gain,
+    Duration? fadeIn,
+    Duration? fadeOut,
+    double? duck,
+    bool? muted,
+    int? groupId,
+    String? groupName,
+    bool clearGroup = false,
     bool? flipX,
     bool? flipY,
     Duration? start,
@@ -255,6 +333,16 @@ final class Caption {
     effect: effect ?? this.effect,
     intensity: intensity ?? this.intensity,
     bypassed: bypassed ?? this.bypassed,
+    soundId: soundId ?? this.soundId,
+    soundDuration: soundDuration ?? this.soundDuration,
+    soundOffset: soundOffset ?? this.soundOffset,
+    gain: gain ?? this.gain,
+    fadeIn: fadeIn ?? this.fadeIn,
+    fadeOut: fadeOut ?? this.fadeOut,
+    duck: duck ?? this.duck,
+    muted: muted ?? this.muted,
+    groupId: clearGroup ? null : groupId ?? this.groupId,
+    groupName: clearGroup ? null : groupName ?? this.groupName,
     flipX: flipX ?? this.flipX,
     flipY: flipY ?? this.flipY,
     start: start ?? this.start,
@@ -289,6 +377,17 @@ final class Caption {
       'intensity': intensity,
       'bypassed': bypassed,
     },
+    if (isSound) ...{
+      'soundId': soundId,
+      'soundDurationUs': soundDuration.inMicroseconds,
+      'soundOffsetUs': soundOffset.inMicroseconds,
+      'gain': gain,
+      'fadeInUs': fadeIn.inMicroseconds,
+      'fadeOutUs': fadeOut.inMicroseconds,
+      'duck': duck,
+      'muted': muted,
+    },
+    if (groupId != null) ...{'groupId': groupId, 'groupName': groupName},
     'startUs': start.inMicroseconds,
     'endUs': end.inMicroseconds,
     'x': x,
@@ -341,7 +440,25 @@ final class Caption {
     final effect = json.containsKey('effect')
         ? choice('effect', EffectKind.values)
         : null;
+    final sound = json.containsKey('soundId') ? field<String>('soundId') : null;
     if (effect != null && sticker != null) invalid('effect');
+    if (sound != null && (sticker != null || effect != null)) {
+      invalid('soundId');
+    }
+    if (sound == null &&
+        (json.containsKey('soundDurationUs') ||
+            json.containsKey('soundOffsetUs'))) {
+      invalid('soundId');
+    }
+    final grouped =
+        json.containsKey('groupId') || json.containsKey('groupName');
+    final group = grouped ? field<int>('groupId') : null;
+    final name = grouped ? field<String>('groupName') : null;
+    if (group != null && group <= 0) invalid('groupId');
+    if (name != null &&
+        (name.trim().isEmpty || name.characters.length > maxLength)) {
+      invalid('groupName');
+    }
     if (sticker != null &&
         !RegExp(r'^(?:[a-z][a-z0-9_-]{0,63}|file:[0-9a-f]{64})$')
             .hasMatch(sticker)) {
@@ -350,13 +467,25 @@ final class Caption {
     if (text.characters.length > maxLength) invalid('text');
     if (start < 0 || end <= start) invalid('range');
     if (motion < 0 || motion > 5000000) invalid('motion');
-    return Caption(
+    Duration audioTime(String key) =>
+        sound == null ? Duration.zero : Duration(microseconds: field<int>(key));
+    final layer = Caption(
       id: field<int>('id'),
       text: text,
       stickerId: sticker,
       effect: effect,
       intensity: effect == null ? 1 : number('intensity', 0, 1),
       bypassed: effect != null && field<bool>('bypassed'),
+      soundId: sound,
+      soundDuration: audioTime('soundDurationUs'),
+      soundOffset: audioTime('soundOffsetUs'),
+      gain: sound == null ? 1 : number('gain', 0, 2),
+      fadeIn: audioTime('fadeInUs'),
+      fadeOut: audioTime('fadeOutUs'),
+      duck: sound == null ? .45 : number('duck', 0, 1),
+      muted: sound != null && field<bool>('muted'),
+      groupId: group,
+      groupName: name,
       flipX: sticker != null && field<bool>('flipX'),
       flipY: sticker != null && field<bool>('flipY'),
       start: Duration(microseconds: start),
@@ -385,7 +514,12 @@ final class Caption {
         TextAlign.right,
       ]),
     );
+    if (layer.isSound && !layer.validSound) invalid('sound');
+    return layer;
   }
+
+  Record get _sound =>
+      (soundId, soundDuration, soundOffset, gain, fadeIn, fadeOut, duck, muted);
 
   // Used to decide when the retained drawing must be recreated.
   Record get artwork => (
@@ -420,6 +554,9 @@ final class Caption {
           other.effect == effect &&
           other.intensity == intensity &&
           other.bypassed == bypassed &&
+          other.groupId == groupId &&
+          other.groupName == groupName &&
+          other._sound == _sound &&
           other.entrance == entrance &&
           other.exit == exit &&
           other.motionDuration == motionDuration &&
@@ -439,6 +576,9 @@ final class Caption {
     effect,
     intensity,
     bypassed,
+    groupId,
+    groupName,
+    _sound,
     entrance,
     exit,
     motionDuration,

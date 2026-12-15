@@ -13,11 +13,31 @@ import '../timeline_timecodes.dart';
 import 'caption.dart';
 import 'caption_controller.dart';
 
-// Keep a full source frame where possible, including clips shorter than one.
-Duration _minimum(Caption layer, double? frameRate) {
-  final frame = stepTimelineFrame(Duration.zero, frameRate, 1);
+// Video edges keep one frame where possible. Sound edits are independent of
+// video frame rate and may be shorter than one frame.
+({Duration min, Duration max}) _bounds(
+  Caption layer,
+  bool start,
+  Duration duration,
+  double? frameRate,
+) {
+  final step = layer.isSound
+      ? const Duration(milliseconds: 1)
+      : stepTimelineFrame(Duration.zero, frameRate, 1);
   final span = layer.end - layer.start;
-  return frame > span ? span : frame;
+  final minimum = step > span ? span : step;
+  var earliest = Duration.zero;
+  var latest = duration;
+  if (layer.isSound) {
+    final origin = layer.start - layer.soundOffset;
+    if (origin > earliest) earliest = origin;
+    if (layer.soundDuration < duration - origin) {
+      latest = origin + layer.soundDuration;
+    }
+  }
+  return start
+      ? (min: earliest, max: layer.end - minimum)
+      : (min: layer.start + minimum, max: latest);
 }
 
 // The end timestamp itself is exclusive. Preview the last frame inside it.
@@ -32,6 +52,14 @@ Duration _previewTime(Caption layer, bool start, double? frameRate) {
   Caption layer,
 ) {
   final l10n = context.l10n;
+  if (layer.isSound) {
+    return (
+      start: l10n.soundTimingStart,
+      end: l10n.soundTimingEnd,
+      move: l10n.soundTimingMove,
+      hint: l10n.soundTimingHint,
+    );
+  }
   if (layer.isEffect) {
     return (
       start: l10n.effectTimingStart,
@@ -72,7 +100,6 @@ class CaptionTimes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labels = _labels(context, layer);
-    final min = _minimum(layer, controller.frameRate);
     final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -92,15 +119,18 @@ class CaptionTimes extends StatelessWidget {
                   enabled: controller.ready,
                   label: start ? labels.start : labels.end,
                   value: start ? layer.start : layer.end,
-                  bounds: start
-                      ? (min: Duration.zero, max: layer.end - min)
-                      : (min: layer.start + min, max: controller.duration),
+                  bounds: _bounds(
+                    layer,
+                    start,
+                    controller.duration,
+                    controller.frameRate,
+                  ),
                   onChanged: (time) {
                     final current = controller.selected;
                     if (current == null || current.id != layer.id) return;
                     final next = start
-                        ? current.copyWith(start: time)
-                        : current.copyWith(end: time);
+                        ? current.trimTo(time, current.end)
+                        : current.trimTo(current.start, time);
                     controller.update(next);
                     onSeek?.call(
                       _previewTime(next, start, controller.frameRate),
@@ -128,6 +158,7 @@ class CaptionTimeline extends StatefulWidget {
     required this.enabled,
     required this.onSeek,
     this.onSelect,
+    this.soundPeaks,
   });
 
   final CaptionController controller;
@@ -137,6 +168,7 @@ class CaptionTimeline extends StatefulWidget {
   final bool enabled;
   final ValueChanged<Duration> onSeek;
   final ValueChanged<Caption>? onSelect;
+  final List<double>? Function(String soundId)? soundPeaks;
 
   @override
   State<CaptionTimeline> createState() => _CaptionTimelineState();
@@ -148,33 +180,25 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   bool _moved = false;
 
   Caption _adjust(Caption layer, _Part part, Duration delta) {
-    final min = _minimum(layer, widget.frameRate);
     final span = layer.end - layer.start;
-    switch (part) {
-      case _Part.start:
-        return layer.copyWith(
-          start: clampTimelinePosition(
-            layer.start + delta,
-            Duration.zero,
-            layer.end - min,
-          ),
-        );
-      case _Part.end:
-        return layer.copyWith(
-          end: clampTimelinePosition(
-            layer.end + delta,
-            layer.start + min,
-            widget.duration,
-          ),
-        );
-      case _Part.span:
-        final start = clampTimelinePosition(
-          layer.start + delta,
-          Duration.zero,
-          widget.duration - span,
-        );
-        return layer.copyWith(start: start, end: start + span);
+    if (part == _Part.span) {
+      final start = clampTimelinePosition(
+        layer.start + delta,
+        Duration.zero,
+        widget.duration - span,
+      );
+      return layer.copyWith(start: start, end: start + span);
     }
+    final start = part == _Part.start;
+    final bounds = _bounds(layer, start, widget.duration, widget.frameRate);
+    final edge = clampTimelinePosition(
+      (start ? layer.start : layer.end) + delta,
+      bounds.min,
+      bounds.max,
+    );
+    return start
+        ? layer.trimTo(edge, layer.end)
+        : layer.trimTo(layer.start, edge);
   }
 
   void _seek(Caption layer, _Part part) =>
@@ -221,7 +245,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       final effects = widget.controller.layers
           .where((item) => item.isEffect && item.id != layer?.id)
           .toList();
-      if (layer == null && effects.isEmpty ||
+      final sounds = widget.controller.layers
+          .where((item) => item.isSound && item.id != layer?.id)
+          .toList();
+      if (layer == null && effects.isEmpty && sounds.isEmpty ||
           widget.duration <= Duration.zero) {
         return const SizedBox.shrink();
       }
@@ -241,8 +268,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (layer != null) _track(layer, x, width),
                   if (effects.isNotEmpty) _markers(effects, x, width),
+                  if (layer != null) _track(layer, x, width),
+                  if (sounds.isNotEmpty) _markers(sounds, x, width),
                 ],
               ),
               Positioned(
@@ -266,7 +294,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final left = x(layer.start);
     final right = x(layer.end);
     final theme = Theme.of(context);
-    final accent = !widget.enabled || layer.bypassed
+    final accent = !widget.enabled || layer.bypassed || layer.muted
         ? theme.textColorDisabled
         : layer.isEffect
         ? theme.positiveColor
@@ -318,7 +346,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     );
   }
 
-  void _selectEffect(Caption layer) {
+  void _selectMarker(Caption layer) {
     if (!widget.enabled || _drag != null) return;
     if (widget.onSelect case final select?) {
       select(layer);
@@ -331,12 +359,12 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   // Group overlapping targets in a menu so even coincident flashes can be
   // reached. Expand tiny hit areas without changing their source timestamps.
   Widget _markers(
-    List<Caption> effects,
+    List<Caption> intervals,
     double Function(Duration) x,
     double width,
   ) {
     const inset = ClipTimeline.trackInset;
-    effects.sort((a, b) {
+    intervals.sort((a, b) {
       final order = a.start.compareTo(b.start);
       return order == 0 ? a.id.compareTo(b.id) : order;
     });
@@ -358,9 +386,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       group.clear();
     }
 
-    for (final effect in effects) {
-      final start = x(effect.start);
-      final end = x(effect.end);
+    for (final interval in intervals) {
+      final start = x(interval.start);
+      final end = x(interval.end);
       final size = math.min(width, math.max(16.0, end - start));
       final edge = ((start + end - size) / 2).clamp(
         inset,
@@ -368,7 +396,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       );
       if (edge >= right) finish();
       left = group.isEmpty ? edge : math.min(left, edge);
-      group.add(effect);
+      group.add(interval);
       right = math.max(right, edge + size);
     }
     finish();
@@ -377,17 +405,19 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
 
   Widget _marker(List<Caption> group, double width) {
     final theme = Theme.of(context);
-    final muted = group.every((l) => l.bypassed);
-    final color = widget.enabled && !muted
-        ? theme.positiveColor
-        : theme.textColorDisabled;
+    final first = group.first;
+    final muted = group.every((l) => l.bypassed || l.muted);
+    final color = !widget.enabled || muted
+        ? theme.textColorDisabled
+        : first.isSound
+        ? theme.accentColor
+        : theme.positiveColor;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(4),
       side: BorderSide(color: color),
     );
     final fill = color.withValues(alpha: .15);
-    final first = group.first;
-    final name = first.effect!.label;
+    final name = first.effect?.label ?? first.text;
     final text = group.length == 1 ? name : '${group.length} · $name';
     final body = Center(
       child: width < 24 && group.length == 1
@@ -408,7 +438,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             ),
     );
     String describe(Caption layer) =>
-        '${layer.effect!.label} · ${timecode(layer.start)} – ${timecode(layer.end)}';
+        '${layer.effect?.label ?? layer.text} · ${timecode(layer.start)} – ${timecode(layer.end)}';
     if (group.length == 1) {
       return Semantics(
         label: describe(first),
@@ -422,19 +452,22 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             color: fill,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: widget.enabled ? () => _selectEffect(first) : null,
-              child: body,
+              onTap: widget.enabled ? () => _selectMarker(first) : null,
+              child: _withWaveform(first, color, body),
             ),
           ),
         ),
       );
     }
+    final choose = first.isSound
+        ? context.l10n.soundTimingChoose
+        : context.l10n.effectChoose;
     return PunkMenu<Caption>(
-      tooltip: '${context.l10n.effectChoose} · ${group.length}',
+      tooltip: '$choose · ${group.length}',
       triggerShape: shape,
       triggerColor: fill,
       triggerBuilder: (_, _, _, _) => body,
-      onSelected: widget.enabled ? _selectEffect : null,
+      onSelected: widget.enabled ? _selectMarker : null,
       items: [
         for (final (index, layer) in group.indexed)
           PunkMenuItem(value: layer, label: '${index + 1}. ${describe(layer)}'),
@@ -577,10 +610,48 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     );
   }
 
+  Widget _withWaveform(Caption layer, Color color, Widget child) {
+    final id = layer.soundId;
+    if (id == null) return child;
+    final peaks = widget.soundPeaks?.call(id);
+    if (peaks == null ||
+        peaks.isEmpty ||
+        layer.soundDuration <= Duration.zero) {
+      return child;
+    }
+    return SizedBox.expand(
+      child: CustomPaint(
+        key: ValueKey(('sound-waveform', layer.id)),
+        painter: _SoundWaveform(layer, peaks, color),
+        child: child,
+      ),
+    );
+  }
+
   Widget _bar(Caption layer, _Part part, double width, Color accent) {
     final theme = Theme.of(context);
     final span = part == _Part.span;
     const radius = Radius.circular(4);
+    final label = Center(
+      child: width <= 22
+          ? null
+          : ExcludeSemantics(
+              child: Text(
+                layer.effect?.label ?? layer.text.replaceAll('\n', ' '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                  color: theme.textColorPrimary,
+                  decoration: layer.bypassed || layer.muted
+                      ? TextDecoration.lineThrough
+                      : null,
+                ),
+              ),
+            ),
+    );
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 3),
       alignment: Alignment.center,
@@ -595,25 +666,67 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         ),
       ),
       child: span
-          ? width > 22
-                ? ExcludeSemantics(
-                    child: Text(
-                      layer.effect?.label ?? layer.text.replaceAll('\n', ' '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.1,
-                        fontWeight: FontWeight.w700,
-                        color: theme.textColorPrimary,
-                        decoration: layer.bypassed
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
-                    ),
-                  )
-                : null
+          ? _withWaveform(layer, accent, label)
           : Container(width: 2, height: 12, color: theme.colorScheme.onPrimary),
     );
   }
+}
+
+/// Sample just the audible slice of the shared source, including the current
+/// gain and fades. Preserve short peaks when zoomed out on a long recording.
+class _SoundWaveform extends CustomPainter {
+  const _SoundWaveform(this.layer, this.peaks, this.color);
+
+  final Caption layer;
+  final List<double> peaks;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 2 || size.height < 4) return;
+    final width = math.max(1, (size.width / 3).floor());
+    final binsPerUs = peaks.length / layer.soundDuration.inMicroseconds;
+    final offset = layer.soundOffset.inMicroseconds * binsPerUs;
+    final length = (layer.end - layer.start).inMicroseconds;
+    final usPerBar = length / width;
+    final binsPerBar = usPerBar * binsPerUs;
+    final mid = size.height / 2;
+    final bars = Path();
+    for (var i = 0; i < width; i++) {
+      final from = (offset + i * binsPerBar).floor().clamp(0, peaks.length - 1);
+      final to = (offset + (i + 1) * binsPerBar).ceil().clamp(
+        from + 1,
+        peaks.length,
+      );
+      var peak = 0.0;
+      for (var j = from; j < to; j++) {
+        peak = math.max(peak, peaks[j]);
+      }
+      final time = (i + .5) * usPerBar;
+      var level = peak * layer.gain;
+      if (time < layer.fadeIn.inMicroseconds) {
+        level *= time / layer.fadeIn.inMicroseconds;
+      }
+      if (length - time < layer.fadeOut.inMicroseconds) {
+        level *= (length - time) / layer.fadeOut.inMicroseconds;
+      }
+      final height = math.max(.5, (mid - 1) * level.clamp(0.0, 1.0));
+      final x = (i + .5) * size.width / width;
+      bars.moveTo(x, mid - height);
+      bars.lineTo(x, mid + height);
+    }
+    canvas.drawPath(
+      bars,
+      Paint()
+        ..color = color.withValues(alpha: layer.muted ? .2 : .38)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SoundWaveform oldDelegate) =>
+      layer != oldDelegate.layer ||
+      peaks != oldDelegate.peaks ||
+      color != oldDelegate.color;
 }

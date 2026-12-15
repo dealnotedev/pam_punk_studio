@@ -41,6 +41,7 @@ enum PunkGlyph {
   frameSquare,
   frameVertical,
   friends,
+  fun,
   glitch,
   globe,
   info,
@@ -72,6 +73,7 @@ enum PunkGlyph {
   skipBack,
   skipForward,
   skull,
+  soundFx,
   speed,
   sticker,
   success,
@@ -522,6 +524,24 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.person();
       draw.line([(15.5, 4), (17, 4), (19, 6), (19, 9), (17, 11), (15.5, 11)]);
       draw.line([(16.5, 14), (19, 14), (22, 17), (22, 20)]);
+    case PunkGlyph.fun:
+      draw.outline([
+        (2, 5),
+        (8, 6),
+        (12, 2),
+        (16, 6),
+        (22, 5),
+        (20, 13),
+        (22, 17),
+        (15, 18),
+        (12, 22),
+        (9, 18),
+        (2, 17),
+        (4, 13),
+      ]);
+      draw.line([(7, 9), (9, 10), (7, 11)]);
+      draw.bar(14.5, 8.5, 2.5, 3);
+      draw.fill([(8, 13), (16, 13), (14, 16), (11, 16)]);
     case PunkGlyph.glitch:
       draw.line([(4, 8), (4, 4), (17, 4), (20, 7), (20, 9)]);
       draw.line([(20, 16), (20, 20), (7, 20), (4, 17), (4, 15)]);
@@ -724,6 +744,13 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.fill([(6.5, 9), (10, 9), (10, 12.5), (8, 12.5), (6.5, 11)]);
       draw.fill([(14, 9), (17.5, 9), (17.5, 11), (16, 12.5), (14, 12.5)]);
       draw.bar(11, 16.5, 2, 4.5);
+    case PunkGlyph.soundFx:
+      draw.bar(1, 10, 2, 4);
+      draw.bar(5, 6, 2.2, 12);
+      draw.bar(9, 2, 2.2, 20);
+      draw.bar(13, 8, 2.2, 8);
+      draw.bar(17, 5, 2.2, 14);
+      draw.bar(21, 10, 2, 4);
     case PunkGlyph.speed:
       draw.outline([
         (3, 18.5),

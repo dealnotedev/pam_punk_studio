@@ -1,0 +1,429 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
+
+import '../../../l10n/l10n.dart';
+import '../../app/ui/buttons.dart';
+import '../../app/ui/menu.dart';
+import '../../app/ui/punk_toggle.dart';
+import '../../app/ui/ripple_icon.dart';
+import '../../app/ui/themes.dart';
+import '../../app/ui/timecode.dart';
+import '../../export/export_card.dart';
+import '../../export/export_toggle.dart';
+import '../fun/fun_preset.dart';
+import '../text/caption.dart';
+import '../text/caption_controller.dart';
+import '../text/caption_drawer.dart';
+import '../timeline_timecodes.dart';
+import 'library_text_field.dart';
+import 'preset_tile.dart';
+
+class FunPanel extends StatefulWidget {
+  const FunPanel({
+    super.key,
+    required this.controller,
+    required this.presets,
+    required this.onInsert,
+    required this.onSave,
+    required this.onDelete,
+    required this.onSelect,
+    required this.onPreview,
+    required this.onSeek,
+  });
+
+  final CaptionController controller;
+  final List<FunPreset> presets;
+  final ValueChanged<FunPreset> onInsert;
+  final Future<bool> Function(String, List<Caption>) onSave;
+  final ValueChanged<FunPreset> onDelete;
+  final ValueChanged<Caption> onSelect;
+  final VoidCallback onPreview;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  State<FunPanel> createState() => _FunPanelState();
+}
+
+class _FunPanelState extends State<FunPanel> {
+  bool _custom = false;
+  bool _creating = false;
+  CaptionController get _controller => widget.controller;
+
+  void _compose(bool creating) {
+    setState(() => _creating = creating);
+    Scrollable.maybeOf(context)?.position.jumpTo(0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    if (_creating) {
+      return _PresetEditor(
+        controller: _controller,
+        onSave: widget.onSave,
+        onDone: (saved) {
+          if (saved) _custom = true;
+          _compose(false);
+        },
+      );
+    }
+    final groups = <int, Caption>{
+      for (final layer in _controller.layers)
+        if (layer.groupId != null) layer.groupId!: layer,
+    };
+    final presets = widget.presets.where((preset) => preset.custom == _custom);
+    final theme = Theme.of(context);
+    return Column(
+      spacing: 12,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (groups.isNotEmpty)
+          ExportCard(
+            child: Column(
+              spacing: 10,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PunkMenu<int>.choice(
+                  tooltip: l10n.funTitle,
+                  placeholder: l10n.funTitle,
+                  value: _controller.selected?.groupId,
+                  items: [
+                    for (final entry in groups.entries)
+                      PunkMenuItem(
+                        label: '${entry.value.groupName} · #${entry.key}',
+                        value: entry.key,
+                        icon: PunkGlyph.layers,
+                      ),
+                  ],
+                  onSelected: (id) {
+                    _controller.select(groups[id]!.id);
+                    widget.onSeek(_controller.groupStart!);
+                  },
+                ),
+                if (_controller.selected?.groupId != null)
+                  _GroupSettings(
+                    controller: _controller,
+                    onSelect: widget.onSelect,
+                    onPreview: widget.onPreview,
+                    onSeek: widget.onSeek,
+                  ),
+              ],
+            ),
+          ),
+        ExportCard(
+          child: Column(
+            spacing: 10,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_controller.layers.isNotEmpty)
+                CustomButton(
+                  text: l10n.funNew,
+                  style: CustomButtonStyle.secondary,
+                  prefixIcon: PunkGlyph.add,
+                  onTap: () => _compose(true),
+                ),
+              ExportToggle(
+                label: l10n.funTitle,
+                options: [
+                  for (final custom in [false, true])
+                    ExportToggleOption(
+                      selected: _custom == custom,
+                      label: custom ? l10n.funCustom : l10n.funStudio,
+                      icon: custom ? PunkGlyph.favorite : PunkGlyph.fun,
+                      dense: true,
+                      onTap: () => setState(() => _custom = custom),
+                    ),
+                ],
+              ),
+              if (presets.isEmpty)
+                Text(
+                  _controller.layers.isEmpty ? l10n.funNoLayers : l10n.funEmpty,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.textColorSecondary,
+                  ),
+                )
+              else
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final width =
+                        box.maxWidth <
+                            MediaQuery.textScalerOf(context).scale(284)
+                        ? box.maxWidth
+                        : (box.maxWidth - 8) / 2;
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final preset in presets)
+                          SizedBox(
+                            key: ValueKey(preset.id),
+                            width: width,
+                            child: PresetTile(
+                              preset: preset,
+                              onTap: () => widget.onInsert(preset),
+                              onDelete: () => widget.onDelete(preset),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GroupSettings extends StatelessWidget {
+  const _GroupSettings({
+    required this.controller,
+    required this.onSelect,
+    required this.onPreview,
+    required this.onSeek,
+  });
+  final CaptionController controller;
+  final ValueChanged<Caption> onSelect;
+  final VoidCallback onPreview;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final group = controller.selectedGroup;
+    final start = controller.groupStart!;
+    final end = controller.groupEnd!;
+    return Column(
+      spacing: 6,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TimecodeField(
+          key: ValueKey(group.first.groupId),
+          label: l10n.funStart,
+          enabled: controller.ready,
+          value: start,
+          bounds: (
+            min: Duration.zero,
+            max: controller.duration - (end - start),
+          ),
+          onChanged: (time) {
+            controller.moveGroup(time);
+            onSeek(time);
+          },
+        ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '${l10n.funEnd} · ${timecode(end)}',
+              style: theme.textTheme.bodySmall,
+            ),
+            Text(
+              '${l10n.effectDuration} · ${timecode(end - start)}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+        for (final layer in group)
+          Semantics(
+            button: true,
+            label: l10n.funEdit,
+            child: Material(
+              color: theme.inputBackground,
+              borderRadius: BorderRadius.circular(5),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onSelect(layer),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    spacing: 6,
+                    children: [
+                      PunkIcon(
+                        layerGlyph(layer),
+                        size: 16,
+                        color: theme.accentColor,
+                      ),
+                      Expanded(
+                        child: Text(
+                          layerName(context, layer),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium,
+                        ),
+                      ),
+                      Text(
+                        '+${((layer.start - start).inMilliseconds / 1000).toStringAsFixed(2)} s',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.textColorSecondary,
+                        ),
+                      ),
+                      const PunkIcon(PunkGlyph.chevronRight, size: 14),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        CustomButton(
+          text: l10n.funPreview,
+          style: CustomButtonStyle.primary,
+          prefixIcon: PunkGlyph.play,
+          onTap: onPreview,
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: CustomButton(
+                text: l10n.funUngroup,
+                prefixIcon: PunkGlyph.layers,
+                style: CustomButtonStyle.secondary,
+                onTap: controller.ungroup,
+              ),
+            ),
+            RippleIcon(
+              size: 17,
+              padding: 8,
+              tooltip: l10n.funRemove,
+              iconWidget: const PunkIcon(PunkGlyph.delete, size: 17),
+              onTap: controller.removeGroup,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _PresetEditor extends StatefulWidget {
+  const _PresetEditor({
+    required this.controller,
+    required this.onSave,
+    required this.onDone,
+  });
+
+  final CaptionController controller;
+  final Future<bool> Function(String, List<Caption>) onSave;
+  final ValueChanged<bool> onDone;
+
+  @override
+  State<_PresetEditor> createState() => _PresetEditorState();
+}
+
+class _PresetEditorState extends State<_PresetEditor> {
+  final _name = TextEditingController();
+  final _selected = <int>{};
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final controller = widget.controller;
+    final group = controller.selectedGroup;
+    _name.text = controller.selected?.groupName ?? '';
+    _selected.addAll(
+      (group.isEmpty ? controller.layers : group).map((layer) => layer.id),
+    );
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save(List<Caption> layers) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final saved = await widget.onSave(_name.text.trim(), layers);
+      if (mounted && saved) widget.onDone(true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final layers = widget.controller.layers;
+    final chosen = layers.where((l) => _selected.contains(l.id)).toList();
+    final all = chosen.length == layers.length;
+    return ExportCard(
+      child: Column(
+        spacing: 8,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LibraryTextField(
+            label: l10n.funName,
+            controller: _name,
+            maxCharacters: 40,
+            onChanged: (_) => setState(() {}),
+          ),
+          CustomButton(
+            text: l10n.funSave,
+            prefixIcon: PunkGlyph.favorite,
+            style: CustomButtonStyle.primary,
+            loading: _saving,
+            onTap: _saving || _name.text.trim().isEmpty || chosen.isEmpty
+                ? null
+                : () => _save(chosen),
+          ),
+          CustomButton(
+            text: MaterialLocalizations.of(context).cancelButtonLabel,
+            style: CustomButtonStyle.secondary,
+            onTap: _saving ? null : () => widget.onDone(false),
+          ),
+          const Divider(height: 12),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '${l10n.funPick} · ${chosen.length}/${layers.length}',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              CustomButton(
+                text: all ? l10n.funSelectNone : l10n.funSelectAll,
+                style: CustomButtonStyle.secondary,
+                onTap: _saving
+                    ? null
+                    : () => setState(() {
+                        _selected.clear();
+                        if (!all) {
+                          _selected.addAll(layers.map((layer) => layer.id));
+                        }
+                      }),
+              ),
+            ],
+          ),
+          for (final (index, layer) in layers.indexed)
+            PunkCheckbox(
+              key: ValueKey(layer.id),
+              dense: true,
+              label: layerLabel(context, index, layer),
+              value: _selected.contains(layer.id),
+              onChanged: _saving
+                  ? null
+                  : (checked) => setState(() {
+                      if (checked) {
+                        _selected.add(layer.id);
+                      } else {
+                        _selected.remove(layer.id);
+                      }
+                    }),
+            ),
+        ],
+      ),
+    );
+  }
+}

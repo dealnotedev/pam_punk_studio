@@ -144,7 +144,7 @@ Future<Uint8List> captionedFrame({
         target.height / canvasSize.height,
       );
       for (final layer in layers) {
-        if (layer.isEffect) continue;
+        if (!layer.isForeground) continue;
         CaptionArt.paint(
           canvas,
           layer,

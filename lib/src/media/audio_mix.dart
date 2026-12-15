@@ -1,0 +1,221 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+/// All media positions in the mixer are stereo sample frames on the recording
+/// clock. Rounding absolute timestamps once keeps edits aligned across trims.
+int audioFrame(Duration t) => (t.inMicroseconds * 48000 / 1000000).round();
+
+final class SoundCue {
+  SoundCue({
+    required this.samples,
+    required Duration start,
+    required Duration end,
+    Duration offset = Duration.zero,
+    Duration fadeIn = Duration.zero,
+    Duration fadeOut = Duration.zero,
+    this.gain = 1,
+    this.duck = 0,
+  }) : first = audioFrame(start),
+       offset = audioFrame(offset),
+       last = math.min(
+         audioFrame(end),
+         audioFrame(start) + samples.length ~/ 2 - audioFrame(offset),
+       ),
+       fadeIn = audioFrame(fadeIn),
+       fadeOut = audioFrame(fadeOut);
+
+  final Int16List samples;
+  final int first, last, offset, fadeIn, fadeOut;
+  final double gain, duck;
+
+  double level(double at) {
+    final attack = fadeIn > 0 ? math.min(1.0, (at - first) / fadeIn) : 1.0;
+    final release = fadeOut > 0 ? math.min(1.0, (last - at) / fadeOut) : 1.0;
+    return gain * attack * release;
+  }
+}
+
+final class AudioInputs {
+  const AudioInputs(this.inputs, this.mapping);
+  final List<String> inputs;
+  final List<String> mapping;
+}
+
+final class AudioMix {
+  AudioMix(Iterable<SoundCue> cues)
+    : cues = List.unmodifiable(
+        cues
+            .where(
+              (cue) => cue.last > cue.first && cue.gain > 0 && cue.offset >= 0,
+            )
+            .toList()
+          ..sort((a, b) => a.first.compareTo(b.first)),
+      );
+
+  final List<SoundCue> cues;
+  bool overlaps(int from, int until) =>
+      cues.any((c) => c.first < until && c.last > from);
+
+  /// Simultaneous sounds share the deepest duck. A 12 ms attack and 80 ms
+  /// release inside the cue keep a seek into silence free of stale attenuation.
+  double background(double frame) {
+    var amount = 0.0;
+    for (final c in cues) {
+      if (c.first > frame) break;
+      if (c.last <= frame || c.duck == 0) continue;
+      final attack = (frame - c.first) / 576;
+      final release = (c.last - frame) / 3840;
+      amount = math.max(
+        amount,
+        c.duck * math.min(1.0, math.min(attack, release)),
+      );
+    }
+    return 1 - amount;
+  }
+
+  /// Shared by live playback and export. Sum in floating point before soft
+  /// limiting the top 15% of the range so overlapping hits never wrap.
+  void render(
+    Int16List out,
+    double start, {
+    double rate = 1,
+    double volume = 1,
+  }) {
+    final mixed = Float32List(out.length);
+    final frames = out.length ~/ 2;
+    for (final c in cues) {
+      if (c.first >= start + frames * rate) break;
+      if (c.last <= start) continue;
+      final from = math.max(0, ((c.first - start) / rate).ceil());
+      final until = math.min(frames, ((c.last - start) / rate).ceil());
+      for (var i = from; i < until; i++) {
+        final at = start + i * rate;
+        final index = at.floor();
+        final frac = at - index;
+        final j = (index - c.first + c.offset) * 2;
+        final step = index + 1 < c.last ? 2 : 0;
+        final scale = c.level(at);
+        for (var k = 0; k < 2; k++) {
+          final a = c.samples[j + k];
+          mixed[i * 2 + k] +=
+              (a + (c.samples[j + k + step] - a) * frac) * scale;
+        }
+      }
+    }
+    for (var i = 0; i < mixed.length; i++) {
+      var value = mixed[i].toDouble();
+      const knee = 27852.0;
+      if (value.abs() > knee) {
+        final over = value.abs() - knee;
+        value = value.sign * (knee + over / (1 + over / (32767 - knee)));
+      }
+      out[i] = (value * volume).round().clamp(-32768, 32767);
+    }
+  }
+
+  /// A single raw input covers every sound layer. Seek over silent gaps and
+  /// let FFmpeg pad the tail. Temporary files live only for the encode job.
+  Future<AudioInputs?> prepare({
+    required Directory work,
+    required Duration start,
+    required Duration end,
+    required bool original,
+    required int input,
+    required void Function() checkCancelled,
+  }) async {
+    final from = audioFrame(start);
+    final count = audioFrame(end - start);
+    final until = from + count;
+    if (!overlaps(from, until)) return null;
+    final pcm = await File.fromUri(work.uri.resolve('sounds.pcm'))
+        .open(mode: FileMode.write);
+    try {
+      var next = from;
+      const block = 8192;
+      final buffer = Int16List(block * 2);
+      for (final cue in cues) {
+        if (cue.first >= until) break;
+        if (cue.last <= next) continue;
+        if (next < cue.first) {
+          next = cue.first;
+          await pcm.setPosition((next - from) * 4);
+        }
+        final stop = math.min(cue.last, until);
+        while (next < stop) {
+          checkCancelled();
+          final n = math.min(block, stop - next);
+          final samples = Int16List.sublistView(buffer, 0, n * 2);
+          render(samples, next.toDouble());
+          await pcm.writeFrom(Uint8List.sublistView(samples));
+          next += n;
+        }
+      }
+    } finally {
+      await pcm.close();
+    }
+    final inputs = [
+      '-f',
+      's16le',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-i',
+      'sounds.pcm',
+    ];
+    const stereo =
+        'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
+    final graph = StringBuffer(
+      '[$input:a]$stereo,apad=whole_len=$count,atrim=end_sample=$count',
+    );
+    if (original) {
+      graph.write(
+        '[fx];[0:a:0]atrim=start=0,aresample=48000:first_pts=0,$stereo,apad=whole_len=$count,atrim=end_sample=$count',
+      );
+      if (cues.any((c) => c.duck > 0 && c.first < until && c.last > from)) {
+        // A 1 kHz control signal keeps the envelope independent of AAC block
+        // boundaries and uses only four kilobytes per second of source audio.
+        final control = await File.fromUri(work.uri.resolve('duck.f32'))
+            .open(mode: FileMode.write);
+        try {
+          final length = (count / 48).ceil() + 48;
+          final block = Float32List(4096);
+          for (var at = 0; at < length; at += block.length) {
+            checkCancelled();
+            final size = math.min(block.length, length - at);
+            for (var i = 0; i < size; i++) {
+              block[i] = background(from + (at + i) * 48.0);
+            }
+            await control.writeFrom(Uint8List.sublistView(block, 0, size));
+          }
+        } finally {
+          await control.close();
+        }
+        inputs.addAll([
+          '-f',
+          'f32le',
+          '-ar',
+          '1000',
+          '-ac',
+          '1',
+          '-i',
+          'duck.f32',
+        ]);
+        graph.write(
+          '[bed];[${input + 1}:a]aresample=48000,pan=stereo|c0=c0|c1=c0,$stereo[env];[bed][env]amultiply',
+        );
+      }
+      graph.write(
+        '[background];[background][fx]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97:level=false:latency=true',
+      );
+    }
+    graph.write('[studio_audio]');
+    return AudioInputs(inputs, [
+      '-filter_complex',
+      graph.toString(),
+      '-map',
+      '[studio_audio]',
+    ]);
+  }
+}
