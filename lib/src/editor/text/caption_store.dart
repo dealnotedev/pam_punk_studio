@@ -44,7 +44,7 @@ class CaptionStore {
     }
     final project = jsonDecode(json) as Map<String, dynamic>;
     final version = project['version'];
-    if (version is! int || version < 1 || version > 4) {
+    if (version is! int || version < 1 || version > 5) {
       throw const FormatException('Unsupported layer project version');
     }
     final ids = <int>{};
@@ -66,12 +66,16 @@ class CaptionStore {
       }
       layers.add(layer);
     }
+    if (!Caption.validTimeTrack(layers)) {
+      throw const FormatException('Invalid or overlapping time edits');
+    }
     return List.unmodifiable(Caption.ordered(layers));
   }
 
   // Keep older files readable and prevent older editors from turning a
   // layer name into visible text or silently discarding group membership.
   static int _version(Caption layer) {
+    if (layer.isTime) return 5;
     if (layer.isSound || layer.groupId != null) return 4;
     if (layer.isEffect) return 3;
     return layer.isSticker ? 2 : 1;
@@ -88,6 +92,9 @@ class CaptionStore {
       return;
     }
     final version = layers.map(_version).reduce((a, b) => a > b ? a : b);
+    if (version == 5 && !Caption.validTimeTrack(layers)) {
+      throw const FormatException('Invalid or overlapping time edits');
+    }
     final json = jsonEncode({'version': version, 'layers': layers});
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.$pid.tmp');

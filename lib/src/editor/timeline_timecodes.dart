@@ -14,6 +14,7 @@ class TimelineTimecodes extends StatelessWidget {
   const TimelineTimecodes({
     super.key,
     required this.duration,
+    this.outputDuration,
     required this.start,
     required this.end,
     required this.position,
@@ -25,6 +26,7 @@ class TimelineTimecodes extends StatelessWidget {
   });
 
   final Duration duration;
+  final Duration? outputDuration;
   final Duration start;
   final Duration end;
   final Duration position;
@@ -81,13 +83,27 @@ class TimelineTimecodes extends StatelessWidget {
               ),
           ],
         ),
-        Text(
-          l10n.segmentDuration(timecode(end - start)),
-          style: TextStyle(
-            color: theme.textColorSecondary,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-          textAlign: TextAlign.end,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.segmentDuration(timecode(end - start)),
+              style: TextStyle(
+                color: theme.textColorSecondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (outputDuration case final result?)
+              Text(
+                '${l10n.timeResult} ${timecode(result)}',
+                style: TextStyle(
+                  color: theme.colorScheme.secondary,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+          ],
         ),
       ],
     );

@@ -4,6 +4,7 @@ import '../effects/effect_kind.dart';
 import '../sounds/sound_source.dart';
 import '../stickers/sticker_pack.dart';
 import '../text/caption.dart';
+import '../time/time_edit.dart';
 
 /// A recipe contains ordinary editable layers. Its first event is at zero
 /// and its local IDs are replaced each time it is added to a recording.
@@ -20,7 +21,21 @@ final class FunPreset {
   final String name;
   final bool custom;
   final List<Caption> layers;
+
+  /// Insertion and trimming always use the original recording clock.
   final Duration duration;
+  bool get hasTime => layers.any((l) => l.isTime);
+  Duration get outputDuration => editedLength(duration, layers);
+
+  static Duration editedLength(Duration source, Iterable<Caption> items) {
+    var result = source;
+    for (final layer in items) {
+      if (!layer.isTime || layer.bypassed) continue;
+      final span = layer.end - layer.start;
+      result += layer.timing!.outputDuration(span) - span;
+    }
+    return result;
+  }
 
   /// Use the actual length of each local sound. Visuals remain available if
   /// the sound library could not be opened.
@@ -261,12 +276,235 @@ final class FunPreset {
         sound('pop', 0),
         sound('yay', 420),
       ]),
+      // These ranges are in source milliseconds. Visual events occupy the
+      // same fraction of the edited interval. Sound starts follow that
+      // fraction too, while their pitches and lengths stay unchanged.
+      _recipe('directed-by', 'Directed by...', [
+        _time(2450, TimeKind.freezeFrame, hold: 3100, mute: true),
+        _fx(EffectKind.blackAndWhite, 0, 2450, 1),
+        _fx(EffectKind.blackFlash, 0, 330, .85),
+        _credit('Directed by', 140, 2350, y: .39, size: 51),
+        _credit('Bad Decisions', 490, 2350, y: .58, size: 86),
+        sound('crack', 0, gain: .55),
+        sound('trombone', 200, gain: .8),
+      ]),
+      _recipe('wait-for-it', 'Wait for it', [
+        _time(2150, TimeKind.speedRamp, speed: 1.15, endSpeed: .25),
+        _fx(EffectKind.smoothZoom, 0, 1720, .35),
+        _fx(EffectKind.impact, 1720, 2150, .66),
+        _text(
+          'WAIT FOR IT...',
+          0,
+          1610,
+          y: .27,
+          size: 64,
+          motion: CaptionMotion.fade,
+        ),
+        _text('THERE!', 1720, 2150, style: CaptionPreset.comic),
+        sound('drumroll', 0, gain: .6),
+        sound('whoosh', 1500),
+      ]),
+      _recipe('instant-replay', 'Instant Replay', [
+        _time(1200, TimeKind.replay),
+        _fx(EffectKind.punchZoom, 600, 1200, .8),
+        _text(
+          'REPLAY',
+          600,
+          1200,
+          y: .25,
+          size: 58,
+          style: CaptionPreset.studio,
+          motion: CaptionMotion.slide,
+        ),
+        sound('zip', 500, gain: .68),
+      ]),
+      _recipe('what-just-happened', 'What just happened?', [
+        _time(900, TimeKind.replay, repeats: 3),
+        _fx(EffectKind.punchZoom, 300, 600, .48),
+        _fx(EffectKind.punchZoom, 600, 900, .92),
+        _text('WAIT.', 0, 300),
+        _text('WHAT JUST', 300, 600),
+        _text('HAPPENED?!', 600, 900, style: CaptionPreset.comic, tilt: -.04),
+        _sticker('huh', 600, 900, .74, .28, .23),
+        sound('pop', 0, gain: .42),
+        sound('pop', 300, gain: .62),
+        sound('pop', 600),
+      ]),
+      _recipe('to-be-continued', 'To Be Continued', [
+        _time(2250, TimeKind.freezeFrame, hold: 3000, mute: true),
+        _fx(EffectKind.blackAndWhite, 0, 2250, .83),
+        _fx(EffectKind.vhs, 0, 2250, .31),
+        _text(
+          'TO BE CONTINUED',
+          260,
+          2250,
+          size: 62,
+          y: .66,
+          style: CaptionPreset.studio,
+          motion: CaptionMotion.slide,
+          color: const Color(0xffffd145),
+        ),
+        sound('bass', 0, gain: .62),
+        sound('gameover', 530),
+      ]),
+      _recipe('reverse-card', 'Reverse Card', [
+        _time(1250, TimeKind.reverse, mute: true),
+        _fx(EffectKind.screenFlip, 0, 1250, 1),
+        _text('YOUR TURN', 260, 1250, style: CaptionPreset.comic, tilt: .04),
+        sound('rewind', 0),
+        sound('bonk', 800),
+      ]),
+      _recipe('out-and-back', 'Out and Back', [
+        _time(540, TimeKind.boomerang),
+        _fx(EffectKind.rgbSplit, 180, 360, .4),
+        _text('OUT', 0, 180),
+        _text('BACK', 180, 360),
+        _text('AGAIN!', 360, 540, style: CaptionPreset.neon),
+        sound('zip', 180),
+        sound('pop', 300, gain: .55),
+      ]),
+      _recipe('lag-spike', 'Lag Spike', [
+        _time(360, TimeKind.stutter, repeats: 4),
+        _fx(EffectKind.digitalGlitch, 0, 360, .7),
+        _text(
+          '999 ms',
+          0,
+          360,
+          y: .26,
+          size: 62,
+          style: CaptionPreset.studio,
+          color: _coral,
+          motion: CaptionMotion.shake,
+        ),
+        sound('zip', 0, gain: .58),
+      ]),
+      _recipe('speedrun', 'Speedrun', [
+        _time(3600, TimeKind.speedUp, speed: 3),
+        _fx(EffectKind.neonGlow, 0, 3600, .29),
+        _sticker('comet', 0, 2970, .73, .3, .25, motion: CaptionMotion.slide),
+        _text('NEW RECORD', 1250, 3600, style: CaptionPreset.comic),
+        sound('powerup', 0, gain: .56),
+        sound('bonus', 1300, gain: .64),
+      ]),
+      _recipe('slow-clap', 'Slow Clap', [
+        _time(2400, TimeKind.slowMotion, speed: .68),
+        _fx(EffectKind.smoothZoom, 0, 2400, .35),
+        _text(
+          'A for effort.',
+          570,
+          2280,
+          style: CaptionPreset.clean,
+          motion: CaptionMotion.fade,
+        ),
+        _sticker('pam', 920, 2210, .73, .34, .24),
+        sound('applause', 100, gain: .64),
+      ]),
+      _recipe('exhibit-a', 'Exhibit A', [
+        _time(1250, TimeKind.freezeFrame, hold: 2100, mute: true),
+        _fx(EffectKind.punchZoom, 0, 500, .3),
+        _sticker('pointer', 250, 1250, .29, .4, .26),
+        _text('EXHIBIT A', 0, 1250, style: CaptionPreset.studio),
+        sound('crack', 0),
+        sound('checkpoint', 260, gain: .63),
+      ]),
+      _recipe('memory-lane', 'Memory Lane', [
+        _time(1850, TimeKind.reverse, mute: true),
+        _fx(EffectKind.vhs, 0, 1850, .61),
+        _fx(EffectKind.blackAndWhite, 0, 1850, .52),
+        _credit('A few seconds earlier', 240, 1810, y: .68, size: 57),
+        sound('rewind', 0, gain: .6),
+        sound('swoop', 870, gain: .48),
+      ]),
+      _recipe('buffering', 'Buffering', [
+        _time(250, TimeKind.stutter, repeats: 8, mute: true),
+        _fx(EffectKind.pixelate, 0, 250, .37),
+        _text('Loading  1%', 0, 75, style: CaptionPreset.clean),
+        _text('Loading  2%', 75, 150, style: CaptionPreset.clean),
+        _text('Loading  1%', 150, 250, style: CaptionPreset.clean),
+        sound('pop', 0, gain: .52),
+      ]),
+      _recipe('zero-to-hero', 'Zero to Hero', [
+        _time(2700, TimeKind.speedRamp, speed: .25, endSpeed: 2.75),
+        _fx(EffectKind.neonGlow, 1180, 2700, .55),
+        _text('ZERO', 0, 1120),
+        _text('HERO', 1180, 2700, size: 100, style: CaptionPreset.comic),
+        _sticker(
+          'crown',
+          1180,
+          2700,
+          .5,
+          .31,
+          .26,
+          motion: CaptionMotion.bounce,
+        ),
+        sound('swoop', 0, gain: .55),
+        sound('levelup', 1150),
+      ]),
+      _recipe('final-boss', 'Final Boss', [
+        _time(2300, TimeKind.slowMotion, speed: .72),
+        _fx(EffectKind.dramaticRed, 0, 2300, .47),
+        _fx(EffectKind.shake, 230, 710, .38),
+        _text(
+          'FINAL BOSS',
+          230,
+          2180,
+          style: CaptionPreset.studio,
+          motion: CaptionMotion.slide,
+        ),
+        sound('cinematic', 0, duck: .64),
+      ]),
+      _recipe('double-take', 'Double Take', [
+        _time(1050, TimeKind.boomerang),
+        _fx(EffectKind.fisheye, 350, 700, .85),
+        _fx(EffectKind.smoothZoom, 700, 1050, .45),
+        _text('Did I just...', 0, 350, style: CaptionPreset.clean),
+        _text('I DID.', 700, 1050, style: CaptionPreset.comic),
+        sound('huh', 350),
+        sound('pop', 700),
+      ]),
     ];
   }
 }
 
 const _coral = Color(0xffff5776);
 Duration _ms(int value) => Duration(milliseconds: value);
+
+Caption _time(
+  int end,
+  TimeKind kind, {
+  double? speed,
+  double? endSpeed,
+  int? hold,
+  int? repeats,
+  bool mute = false,
+}) => Caption(
+  id: 0,
+  text: kind.label,
+  start: Duration.zero,
+  end: _ms(end),
+  timing: TimeEdit.defaults(kind).copyWith(
+    speed: speed,
+    endSpeed: endSpeed ?? speed,
+    hold: hold == null ? null : _ms(hold),
+    repeats: repeats,
+    muteAudio: mute,
+  ),
+);
+
+Caption _credit(
+  String line,
+  int start,
+  int end, {
+  required double y,
+  required double size,
+}) => _text(
+  line,
+  start,
+  end,
+  y: y,
+  size: size,
+  motion: CaptionMotion.fade,
+).copyWith(font: CaptionFont.serif, italic: true, bold: false, strokeWidth: 3);
 
 FunPreset _recipe(String id, String name, List<Caption?> layers) {
   final items = Caption.ordered(layers.nonNulls.toList());

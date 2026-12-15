@@ -75,8 +75,10 @@ enum PunkGlyph {
   skull,
   soundFx,
   speed,
+  speedTime,
   sticker,
   success,
+  swap,
   tag,
   text,
   themeDark,
@@ -762,6 +764,20 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       ]);
       draw.line([(12, 15.5), (16.5, 11)]);
       draw.bar(11, 14.5, 2, 2);
+    case PunkGlyph.speedTime:
+      draw.line([
+        (6, 7),
+        (10, 3),
+        (17, 3),
+        (22, 8),
+        (22, 16),
+        (17, 21),
+        (10, 21),
+        (6, 17),
+      ]);
+      draw.line([(14, 7), (14, 12), (17, 14)]);
+      draw.bar(3, 9, 6, 2);
+      draw.bar(1, 13, 7, 2);
     case PunkGlyph.sticker:
       draw.outline([
         (3, 3),
@@ -779,6 +795,11 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
     case PunkGlyph.success:
       draw.statusFrame();
       draw.checkMark();
+    case PunkGlyph.swap:
+      draw.line([(4, 7.5), (20, 7.5)]);
+      draw.line([(16.5, 4), (20, 7.5), (16.5, 11)]);
+      draw.line([(4, 16.5), (20, 16.5)]);
+      draw.line([(7.5, 13), (4, 16.5), (7.5, 20)]);
     case PunkGlyph.tag:
       draw.outline([(3, 3), (11, 3), (21, 13), (13, 21), (3, 11)]);
       draw.bar(6, 6, 2.8, 2.8);

@@ -374,6 +374,32 @@ void main() {
   );
 
   testWidgets(
+    'Time tab shows source and edited lengths and opens the timing layer',
+    (tester) async {
+      await load(tester, preset: true, width: 240, height: 430, scale: 1.5);
+      expect(find.text('Directed by...'), findsNothing);
+      await tap(tester, find.text('Time'));
+      expect(find.text('Bruh'), findsNothing);
+      final card = find.byKey(const ValueKey('directed-by'));
+      for (final length in ['2.45 s', '3.10 s']) {
+        expect(
+          find.descendant(of: card, matching: find.text(length)),
+          findsOneWidget,
+        );
+      }
+      await tap(tester, find.text('Directed by...'));
+      expect(find.textContaining('Source length'), findsOneWidget);
+      expect(find.textContaining('Edited length'), findsOneWidget);
+      await tap(tester, find.text('Freeze Frame'));
+      expect(
+        selected.single,
+        controller.selectedGroup.singleWhere((l) => l.isTime),
+      );
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
     'custom preset checks only its controls and deletion never inserts',
     (tester) async {
       await load(tester, preset: true);

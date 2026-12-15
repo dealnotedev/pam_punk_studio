@@ -57,6 +57,16 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 3. Adjust **Intensity** and, for zoom, impact and fisheye effects, the focus point. Use **Preview effect** to play the interval. **Bypass effect** lets you compare the original while keeping that layer's settings.
 4. Combine effects on the same interval. Text and stickers stay on top. The selected crop and effects carry through to **Copy frame** and **Export**. See [all 19 effects and performance measurements](docs/effects.md).
 
+### Change video speed and time
+
+![The Speed Ramp graph, editable interval and output duration](docs/images/editor-time.png)
+
+1. Pause at the action and open **Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
+2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed. **Selection** shows the original length and **Result** shows the length after editing.
+3. Use **Preview edit** to play the section. Close **Edited preview** to return to the source. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
+
+[Watch a ramp and freeze in one clip](docs/images/time-demo.mp4) · [Read about timing, audio and performance](docs/speed-and-time.md)
+
 ### Add Sound FX
 
 ![The mixer and a selected waveform below the clip timeline](docs/images/editor-sounds.png)
@@ -69,7 +79,7 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 
 ![The Fun Presets library with reaction tiles and their component icons](docs/images/editor-presets.png)
 
-1. Open **Fun Presets** and pick one of 18 reactions. On narrow windows the sound and preset libraries share a toolbar button. The reaction plays on your video as soon as it is inserted.
+1. Open **Fun Presets** and pick one of 34 reactions. **Studio** has 18 original reactions. **Time** has 16 more, including **Instant Replay**, **Wait for it** and **Directed by...**. On narrow windows the sound and preset libraries share a toolbar button. The reaction plays on your video as soon as it is inserted.
 2. Edit **Group start** to move the entire reaction. Choose a component to edit its sound, sticker, effect or text. Return to **Fun Presets** to replay, ungroup or remove the group. Undoing an insertion removes every component together.
 3. Choose **Create preset**, give it a name and select the layers to reuse. Find it under **Saved** on any clip. Removing a saved preset leaves earlier edits intact.
 

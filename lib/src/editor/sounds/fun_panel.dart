@@ -44,14 +44,29 @@ class FunPanel extends StatefulWidget {
   State<FunPanel> createState() => _FunPanelState();
 }
 
+enum _Collection { studio, time, saved }
+
 class _FunPanelState extends State<FunPanel> {
-  bool _custom = false;
+  _Collection _collection = _Collection.studio;
+  int _moveRevision = 0;
   bool _creating = false;
   CaptionController get _controller => widget.controller;
 
   void _compose(bool creating) {
     setState(() => _creating = creating);
     Scrollable.maybeOf(context)?.position.jumpTo(0);
+  }
+
+  void _move(Duration time) {
+    if (_controller.moveGroup(time)) {
+      widget.onSeek(time);
+      return;
+    }
+    // Recreate the timecode field with the unchanged source position.
+    setState(() => _moveRevision++);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(context.l10n.timeCollision)));
   }
 
   @override
@@ -62,7 +77,7 @@ class _FunPanelState extends State<FunPanel> {
         controller: _controller,
         onSave: widget.onSave,
         onDone: (saved) {
-          if (saved) _custom = true;
+          if (saved) _collection = _Collection.saved;
           _compose(false);
         },
       );
@@ -71,7 +86,13 @@ class _FunPanelState extends State<FunPanel> {
       for (final layer in _controller.layers)
         if (layer.groupId != null) layer.groupId!: layer,
     };
-    final presets = widget.presets.where((preset) => preset.custom == _custom);
+    final presets = widget.presets.where(
+      (preset) => switch (_collection) {
+        _Collection.studio => !preset.custom && !preset.hasTime,
+        _Collection.time => !preset.custom && preset.hasTime,
+        _Collection.saved => preset.custom,
+      },
+    );
     final theme = Theme.of(context);
     return Column(
       spacing: 12,
@@ -102,10 +123,11 @@ class _FunPanelState extends State<FunPanel> {
                 ),
                 if (_controller.selected?.groupId != null)
                   _GroupSettings(
+                    key: ValueKey(_moveRevision),
                     controller: _controller,
                     onSelect: widget.onSelect,
                     onPreview: widget.onPreview,
-                    onSeek: widget.onSeek,
+                    onMove: _move,
                   ),
               ],
             ),
@@ -122,19 +144,36 @@ class _FunPanelState extends State<FunPanel> {
                   prefixIcon: PunkGlyph.add,
                   onTap: () => _compose(true),
                 ),
-              ExportToggle(
-                label: l10n.funTitle,
-                options: [
-                  for (final custom in [false, true])
-                    ExportToggleOption(
-                      selected: _custom == custom,
-                      label: custom ? l10n.funCustom : l10n.funStudio,
-                      icon: custom ? PunkGlyph.favorite : PunkGlyph.fun,
-                      dense: true,
-                      onTap: () => setState(() => _custom = custom),
-                    ),
-                ],
+              LayoutBuilder(
+                builder: (context, box) => ExportToggle(
+                  label: l10n.funTitle,
+                  axis:
+                      box.maxWidth < MediaQuery.textScalerOf(context).scale(210)
+                      ? Axis.vertical
+                      : Axis.horizontal,
+                  options: [
+                    for (final (collection, label, icon) in [
+                      (_Collection.studio, l10n.funStudio, PunkGlyph.fun),
+                      (_Collection.time, l10n.funTime, PunkGlyph.speedTime),
+                      (_Collection.saved, l10n.funCustom, PunkGlyph.favorite),
+                    ])
+                      ExportToggleOption(
+                        selected: _collection == collection,
+                        label: label,
+                        icon: icon,
+                        dense: true,
+                        onTap: () => setState(() => _collection = collection),
+                      ),
+                  ],
+                ),
               ),
+              if (_collection == _Collection.time)
+                Text(
+                  l10n.funTimeHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.textColorSecondary,
+                  ),
+                ),
               if (presets.isEmpty)
                 Text(
                   _controller.layers.isEmpty ? l10n.funNoLayers : l10n.funEmpty,
@@ -178,21 +217,23 @@ class _FunPanelState extends State<FunPanel> {
 
 class _GroupSettings extends StatelessWidget {
   const _GroupSettings({
+    super.key,
     required this.controller,
     required this.onSelect,
     required this.onPreview,
-    required this.onSeek,
+    required this.onMove,
   });
   final CaptionController controller;
   final ValueChanged<Caption> onSelect;
   final VoidCallback onPreview;
-  final ValueChanged<Duration> onSeek;
+  final ValueChanged<Duration> onMove;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final group = controller.selectedGroup;
+    final timed = group.any((l) => l.isTime);
     final start = controller.groupStart!;
     final end = controller.groupEnd!;
     return Column(
@@ -208,10 +249,7 @@ class _GroupSettings extends StatelessWidget {
             min: Duration.zero,
             max: controller.duration - (end - start),
           ),
-          onChanged: (time) {
-            controller.moveGroup(time);
-            onSeek(time);
-          },
+          onChanged: onMove,
         ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -222,9 +260,14 @@ class _GroupSettings extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
             Text(
-              '${l10n.effectDuration} · ${timecode(end - start)}',
+              '${timed ? l10n.funSourceLength : l10n.effectDuration} · ${timecode(end - start)}',
               style: theme.textTheme.bodySmall,
             ),
+            if (timed)
+              Text(
+                '${l10n.funOutputLength} · ${timecode(FunPreset.editedLength(end - start, group))}',
+                style: theme.textTheme.bodySmall,
+              ),
           ],
         ),
         for (final layer in group)

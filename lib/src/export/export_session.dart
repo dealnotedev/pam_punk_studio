@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../media/audio_mix.dart';
+import '../media/time_plan.dart';
 import '../media/video_engine.dart';
 import '../media/video_effects.dart';
 import '../media/video_overlay.dart';
@@ -43,6 +44,7 @@ final class ExportSession extends ChangeNotifier {
     required ExportPlan plan,
     required Directory outputDirectory,
     List<VideoOverlay> overlays = const [],
+    TimePlan? timing,
     VideoEffects? effects,
     AudioMix? audio,
     Future<void> Function()? prepare,
@@ -65,6 +67,7 @@ final class ExportSession extends ChangeNotifier {
           end: end,
           outputPath: path,
           overlays: overlays,
+          timing: timing,
           effects: effects,
           audio: audio,
           plan: plan,

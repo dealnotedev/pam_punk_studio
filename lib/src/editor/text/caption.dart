@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart' show StringCharacters, immutable;
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 import '../effects/effect_kind.dart';
+import '../time/time_edit.dart';
 
 enum CaptionMotion { none, fade, slide, pop, bounce, shake, spin }
 
@@ -29,8 +30,8 @@ enum CaptionFont {
 }
 
 /// One interval on the source timeline. Text doubles as a display name for
-/// stickers, effects and sounds. Position is relative to the final crop and
-/// doubles as the focus point for effects.
+/// stickers, effects, sounds and time edits. Position is relative to the
+/// final crop and doubles as the focus point for effects.
 /// Font and stroke sizes use a 1080-unit reference width at every aspect ratio.
 @immutable
 final class Caption {
@@ -44,6 +45,7 @@ final class Caption {
     required this.end,
     this.stickerId,
     this.effect,
+    this.timing,
     this.intensity = 1,
     this.bypassed = false,
     this.soundId,
@@ -79,12 +81,17 @@ final class Caption {
     this.alignment = TextAlign.center,
   }) : assert(effect == null || stickerId == null),
        assert(soundId == null || stickerId == null && effect == null),
+       assert(
+         timing == null ||
+             soundId == null && stickerId == null && effect == null,
+       ),
        assert(intensity >= 0 && intensity <= 1);
 
   final int id;
   final String text;
   final String? stickerId;
   final EffectKind? effect;
+  final TimeEdit? timing;
   final double intensity;
   final bool bypassed;
   final String? soundId;
@@ -97,15 +104,35 @@ final class Caption {
   final int? groupId;
   final String? groupName;
   final bool flipX, flipY;
-  bool get isText => !isSticker && !isEffect && !isSound;
+  bool get isText => !isSticker && !isEffect && !isSound && !isTime;
   bool get isSticker => stickerId != null;
   bool get isEffect => effect != null;
   bool get isSound => soundId != null;
+  bool get isTime => timing != null;
   bool get isForeground => isText || isSticker;
 
+  static List<Caption> _timeTrack(Iterable<Caption> layers) =>
+      layers.where((layer) => layer.isTime).toList()
+        ..sort((a, b) => a.start.compareTo(b.start));
+
+  /// Bypassed edits reserve their ranges so re-enabling one is always safe.
+  static bool validTimeTrack(Iterable<Caption> layers) {
+    var end = Duration.zero;
+    for (final layer in _timeTrack(layers)) {
+      if (!layer.timing!.isValid ||
+          layer.start < end ||
+          layer.end <= layer.start) {
+        return false;
+      }
+      end = layer.end;
+    }
+    return true;
+  }
+
   /// Keep the source passes underneath the freely ordered foreground.
-  /// A stable partition preserves the order within each track.
+  /// Time edits play in source order. The other tracks keep their order.
   static List<Caption> ordered(List<Caption> layers) => [
+    ..._timeTrack(layers),
     ...layers.where((l) => l.isEffect),
     ...layers.where((l) => l.isSound),
     ...layers.where((l) => l.isForeground),
@@ -290,6 +317,7 @@ final class Caption {
     int? id,
     String? text,
     EffectKind? effect,
+    TimeEdit? timing,
     double? intensity,
     bool? bypassed,
     String? soundId,
@@ -328,9 +356,10 @@ final class Caption {
     TextAlign? alignment,
   }) => Caption(
     id: id ?? this.id,
-    text: text ?? effect?.label ?? this.text,
+    text: text ?? timing?.kind.label ?? effect?.label ?? this.text,
     stickerId: stickerId,
     effect: effect ?? this.effect,
+    timing: timing ?? this.timing,
     intensity: intensity ?? this.intensity,
     bypassed: bypassed ?? this.bypassed,
     soundId: soundId ?? this.soundId,
@@ -375,8 +404,9 @@ final class Caption {
     if (effect case final kind?) ...{
       'effect': kind.name,
       'intensity': intensity,
-      'bypassed': bypassed,
     },
+    if (timing case final edit?) 'timing': edit.toJson(),
+    if (isEffect || isTime) 'bypassed': bypassed,
     if (isSound) ...{
       'soundId': soundId,
       'soundDurationUs': soundDuration.inMicroseconds,
@@ -441,6 +471,13 @@ final class Caption {
         ? choice('effect', EffectKind.values)
         : null;
     final sound = json.containsKey('soundId') ? field<String>('soundId') : null;
+    final timing = json.containsKey('timing')
+        ? TimeEdit.fromJson(field<Map<String, dynamic>>('timing'))
+        : null;
+    if (timing != null &&
+        (effect != null || sound != null || sticker != null)) {
+      invalid('timing');
+    }
     if (effect != null && sticker != null) invalid('effect');
     if (sound != null && (sticker != null || effect != null)) {
       invalid('soundId');
@@ -474,8 +511,9 @@ final class Caption {
       text: text,
       stickerId: sticker,
       effect: effect,
+      timing: timing,
       intensity: effect == null ? 1 : number('intensity', 0, 1),
-      bypassed: effect != null && field<bool>('bypassed'),
+      bypassed: (effect != null || timing != null) && field<bool>('bypassed'),
       soundId: sound,
       soundDuration: audioTime('soundDurationUs'),
       soundOffset: audioTime('soundOffsetUs'),
@@ -552,6 +590,7 @@ final class Caption {
           other.flipX == flipX &&
           other.flipY == flipY &&
           other.effect == effect &&
+          other.timing == timing &&
           other.intensity == intensity &&
           other.bypassed == bypassed &&
           other.groupId == groupId &&
@@ -574,6 +613,7 @@ final class Caption {
     flipX,
     flipY,
     effect,
+    timing,
     intensity,
     bypassed,
     groupId,

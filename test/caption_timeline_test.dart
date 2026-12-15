@@ -11,6 +11,7 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 const _duration = Duration(seconds: 10);
@@ -107,6 +108,123 @@ void main() {
     start: const Duration(seconds: 2),
     end: const Duration(seconds: 6),
     duration: const Duration(seconds: 5),
+  );
+
+  void addTiming(int from, int to, {TimeKind kind = TimeKind.reverse}) {
+    expect(
+      controller.addTime(
+        timing: TimeEdit.defaults(kind),
+        start: Duration(seconds: from),
+        end: Duration(seconds: to),
+      ),
+      isTrue,
+    );
+  }
+
+  testWidgets('time edit moves and both edges stop at adjacent source cuts', (
+    tester,
+  ) async {
+    await show(tester);
+    addTiming(0, 2);
+    addTiming(8, 10);
+    addTiming(3, 5, kind: TimeKind.speedRamp);
+    final edit = controller.selected!;
+    await tester.pump();
+    expect(find.bySemanticsLabel('Time edit start'), findsOneWidget);
+    expect(find.bySemanticsLabel('Time edit end'), findsOneWidget);
+    expect(find.bySemanticsLabel('Move time edit'), findsOneWidget);
+    Future<void> drag(double from, double to) async {
+      final gesture = await tester.startGesture(at(tester, from));
+      await gesture.moveTo(at(tester, to));
+      await gesture.up();
+      await tester.pump();
+    }
+
+    await drag(3, 0);
+    expect(controller.selected!.start, const Duration(seconds: 2));
+    await drag(5, 9);
+    expect(controller.selected!.end, const Duration(seconds: 8));
+    expect(seeks.last, const Duration(microseconds: 7966667));
+    controller.undo();
+    controller.undo();
+    await tester.pump();
+    expect(controller.selected, edit);
+    await drag(4, 9);
+    expect(controller.selected!.start, const Duration(seconds: 6));
+    expect(controller.selected!.end, const Duration(seconds: 8));
+    await drag(7, 0);
+    expect(controller.selected!.start, const Duration(seconds: 2));
+    expect(controller.selected!.end, const Duration(seconds: 4));
+    expect(controller.selected!.timing, edit.timing);
+    await controller.flush();
+  });
+
+  testWidgets('timecode entry rejects overlaps and accepts exact adjacency', (
+    tester,
+  ) async {
+    await show(tester, fields: true, width: 190);
+    addTiming(0, 2);
+    addTiming(8, 10);
+    addTiming(3, 5, kind: TimeKind.stutter);
+    await tester.pump();
+    Future<void> submit(Finder field, String time) async {
+      await tester.enterText(field, time);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+
+    final start = find.byType(TextField).first;
+    final end = find.byType(TextField).last;
+    await submit(start, '1.999999');
+    expect(find.textContaining('Enter a time between'), findsOneWidget);
+    await submit(start, '2.125001');
+    expect(controller.selected!.start, const Duration(microseconds: 2125001));
+    await submit(end, '8.000001');
+    expect(find.textContaining('Enter a time between'), findsOneWidget);
+    await submit(end, '8');
+    expect(controller.selected!.end, const Duration(seconds: 8));
+    expect(seeks, [
+      controller.selected!.start,
+      const Duration(microseconds: 7966667),
+    ]);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'time markers are selectable independently from coincident effects and audio',
+    (tester) async {
+      final chosen = <Caption>[];
+      await show(tester, width: 190.6, onSelect: chosen.add);
+      sound();
+      effect(EffectKind.punchZoom);
+      addTiming(2, 6, kind: TimeKind.slowMotion);
+      final time = controller.selected!.copyWith(bypassed: true);
+      controller.update(time);
+      controller.select(null);
+      await tester.pump();
+      final marker = find.bySemanticsLabel(
+        'Slow Motion · 00:02.000 – 00:06.000',
+      );
+      expect(marker, findsOneWidget);
+      await tester.tap(marker);
+      await tester.pump();
+      expect(chosen, [time]);
+      expect(seeks, isEmpty);
+      controller.select(time.id);
+      await tester.pump();
+      expect(
+        tester.getCenter(find.bySemanticsLabel('Move time edit')).dy,
+        lessThan(
+          tester
+              .getCenter(
+                find.bySemanticsLabel('Punch Zoom · 00:02.000 – 00:06.000'),
+              )
+              .dy,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      await controller.flush();
+    },
   );
 
   testWidgets(

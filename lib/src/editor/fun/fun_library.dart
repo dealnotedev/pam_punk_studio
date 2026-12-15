@@ -58,11 +58,14 @@ final class FunLibrary {
     }
     final data = jsonDecode(contents);
     if (data case {'version': int version, 'presets': List entries}
-        when version == 1) {
+        when version == 1 || version == 2) {
       final ids = <String>{};
       final loaded = <FunPreset>[];
       for (final entry in entries) {
         final preset = _read(entry);
+        if (preset.hasTime && version < 2) {
+          throw const FormatException('Time edit in an older Fun library');
+        }
         if (!ids.add(preset.id)) {
           throw const FormatException('Duplicate Fun preset identifier');
         }
@@ -101,6 +104,9 @@ final class FunLibrary {
       }
       if (!layers.any((l) => l.start == Duration.zero)) {
         throw const FormatException('Missing Fun preset start');
+      }
+      if (!Caption.validTimeTrack(layers)) {
+        throw const FormatException('Invalid Fun preset time intervals');
       }
       return FunPreset(id: id, name: _name(name), custom: true, layers: layers);
     }
@@ -153,7 +159,8 @@ final class FunLibrary {
 
   Future<void> _replace(List<FunPreset> custom) async {
     final contents = jsonEncode({
-      'version': 1,
+      // Older versions would display a time edit's label as a text layer.
+      'version': custom.any((p) => p.hasTime) ? 2 : 1,
       'presets': [
         for (final p in custom)
           {'id': p.id, 'name': p.name, 'layers': p.layers},

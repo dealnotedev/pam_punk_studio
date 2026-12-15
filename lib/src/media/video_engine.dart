@@ -9,6 +9,8 @@ import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
 import 'timeline_thumbnails.dart';
+import 'time_filters.dart';
+import 'time_plan.dart';
 import 'audio_mix.dart';
 import 'video_effects.dart';
 import 'video_overlay.dart';
@@ -223,6 +225,7 @@ enum _FramePath {
 
 final class _EncodeJob {
   const _EncodeJob({
+    required this.preview,
     required this.task,
     required this.video,
     required this.start,
@@ -235,6 +238,7 @@ final class _EncodeJob {
   });
 
   final _EncodeTask task;
+  final bool preview;
   final VideoInfo video;
   final Duration start;
   final Duration interval;
@@ -823,6 +827,8 @@ final class VideoEngine {
     required String outputPath,
     required ExportPlan plan,
     List<VideoOverlay> overlays = const [],
+    TimePlan? timing,
+    bool preview = false,
     VideoEffects? effects,
     AudioMix? audio,
     void Function(EncodeProgress progress)? onProgress,
@@ -835,6 +841,8 @@ final class VideoEngine {
       end: end,
       output: File(outputPath).absolute,
       overlays: List.unmodifiable(overlays),
+      timing: timing,
+      preview: preview,
       effects: effects,
       audio: audio,
       plan: plan,
@@ -850,6 +858,8 @@ final class VideoEngine {
     required Duration end,
     required File output,
     required List<VideoOverlay> overlays,
+    required TimePlan? timing,
+    required bool preview,
     required VideoEffects? effects,
     required AudioMix? audio,
     required ExportPlan plan,
@@ -879,33 +889,41 @@ final class VideoEngine {
     task._checkCancelled();
     final work = await output.parent.createTemp('.pam-punk-studio-encode-');
     try {
+      final clock = timing == null ? null : TimeFilters(timing);
+      final first = timing == null ? start : Duration.zero;
+      final last = timing?.duration ?? end;
       final filtered =
           await effects?.prepare(
             work: work,
-            start: start,
-            end: end,
+            start: first,
+            end: last,
             frameRate: plan.frameRate,
             checkCancelled: task._checkCancelled,
           ) ??
           false;
-      final sound = await audio?.prepare(
+      final mix =
+          audio ??
+          (clock != null && video.hasAudio ? AudioMix(const []) : null);
+      final sound = await mix?.prepare(
+        timedSource: video.hasAudio ? clock?.audio : null,
         work: work,
-        start: start,
-        end: end,
+        start: first,
+        end: last,
         original: video.hasAudio,
         input: 1 + overlays.length,
         checkCancelled: task._checkCancelled,
       );
       final job = _EncodeJob(
+        preview: preview,
         sound: sound,
         task: task,
         video: video,
         start: start,
-        interval: end - start,
+        interval: last - first,
         work: work,
         hardware: hardware,
         onProgress: onProgress,
-        overlayArguments: overlays.isEmpty && !filtered
+        overlayArguments: overlays.isEmpty && !filtered && clock == null
             ? const []
             : await VideoOverlay.prepare(
                 layers: overlays,
@@ -913,6 +931,9 @@ final class VideoEngine {
                 work: work,
                 baseFilter:
                     _videoFilter(plan, video, gpu: false) +
+                    (clock == null
+                        ? ''
+                        : ',${clock.video(plan.frameRateArgument, plan.frameRate, pixels: plan.width * plan.height)}') +
                     (filtered ? ',format=rgb0,pamfx' : ''),
                 rate: plan.frameRateArgument,
                 frameRate: plan.frameRate,
@@ -990,7 +1011,7 @@ final class VideoEngine {
       final actualBytes = await job.candidate.length();
       task._checkCancelled();
       if (actualBytes <= 0) throw VideoFailure.emptyOutput;
-      if (activePlan.fitsSize(actualBytes)) {
+      if (job.preview || activePlan.fitsSize(actualBytes)) {
         return _publish(job.candidate, output);
       }
       if (attempt < maxAttempts) {
@@ -1012,7 +1033,8 @@ final class VideoEngine {
     required _FramePath path,
     required bool reuseFirstPass,
   }) async {
-    final singlePass = plan.encoder.isHardware || plan.crf != null;
+    final singlePass =
+        job.preview || plan.encoder.isHardware || plan.crf != null;
     final passes = singlePass
         ? const [0]
         : reuseFirstPass
@@ -1022,6 +1044,7 @@ final class VideoEngine {
       await _encodePass(
         task: job.task,
         arguments: _encodeArguments(
+          preview: job.preview,
           video: job.video,
           start: job.start,
           interval: job.interval,
@@ -1060,6 +1083,7 @@ final class VideoEngine {
 
   /// [pass] is 0 for a single-pass encode, or 1 or 2 for two-pass encoding.
   static List<String> _encodeArguments({
+    required bool preview,
     required VideoInfo video,
     required Duration start,
     required Duration interval,
@@ -1114,7 +1138,27 @@ final class VideoEngine {
         '-vf',
         _videoFilter(plan, video, gpu: path == _FramePath.gpu),
       ],
-      if (hardwareEncoder)
+      if (preview && plan.encoder == HevcEncoder.nvenc) ...[
+        '-c:v',
+        'hevc_nvenc',
+        '-preset',
+        'p1',
+        '-tune',
+        'll',
+        '-b:v',
+        '4M',
+        '-g',
+        '15',
+      ] else if (preview && !hardwareEncoder) ...[
+        '-c:v',
+        'libx265',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '25',
+        '-g',
+        '15',
+      ] else if (hardwareEncoder)
         ..._hardwareVideoArguments(
           plan.encoder,
           rates,

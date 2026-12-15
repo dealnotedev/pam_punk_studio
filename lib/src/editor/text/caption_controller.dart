@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../catalog/clip_file_key.dart';
 import '../../media/video_engine.dart';
 import '../effects/effect_kind.dart';
+import '../time/time_edit.dart';
 import '../timeline_position.dart';
 import 'caption.dart';
 import 'caption_store.dart';
@@ -84,6 +85,36 @@ final class CaptionController extends ChangeNotifier {
 
   bool get canMoveForward => _canMove(1);
   bool get canMoveBackward => _canMove(-1);
+  bool get canDuplicate {
+    final layer = selected;
+    return layer != null && (!layer.isTime || _duplicateStart(layer) != null);
+  }
+
+  /// Time edits use half-open source intervals. Touching endpoints are valid.
+  bool fitsTime(Duration start, Duration end, {int? exceptId}) =>
+      ready &&
+      start >= Duration.zero &&
+      end > start &&
+      end <= duration &&
+      !layers.any(
+        (other) =>
+            other.isTime &&
+            other.id != exceptId &&
+            start < other.end &&
+            end > other.start,
+      );
+
+  /// Edges and drags stop at neighboring edits without jumping across one.
+  ({Duration min, Duration max}) timeBounds(Caption layer) {
+    var min = Duration.zero;
+    var max = duration;
+    for (final other in layers) {
+      if (!other.isTime || other.id == layer.id) continue;
+      if (other.end <= layer.start && other.end > min) min = other.end;
+      if (other.start >= layer.end && other.start < max) max = other.start;
+    }
+    return (min: min, max: max);
+  }
 
   bool _canMove(int direction) {
     final i = _index;
@@ -218,22 +249,40 @@ final class CaptionController extends ChangeNotifier {
     _insert(layer);
   }
 
+  bool addTime({
+    required TimeEdit timing,
+    required Duration start,
+    required Duration end,
+  }) {
+    if (!timing.isValid || !fitsTime(start, end)) return false;
+    _insert(
+      Caption(
+        id: _nextId++,
+        text: timing.kind.label,
+        start: start,
+        end: end,
+        timing: timing,
+      ),
+    );
+    return true;
+  }
+
   void _insert(Caption layer) =>
       _change(Caption.ordered([...layers, layer]), layer.id);
 
   /// Preset times are absolute. Keep only intersections with this recording,
   /// trim the sound source at the same point, and commit all children once.
-  void addPreset(String name, List<Caption> layers) {
-    if (!ready || layers.isEmpty || name.trim().isEmpty) return;
+  bool addPreset(String name, List<Caption> layers) {
+    if (!ready || layers.isEmpty || name.trim().isEmpty) return false;
     final added = <Caption>[];
     for (final layer in layers) {
-      if (layer.end <= layer.start) return;
+      if (layer.end <= layer.start) return false;
       final from = clampTimelinePosition(layer.start, Duration.zero, duration);
       var to = clampTimelinePosition(layer.end, from, duration);
       if (from == to) continue;
       if (layer.isSound) {
         final available = layer.soundDuration - layer.soundOffset;
-        if (available <= Duration.zero) return;
+        if (available <= Duration.zero) return false;
         if (to - layer.start > available) to = layer.start + available;
         if (to <= from) continue;
       }
@@ -249,14 +298,17 @@ final class CaptionController extends ChangeNotifier {
       try {
         added.add(Caption.fromJson(item.toJson()));
       } on FormatException {
-        return;
+        return false;
       }
     }
-    if (added.isEmpty) return;
+    if (added.isEmpty) return false;
+    final next = [...this.layers, ...added];
+    if (!Caption.validTimeTrack(next)) return false;
     endGesture();
     _nextId += added.length;
     _nextGroupId++;
-    _change(Caption.ordered([...this.layers, ...added]), added.first.id);
+    _change(Caption.ordered(next), added.first.id);
+    return true;
   }
 
   void ungroup() {
@@ -274,25 +326,65 @@ final class CaptionController extends ChangeNotifier {
     _change(layers.where((l) => l.groupId != group).toList(), null);
   }
 
-  void moveGroup(Duration start) {
+  bool moveGroup(Duration start) {
     final group = selected?.groupId;
-    if (group == null) return;
+    if (group == null) return false;
     final from = groupStart!;
     final latest = duration - (groupEnd! - from);
     final delta = clampTimelinePosition(start, Duration.zero, latest) - from;
-    if (delta == Duration.zero) return;
-    _change([
+    if (delta == Duration.zero) return true;
+    final next = [
       for (final layer in layers)
         if (layer.groupId == group)
           layer.copyWith(start: layer.start + delta, end: layer.end + delta)
         else
           layer,
-    ], _current.selection);
+    ];
+    if (!Caption.validTimeTrack(next)) return false;
+    _change(Caption.ordered(next), _current.selection);
+    return true;
+  }
+
+  // Prefer the next adjacent slot. If occupied, use the nearest gap that
+  // holds the entire edit, without shortening or shifting any other layer.
+  Duration? _duplicateStart(Caption layer) {
+    final span = layer.end - layer.start;
+    var cursor = Duration.zero;
+    Duration? result;
+    Duration? distance;
+    void consider(Duration until) {
+      if (until - cursor < span) return;
+      final start = cursor >= layer.end ? cursor : until - span;
+      final gap = (start - layer.start).abs();
+      if (distance == null || gap <= distance!) {
+        result = start;
+        distance = gap;
+      }
+    }
+
+    for (final other in layers.where((l) => l.isTime)) {
+      consider(other.start);
+      cursor = other.end;
+    }
+    consider(duration);
+    return result;
   }
 
   void duplicate() {
     final layer = selected;
     if (layer == null) return;
+    if (layer.isTime) {
+      final start = _duplicateStart(layer);
+      if (start == null) return;
+      _insert(
+        layer.copyWith(
+          id: _nextId++,
+          start: start,
+          end: start + (layer.end - layer.start),
+        ),
+      );
+      return;
+    }
     double shift(double n) => n > .94 ? n - .04 : n + .04;
     _insert(
       layer.copyWith(
@@ -309,6 +401,7 @@ final class CaptionController extends ChangeNotifier {
     final next = [...layers]..removeAt(i);
     bool sameTrack(Caption? layer) =>
         layer != null &&
+        layer.isTime == layers[i].isTime &&
         layer.isEffect == layers[i].isEffect &&
         layer.isSound == layers[i].isSound;
     final above = next.elementAtOrNull(i);
@@ -335,6 +428,7 @@ final class CaptionController extends ChangeNotifier {
         current == null ||
         layer.id != current.id ||
         layer == current ||
+        layer.isTime != current.isTime ||
         layer.isEffect != current.isEffect ||
         layer.isSound != current.isSound ||
         layer.isSound && !layer.validSound ||
@@ -351,7 +445,19 @@ final class CaptionController extends ChangeNotifier {
             !_normalized(layer.intensity))) {
       return;
     }
-    _change([...layers]..[_index] = layer, layer.id, coalesceKey: coalesceKey);
+    if (layer.isTime &&
+        (!layer.timing!.isValid ||
+            !fitsTime(layer.start, layer.end, exceptId: layer.id))) {
+      return;
+    }
+    final next = [...layers]..[_index] = layer;
+    _change(
+      layer.isTime && layer.start != current.start
+          ? Caption.ordered(next)
+          : next,
+      layer.id,
+      coalesceKey: coalesceKey,
+    );
   }
 
   void _change(List<Caption> next, int? id, {Object? coalesceKey}) {

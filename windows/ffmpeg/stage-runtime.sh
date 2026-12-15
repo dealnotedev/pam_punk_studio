@@ -69,7 +69,7 @@ for name in "${pending[@]}"; do
 done
 cp -- "$ffmpeg_source/"COPYING.* "$ffmpeg_source/LICENSE.md" "$runtime_dir/licenses/ffmpeg/"
 mkdir -p -- "$runtime_dir/licenses/ffmpeg/pamfx"
-cp -- "$recipe_dir/"{vf_pamfx.c,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
+cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
     "$runtime_dir/licenses/ffmpeg/pamfx/"
 
 {
@@ -77,7 +77,7 @@ cp -- "$recipe_dir/"{vf_pamfx.c,build-runtime.sh,prepare-runtime.cmake,stage-run
     PATH="$system_bin" "$runtime_dir/bin/ffmpeg.exe" -version
     PATH="$system_bin" "$runtime_dir/bin/ffprobe.exe" -version
     printf '\n# Local modification by Pam Punk Studio\n'
-    printf 'The pamfx video filter and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
+    printf 'The pamfx and pamloop video filters and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
 
     printf '\n# Staged files and MSYS2 package ownership\n'
     for name in "${pending[@]}"; do

@@ -27,8 +27,16 @@ class PresetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final length =
-        '${(preset.duration.inMilliseconds / 1000).toStringAsFixed(2)} s';
+    String seconds(Duration value) =>
+        '${(value.inMicroseconds / 1000000).toStringAsFixed(2)} s';
+    final length = seconds(preset.duration);
+    final edited = seconds(preset.outputDuration);
+    final timing = preset.hasTime
+        ? '${l10n.funSourceLength} $length · ${l10n.funOutputLength} $edited'
+        : length;
+    final timeStyle = theme.textTheme.labelSmall?.copyWith(
+      color: theme.textColorSecondary,
+    );
     final glyphs = preset.layers.map(layerGlyph).toSet();
     final stickerId = preset.layers
         .where((l) => l.isSticker)
@@ -58,7 +66,7 @@ class PresetTile extends StatelessWidget {
         children: [
           Semantics(
             button: true,
-            label: '${l10n.funAdd} · ${preset.name} · $length',
+            label: '${l10n.funAdd} · ${preset.name} · $timing',
             child: InkWell(
               hoverColor: tint.withValues(alpha: .14),
               focusColor: tint.withValues(alpha: .24),
@@ -108,26 +116,37 @@ class PresetTile extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          Row(
+                          Wrap(
                             spacing: 4,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
                             children: [
-                              Expanded(
-                                child: Wrap(
-                                  spacing: 4,
-                                  children: [
-                                    for (final icon in glyphs)
-                                      PunkIcon(icon, size: 14, color: tint),
-                                  ],
-                                ),
+                              Wrap(
+                                spacing: 4,
+                                children: [
+                                  for (final icon in glyphs)
+                                    PunkIcon(icon, size: 14, color: tint),
+                                ],
                               ),
-                              Text(
-                                length,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.textColorSecondary,
-                                ),
-                              ),
+                              if (!preset.hasTime)
+                                Text(length, style: timeStyle),
                             ],
                           ),
+                          if (preset.hasTime)
+                            Wrap(
+                              spacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(length, style: timeStyle),
+                                PunkIcon(
+                                  PunkGlyph.chevronRight,
+                                  size: 12,
+                                  color: tint,
+                                ),
+                                Text(edited, style: theme.textTheme.labelSmall),
+                              ],
+                            ),
                         ],
                       ),
                     ),

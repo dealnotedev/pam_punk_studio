@@ -117,6 +117,7 @@ final class AudioMix {
   /// A single raw input covers every sound layer. Seek over silent gaps and
   /// let FFmpeg pad the tail. Temporary files live only for the encode job.
   Future<AudioInputs?> prepare({
+    String? timedSource,
     required Directory work,
     required Duration start,
     required Duration end,
@@ -127,7 +128,10 @@ final class AudioMix {
     final from = audioFrame(start);
     final count = audioFrame(end - start);
     final until = from + count;
-    if (!overlaps(from, until)) return null;
+    if (!overlaps(from, until)) {
+      if (timedSource == null) return null;
+      return _timedMapping(work, const [], '$timedSource[studio_audio]');
+    }
     final pcm = await File.fromUri(work.uri.resolve('sounds.pcm'))
         .open(mode: FileMode.write);
     try {
@@ -170,8 +174,10 @@ final class AudioMix {
       '[$input:a]$stereo,apad=whole_len=$count,atrim=end_sample=$count',
     );
     if (original) {
+      final source =
+          timedSource ?? '[0:a:0]atrim=start=0,aresample=48000:first_pts=0';
       graph.write(
-        '[fx];[0:a:0]atrim=start=0,aresample=48000:first_pts=0,$stereo,apad=whole_len=$count,atrim=end_sample=$count',
+        '[fx];$source,$stereo,apad=whole_len=$count,atrim=end_sample=$count',
       );
       if (cues.any((c) => c.duck > 0 && c.first < until && c.last > from)) {
         // A 1 kHz control signal keeps the envelope independent of AAC block
@@ -211,9 +217,27 @@ final class AudioMix {
       );
     }
     graph.write('[studio_audio]');
+    if (timedSource != null) {
+      return _timedMapping(work, inputs, graph.toString());
+    }
     return AudioInputs(inputs, [
       '-filter_complex',
       graph.toString(),
+      '-map',
+      '[studio_audio]',
+    ]);
+  }
+
+  static Future<AudioInputs> _timedMapping(
+    Directory work,
+    List<String> inputs,
+    String graph,
+  ) async {
+    await File.fromUri(work.uri.resolve('timing-audio.graph'))
+        .writeAsString(graph);
+    return AudioInputs(inputs, const [
+      '-/filter_complex',
+      'timing-audio.graph',
       '-map',
       '[studio_audio]',
     ]);

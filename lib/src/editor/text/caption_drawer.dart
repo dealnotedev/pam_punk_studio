@@ -31,6 +31,7 @@ class CaptionDrawer extends StatefulWidget {
     required this.onAdd,
     required this.onSelect,
     required this.onPreview,
+    this.onTime,
     this.onSeek,
     this.settings,
     this.textFocus,
@@ -48,6 +49,7 @@ class CaptionDrawer extends StatefulWidget {
   final VoidCallback onAdd;
   final ValueChanged<Caption> onSelect;
   final VoidCallback onPreview;
+  final VoidCallback? onTime;
   final ValueChanged<Duration>? onSeek;
   final AppSettings? settings;
   final FocusNode? textFocus;
@@ -171,9 +173,7 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
     listenable: _controller,
     builder: (context, _) {
       final selected = _controller.selected;
-      final visual = selected != null && (selected.isText || selected.isSticker)
-          ? selected
-          : null;
+      final visual = selected?.isForeground == true ? selected : null;
       final sticker = widget.library?.sources[selected?.stickerId];
       final l10n = context.l10n;
       return LayerDrawerFrame(
@@ -182,6 +182,7 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
         controller: _controller,
         scroll: _scroll,
         onClose: widget.onClose,
+        onTime: widget.onTime,
         children: [
           if (widget.stickers && _controller.ready && widget.library != null)
             StickerBrowser(
@@ -322,7 +323,7 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
   }
 }
 
-/// Shared panel chrome for the three types of timeline layers.
+/// Shared panel chrome for timeline layers.
 class LayerDrawerFrame extends StatelessWidget {
   const LayerDrawerFrame({
     super.key,
@@ -331,6 +332,7 @@ class LayerDrawerFrame extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.onClose,
+    this.onTime,
     required this.children,
   });
 
@@ -339,6 +341,7 @@ class LayerDrawerFrame extends StatelessWidget {
   final String title;
   final PunkGlyph icon;
   final VoidCallback onClose;
+  final VoidCallback? onTime;
   final List<Widget> children;
 
   @override
@@ -399,6 +402,8 @@ class LayerDrawerFrame extends StatelessWidget {
               ),
             ),
           ),
+          if (onTime != null)
+            _action(PunkGlyph.speedTime, l10n.timeTitle, onTime),
           _action(
             PunkGlyph.undo,
             l10n.captionUndo,
@@ -466,7 +471,11 @@ class LayerActions extends StatelessWidget {
             controller.canMoveForward ? controller.moveForward : null,
           ),
         ],
-        _action(PunkGlyph.copy, l10n.captionDuplicate, controller.duplicate),
+        _action(
+          PunkGlyph.copy,
+          l10n.captionDuplicate,
+          controller.canDuplicate ? controller.duplicate : null,
+        ),
         _action(PunkGlyph.delete, l10n.captionRemove, controller.remove),
       ],
     );
@@ -511,6 +520,7 @@ class LayerPicker extends StatelessWidget {
 }
 
 PunkGlyph layerGlyph(Caption layer) {
+  if (layer.isTime) return PunkGlyph.speedTime;
   if (layer.isSound) return PunkGlyph.soundFx;
   if (layer.isEffect) return PunkGlyph.effects;
   if (layer.isSticker) return PunkGlyph.sticker;
@@ -519,7 +529,9 @@ PunkGlyph layerGlyph(Caption layer) {
 
 String layerName(BuildContext context, Caption layer) {
   final text =
-      layer.effect?.label ?? layer.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+      layer.timing?.kind.label ??
+      layer.effect?.label ??
+      layer.text.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (text.isEmpty) return context.l10n.captionUntitled;
   return text.characters.length <= 34 ? text : '${text.characters.take(33)}…';
 }
@@ -527,7 +539,7 @@ String layerName(BuildContext context, Caption layer) {
 String layerLabel(BuildContext context, int index, Caption layer) {
   final label = layerName(context, layer);
   final start = timecode(layer.start);
-  return layer.isEffect || layer.isSound
+  return layer.isEffect || layer.isSound || layer.isTime
       ? '${index + 1} · $label · $start'
       : '${index + 1} · $start · $label';
 }

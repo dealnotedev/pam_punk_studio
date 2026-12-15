@@ -1,0 +1,162 @@
+import 'package:flutter/foundation.dart' show immutable;
+
+/// Default spans are measured on the original recording.
+enum TimeKind {
+  slowMotion('Slow Motion', 1250),
+  speedUp('Speed Up', 2000),
+  speedRamp('Speed Ramp', 1800),
+  freezeFrame('Freeze Frame', 500),
+  reverse('Reverse', 1200),
+  replay('Replay', 900),
+  boomerang('Boomerang', 650),
+  stutter('Stutter', 120);
+
+  const TimeKind(this.label, this._milliseconds);
+  final String label;
+  final int _milliseconds;
+  Duration get duration => Duration(milliseconds: _milliseconds);
+}
+
+/// A non-overlapping change to playback of a source interval.
+@immutable
+final class TimeEdit {
+  const TimeEdit({
+    required this.kind,
+    this.speed = 1,
+    double? endSpeed,
+    this.hold = const Duration(seconds: 1),
+    this.repeats = 2,
+    this.muteAudio = false,
+  }) : endSpeed = endSpeed ?? speed;
+
+  factory TimeEdit.defaults(TimeKind kind) => switch (kind) {
+    TimeKind.slowMotion => TimeEdit(kind: kind, speed: .5),
+    TimeKind.speedUp => TimeEdit(kind: kind, speed: 2),
+    TimeKind.speedRamp => TimeEdit(kind: kind, speed: .5, endSpeed: 2),
+    TimeKind.stutter => TimeEdit(kind: kind, repeats: 4),
+    _ => TimeEdit(kind: kind),
+  };
+
+  static const minSpeed = .125;
+  static const maxSpeed = 8.0;
+  static const minRepeats = 2;
+  static const maxRepeats = 8;
+  static const minHold = Duration(milliseconds: 50);
+  static const maxHold = Duration(seconds: 10);
+
+  final TimeKind kind;
+  final double speed, endSpeed;
+  final Duration hold;
+
+  /// Includes the first play of a replay or stutter.
+  final int repeats;
+
+  /// Affects the original recording only. Sound FX have their own mute flag.
+  final bool muteAudio;
+
+  bool get isValid =>
+      speed >= minSpeed &&
+      speed <= maxSpeed &&
+      endSpeed >= minSpeed &&
+      endSpeed <= maxSpeed &&
+      repeats >= minRepeats &&
+      repeats <= maxRepeats &&
+      hold >= minHold &&
+      hold <= maxHold;
+
+  /// Signed playback speed at a normalized position on the output clock.
+  double speedAt(double progress) {
+    final t = progress.clamp(0.0, 1.0);
+    return switch (kind) {
+      TimeKind.slowMotion || TimeKind.speedUp => speed,
+      TimeKind.speedRamp => speed + (endSpeed - speed) * t,
+      TimeKind.freezeFrame => 0,
+      TimeKind.reverse => -1,
+      TimeKind.boomerang => t >= 1 / 3 && t < 2 / 3 ? -1 : 1,
+      TimeKind.replay || TimeKind.stutter => 1,
+    };
+  }
+
+  /// The ramp is linear in output time, so the average of its two speeds
+  /// determines the total duration. A freeze replaces the selected span.
+  Duration outputDuration(Duration input) {
+    if (input <= Duration.zero) return Duration.zero;
+    return switch (kind) {
+      TimeKind.slowMotion || TimeKind.speedUp => Duration(
+        microseconds: (input.inMicroseconds / speed).round(),
+      ),
+      TimeKind.speedRamp => Duration(
+        microseconds: (input.inMicroseconds * 2 / (speed + endSpeed)).round(),
+      ),
+      TimeKind.freezeFrame => hold,
+      TimeKind.reverse => input,
+      TimeKind.boomerang => input * 3,
+      TimeKind.replay || TimeKind.stutter => input * repeats,
+    };
+  }
+
+  TimeEdit copyWith({
+    TimeKind? kind,
+    double? speed,
+    double? endSpeed,
+    Duration? hold,
+    int? repeats,
+    bool? muteAudio,
+  }) => TimeEdit(
+    kind: kind ?? this.kind,
+    speed: speed ?? this.speed,
+    endSpeed: endSpeed ?? this.endSpeed,
+    hold: hold ?? this.hold,
+    repeats: repeats ?? this.repeats,
+    muteAudio: muteAudio ?? this.muteAudio,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind.name,
+    'speed': speed,
+    'endSpeed': endSpeed,
+    'holdUs': hold.inMicroseconds,
+    'repeats': repeats,
+    'muteAudio': muteAudio,
+  };
+
+  factory TimeEdit.fromJson(Map<String, dynamic> json) {
+    if (json case {
+      'kind': String name,
+      'speed': num speed,
+      'endSpeed': num endSpeed,
+      'holdUs': int holdUs,
+      'repeats': int repeats,
+      'muteAudio': bool muteAudio,
+    }) {
+      final kind = TimeKind.values.asNameMap()[name];
+      if (kind != null) {
+        final value = TimeEdit(
+          kind: kind,
+          speed: speed.toDouble(),
+          endSpeed: endSpeed.toDouble(),
+          hold: Duration(microseconds: holdUs),
+          repeats: repeats,
+          muteAudio: muteAudio,
+        );
+        if (value.isValid) return value;
+      }
+    }
+    throw const FormatException('Invalid time edit');
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TimeEdit &&
+          kind == other.kind &&
+          speed == other.speed &&
+          endSpeed == other.endSpeed &&
+          hold == other.hold &&
+          repeats == other.repeats &&
+          muteAudio == other.muteAudio;
+
+  @override
+  int get hashCode =>
+      Object.hash(kind, speed, endSpeed, hold, repeats, muteAudio);
+}

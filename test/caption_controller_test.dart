@@ -8,6 +8,7 @@ import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
@@ -64,6 +65,173 @@ void main() {
     gain: 1.75,
     duck: .3,
   );
+
+  Duration seconds(int value) => Duration(seconds: value);
+  const reverse = TimeEdit(kind: TimeKind.reverse);
+  Caption timed(int start, int end, {int id = 1}) => Caption(
+    id: id,
+    text: 'Reverse',
+    timing: reverse,
+    start: seconds(start),
+    end: seconds(end),
+  );
+
+  test(
+    'all eight time edits preserve playback parameters and output lengths',
+    () {
+      const lengthsMs = {
+        TimeKind.slowMotion: 2000,
+        TimeKind.speedUp: 500,
+        TimeKind.speedRamp: 800,
+        TimeKind.freezeFrame: 1000,
+        TimeKind.reverse: 1000,
+        TimeKind.replay: 2000,
+        TimeKind.boomerang: 3000,
+        TimeKind.stutter: 4000,
+      };
+      for (final kind in TimeKind.values) {
+        final edit = TimeEdit.defaults(kind).copyWith(muteAudio: true);
+        expect(edit.isValid, isTrue);
+        expect(edit.outputDuration(seconds(1)).inMilliseconds, lengthsMs[kind]);
+        expect(edit.outputDuration(Duration.zero), Duration.zero);
+        final layer = timed(1, 2).copyWith(timing: edit, bypassed: true);
+        expect(layer.isTime, isTrue);
+        expect(layer.isText || layer.isForeground || layer.hasContent, isFalse);
+        final restored = Caption.fromJson(layer.toJson());
+        expect(restored, layer);
+        expect(restored.hashCode, layer.hashCode);
+        expect(restored.timing!.muteAudio, isTrue);
+        expect(restored.copyWith(bypassed: false), isNot(layer));
+        expect(
+          restored.copyWith(timing: edit.copyWith(muteAudio: false)),
+          isNot(layer),
+        );
+      }
+      final ramp = TimeEdit.defaults(TimeKind.speedRamp);
+      expect(ramp.speedAt(0), .5);
+      expect(ramp.speedAt(.5), 1.25);
+      expect(ramp.speedAt(1), 2);
+      expect(
+        ramp.copyWith(speed: 2, endSpeed: .5).outputDuration(seconds(1)),
+        ramp.outputDuration(seconds(1)),
+      );
+      for (final bad in [
+        {'kind': 'unknown'},
+        {'speed': .12},
+        {'endSpeed': 8.01},
+        {'holdUs': 49999},
+        {'holdUs': 10000001},
+        {'repeats': 1},
+        {'repeats': 9},
+        {'muteAudio': 1},
+      ]) {
+        expect(
+          () => TimeEdit.fromJson({...ramp.toJson(), ...bad}),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => Caption.fromJson({...sound.toJson(), 'timing': ramp.toJson()}),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
+    'the time track is chronological and disjoint, including bypassed edits',
+    () async {
+      final c = controller();
+      await c.open(first);
+      insert(c);
+      final text = c.selected!;
+      expect(
+        c.addTime(timing: reverse, start: seconds(4), end: seconds(6)),
+        isTrue,
+      );
+      c.update(c.selected!.copyWith(bypassed: true));
+      final later = c.selected!;
+      expect(c.fitsTime(seconds(4), seconds(6)), isFalse);
+      expect(c.fitsTime(seconds(4), seconds(6), exceptId: later.id), isTrue);
+      for (final (from, to) in [
+        (3, 5),
+        (5, 8),
+        (2, 9),
+        (6, 6),
+        (6, 11),
+        (-1, 1),
+      ]) {
+        expect(
+          c.addTime(timing: reverse, start: seconds(from), end: seconds(to)),
+          isFalse,
+        );
+      }
+      expect(
+        c.addTime(timing: reverse, start: seconds(2), end: seconds(4)),
+        isTrue,
+      );
+      final earlier = c.selected!;
+      expect(c.layers, [earlier, later, text]);
+      expect(c.canMoveForward || c.canMoveBackward, isFalse);
+      c.update(earlier.copyWith(end: seconds(5)));
+      expect(c.selected, earlier);
+      c.update(earlier.copyWith(start: seconds(7), end: seconds(9)));
+      expect(c.layers.first, later);
+      c.undo();
+      expect(c.layers, [earlier, later, text]);
+      await c.open(null);
+      final file = await store.directory!.list().single as File;
+      expect(jsonDecode(await file.readAsString())['version'], 5);
+      await c.open(first);
+      expect(c.layers, [earlier, later, text]);
+      expect(errors, isEmpty);
+    },
+  );
+
+  test(
+    'duplicate prefers the next adjacent gap and never shortens a time edit',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.addTime(timing: reverse, start: seconds(3), end: seconds(6));
+      final original = c.selected!;
+      c.duplicate();
+      expect(c.selected!.start, seconds(6));
+      expect(c.selected!.end, seconds(9));
+      c.select(original.id);
+      c.duplicate();
+      expect(c.selected!.start, Duration.zero);
+      expect(c.selected!.end, seconds(3));
+      expect(c.canDuplicate, isFalse);
+      c.duplicate();
+      expect(c.layers, hasLength(3));
+      c.undo();
+      expect(c.layers, hasLength(2));
+      expect(c.canDuplicate, isTrue);
+      await c.flush();
+    },
+  );
+
+  test('preset insertion and moves either fit all time edits or leave the group unchanged', () async {
+    final c = controller();
+    await c.open(first);
+    c.addTime(timing: reverse, start: seconds(4), end: seconds(5));
+    final previous = c.layers;
+    expect(c.addPreset('Internal', [timed(1, 3), timed(2, 4), sound]), isFalse);
+    expect(c.addPreset('External', [sound, timed(3, 5)]), isFalse);
+    expect(c.layers, same(previous));
+    expect(c.addPreset('Pair', [timed(0, 1), timed(2, 3), sound]), isTrue);
+    final grouped = c.layers;
+    expect(c.moveGroup(seconds(2)), isFalse);
+    expect(c.layers, same(grouped));
+    expect(c.moveGroup(seconds(5)), isTrue);
+    expect(c.layers.first, previous.single);
+    expect(c.selectedGroup.last.end, seconds(9));
+    c.undo();
+    expect(c.layers, grouped);
+    c.undo();
+    expect(c.layers, previous);
+    await c.flush();
+  });
 
   test('sound data and preset membership survive a strict JSON round trip', () {
     final imported = sound.copyWith(
@@ -659,7 +827,15 @@ void main() {
           .cast<File>()
           .single;
       for (final data in [
-        {'version': 5, 'layers': []},
+        {'version': 6, 'layers': []},
+        {
+          'version': 5,
+          'layers': [timed(1, 4).toJson(), timed(2, 3, id: 2).toJson()],
+        },
+        {
+          'version': 4,
+          'layers': [timed(1, 4).toJson()],
+        },
         {
           'version': 2,
           'layers': [effect],
@@ -690,7 +866,7 @@ void main() {
         await c.flush();
         expect(await file.readAsString(), json);
       }
-      expect(errors, hasLength(5));
+      expect(errors, hasLength(7));
       expect(errors, everyElement(isA<CaptionReadFailure>()));
     },
   );

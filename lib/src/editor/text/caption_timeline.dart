@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../app/ui/menu.dart';
@@ -20,6 +21,7 @@ import 'caption_controller.dart';
   bool start,
   Duration duration,
   double? frameRate,
+  CaptionController controller,
 ) {
   final step = layer.isSound
       ? const Duration(milliseconds: 1)
@@ -28,7 +30,11 @@ import 'caption_controller.dart';
   final minimum = step > span ? span : step;
   var earliest = Duration.zero;
   var latest = duration;
-  if (layer.isSound) {
+  if (layer.isTime) {
+    final gap = controller.timeBounds(layer);
+    earliest = gap.min;
+    latest = gap.max;
+  } else if (layer.isSound) {
     final origin = layer.start - layer.soundOffset;
     if (origin > earliest) earliest = origin;
     if (layer.soundDuration < duration - origin) {
@@ -52,6 +58,14 @@ Duration _previewTime(Caption layer, bool start, double? frameRate) {
   Caption layer,
 ) {
   final l10n = context.l10n;
+  if (layer.isTime) {
+    return (
+      start: l10n.timeTimingStart,
+      end: l10n.timeTimingEnd,
+      move: l10n.timeTimingMove,
+      hint: l10n.timeTimingHint,
+    );
+  }
   if (layer.isSound) {
     return (
       start: l10n.soundTimingStart,
@@ -124,6 +138,7 @@ class CaptionTimes extends StatelessWidget {
                     start,
                     controller.duration,
                     controller.frameRate,
+                    controller,
                   ),
                   onChanged: (time) {
                     final current = controller.selected;
@@ -182,15 +197,24 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   Caption _adjust(Caption layer, _Part part, Duration delta) {
     final span = layer.end - layer.start;
     if (part == _Part.span) {
+      final gap = layer.isTime
+          ? widget.controller.timeBounds(layer)
+          : (min: Duration.zero, max: widget.duration);
       final start = clampTimelinePosition(
         layer.start + delta,
-        Duration.zero,
-        widget.duration - span,
+        gap.min,
+        gap.max - span,
       );
       return layer.copyWith(start: start, end: start + span);
     }
     final start = part == _Part.start;
-    final bounds = _bounds(layer, start, widget.duration, widget.frameRate);
+    final bounds = _bounds(
+      layer,
+      start,
+      widget.duration,
+      widget.frameRate,
+      widget.controller,
+    );
     final edge = clampTimelinePosition(
       (start ? layer.start : layer.end) + delta,
       bounds.min,
@@ -242,13 +266,16 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     listenable: widget.controller,
     builder: (context, _) {
       final layer = widget.controller.selected;
+      final times = widget.controller.layers
+          .where((item) => item.isTime && item.id != layer?.id)
+          .toList();
       final effects = widget.controller.layers
           .where((item) => item.isEffect && item.id != layer?.id)
           .toList();
       final sounds = widget.controller.layers
           .where((item) => item.isSound && item.id != layer?.id)
           .toList();
-      if (layer == null && effects.isEmpty && sounds.isEmpty ||
+      if (layer == null && times.isEmpty && effects.isEmpty && sounds.isEmpty ||
           widget.duration <= Duration.zero) {
         return const SizedBox.shrink();
       }
@@ -268,8 +295,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (times.isNotEmpty) _markers(times, x, width),
+                  if (layer != null && layer.isTime) _track(layer, x, width),
                   if (effects.isNotEmpty) _markers(effects, x, width),
-                  if (layer != null) _track(layer, x, width),
+                  if (layer != null && !layer.isTime) _track(layer, x, width),
                   if (sounds.isNotEmpty) _markers(sounds, x, width),
                 ],
               ),
@@ -296,6 +325,8 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final theme = Theme.of(context);
     final accent = !widget.enabled || layer.bypassed || layer.muted
         ? theme.textColorDisabled
+        : layer.isTime
+        ? theme.colorScheme.secondary
         : layer.isEffect
         ? theme.positiveColor
         : theme.accentColor;
@@ -409,6 +440,8 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final muted = group.every((l) => l.bypassed || l.muted);
     final color = !widget.enabled || muted
         ? theme.textColorDisabled
+        : first.isTime
+        ? theme.colorScheme.secondary
         : first.isSound
         ? theme.accentColor
         : theme.positiveColor;
@@ -417,11 +450,13 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       side: BorderSide(color: color),
     );
     final fill = color.withValues(alpha: .15);
-    final name = first.effect?.label ?? first.text;
+    final name = _name(first);
     final text = group.length == 1 ? name : '${group.length} · $name';
     final body = Center(
       child: width < 24 && group.length == 1
-          ? null
+          ? first.isTime && width >= 14
+                ? PunkIcon(PunkGlyph.speedTime, size: 12, color: color)
+                : null
           : ExcludeSemantics(
               child: Text(
                 width < 40 && group.length > 1 ? '${group.length}' : text,
@@ -438,7 +473,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             ),
     );
     String describe(Caption layer) =>
-        '${layer.effect?.label ?? layer.text} · ${timecode(layer.start)} – ${timecode(layer.end)}';
+        '${_name(layer)} · ${timecode(layer.start)} – ${timecode(layer.end)}';
     if (group.length == 1) {
       return Semantics(
         label: describe(first),
@@ -459,7 +494,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         ),
       );
     }
-    final choose = first.isSound
+    final choose = first.isTime
+        ? context.l10n.timeTimingChoose
+        : first.isSound
         ? context.l10n.soundTimingChoose
         : context.l10n.effectChoose;
     return PunkMenu<Caption>(
@@ -474,6 +511,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       ],
     );
   }
+
+  String _name(Caption layer) =>
+      layer.timing?.kind.label ??
+      layer.effect?.label ??
+      layer.text.replaceAll('\n', ' ');
 
   Widget _control(
     Caption layer,
@@ -637,7 +679,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
           ? null
           : ExcludeSemantics(
               child: Text(
-                layer.effect?.label ?? layer.text.replaceAll('\n', ' '),
+                _name(layer),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

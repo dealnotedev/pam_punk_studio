@@ -14,11 +14,13 @@ Import MP3 or WAV files up to 16 MiB and 15 seconds each. The [library](../lib/s
 
 ## Fun Presets
 
-The [18 built-in recipes](../lib/src/editor/fun/fun_preset.dart) include Bruh, Critical Hit, WTF?!, Mission Failed, Sus, Gigachad, Emotional Damage, Victory, Record Scratch, Plot Twist, Tiny Win, Nope, Panic Mode, Clutch, Error 404, One More Try, Awkward Silence and Pam Approved.
+The [18 Studio recipes](../lib/src/editor/fun/fun_preset.dart) include Bruh, Critical Hit, WTF?!, Mission Failed, Sus, Gigachad, Emotional Damage, Victory, Record Scratch, Plot Twist, Tiny Win, Nope, Panic Mode, Clutch, Error 404, One More Try, Awkward Silence and Pam Approved.
+
+The [Time tab](speed-and-time.md) adds 16 recipes. These combine a speed change, freeze, reverse or repetition with editable titles, effects, stickers and sounds. Each tile shows the input and output lengths.
 
 An insertion adds a collection of editable layers in one history step and previews the interval. In **Fun Presets**, use the group selector to revisit a reaction. **Group start** moves the members together. Choose a member to open its editor. **Ungroup** leaves the individual layers in place. Removing a group and undoing the removal each take one action.
 
-**Create preset** can save individual layers or a combination from the current project. Choose a name of up to 40 characters. The earliest selected start becomes time zero. Relative offsets, trims and individual settings are preserved. The [library](../lib/src/editor/fun/fun_library.dart) keeps custom recipes in `%LOCALAPPDATA%\Pam Punk Studio\fun\library.json`. A saved preset references local sound and sticker assets. Deleting a recipe has no effect on existing clips. Project files containing sound or group metadata use version 4. Earlier project versions remain readable.
+**Create preset** can save individual layers or a combination from the current project. Choose a name of up to 40 characters. The earliest selected start becomes time zero. Relative offsets, trims and individual settings are preserved. The [library](../lib/src/editor/fun/fun_library.dart) keeps custom recipes in `%LOCALAPPDATA%\Pam Punk Studio\fun\library.json`. A saved preset references local sound and sticker assets. Deleting a recipe has no effect on existing clips. Sound or group metadata requires project version 4. Time edits use version 5. Saved recipes containing time edits use library version 2. Earlier project versions remain readable.
 
 ## Playback and export
 

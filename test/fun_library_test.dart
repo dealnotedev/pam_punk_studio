@@ -9,6 +9,8 @@ import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_art.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 void main() {
@@ -39,8 +41,14 @@ void main() {
     final stickers = {for (final s in stickerPack) s.id: s};
     final library = create();
     await library.open(sounds);
-    expect(library.presets, hasLength(18));
-    expect(library.presets.map((p) => p.id).toSet(), hasLength(18));
+    expect(library.presets, hasLength(34));
+    expect(library.presets.map((p) => p.id).toSet(), hasLength(34));
+    final timed = library.presets.where((p) => p.hasTime);
+    expect(timed, hasLength(16));
+    expect(
+      timed.map((p) => p.layers.first.timing!.kind).toSet(),
+      TimeKind.values.toSet(),
+    );
     expect(
       library.presets.map((p) => p.name),
       containsAll([
@@ -52,6 +60,11 @@ void main() {
         'Gigachad',
         'Emotional Damage',
         'Victory',
+        'Directed by...',
+        'Wait for it',
+        'Instant Replay',
+        'What just happened?',
+        'To Be Continued',
       ]),
     );
     for (final preset in library.presets) {
@@ -63,6 +76,48 @@ void main() {
       expect(layers.any((l) => l.isEffect), isTrue);
       expect(layers.any((l) => l.hasContent), isTrue);
       expect(layers.any((l) => l.isSound), isTrue, reason: preset.name);
+      if (preset.hasTime) {
+        expect(Caption.validTimeTrack(layers), isTrue);
+        final edit = layers.singleWhere((l) => l.isTime);
+        expect(edit.start, Duration.zero);
+        expect(edit.end, preset.duration, reason: preset.name);
+        // Insert off the origin to exercise both recording and output clocks.
+        const at = Duration(seconds: 4);
+        final inserted = [
+          for (final l in layers)
+            l.copyWith(
+              start: at + l.start,
+              end: at + l.end,
+              groupId: 7,
+              groupName: preset.name,
+            ),
+        ];
+        final map = TimeMap(
+          layers: inserted,
+          start: at,
+          end: at + preset.duration,
+        );
+        expect(map.duration, preset.outputDuration, reason: preset.name);
+        final projected = map.project(inserted);
+        expect(projected, hasLength(layers.length - 1));
+        for (final item in projected) {
+          final source = layers.singleWhere((l) => l.id == item.id);
+          expect(
+            item.start,
+            map.duration *
+                (source.start.inMicroseconds / preset.duration.inMicroseconds),
+            reason: '${preset.name} shifts ${source.text}',
+          );
+          if (item.isSound) {
+            expect(item.end - item.start, item.soundDuration);
+          }
+          expect(
+            item.end <= map.duration,
+            isTrue,
+            reason: '${preset.name} clips ${source.text}',
+          );
+        }
+      }
       for (final (i, layer) in layers.indexed) {
         expect(layer.id, i + 1);
         expect(layer.groupId, isNull);
@@ -79,6 +134,79 @@ void main() {
       }
     }
     expect(await index.exists(), isFalse);
+  });
+
+  test(
+    'titles, zoom and punch lines land on their intended playback beats',
+    () async {
+      final library = create();
+      await library.open({});
+      final byId = {for (final p in library.presets) p.id: p};
+      final credit = byId['directed-by']!;
+      expect(credit.outputDuration, const Duration(milliseconds: 3100));
+      expect(credit.layers.first.timing!.kind, TimeKind.freezeFrame);
+      expect(
+        credit.layers.any((l) => l.effect == EffectKind.blackAndWhite),
+        isTrue,
+      );
+      expect(credit.layers.where((l) => l.isText), hasLength(2));
+      final ramp = byId['wait-for-it']!.layers.first.timing!;
+      expect(ramp.kind, TimeKind.speedRamp);
+      expect(ramp.speedAt(0), greaterThan(1));
+      expect(ramp.speedAt(1), lessThan(.5));
+      for (final (name, count) in [
+        ('instant-replay', 2),
+        ('what-just-happened', 3),
+      ]) {
+        final preset = byId[name]!;
+        expect(preset.layers.first.timing!.repeats, count);
+        final punches = preset.layers.where(
+          (l) => l.effect == EffectKind.punchZoom,
+        );
+        expect(punches.map((l) => l.start * count), [
+          for (var i = 1; i < count; i++) preset.duration * i,
+        ]);
+      }
+      expect(
+        byId['to-be-continued']!.layers.first.timing!.kind,
+        TimeKind.freezeFrame,
+      );
+    },
+  );
+
+  test('timed recipes preserve old entries and reject overlapping or unversioned edits', () async {
+    final library = create();
+    await library.open({});
+    final plain = await library.save('Plain', [words]);
+    final timed = words.copyWith(timing: TimeEdit.defaults(TimeKind.replay));
+    final saved = await library.save('Once more', [words, timed]);
+    expect(saved.outputDuration, const Duration(milliseconds: 3500));
+    final contents = await index.readAsString();
+    final data = jsonDecode(contents);
+    expect(data['version'], 2);
+    final reopened = create();
+    await reopened.open({});
+    expect(
+      reopened.presets.singleWhere((p) => p.id == saved.id).layers,
+      saved.layers,
+    );
+    expect(
+      reopened.presets.singleWhere((p) => p.id == plain.id).layers,
+      plain.layers,
+    );
+    await expectLater(
+      reopened.save('Conflict', [
+        timed,
+        timed.copyWith(id: 25, bypassed: true),
+      ]),
+      throwsFormatException,
+    );
+    expect(await index.readAsString(), contents);
+    await index.writeAsString(jsonEncode({...data as Map, 'version': 1}));
+    await expectLater(create().open({}), throwsFormatException);
+    await index.writeAsString(contents);
+    await reopened.delete(saved.id);
+    expect(jsonDecode(await index.readAsString())['version'], 1);
   });
 
   test(
@@ -252,7 +380,7 @@ void main() {
       final reader = create();
       for (final broken in [
         '{',
-        '{"version":2,"presets":[]}',
+        '{"version":3,"presets":[]}',
         jsonEncode({
           'version': 1,
           'presets': [row, row],
