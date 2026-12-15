@@ -1,0 +1,73 @@
+import 'dart:math' as math;
+
+import 'time_map.dart';
+
+/// Evaluate the same half-open, rounded frame intervals as the export
+/// filters. This keeps both end frames of a boomerang at fractional rates.
+final class PlaybackClock {
+  PlaybackClock(this.map, this.fps);
+
+  final TimeMap map;
+  final double fps;
+
+  int _grid(Duration t) => (t.inMicroseconds * fps / 1000000).round();
+
+  int indexAt(Duration position) =>
+      (position.inMicroseconds * fps / 1000000 + .00005).floor().clamp(
+        0,
+        math.max(0, _grid(map.duration) - 1),
+      );
+
+  Duration timeAt(int index) =>
+      Duration(microseconds: (index * 1000000 / fps).round());
+
+  ({int index, bool reverse}) sample(int output) {
+    final offset = _grid(map.start);
+    final plan = map.plan;
+    if (plan == null) return (index: offset + output, reverse: false);
+    final pass = plan.passes.firstWhere(
+      (p) => _grid(p.end) > output,
+      orElse: () => plan.passes.last,
+    );
+    final first = _grid(pass.from);
+    final count = math.max(1, _grid(pass.to) - first);
+    final start = _grid(pass.start);
+    final length = math.max(1, _grid(pass.end) - start);
+    final t = ((output - start) / length).clamp(0.0, 1.0);
+    final at = pass.freeze
+        ? 0
+        : (pass.sourceFraction(t) * count + .000001).floor().clamp(
+            0,
+            count - 1,
+          );
+    return (
+      index: offset + first + (pass.reverse ? count - 1 - at : at),
+      reverse: pass.reverse,
+    );
+  }
+
+  /// Keep moving as a control changes. Preserve the original moment for
+  /// a rate edit, the play number for repeats and elapsed time for holds.
+  Duration remapFrom(TimeMap previous, Duration position) {
+    if (previous.end != map.end || previous.start != map.start) {
+      return map.duration *
+          (position.inMicroseconds / previous.duration.inMicroseconds).clamp(
+            0.0,
+            1.0,
+          );
+    }
+    final before = previous.plan?.passes;
+    final after = map.plan?.passes;
+    if (before == null || after == null || position >= previous.duration) {
+      return Duration.zero;
+    }
+    final i = before.indexWhere((p) => position < p.end);
+    if (i < 0 || i >= after.length) return Duration.zero;
+    final old = before[i], next = after[i];
+    if (old.freeze || next.freeze) {
+      final target = next.start + position - old.start;
+      return target < next.end ? target : next.start;
+    }
+    return next.outputAt(old.sourceAt(position));
+  }
+}

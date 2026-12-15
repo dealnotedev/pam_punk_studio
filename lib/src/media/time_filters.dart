@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'audio_mix.dart';
 import 'time_plan.dart';
 
-/// FFmpeg graphs for the preview and final render. All endpoints are rounded
+/// FFmpeg graphs for export. All endpoints are rounded
 /// on the absolute grid so adjacent edits cannot accumulate a frame of drift.
 final class TimeFilters {
   const TimeFilters(this.plan);
@@ -20,7 +20,7 @@ final class TimeFilters {
       final last = math.max(first + 1, frame(pass.to));
       // FFmpeg's reverse filter and the queued legs of a split retain
       // decoded frames. For long intervals keep one seekable copy on disk.
-      // Use actual output dimensions, including any crop and preview scale.
+      // Use actual output dimensions after cropping and scaling.
       if ((last - first) * pixels * 3 ~/ 2 > 256 * 1024 * 1024) {
         var limit = i + 1;
         var backwards = pass.reverse ? 1 : 0;

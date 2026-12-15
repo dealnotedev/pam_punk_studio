@@ -835,8 +835,7 @@
   "timeTimingHint": "Drag the center to move the time edit or either end to trim it. Use the arrow keys to move by one frame.",
   "timeTimingChoose": "Select a time edit",
   "timeCollision": "Time edits cannot overlap. Move the playhead to an empty part of the time track.",
-  "timeBuffering": "Preparing timed preview…",
-  "timePreviewFailed": "Could not prepare the timed preview. Try a shorter section.",
+  "timePreviewFailed": "Could not decode this section for live playback. Returned to the source.",
   "timeBack": "Return to the source",
   "timeMonitor": "Edited preview"
 }

@@ -81,3 +81,10 @@ make -j "${JOBS:-$(nproc)}"
 make install DESTDIR=stage
 mkdir -p -- "$install_prefix"
 cp -a -- stage/ffmpeg-runtime/. "$install_prefix/"
+
+# The editor loads this small decoder alongside the exact FFmpeg libraries
+# used by its export tools. Use the staged public headers and import libraries.
+gcc -std=c11 -O3 -Wall -Wextra -shared -s \
+  -I"$install_prefix/include" -L"$install_prefix/lib" \
+  -o "$install_prefix/bin/pam_preview.dll" "$recipe_dir/pam_preview.c" \
+  -lavformat -lavcodec -lswscale -lavutil

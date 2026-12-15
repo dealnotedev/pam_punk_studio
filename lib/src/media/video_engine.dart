@@ -225,7 +225,6 @@ enum _FramePath {
 
 final class _EncodeJob {
   const _EncodeJob({
-    required this.preview,
     required this.task,
     required this.video,
     required this.start,
@@ -238,7 +237,6 @@ final class _EncodeJob {
   });
 
   final _EncodeTask task;
-  final bool preview;
   final VideoInfo video;
   final Duration start;
   final Duration interval;
@@ -828,7 +826,6 @@ final class VideoEngine {
     required ExportPlan plan,
     List<VideoOverlay> overlays = const [],
     TimePlan? timing,
-    bool preview = false,
     VideoEffects? effects,
     AudioMix? audio,
     void Function(EncodeProgress progress)? onProgress,
@@ -842,7 +839,6 @@ final class VideoEngine {
       output: File(outputPath).absolute,
       overlays: List.unmodifiable(overlays),
       timing: timing,
-      preview: preview,
       effects: effects,
       audio: audio,
       plan: plan,
@@ -859,7 +855,6 @@ final class VideoEngine {
     required File output,
     required List<VideoOverlay> overlays,
     required TimePlan? timing,
-    required bool preview,
     required VideoEffects? effects,
     required AudioMix? audio,
     required ExportPlan plan,
@@ -914,7 +909,6 @@ final class VideoEngine {
         checkCancelled: task._checkCancelled,
       );
       final job = _EncodeJob(
-        preview: preview,
         sound: sound,
         task: task,
         video: video,
@@ -1011,7 +1005,7 @@ final class VideoEngine {
       final actualBytes = await job.candidate.length();
       task._checkCancelled();
       if (actualBytes <= 0) throw VideoFailure.emptyOutput;
-      if (job.preview || activePlan.fitsSize(actualBytes)) {
+      if (activePlan.fitsSize(actualBytes)) {
         return _publish(job.candidate, output);
       }
       if (attempt < maxAttempts) {
@@ -1033,8 +1027,7 @@ final class VideoEngine {
     required _FramePath path,
     required bool reuseFirstPass,
   }) async {
-    final singlePass =
-        job.preview || plan.encoder.isHardware || plan.crf != null;
+    final singlePass = plan.encoder.isHardware || plan.crf != null;
     final passes = singlePass
         ? const [0]
         : reuseFirstPass
@@ -1044,7 +1037,6 @@ final class VideoEngine {
       await _encodePass(
         task: job.task,
         arguments: _encodeArguments(
-          preview: job.preview,
           video: job.video,
           start: job.start,
           interval: job.interval,
@@ -1083,7 +1075,6 @@ final class VideoEngine {
 
   /// [pass] is 0 for a single-pass encode, or 1 or 2 for two-pass encoding.
   static List<String> _encodeArguments({
-    required bool preview,
     required VideoInfo video,
     required Duration start,
     required Duration interval,
@@ -1138,27 +1129,7 @@ final class VideoEngine {
         '-vf',
         _videoFilter(plan, video, gpu: path == _FramePath.gpu),
       ],
-      if (preview && plan.encoder == HevcEncoder.nvenc) ...[
-        '-c:v',
-        'hevc_nvenc',
-        '-preset',
-        'p1',
-        '-tune',
-        'll',
-        '-b:v',
-        '4M',
-        '-g',
-        '15',
-      ] else if (preview && !hardwareEncoder) ...[
-        '-c:v',
-        'libx265',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '25',
-        '-g',
-        '15',
-      ] else if (hardwareEncoder)
+      if (hardwareEncoder)
         ..._hardwareVideoArguments(
           plan.encoder,
           rates,

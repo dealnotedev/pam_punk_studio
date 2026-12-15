@@ -14,7 +14,10 @@ file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/build-runtime.sh" build_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/stage-runtime.sh" stage_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/vf_pamfx.c" filter_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/vf_pamloop.c" loop_hash)
-string(SHA256 input_hash "${prepare_hash}${build_hash}${stage_hash}${filter_hash}${loop_hash}")
+if(NOT FFMPEG_TOOLCHAIN_ONLY)
+  file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/pam_preview.c" preview_hash)
+endif()
+string(SHA256 input_hash "${prepare_hash}${build_hash}${stage_hash}${filter_hash}${loop_hash}${preview_hash}")
 
 if(EXISTS "${cache_manifest}")
   file(STRINGS "${cache_manifest}" cached_files)
@@ -29,7 +32,8 @@ if(EXISTS "${cache_manifest}")
     endforeach()
     if(cache_complete AND cached_hash STREQUAL input_hash
         AND EXISTS "${runtime}/bin/ffmpeg.exe"
-        AND EXISTS "${runtime}/bin/ffprobe.exe")
+        AND EXISTS "${runtime}/bin/ffprobe.exe"
+        AND EXISTS "${runtime}/bin/pam_preview.dll")
       return()
     endif()
   endif()

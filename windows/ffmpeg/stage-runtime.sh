@@ -24,7 +24,7 @@ runtime_entries=("$runtime_dir"/*)
 [[ -f "$ffmpeg_source/LICENSE.md" ]] || fail "Missing FFmpeg source license: $ffmpeg_source/LICENSE.md"
 
 declare -A files=() package_owners=() external_packages=()
-pending=(ffmpeg.exe ffprobe.exe)
+pending=(ffmpeg.exe ffprobe.exe pam_preview.dll)
 for name in "${pending[@]}"; do
     [[ -f "$profile_bin/$name" ]] || fail "Missing FFmpeg executable: $profile_bin/$name"
     files[$name]="$profile_bin/$name"
@@ -69,7 +69,7 @@ for name in "${pending[@]}"; do
 done
 cp -- "$ffmpeg_source/"COPYING.* "$ffmpeg_source/LICENSE.md" "$runtime_dir/licenses/ffmpeg/"
 mkdir -p -- "$runtime_dir/licenses/ffmpeg/pamfx"
-cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
+cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,pam_preview.c,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
     "$runtime_dir/licenses/ffmpeg/pamfx/"
 
 {
@@ -77,7 +77,7 @@ cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,build-runtime.sh,prepare-runtime.cm
     PATH="$system_bin" "$runtime_dir/bin/ffmpeg.exe" -version
     PATH="$system_bin" "$runtime_dir/bin/ffprobe.exe" -version
     printf '\n# Local modification by Pam Punk Studio\n'
-    printf 'The pamfx and pamloop video filters and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
+    printf 'Sources for pam_preview.dll, the pamfx and pamloop video filters and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
 
     printf '\n# Staged files and MSYS2 package ownership\n'
     for name in "${pending[@]}"; do

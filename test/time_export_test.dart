@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
@@ -90,6 +91,12 @@ void _cases() {
       final start = _ms(600), end = _ms(2200);
       final map = TimeMap(layers: edits, start: start, end: end);
       expect(map.duration, _ms(expected.length * 1000 ~/ 30));
+      final clock = PlaybackClock(map, 30);
+      expect(
+        List.generate(expected.length, (i) => clock.sample(i).index),
+        expected,
+        reason: 'The live player must request the same source sequence as the export.',
+      );
       final plan = ExportPlan.forClip(
         duration: map.duration,
         frameSize: input.frameSize,

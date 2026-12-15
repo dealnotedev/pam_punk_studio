@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
-import 'package:pam_punk_studio/src/editor/time/time_preview.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:win32/win32.dart' as win;
@@ -18,7 +17,7 @@ import 'package:win32/win32.dart' as win;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'Measure uncached proxy generation and final exports on 1080p60 video',
+    'Measure final exports of 1080p60 video with and without time edits',
     _benchmark,
     skip: !const bool.fromEnvironment('PAM_BENCH_TIME'),
     timeout: const Timeout(Duration(minutes: 3)),
@@ -96,15 +95,11 @@ Future<void> _benchmark() async {
     'first_progress_ms,elapsed_ms,realtime,peak_ffmpeg_mib,bytes,processes,attempts',
   );
   var job = 0;
-  Future<void> measure(
-    HevcEncoder encoder, {
-    required bool preview,
-    required TimeEdit? edit,
-    bool short = false,
-  }) async {
+  final encoder = hardware.encoder ?? HevcEncoder.x265;
+  Future<void> measure(TimeEdit? edit) async {
     final map = TimeMap(
-      start: Duration(seconds: short ? 1 : 0),
-      end: Duration(seconds: short ? 2 : 5),
+      start: Duration.zero,
+      end: const Duration(seconds: 5),
       layers: [
         if (edit != null)
           Caption(
@@ -116,9 +111,7 @@ Future<void> _benchmark() async {
           ),
       ],
     );
-    final plan = preview
-        ? TimePreview.previewPlan(video, encoder)
-        : tikTok
+    final plan = tikTok
         ? VideoEngine.planTikTokExport(
             video: video,
             duration: map.duration,
@@ -129,8 +122,6 @@ Future<void> _benchmark() async {
     int? first;
     var attempts = 0;
     late ExportPlan actual;
-    // The normal preview opens the player after the proxy is complete.
-    // Stop at that file boundary, excluding player initialization and seek.
     final wall = Stopwatch()..start();
     final task = engine.encode(
       video: video,
@@ -139,7 +130,6 @@ Future<void> _benchmark() async {
       plan: plan,
       outputPath: '${work.path}/${job++}.mp4',
       timing: map.plan,
-      preview: preview,
       onProgress: (p) {
         actual = p.plan!;
         attempts = p.attempt;
@@ -163,11 +153,7 @@ Future<void> _benchmark() async {
     expect(output.averageFrameRate, closeTo(actual.frameRate, .01));
     stdout.writeln(
       [
-        preview
-            ? 'preview'
-            : actual.isTikTok
-            ? 'tiktok'
-            : 'discord',
+        actual.isTikTok ? 'tiktok' : 'discord',
         encoder.name,
         actual.encoder.name,
         metrics.path,
@@ -190,23 +176,13 @@ Future<void> _benchmark() async {
     await file.delete();
   }
 
-  final encoders = [?hardware.encoder, HevcEncoder.x265];
-  const reverse = TimeEdit(kind: TimeKind.reverse);
-  for (final encoder in encoders) {
-    await measure(encoder, preview: true, edit: reverse, short: true);
-  }
   for (final edit in const [
     null,
-    reverse,
+    TimeEdit(kind: TimeKind.reverse),
     TimeEdit(kind: TimeKind.boomerang),
     TimeEdit(kind: TimeKind.speedRamp, speed: .5, endSpeed: 1.5),
   ]) {
-    for (final encoder in encoders) {
-      await measure(encoder, preview: true, edit: edit);
-    }
-    if (hardware.encoder case final e?) {
-      await measure(e, preview: false, edit: edit);
-    }
+    await measure(edit);
   }
 }
 
