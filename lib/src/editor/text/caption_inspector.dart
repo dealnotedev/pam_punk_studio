@@ -404,52 +404,53 @@ class _CaptionInspectorState extends State<CaptionInspector> {
           (l10n.captionEntrance, _layer.entrance, true),
           (l10n.captionExit, _layer.exit, false),
         ])
-          Row(
-            spacing: 8,
-            children: [
-              SizedBox(width: 54, child: Text(label)),
-              Expanded(
-                child: PunkMenu<CaptionMotion>.choice(
-                  value: motion,
-                  tooltip: label,
-                  items: [
-                    PunkMenuItem(
-                      value: CaptionMotion.none,
-                      label: l10n.captionNone,
+          MergeSemantics(
+            child: Row(
+              spacing: 8,
+              children: [
+                SizedBox(width: 54, child: Text(label)),
+                Expanded(
+                  child: PunkMenu<CaptionMotion>.choice(
+                    value: motion,
+                    items: [
+                      PunkMenuItem(
+                        value: CaptionMotion.none,
+                        label: l10n.captionNone,
+                      ),
+                      PunkMenuItem(
+                        value: CaptionMotion.fade,
+                        label: l10n.captionFade,
+                      ),
+                      PunkMenuItem(
+                        value: CaptionMotion.slide,
+                        label: l10n.captionSlide,
+                      ),
+                      PunkMenuItem(
+                        value: CaptionMotion.pop,
+                        label: l10n.captionPop,
+                      ),
+                      PunkMenuItem(
+                        value: CaptionMotion.bounce,
+                        label: l10n.captionBounce,
+                      ),
+                      PunkMenuItem(
+                        value: CaptionMotion.shake,
+                        label: l10n.captionShake,
+                      ),
+                      PunkMenuItem(
+                        value: CaptionMotion.spin,
+                        label: l10n.captionSpin,
+                      ),
+                    ],
+                    onSelected: (v) => _controller.update(
+                      entrance
+                          ? _layer.copyWith(entrance: v)
+                          : _layer.copyWith(exit: v),
                     ),
-                    PunkMenuItem(
-                      value: CaptionMotion.fade,
-                      label: l10n.captionFade,
-                    ),
-                    PunkMenuItem(
-                      value: CaptionMotion.slide,
-                      label: l10n.captionSlide,
-                    ),
-                    PunkMenuItem(
-                      value: CaptionMotion.pop,
-                      label: l10n.captionPop,
-                    ),
-                    PunkMenuItem(
-                      value: CaptionMotion.bounce,
-                      label: l10n.captionBounce,
-                    ),
-                    PunkMenuItem(
-                      value: CaptionMotion.shake,
-                      label: l10n.captionShake,
-                    ),
-                    PunkMenuItem(
-                      value: CaptionMotion.spin,
-                      label: l10n.captionSpin,
-                    ),
-                  ],
-                  onSelected: (v) => _controller.update(
-                    entrance
-                        ? _layer.copyWith(entrance: v)
-                        : _layer.copyWith(exit: v),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         if (enabled)
           _slider(

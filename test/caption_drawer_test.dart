@@ -166,7 +166,7 @@ void main() {
     await tester.enterText(content, 'Now playing');
     await tester.pumpAndSettle();
     await tap(tester, find.text('Motion'));
-    await tap(tester, find.byTooltip('In'));
+    await tap(tester, find.text('None').first);
     await tap(tester, find.text('Slide'));
     await tap(tester, find.text('Preview animation'));
     expect(previews, 1);
@@ -302,9 +302,11 @@ void main() {
     await tap(tester, find.byType(Slider).at(2));
     expect(controller.selected!.width, closeTo(.55, .02));
     await tap(tester, find.text('Motion'));
-    await tap(tester, find.byTooltip('In'));
+    expect(find.byTooltip('In'), findsNothing);
+    expect(find.byTooltip('Out'), findsNothing);
+    await tap(tester, find.text('None').first);
     await tap(tester, find.text('Slide'));
-    await tap(tester, find.byTooltip('Out'));
+    await tap(tester, find.text('None').last);
     await tap(tester, find.text('Fade'));
     await tap(tester, find.byType(Slider));
     await tap(tester, find.text('Preview animation'));
@@ -322,7 +324,7 @@ void main() {
     await tap(tester, find.text('Clean'));
     await tap(tester, find.text('Position'));
     await tap(tester, find.text('Motion'));
-    await tap(tester, find.byTooltip('In'));
+    await tap(tester, find.text('None').first);
     await tap(tester, find.text('Pop'));
     expect(controller.selected!.entrance, CaptionMotion.pop);
     await controller.flush();
@@ -420,9 +422,11 @@ void main() {
     await tap(tester, find.text('Motion'));
     await tap(tester, find.text('Preview animation'));
     expect(previews, 1);
-    await tap(tester, find.byTooltip('In'));
+    expect(find.byTooltip('In'), findsNothing);
+    expect(find.byTooltip('Out'), findsNothing);
+    await tap(tester, find.text('None').first);
     await tap(tester, find.text('Bounce'));
-    await tap(tester, find.byTooltip('Out'));
+    await tap(tester, find.text('None').last);
     await tap(tester, find.text('Spin'));
     expect(controller.selected!.entrance, CaptionMotion.bounce);
     expect(controller.selected!.exit, CaptionMotion.spin);
@@ -430,7 +434,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PunkTextField), findsOneWidget);
     await tap(tester, find.text('Motion'));
-    await tap(tester, find.byTooltip('Out'));
+    await tap(tester, find.text('None').last);
     await tap(tester, find.text('Shake'));
     expect(controller.selected!.exit, CaptionMotion.shake);
     await tap(tester, find.byTooltip('Layers'));
