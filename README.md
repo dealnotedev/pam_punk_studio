@@ -30,7 +30,7 @@ Choose **Export** in the editor’s top toolbar to open the panel on the right. 
 
 ### Edit video in the current window
 
-Choose **Edit video** above the preview to use the entire workspace below the title bar. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible. Choose **Done** to return to the same clip or **Export** to open export settings. **Esc** closes the current tool first. With no tool open, **Esc** finishes editing.
+Choose **Edit video** above the timeline to use the entire workspace below the title bar. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible. Choose **Done** to return to the same clip or **Export** to open export settings. **Esc** closes the current tool first. With no tool open, **Esc** finishes editing.
 
 - **Add a layer.** Move the playhead to the insertion point. Click **Text** to start typing immediately, or open a library such as **Stickers** and click a tile. The new layer’s settings open automatically. Drag the title bar of a library or its settings to uncover the video. In narrow windows the tools appear under **Add layer**.
 - **Edit an existing layer.** Each layer has its own timeline row, even when several overlap. Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration.

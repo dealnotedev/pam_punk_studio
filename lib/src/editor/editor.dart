@@ -15,7 +15,6 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/app_settings.dart';
 import '../app/preview_quality.dart';
-import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
@@ -81,6 +80,7 @@ import 'text/caption_timeline.dart';
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
+import 'timeline_header.dart';
 import 'timeline_position.dart';
 import 'timeline_timecodes.dart';
 import 'trim_controls.dart';
@@ -1751,9 +1751,6 @@ class _ClipEditorState extends State<ClipEditor> {
                   filename,
                   video: openingPath == null ? video : null,
                   compact: compact,
-                  compactTools:
-                      constraints.maxWidth < 560 ||
-                      MediaQuery.textScalerOf(context).scale(14) > 19,
                   split: split,
                   state: state,
                 ),
@@ -1896,7 +1893,6 @@ class _ClipEditorState extends State<ClipEditor> {
     String filename, {
     required VideoInfo? video,
     required bool compact,
-    required bool compactTools,
     required bool split,
     required ClipCatalogState state,
   }) {
@@ -1990,40 +1986,6 @@ class _ClipEditorState extends State<ClipEditor> {
                   },
                 ),
         ),
-        if (video != null) ...[
-          const SizedBox(width: 8),
-          ListenableBuilder(
-            listenable: _captions,
-            builder: (context, _) {
-              final enabled = _canEdit && !_captions.loading;
-              final hint = _captions.loading
-                  ? l10n.captionLoading
-                  : l10n.editVideo;
-              if (compactTools) {
-                return RippleIcon(
-                  size: 19,
-                  padding: 9,
-                  borderRadius: buttonRadius,
-                  background: theme.surfaceTertiary,
-                  tooltip: hint,
-                  onTap: enabled ? _enterEditing : null,
-                  iconWidget: const PunkIcon(PunkGlyph.edit, size: 19),
-                );
-              }
-              return CustomButton(
-                text: l10n.editVideo,
-                prefixIcon: PunkGlyph.edit,
-                style: CustomButtonStyle.secondary,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                tooltip: hint,
-                onTap: enabled ? _enterEditing : null,
-              );
-            },
-          ),
-        ],
         if (video != null && !_exportOpen) ...[
           const SizedBox(width: 12),
           ExportButton(onTap: _canEdit ? _openExport : null),
@@ -2494,7 +2456,7 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  Widget _trimControls(Duration position) => TrimControls(
+  TrimControls _trimControls(Duration position) => TrimControls(
     onSetStart: _canEdit ? () => _trimStart(position) : null,
     onSetEnd: _canEdit ? () => _trimEnd(position) : null,
     onReset: _canEdit ? _resetTrim : null,
@@ -2527,29 +2489,22 @@ class _ClipEditorState extends State<ClipEditor> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 12,
-          runSpacing: 6,
-          children: [
-            Text(
-              l10n.clipTimeline,
-              style: TextStyle(
-                color: theme.textColorPrimary,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            if (state.previewError != null)
-              Text(
-                l10n.playbackPosition(
-                  timecode(position),
-                  timecode(video.duration),
-                ),
-                style: _timeStyle.copyWith(color: theme.textColorSecondary),
-              ),
-            _trimControls(position),
-          ],
+        ListenableBuilder(
+          listenable: _captions,
+          builder: (context, _) => TimelineHeader(
+            onEdit: _canEdit ? _enterEditing : null,
+            loading: _captions.loading,
+            trimControls: _trimControls(position),
+            position: state.previewError == null
+                ? null
+                : Text(
+                    l10n.playbackPosition(
+                      timecode(position),
+                      timecode(video.duration),
+                    ),
+                    style: _timeStyle.copyWith(color: theme.textColorSecondary),
+                  ),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(9, 6, 9, 2),

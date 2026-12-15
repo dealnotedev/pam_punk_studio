@@ -2,9 +2,71 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/editor/timeline_header.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 
 void main() {
+  testWidgets(
+    'Edit video stays beside the timeline controls in a narrow window',
+    (tester) async {
+      var edits = 0;
+      Widget header() => TimelineHeader(
+        onEdit: () => edits++,
+        loading: false,
+        trimControls: const TrimControls(
+          onSetStart: null,
+          onSetEnd: null,
+          onReset: null,
+        ),
+      );
+      final edit = find.text('Edit video');
+      final trim = find.byType(TrimControls);
+      for (final width in [740.0, 428.0]) {
+        await tester.pumpWidget(_host(header(), maxWidth: width));
+        if (width == 740) {
+          expect(
+            tester.getRect(find.text('Timeline')).right,
+            lessThan(tester.getRect(edit).left),
+          );
+        }
+        expect(
+          tester.getCenter(edit).dy,
+          closeTo(tester.getCenter(trim).dy, 1),
+        );
+        expect(tester.getRect(edit).right, lessThan(tester.getRect(trim).left));
+      }
+      await tester.tap(edit);
+      expect(edits, 1);
+    },
+  );
+
+  testWidgets(
+    'loading layers blocks editing but keeps trim actions available',
+    (tester) async {
+      final actions = <String>[];
+      await tester.pumpWidget(
+        _host(
+          TimelineHeader(
+            loading: true,
+            onEdit: () => actions.add('edit'),
+            position: const Text('00:02 / 00:06'),
+            trimControls: TrimControls(
+              onSetStart: () => actions.add('start'),
+              onSetEnd: null,
+              onReset: null,
+            ),
+          ),
+          textScaler: const TextScaler.linear(2),
+        ),
+      );
+      expect(find.byTooltip('Loading layers…'), findsOneWidget);
+      expect(find.text('00:02 / 00:06'), findsOneWidget);
+      await tester.tap(find.text('Edit video'));
+      await tester.tap(find.text('Set start'));
+      expect(actions, ['start']);
+    },
+  );
+
   testWidgets('trim actions have distinct pointer and keyboard targets', (
     tester,
   ) async {
@@ -60,7 +122,11 @@ void main() {
   });
 }
 
-Widget _host(Widget controls, {TextScaler textScaler = TextScaler.noScaling}) {
+Widget _host(
+  Widget controls, {
+  TextScaler textScaler = TextScaler.noScaling,
+  double maxWidth = 428,
+}) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -70,7 +136,7 @@ Widget _host(Widget controls, {TextScaler textScaler = TextScaler.noScaling}) {
           data: MediaQuery.of(context).copyWith(textScaler: textScaler),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 428),
+              constraints: BoxConstraints(maxWidth: maxWidth),
               child: controls,
             ),
           ),
