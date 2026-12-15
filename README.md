@@ -57,6 +57,10 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 3. Adjust **Intensity** and, for zoom, impact and fisheye effects, the focus point. Use **Preview effect** to play the interval. **Bypass effect** lets you compare the original while keeping that layer's settings.
 4. Combine effects on the same interval. Text and stickers stay on top. The selected crop and effects carry through to **Copy frame** and **Export**. See [all 19 effects and performance measurements](docs/effects.md).
 
+### Choose preview quality
+
+Open **Preview quality** next to the speed control. **Auto** adapts to the player and available resources. Pick **540p**, **720p**, **1080p**, **1440p** or **Original** to set a fixed playback limit. Pause to inspect the source at full resolution. The choice applies to normal playback and Speed & Time, persists between sessions and leaves export settings unchanged. [See preview settings and Windows measurements](docs/preview-quality.md).
+
 ### Change video speed and time
 
 ![The Speed Ramp graph, editable interval and output duration](docs/images/editor-time.png)

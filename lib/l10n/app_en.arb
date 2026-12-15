@@ -299,6 +299,26 @@
   "clipTagsSave": "Save tags",
   "clipTagsSaveFailed": "Could not save tags. Try again.",
   "previewPlaybackSpeed": "Playback speed",
+  "previewQuality": "Preview quality",
+  "previewQualitySaveFailed": "Preview quality changed for this session. Could not save the setting.",
+  "previewQualityAuto": "Auto",
+  "previewQualityAutoHeight": "Auto {height}p",
+  "@previewQualityAutoHeight": {
+    "placeholders": {
+      "height": { "type": "int" }
+    }
+  },
+  "previewQualityPerformance": "Performance · 540p",
+  "previewQualityBalanced": "Balanced · 720p",
+  "previewQualityHigh": "High · 1080p",
+  "previewQualityUltra": "Ultra · 1440p",
+  "previewQualityOriginal": "Original",
+  "previewQualityHeight": "{height}p",
+  "@previewQualityHeight": {
+    "placeholders": {
+      "height": { "type": "int" }
+    }
+  },
   "previewPlaybackSpeedMultiplier": "{rate}×",
   "@previewPlaybackSpeedMultiplier": {
     "placeholders": {

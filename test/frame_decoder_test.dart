@@ -107,6 +107,32 @@ void _cases() {
     },
   );
 
+  for (final adapter in <int?>[null, if (_gpu) 0]) {
+    final backend = adapter == null ? 'CPU' : 'D3D11';
+    test(
+      '$backend keeps the presentation frame through live resizes',
+      () async {
+        final decoder = open(source, adapter: adapter);
+        final initial = await decoder.render(101, reverse: false);
+        final half = PreviewFormat(source, longEdge: 80);
+        expect(decoder.resize(half), isTrue);
+        expect(decoder.resize(half), isFalse);
+        final resized = await decoder.render(101, reverse: false);
+        if (adapter != null) {
+          expect(initial.surface, isNonZero);
+          expect(resized.surface, isNonZero);
+          expect(resized.surface, isNot(initial.surface));
+        }
+        await _verifyFrame(decoder, 101);
+        await _verifyFrame(decoder, 93, reverse: true);
+        decoder.warm(const Duration(seconds: 4));
+        expect(decoder.resize(PreviewFormat(source, longEdge: null)), isTrue);
+        await _verifyFrame(decoder, 137);
+        await _verifyFrame(decoder, 96, reverse: true);
+      },
+    );
+  }
+
   if (_gpu) {
     for (final (codec, options) in [
       (
@@ -248,6 +274,75 @@ void _cases() {
       },
     );
   }
+
+  test('pause refines the same reverse frame and resume uses the latest choice', () async {
+    final preview = TimePreview(
+      useHardware: false,
+      onChanged: () {},
+      onError: () => fail('Playback stopped'),
+      onAudioError: () => fail('Unexpected audio'),
+    );
+    addTearDown(preview.dispose);
+    const start = Duration(seconds: 1), end = Duration(seconds: 3);
+    final layers = [
+      Caption(
+        id: 3,
+        text: 'Reverse',
+        start: start,
+        end: end,
+        timing: TimeEdit.defaults(TimeKind.reverse),
+      ),
+    ];
+    Future<void> nextFrame(void Function() action, int width) async {
+      final ready = Completer<void>();
+      void listen() {
+        if (preview.image.value?.width == width && !ready.isCompleted) {
+          ready.complete();
+        }
+      }
+
+      preview.revision.addListener(listen);
+      action();
+      await ready.future.timeout(const Duration(seconds: 5));
+      preview.revision.removeListener(listen);
+      expect(preview.position, Duration.zero);
+      final pixels = (await preview.image.value!.toByteData())!;
+      expect(_stripeNumber(pixels, width: width), 89);
+    }
+
+    void select(int edge) =>
+        preview.configure(longEdge: edge, cacheBytes: 64 << 20);
+    select(80);
+    await nextFrame(
+      () => preview.show(
+        video: source,
+        ffmpeg: _ffmpeg,
+        map: TimeMap(layers: layers, start: start, end: end),
+        layers: layers,
+        sources: const {},
+        position: Duration.zero,
+        rate: 1,
+        volume: 0,
+      ),
+      80,
+    );
+    await nextFrame(() {
+      select(144);
+      select(112);
+      select(120);
+    }, 120);
+    expect(preview.playing, isTrue);
+    final paused = nextFrame(preview.toggle, 160);
+    final copy = await preview.screenshot();
+    await paused;
+    // Copy frame can be clicked while the native-resolution redraw is pending.
+    expect(ByteData.sublistView(copy!).getUint32(16), 160);
+    select(80);
+    expect(preview.format!.width, 160);
+    expect(preview.playing, isFalse);
+    await nextFrame(preview.toggle, 80);
+    expect(preview.playing, isTrue);
+  });
 
   test(
     'warm-up, seeks, replay and skipped frames retain presentation order',
@@ -461,10 +556,12 @@ void _cases() {
   );
 }
 
-int _stripeNumber(ByteData bytes) {
+int _stripeNumber(ByteData bytes, {int width = 160}) {
   var number = 0;
   for (var bit = 0; bit < 8; bit++) {
-    if (bytes.getUint8(4 * (48 * 160 + 10 + 20 * bit) + 1) > 128) {
+    final x = (10 + 20 * bit) * width ~/ 160;
+    final y = 48 * width ~/ 160;
+    if (bytes.getUint8(4 * (y * width + x) + 1) > 128) {
       number |= 1 << bit;
     }
   }
@@ -489,8 +586,8 @@ Future<void> _verifyFrame(
       270 => (95 - y, x),
       _ => (x, y),
     };
-    final scale = width ~/ (rotation == 90 || rotation == 270 ? 96 : 160);
-    final offset = 4 * (row * width + col) * scale;
+    final scale = width / (rotation == 90 || rotation == 270 ? 96 : 160);
+    final offset = 4 * ((row * scale).floor() * width + (col * scale).floor());
     return Uint8List.sublistView(pixels, offset, offset + 4);
   }
 

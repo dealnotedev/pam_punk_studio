@@ -3,12 +3,61 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:pam_punk_studio/src/app/app_settings.dart';
+import 'package:pam_punk_studio/src/app/preview_quality.dart';
 import 'package:pam_punk_studio/src/export/export_speed.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 
 void main() {
+  test(
+    'preview quality is immediate, persistent and independent of export speed',
+    () async {
+      _usePreferences(InMemorySharedPreferencesAsync.empty());
+      final settings = await AppSettings.load();
+      expect(settings.previewQuality.value, PreviewQuality.auto);
+      await settings.setExportSpeed(ExportSpeed.quality);
+      final writes = [
+        for (final choice in PreviewQuality.values)
+          settings.setPreviewQuality(choice),
+      ];
+      expect(settings.previewQuality.value, PreviewQuality.original);
+      await Future.wait(writes);
+      final restored = await AppSettings.load();
+      expect(restored.previewQuality.value, PreviewQuality.original);
+      expect(restored.exportSpeed.value, ExportSpeed.quality);
+      await restored.setPreviewQuality(PreviewQuality.auto);
+      expect(
+        (await AppSettings.load()).previewQuality.value,
+        PreviewQuality.auto,
+      );
+    },
+  );
+
+  test(
+    'an unknown quality uses Auto and a load retry retains a newer choice',
+    () async {
+      final preferences = _Preferences({'preview_quality': 'unknown'});
+      _usePreferences(preferences);
+      expect(
+        (await AppSettings.load()).previewQuality.value,
+        PreviewQuality.auto,
+      );
+      preferences.failRead = true;
+      final settings = await AppSettings.load();
+      await settings.setPreviewQuality(PreviewQuality.high);
+      expect(settings.previewQuality.value, PreviewQuality.high);
+      preferences.failRead = false;
+      preferences.allowSpeedWrite.complete();
+      expect(await settings.retryLoad(), isTrue);
+      await settings.pendingWrite;
+      expect(
+        (await AppSettings.load()).previewQuality.value,
+        PreviewQuality.high,
+      );
+    },
+  );
+
   test(
     'the last eight distinct emoji survive a restart in recency order',
     () async {

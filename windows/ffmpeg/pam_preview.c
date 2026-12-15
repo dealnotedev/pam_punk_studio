@@ -123,6 +123,47 @@ static const AVCodec *hardware_decoder(enum AVCodecID id)
     }
 }
 
+static int valid_size(int width, int height)
+{
+    return width > 0 && height > 0 &&
+           width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
+           height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
+           (int64_t)width * height <= 64 * 1024 * 1024;
+}
+
+/* Replace the scaling target, keeping the codec, timestamp, device and
+ * current source frame alive. The runner retains the previous display
+ * surface until Flutter has switched to the new texture. */
+PAM_EXPORT int pam_resize(PamDecoder *s, int width, int height)
+{
+    if (!s || !valid_size(width, height))
+        return -1;
+    if (s->surface) {
+        PamSurface *next = pam_surface_create(s->surface->device, width, height, s->rotation);
+        if (!next)
+            return -1;
+        pam_surface_free(s->surface);
+        s->surface = next;
+    } else {
+        AVFrame *next = av_frame_alloc();
+        const int transpose = s->rotation == 90 || s->rotation == 270;
+        if (!next)
+            return -1;
+        next->width = transpose ? height : width;
+        next->height = transpose ? width : height;
+        next->format = AV_PIX_FMT_BGRA;
+        next->colorspace = AVCOL_SPC_RGB;
+        next->color_range = AVCOL_RANGE_JPEG;
+        if (av_frame_get_buffer(next, 32) < 0) {
+            av_frame_free(&next);
+            return -1;
+        }
+        av_frame_free(&s->scaled);
+        s->scaled = next;
+    }
+    return 0;
+}
+
 /* The caller computes the square-pixel display size including rotation.
  * Accept clockwise quarter turns. Scale before rotating so that even a
  * portrait preview of a UHD recording only rotates preview-sized pixels. */
@@ -133,15 +174,13 @@ static PamDecoder *open_decoder(const char *path_utf8, int width, int height,
     AVCodecParameters *params;
     const AVCodec *decoder;
     AVRational rate;
-    const int transpose = rotation == 90 || rotation == 270;
-
-    if (!path_utf8 || !*path_utf8 || width <= 0 || height <= 0 ||
-        width > 960 || height > 960 ||
-        (rotation != 0 && rotation != 180 && !transpose))
+    if (!path_utf8 || !*path_utf8 || !valid_size(width, height) ||
+        rotation < 0 || rotation >= 360 || rotation % 90)
         return NULL;
     s = av_mallocz(sizeof(*s));
     if (!s)
         return NULL;
+    s->rotation = rotation;
     if (avformat_open_input(&s->input, path_utf8, NULL, NULL) < 0 ||
         avformat_find_stream_info(s->input, NULL) < 0)
         goto fail;
@@ -184,20 +223,11 @@ static PamDecoder *open_decoder(const char *path_utf8, int width, int height,
     if (!s->packet || !s->frame)
         goto fail;
     if (!adapter) {
-        s->scaled = av_frame_alloc();
         s->scaler = sws_alloc_context();
-        if (!s->scaled || !s->scaler)
+        if (!s->scaler || pam_resize(s, width, height) < 0)
             goto fail;
         s->scaler->scaler = SWS_SCALE_BILINEAR;
         s->scaler->threads = 2;
-        s->rotation = rotation;
-        s->scaled->width = transpose ? height : width;
-        s->scaled->height = transpose ? width : height;
-        s->scaled->format = AV_PIX_FMT_BGRA;
-        s->scaled->colorspace = AVCOL_SPC_RGB;
-        s->scaled->color_range = AVCOL_RANGE_JPEG;
-        if (av_frame_get_buffer(s->scaled, 32) < 0)
-            goto fail;
     }
 
     if (s->input->start_time != AV_NOPTS_VALUE)

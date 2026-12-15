@@ -2,6 +2,7 @@
 // The final build restores the usual editor in the release directory.
 //
 // flutter build windows --release -t tool/preview_benchmark.dart
+// $env:PAM_PREVIEW_QUALITY = 'high' # performance, balanced, high, ultra, original
 // foreach ($size in '1920x1080', '3840x2160') {
 //   $env:PAM_PREVIEW_FILE = "$PWD/build/$size.mp4"
 //   ffmpeg -f lavfi -i "testsrc2=s=${size}:r=60:d=9" `
@@ -30,7 +31,10 @@ import 'dart:ui' as ui;
 import 'package:ffi/ffi.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:pam_punk_studio/src/app/preview_quality.dart';
+import 'package:pam_punk_studio/src/editor/preview_resolution.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/preview_texture.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/time/time_preview.dart';
@@ -122,6 +126,16 @@ Future<void> main() async {
     final video = await engine.probe(Platform.environment['PAM_PREVIEW_FILE']!);
     if (video.duration < _ms(8800)) throw ArgumentError('Clip is too short');
     final useHardware = Platform.environment['PAM_PREVIEW_CPU'] != '1';
+    final quality = PreviewQuality.values.byName(
+      Platform.environment['PAM_PREVIEW_QUALITY'] ?? 'performance',
+    );
+    if (quality == PreviewQuality.auto) {
+      throw ArgumentError('Select a fixed quality to compare resolutions');
+    }
+    final available = useHardware
+        ? await PreviewTexture.availableMemory()
+        : null;
+    final cacheBytes = previewCacheBytes(available);
     final preview = TimePreview(
       useHardware: useHardware,
       onChanged: () {},
@@ -131,6 +145,7 @@ Future<void> main() async {
       },
       onAudioError: () {},
     );
+    preview.configure(longEdge: quality.longEdge, cacheBytes: cacheBytes);
     final key = GlobalKey();
     final capture = Platform.environment['PAM_PREVIEW_CAPTURE'];
     final surface = ValueListenableBuilder<int?>(
@@ -150,6 +165,9 @@ Future<void> main() async {
     final results = <Map<String, Object?>>[];
     final data = {
       'hardwareRequested': useHardware,
+      'quality': quality.name,
+      'availableBytes': available,
+      'cacheBytes': cacheBytes,
       'width': video.frameSize?.width,
       'height': video.frameSize?.height,
       'fps': video.averageFrameRate,
@@ -216,6 +234,11 @@ Future<void> main() async {
       results.add({
         'mode': warmup ? 'warmup' : kind.name,
         'backend': preview.backend,
+        'previewWidth': preview.format!.width,
+        'previewHeight': preview.format!.height,
+        'cacheFrames': preview.backend == 'd3d11va'
+            ? preview.format!.capacity
+            : preview.format!.softwareCapacity,
         'textureFrames': textureFrames,
         'sourceStartMs': start,
         'inputMs': length,

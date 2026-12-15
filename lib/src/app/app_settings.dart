@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../export/export_speed.dart';
+import 'preview_quality.dart';
 
 /// Loads the saved settings once and owns their values for the session.
 final class AppSettings {
@@ -13,6 +14,7 @@ final class AppSettings {
   AppSettings._(this._foldersReady);
 
   static const _exportSpeedKey = 'export_speed';
+  static const _previewQualityKey = 'preview_quality';
   static const _themeModeKey = 'theme_mode';
   static const _recentEmojiKey = 'recent_emoji';
   static const _recordingFoldersKey = 'recording_folders';
@@ -26,6 +28,7 @@ final class AppSettings {
 
   SharedPreferencesAsync? _preferences;
   final _exportSpeed = ValueNotifier(ExportSpeed.fast);
+  final _previewQuality = ValueNotifier(PreviewQuality.auto);
   final _themeMode = ValueNotifier(ThemeMode.system);
   final _chosenBeforeLoad = <String>{};
   List<String> _recentEmoji = const [];
@@ -36,6 +39,7 @@ final class AppSettings {
   Future<void> _pendingWrite = Future.value();
 
   ValueListenable<ExportSpeed> get exportSpeed => _exportSpeed;
+  ValueListenable<PreviewQuality> get previewQuality => _previewQuality;
   ValueListenable<ThemeMode> get themeMode => _themeMode;
   List<String> get recentEmoji => _recentEmoji;
   List<String> get recordingFolders => _recordingFolders;
@@ -61,6 +65,7 @@ final class AppSettings {
       final values = await preferences.getAll(
         allowList: {
           _exportSpeedKey,
+          _previewQualityKey,
           _themeModeKey,
           _recentEmojiKey,
           _recordingFoldersKey,
@@ -109,6 +114,7 @@ final class AppSettings {
       }
 
       loadChoice(_exportSpeedKey, _exportSpeed, ExportSpeed.values);
+      loadChoice(_previewQualityKey, _previewQuality, PreviewQuality.values);
       loadChoice(_themeModeKey, _themeMode, ThemeMode.values);
       return true;
     } catch (error) {
@@ -127,6 +133,9 @@ final class AppSettings {
 
   Future<void> setExportSpeed(ExportSpeed speed) =>
       _setChoice(_exportSpeedKey, _exportSpeed, speed);
+
+  Future<void> setPreviewQuality(PreviewQuality quality) =>
+      _setChoice(_previewQualityKey, _previewQuality, quality);
 
   Future<void> setThemeMode(ThemeMode mode) =>
       _setChoice(_themeModeKey, _themeMode, mode);

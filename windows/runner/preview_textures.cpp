@@ -1,5 +1,6 @@
 #include "preview_textures.h"
 
+#include <dxgi1_4.h>
 #include <flutter/standard_method_codec.h>
 
 #include <cstdint>
@@ -16,6 +17,28 @@ int64_t ReadInt(const EncodableMap& args, const char* key) {
   return it == args.end() ? 0 : it->second.TryGetLongValue().value_or(0);
 }
 
+// Read the process budget only when requested, without creating a D3D device
+// or synchronizing the command queue. On a unified-memory adapter the local
+// segment includes shared RAM even when DedicatedVideoMemory is zero.
+EncodableValue MemoryInfo(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC& desc) {
+  Microsoft::WRL::ComPtr<IDXGIAdapter3> metrics;
+  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+  if (FAILED(adapter->QueryInterface(IID_PPV_ARGS(metrics.GetAddressOf()))) ||
+      FAILED(metrics->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+                                           &info)) ||
+      !info.Budget) {
+    return {};
+  }
+  return EncodableValue(EncodableMap{
+      {EncodableValue("dedicated"),
+       EncodableValue(static_cast<int64_t>(desc.DedicatedVideoMemory))},
+      {EncodableValue("budget"),
+       EncodableValue(static_cast<int64_t>(info.Budget))},
+      {EncodableValue("usage"),
+       EncodableValue(static_cast<int64_t>(info.CurrentUsage))},
+  });
+}
+
 }  // namespace
 
 struct PreviewTextures::Surface {
@@ -30,12 +53,16 @@ PreviewTextures::PreviewTextures(flutter::FlutterEngine* engine)
           engine->GetRegistrarForPlugin("PamPreviewTextures"))) {
   channel_.SetMethodCallHandler([this, engine](const auto& call, auto result) {
     const auto& method = call.method_name();
-    if (method == "adapter") {
+    if (method == "adapter" || method == "memory") {
       DXGI_ADAPTER_DESC desc{};
       if (!registrar_ ||
           (!adapter_ && !engine->GetGraphicsAdapter(adapter_.GetAddressOf())) ||
           !adapter_ || FAILED(adapter_->GetDesc(&desc))) {
         result->Success();
+        return;
+      }
+      if (method == "memory") {
+        result->Success(MemoryInfo(adapter_.Get(), desc));
         return;
       }
       int64_t luid;

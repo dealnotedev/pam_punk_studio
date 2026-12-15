@@ -16,6 +16,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/app_settings.dart';
+import '../app/preview_quality.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/preview_volume_control.dart';
@@ -57,7 +58,9 @@ import 'effects/effect_preview.dart';
 import 'editor_view_model.dart';
 import 'fun/fun_library.dart';
 import 'fun/fun_preset.dart';
+import 'preview_monitor.dart';
 import 'preview_playback_controls.dart';
+import 'preview_quality_control.dart';
 import 'preview_speed_control.dart';
 import 'preview_viewport.dart';
 import 'sounds/sound_drawer.dart';
@@ -139,6 +142,7 @@ class _ClipEditorState extends State<ClipEditor> {
   );
   late final Player _player;
   late final VideoController _controller;
+  late final PreviewMonitor _monitor;
   late final EditorViewModel _viewModel;
   late final StreamSubscription<EditorState> _editorUpdates;
   late final AppLifecycleListener _lifecycle;
@@ -151,6 +155,7 @@ class _ClipEditorState extends State<ClipEditor> {
   SoundLibrary? _sounds;
   late final SoundPreview _audio;
   late final TimePreview _timed = TimePreview(
+    onPressure: (slow) => _monitor.timedSample(slow),
     onChanged: () {
       if (mounted && !_exiting) {
         setState(() {});
@@ -256,6 +261,11 @@ class _ClipEditorState extends State<ClipEditor> {
     _player = Player();
     _audio = SoundPreview(_player, _audioUnavailable);
     _controller = VideoController(_player);
+    _monitor = PreviewMonitor(
+      selection: _settings.previewQuality,
+      controller: _controller,
+      timed: _timed,
+    );
     _viewModel = EditorViewModel(
       playback: _MediaKitEditorPlayback(_player),
       onAudioUnavailable: _audioUnavailable,
@@ -297,6 +307,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _draft.dispose();
         _draft = TikTokDraft();
         _draftSource = editorState.video;
+        _monitor.open(_draftSource);
         _panelOpen = false;
         _panel = _EditorPanel.export;
         _warnedAboutAudio = false;
@@ -353,6 +364,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _selectedClip.dispose();
     _textFocus.dispose();
     _audio.dispose();
+    _monitor.dispose();
     unawaited(_timed.dispose());
     _captions.dispose();
     _stickers.dispose();
@@ -428,6 +440,14 @@ class _ClipEditorState extends State<ClipEditor> {
       final wait = _gpuDetectionWait;
       _gpuDetectionWait = null;
       wait?.complete();
+    }
+  }
+
+  Future<void> _setPreviewQuality(PreviewQuality quality) async {
+    try {
+      await _settings.setPreviewQuality(quality);
+    } catch (_) {
+      if (mounted && !_exiting) _notify(context.l10n.previewQualitySaveFailed);
     }
   }
 
@@ -2245,6 +2265,28 @@ class _ClipEditorState extends State<ClipEditor> {
               20 -
               (headingSharesPlaybackRow ? playbackRadius : 0),
         );
+        final size = video.frameSize;
+        if (size != null) {
+          final crop = _previewCrop?.sourceSize(size) ?? size;
+          final scale = math.min(
+            constraints.maxWidth / crop.width,
+            constraints.maxHeight / crop.height,
+          );
+          _monitor.layout(
+            math.max(size.width, size.height) *
+                scale *
+                MediaQuery.devicePixelRatioOf(context),
+          );
+        } else {
+          _monitor.layout(960);
+        }
+        final settingsWidth = headingSharesPlaybackRow
+            ? headingMaxWidth
+            : math.max(headingMaxWidth, constraints.maxWidth * .62 - 18);
+        final infoWidth = math.max(
+          0.0,
+          constraints.maxWidth - settingsWidth - 36,
+        );
         Widget preview(bool playing) => Stack(
           fit: StackFit.expand,
           children: [
@@ -2289,19 +2331,36 @@ class _ClipEditorState extends State<ClipEditor> {
               top: headingInset,
               start: 10,
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: headingMaxWidth),
+                constraints: BoxConstraints(maxWidth: settingsWidth),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerStart,
-                  child: StreamBuilder<double>(
-                    stream: _player.stream.rate,
-                    initialData: _player.state.rate,
-                    builder: (context, snapshot) => PreviewSpeedControl(
-                      rate: snapshot.data ?? _player.state.rate,
-                      onChanged: _canEdit ? _changePreviewSpeed : null,
-                      background: overlay,
-                      foreground: foreground,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      StreamBuilder<double>(
+                        stream: _player.stream.rate,
+                        initialData: _player.state.rate,
+                        builder: (context, snapshot) => PreviewSpeedControl(
+                          rate: snapshot.data ?? _player.state.rate,
+                          onChanged: _canEdit ? _changePreviewSpeed : null,
+                          background: overlay,
+                          foreground: foreground,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ListenableBuilder(
+                        listenable: _monitor,
+                        builder: (context, _) => PreviewQualityControl(
+                          quality: _monitor.quality,
+                          activeHeight: _monitor.activeHeight(playing),
+                          compact: settingsWidth < 285,
+                          onChanged: _canEdit ? _setPreviewQuality : null,
+                          background: overlay,
+                          foreground: foreground,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -2311,7 +2370,9 @@ class _ClipEditorState extends State<ClipEditor> {
                 top: headingInset,
                 end: 10,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: headingMaxWidth),
+                  constraints: BoxConstraints(
+                    maxWidth: math.min(headingMaxWidth, infoWidth),
+                  ),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Row(
@@ -2346,7 +2407,9 @@ class _ClipEditorState extends State<ClipEditor> {
                   label: l10n.sourceVideoFormat(sourceFormat),
                   excludeSemantics: true,
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: headingMaxWidth),
+                    constraints: BoxConstraints(
+                      maxWidth: math.min(headingMaxWidth, infoWidth),
+                    ),
                     child: chip(
                       Text(
                         sourceFormat,

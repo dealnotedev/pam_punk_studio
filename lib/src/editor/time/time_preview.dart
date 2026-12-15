@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -23,6 +24,7 @@ final class TimePreview {
     required this.onError,
     required VoidCallback onAudioError,
     this.useHardware = true,
+    this.onPressure,
   }) : _audio = LiveAudio(onUnavailable: onAudioError);
 
   final VoidCallback onChanged, onError;
@@ -31,6 +33,42 @@ final class TimePreview {
   final _playing = StreamController<bool>.broadcast();
   final image = ValueNotifier<ui.Image?>(null);
   final bool useHardware;
+  final ValueChanged<bool>? onPressure;
+  int? _longEdge = 960;
+  int _cacheBytes = 192 << 20;
+  int _wanted = 0, _busy = 0;
+  Duration _sampleStart = Duration.zero;
+  PreviewFormat? get format => _decoder?.format;
+
+  void configure({required int? longEdge, required int cacheBytes}) {
+    if (_longEdge == longEdge && _cacheBytes == cacheBytes) return;
+    _longEdge = longEdge;
+    _cacheBytes = cacheBytes;
+    _resize();
+  }
+
+  PreviewFormat _format(VideoInfo video) => PreviewFormat(
+    video,
+    longEdge: active && !_running ? null : _longEdge,
+    cacheBytes: _cacheBytes,
+  );
+
+  // Retain the live clock and audio queue. The previous image stays on
+  // screen until the same source moment is available at the new resolution.
+  void _resize({bool redraw = true}) {
+    final video = _video;
+    if (_disposed || video == null || !_decoder!.resize(_format(video))) return;
+    _revision++;
+    _displayed = -1;
+    _resetSamples();
+    if (redraw && active && _target != null) _request();
+  }
+
+  void _resetSamples() {
+    _wanted = _busy = 0;
+    _sampleStart = _watch.elapsed;
+  }
+
   final texture = ValueNotifier<int?>(null);
   final revision = ValueNotifier<int>(0);
   String get backend => texture.value != null
@@ -51,6 +89,7 @@ final class TimePreview {
   Duration _position = Duration.zero;
   bool _disposed = false, _running = false;
   bool _drawing = false, _first = false;
+  Future<void>? _pendingDraw;
   int _revision = 0, _output = -1, _displayed = -1;
   ({int index, bool reverse})? _target;
 
@@ -78,9 +117,13 @@ final class TimePreview {
     final decoder = _decoder ??= FrameDecoder(
       video: video,
       ffmpeg: ffmpeg,
+      initialFormat: _format(video),
       adapter: useHardware ? PreviewTexture.adapter() : null,
     );
-    if (warm && !active) decoder.warm(position);
+    if (warm && !active) {
+      _resize(redraw: false);
+      decoder.warm(position);
+    }
     _audio.prepare(video: video, ffmpeg: ffmpeg, sourcePosition: position);
   }
 
@@ -136,6 +179,7 @@ final class TimePreview {
     if (!active || _rate == rate) return;
     _anchor = _elapsed;
     _watch.reset();
+    _resetSamples();
     _rate = rate;
     _audio.reset();
     _sync();
@@ -157,6 +201,8 @@ final class TimePreview {
     _output = -1;
     _first = waitForFrame;
     _running = play;
+    _resize(redraw: false);
+    _resetSamples();
     _playing.add(play);
     _audio.reset();
     _render(_anchor);
@@ -191,17 +237,20 @@ final class TimePreview {
       _start(Duration.zero, play: true);
     } else {
       _running = true;
+      _resize();
+      _resetSamples();
       _playing.add(true);
       if (!_first) _begin();
     }
   }
 
-  void _pause() {
+  void _pause({bool redraw = true}) {
     if (_ticker.isActive) _ticker.stop();
     _watch.stop();
     if (_running) _playing.add(false);
     _running = false;
     _audio.reset();
+    if (redraw) _resize();
   }
 
   Duration get _elapsed => _anchor + _watch.elapsed * _rate;
@@ -214,8 +263,26 @@ final class TimePreview {
       _pause();
       return;
     }
+    final before = _output;
+    final decoding = _drawing;
     _render(time);
     _sync();
+    if (onPressure == null) return;
+    // Count missed deadlines once, even when several source frames are
+    // intentionally skipped by a fast pass or repeated during a hold.
+    if (_output != before) {
+      final steps = ((_output - before) / math.max(1, _rate)).round().clamp(
+        1,
+        60,
+      );
+      _wanted += steps;
+      _busy += steps - 1;
+      if (decoding && _target!.index != _displayed) _busy++;
+    }
+    if (_watch.elapsed - _sampleStart >= const Duration(seconds: 1)) {
+      if (_wanted > 0) onPressure!(_busy / _wanted > .18);
+      _resetSamples();
+    }
   }
 
   void _render(Duration time) {
@@ -237,15 +304,15 @@ final class TimePreview {
       return;
     }
     _drawing = true;
-    unawaited(_draw(_decoder!, target, _revision));
+    _pendingDraw = _draw(_decoder!, target, _revision);
   }
 
-  Future<ui.Image> _image(FrameDecoder decoder, Uint8List bytes) {
+  Future<ui.Image> _image(PreviewFormat format, Uint8List bytes) {
     final ready = Completer<ui.Image>();
     ui.decodeImageFromPixels(
       bytes,
-      decoder.format.width,
-      decoder.format.height,
+      format.width,
+      format.height,
       ui.PixelFormat.bgra8888,
       ready.complete,
     );
@@ -259,7 +326,10 @@ final class TimePreview {
   ) async {
     bool stale() => _disposed || generation != _revision;
     try {
-      var frame = await decoder.render(target.index, reverse: target.reverse);
+      var frame = await decoder.render(
+        target.index,
+        reverse: _running && target.reverse,
+      );
       if (stale()) {
         // Presentation can already have changed the shared image.
         if (frame.surface != 0) _displayed = -1;
@@ -267,7 +337,11 @@ final class TimePreview {
       }
       if (frame.surface != 0) {
         final surface = _surface ??= PreviewTexture();
-        final id = await surface.present(frame.surface, decoder.format);
+        final id = await surface.present(
+          frame.surface,
+          decoder.format,
+          stale: stale,
+        );
         if (stale()) {
           _displayed = -1;
           return;
@@ -289,7 +363,7 @@ final class TimePreview {
         if (stale()) return;
       }
       final next = await _image(
-        decoder,
+        decoder.format,
         frame.pixels!.materialize().asUint8List(),
       );
       if (stale()) {
@@ -315,6 +389,7 @@ final class TimePreview {
         onError();
       }
     } finally {
+      _pendingDraw = null;
       _drawing = false;
       if (active && (_first || _target?.index != _displayed)) _request();
     }
@@ -327,6 +402,13 @@ final class TimePreview {
   }
 
   Future<Uint8List?> screenshot() async {
+    // A pause may have queued a full-size redraw behind a playing frame.
+    // Wait through both and reject a copy if the user has moved on.
+    final generation = _revision;
+    while (active && !_running && _pendingDraw != null) {
+      await _pendingDraw;
+      if (_disposed || _running || generation != _revision) return null;
+    }
     var frame = image.value?.clone();
     if (frame == null) {
       final decoder = _decoder;
@@ -338,8 +420,10 @@ final class TimePreview {
       }
       _drawing = true;
       try {
+        final format = decoder.format;
         final data = await decoder.frame(_displayed, reverse: false);
-        frame = await _image(decoder, data.materialize().asUint8List());
+        if (_disposed || generation != _revision) return null;
+        frame = await _image(format, data.materialize().asUint8List());
       } finally {
         _drawing = false;
         if (active && (_first || _target?.index != _displayed)) _request();
@@ -355,7 +439,7 @@ final class TimePreview {
 
   void hide() {
     _revision++;
-    _pause();
+    _pause(redraw: false);
     _clock = null;
     _target = null;
     _layers = _sounds = const [];

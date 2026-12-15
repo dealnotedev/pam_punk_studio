@@ -9,22 +9,33 @@ import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart' as win;
 
 import '../../media/video_engine.dart';
+import '../preview_resolution.dart';
 
-/// Fixed preview geometry. The source file is never resized on disk.
+/// Output dimensions use the display orientation and never upscale the source.
 final class PreviewFormat {
-  PreviewFormat(VideoInfo video) {
+  PreviewFormat(
+    VideoInfo video, {
+    int? longEdge = 960,
+    this.cacheBytes = 192 << 20,
+  }) {
     final size = video.frameSize ?? (width: 960, height: 540);
-    final scale = math.min(1.0, 960 / math.max(size.width, size.height));
-    int edge(int value) => math.max(2, (value * scale / 2).round() * 2);
-    width = edge(size.width);
-    height = edge(size.height);
+    final output = previewSize(size, longEdge);
+    width = output.width;
+    height = output.height;
     fps = (video.averageFrameRate ?? 30).clamp(1.0, 60.0);
   }
 
+  final int cacheBytes;
   late final int width, height;
   late final double fps;
   int get bytes => width * height * 4;
-  int get capacity => math.min(180, (192 * 1024 * 1024) ~/ bytes);
+  int get capacity => (cacheBytes ~/ bytes).clamp(2, 180);
+  int get softwareCapacity =>
+      math.min(capacity, ((192 << 20) ~/ bytes).clamp(2, 180));
+  bool matches(PreviewFormat other) =>
+      width == other.width &&
+      height == other.height &&
+      capacity == other.capacity;
   int index(Duration t) => (t.inMicroseconds * fps / 1000000).round();
   int micros(int frame) => (frame * 1000000 / fps).round();
 }
@@ -37,6 +48,7 @@ typedef _OpenGpu = Pointer<Void> Function(
   Int32,
   Int64,
 );
+typedef _Resize = Int32 Function(Pointer<Void>, Int32, Int32);
 typedef _Handle = UintPtr Function(Pointer<Void>);
 typedef _Slot = Int32 Function(Pointer<Void>, Int32);
 typedef _Read = Int32 Function(Pointer<Void>, Int32, Pointer<Uint8>);
@@ -63,13 +75,13 @@ DynamicLibrary _load(String path) => using((arena) {
 });
 
 final class _Decoder {
-  _Decoder(_Config config, int? adapter)
+  _Decoder(_Config config, int? adapter, PreviewFormat format)
     : _lib = _load(config.dll),
-      _bytes = config.format.bytes {
+      _bytes = format.bytes {
     try {
       _handle = using((arena) {
         final path = config.video.path.toNativeUtf8(allocator: arena);
-        final w = config.format.width, h = config.format.height;
+        final w = format.width, h = format.height;
         final rotation = (360 - config.video.rotation) % 360;
         if (adapter != null) {
           final open = _lib
@@ -96,12 +108,16 @@ final class _Decoder {
   }
 
   final DynamicLibrary _lib;
-  final int _bytes;
+  int _bytes;
+  late final _resize = _lib
+      .lookupFunction<_Resize, int Function(Pointer<Void>, int, int)>(
+        'pam_resize',
+      );
   final _buffers = <Pointer<Uint8>>[];
-  late final surface = _lib
-      .lookupFunction<_Handle, int Function(Pointer<Void>)>(
-        'pam_handle',
-      )(_handle);
+  int get surface => _shared;
+  late int _shared = _getSurface(_handle);
+  late final _getSurface = _lib
+      .lookupFunction<_Handle, int Function(Pointer<Void>)>('pam_handle');
   late final _store = _lib
       .lookupFunction<_Slot, int Function(Pointer<Void>, int)>('pam_store');
   late final _present = _lib
@@ -161,10 +177,24 @@ final class _Decoder {
     return (surface: surface, pixels: pixels);
   }
 
-  void dispose() {
+  void resize(PreviewFormat format) {
+    if (_resize(_handle, format.width, format.height) < 0) {
+      throw StateError('Cannot resize the preview surface');
+    }
+    _shared = _getSurface(_handle);
+    _bytes = format.bytes;
+    _releaseBuffers();
+  }
+
+  void _releaseBuffers() {
     for (final buffer in _buffers) {
       malloc.free(buffer);
     }
+    _buffers.clear();
+  }
+
+  void dispose() {
+    _releaseBuffers();
     _close(_handle);
     _lib.close();
   }
@@ -176,7 +206,9 @@ final class _Decoder {
 final class _FrameCache {
   _FrameCache(this.decoder, this.format);
   final _Decoder decoder;
-  final PreviewFormat format;
+  PreviewFormat format;
+  int get capacity =>
+      decoder.surface == 0 ? format.softwareCapacity : format.capacity;
   final _cache = SplayTreeMap<int, int>();
   // A cached image covers a missing timestamp only if we decoded its
   // successor in sequence. Nearby cached frames may come from other seeks.
@@ -190,7 +222,22 @@ final class _FrameCache {
   bool _positioned = false;
   bool _closed = false;
   int get _window =>
-      math.min((format.fps * .65).ceil(), format.capacity ~/ 2 - 1);
+      math.min((format.fps * .65).ceil(), math.max(0, capacity ~/ 2 - 1));
+
+  void resize(PreviewFormat next) {
+    if (format.matches(next)) return;
+    _next = _until;
+    _positioned = false;
+    decoder.resize(next);
+    format = next;
+    _cache.clear();
+    _holdUntil.clear();
+    // Reuse the decoded frame on pause or when changing a freeze.
+    if (_cursor >= 0 && !_eof) {
+      decoder.store(0);
+      _cache[_cursor] = 0;
+    }
+  }
 
   void _seek(int first) {
     decoder.seek(format.micros(first));
@@ -219,7 +266,7 @@ final class _FrameCache {
     _cursor = next;
     if (_cursor < first || _cache.containsKey(_cursor)) return;
     final int slot;
-    if (_cache.length >= format.capacity) {
+    if (_cache.length >= capacity) {
       final lo = _cache.firstKey()!, hi = _cache.lastKey()!;
       final victim = _focus - lo > hi - _focus ? lo : hi;
       _holdUntil.remove(victim);
@@ -264,7 +311,7 @@ final class _FrameCache {
     }
     if (key == null) throw StateError('Empty video stream');
     final output = decoder.output(_cache[key]!, copy: copy);
-    if (reverse) {
+    if (reverse && _window > 1) {
       final goal = math.max(0, index - _window);
       if (_cached(goal) == null &&
           (_next >= _until || _from > goal || _until < goal)) {
@@ -275,7 +322,10 @@ final class _FrameCache {
   }
 
   void warm(int index) {
-    final count = math.min((format.fps * 1.4).ceil(), format.capacity - 2);
+    final count = math.min(
+      (format.fps * 1.4).ceil(),
+      math.max(1, capacity - 2),
+    );
     _focus = index + count ~/ 2;
     preload(index, index + count);
   }
@@ -349,8 +399,9 @@ void _worker(_Config config) {
     cache = null;
   }
 
+  var format = config.format;
   void open() {
-    cache = _FrameCache(_Decoder(config, adapter), config.format);
+    cache = _FrameCache(_Decoder(config, adapter, format), format);
   }
 
   void software() {
@@ -381,6 +432,9 @@ void _worker(_Config config) {
       }
       port.listen((message) {
         switch (message) {
+          case PreviewFormat next:
+            format = next;
+            cache!.resize(next);
           case int first:
             cache!.warm(first);
           case _Request request:
@@ -418,7 +472,8 @@ final class FrameDecoder {
     required VideoInfo video,
     required String ffmpeg,
     Future<int?>? adapter,
-  }) : format = PreviewFormat(video) {
+    PreviewFormat? initialFormat,
+  }) : _format = initialFormat ?? PreviewFormat(video) {
     final library = File(ffmpeg).absolute.parent.uri
         .resolve('pam_preview.dll')
         .toFilePath();
@@ -454,7 +509,16 @@ final class FrameDecoder {
     );
   }
 
-  final PreviewFormat format;
+  PreviewFormat _format;
+  PreviewFormat get format => _format;
+
+  bool resize(PreviewFormat next) {
+    if (_closing || format.matches(next)) return false;
+    _format = next;
+    _send?.send(next);
+    return true;
+  }
+
   final _port = ReceivePort();
   final _closed = Completer<void>();
   SendPort? _send;
@@ -471,6 +535,7 @@ final class FrameDecoder {
         message.send(null);
         return;
       }
+      message.send(format);
       if (_warm != null) message.send(_warm);
       if (_request != null) message.send(_request);
     } else if (message is DecodedFrame) {

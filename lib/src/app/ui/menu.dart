@@ -41,6 +41,7 @@ class PunkMenu<T extends Object> extends StatefulWidget {
     required this.items,
     this.onSelected,
     this.label,
+    this.title,
     this.icon,
     this.tooltip,
     this.inline = false,
@@ -66,6 +67,7 @@ class PunkMenu<T extends Object> extends StatefulWidget {
     required this.value,
     this.onSelected,
     String? placeholder,
+    this.title,
     this.tooltip,
     this.inline = false,
     this.onOpen,
@@ -99,6 +101,9 @@ class PunkMenu<T extends Object> extends StatefulWidget {
   /// Called after the menu closes. Null disables the trigger.
   final ValueChanged<T>? onSelected;
   final String? label;
+
+  /// Optional non-interactive heading at the top of the open menu.
+  final String? title;
   final PunkGlyph? icon;
   final String? tooltip;
   final VoidCallback? onOpen;
@@ -198,6 +203,24 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
             child: _trigger(theme, controller.isOpen, selected),
           ),
           menuChildren: [
+            if (widget.title case final title?)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.textColorSecondary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
             for (final item in widget.items)
               _MenuRow(
                 key: ValueKey(item.value),
