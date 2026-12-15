@@ -2,7 +2,7 @@
 
 Run `./tools/build_release.ps1` from the repository root on Windows x64 with the Windows build prerequisites installed. Close any instances running from the project’s build output so Windows can replace the executables. The script builds Pam Punk Studio and its updater, then writes the archives and `SHA256SUMS.txt` to `build/releases/<version>-<timestamp>/`.
 
-The packaging script passes `PAM_TIKTOK_API` to the editor with the Production HTTPS origin. The updater builds without this setting. Keep OAuth secrets and storage keys on the server. To verify the connected export profile before publishing, run `flutter test --no-pub --dart-define=PAM_TIKTOK_API=https://142.93.141.245 test/export_drawer_test.dart`. The test opens the panel without signing in or publishing a clip.
+The packaging script uses the same [Production HTTPS origin](../lib/src/tiktok/client.dart) as `flutter build windows`. The editor enables TikTok by default. Keep OAuth secrets and storage keys on the server. Run `flutter test --no-pub test/export_drawer_test.dart` to verify the TikTok panel without signing in or publishing a clip. Repeat with `--dart-define=PAM_TIKTOK_API=` to check the [Discord-only build](../README.md#build).
 
 - `Release.zip` is the full Windows x64 distribution. Extract it into a dedicated, writable Pam Punk Studio folder and run `pam_punk_studio.exe` from there. Use this archive for first-time installations, upgrades from builds without the updater, and updates to the updater itself.
 - `update.zip` contains the current app build. The updater checks the download against the size and SHA-256 digest from GitHub before applying it.

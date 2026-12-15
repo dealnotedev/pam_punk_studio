@@ -275,24 +275,27 @@ void main() {
   });
 
   testWidgets(
-    'the Windows TikTok profile follows the compiled PAM_TIKTOK_API setting',
+    'Windows enables TikTok by default and honors the build override',
     (tester) async {
+      const overridden = bool.hasEnvironment('PAM_TIKTOK_API');
       const endpoint = String.fromEnvironment('PAM_TIKTOK_API');
+      final enabled =
+          !overridden || DesktopTikTokClient.configured(endpoint) != null;
       final client = TikTokClient.shared;
-      expect(client, endpoint.isEmpty ? isNull : isA<DesktopTikTokClient>());
+      expect(client, enabled ? isA<DesktopTikTokClient>() : isNull);
       await load(tester, const Size(1280, 760), configured: client != null);
       await openDrawer(tester);
 
       final tikTok = find.text('TikTok');
       expect(
         tester.getSemantics(tikTok),
-        isSemantics(isEnabled: endpoint.isNotEmpty, isSelected: false),
+        isSemantics(isEnabled: enabled, isSelected: false),
       );
       await tester.tap(tikTok);
       await tester.pumpAndSettle();
       expect(
         find.text('Post to TikTok'),
-        endpoint.isEmpty ? findsNothing : findsOneWidget,
+        enabled ? findsOneWidget : findsNothing,
       );
       expect(find.text('Video format'), findsNothing);
     },

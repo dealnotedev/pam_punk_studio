@@ -130,8 +130,12 @@ final class TikTokPost {
 }
 
 abstract interface class TikTokClient {
+  // An explicit empty override keeps Discord-only builds available.
   static final TikTokClient? shared = DesktopTikTokClient.configured(
-    const String.fromEnvironment('PAM_TIKTOK_API'),
+    const String.fromEnvironment(
+      'PAM_TIKTOK_API',
+      defaultValue: 'https://142.93.141.245',
+    ),
   );
 
   bool get connected;

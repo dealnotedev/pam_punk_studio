@@ -5,7 +5,7 @@ The public Windows release includes **Export → TikTok** starting with version 
 ## Production test
 
 1. Verify the [hosted service](#hosted-production) uses the client key from **Production → Live** and the Desktop redirect URI is `http://127.0.0.1:*/callback/`. Keep `PAM_TIKTOK_AUDITED=false` until TikTok separately approves the Direct Post audit.
-2. From the repository root, replace the placeholder and run `flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=https://<public IPv4>`. Start the profile build. No OAuth secret belongs in the app.
+2. From the repository root, run `flutter build windows --profile --no-pub` and start the profile build. It uses the [Production origin](../lib/src/tiktok/client.dart) by default. Keep OAuth secrets on the server.
 3. Open an original clip and choose **Export → TikTok → Connect TikTok**. Sign in with a private profile and grant `user.info.basic` and `video.publish`. Check the account shown in the editor. A browser redirect alone does not confirm that the server exchanged the authorization code.
 4. Select **Only me**, check the preview and disclosures, and click **Post to TikTok** once to create a real post. Confirm completion in the app and check the result in TikTok. If interrupted, use **Check post status** while the app is still running. After a restart, check TikTok before attempting another upload.
 
@@ -99,7 +99,9 @@ For HTTPS deployments, Windows Credential Manager stores the opaque desktop sess
 
 ## Hosted Production
 
-Use a fresh database directory, a new storage key and the OAuth credentials for **Production → Live**. Do not copy test sessions or attempts into Production. When replacing an earlier installation, stop the API before moving its data. Preserve the Caddy configuration and TLS state. The [Windows release script](../tools/build_release.ps1) supplies `PAM_TIKTOK_API` to the editor. Omitting it in a custom build disables the TikTok profile.
+Use a fresh database directory, a new storage key and the OAuth credentials for **Production → Live**. Do not copy test sessions or attempts into Production. When replacing an earlier installation, stop the API before moving its data. Preserve the Caddy configuration and TLS state.
+
+The [Windows release script](../tools/build_release.ps1) and ordinary Flutter builds use the same [Production origin](../lib/src/tiktok/client.dart). Override it with `--dart-define=PAM_TIKTOK_API=https://<host>` or use [HTTP loopback with an explicit port](#local-sandbox-reference) for local tests. An empty override (`--dart-define=PAM_TIKTOK_API=`) disables TikTok export.
 
 Use a patched Linux host with a fixed public IPv4 address. The Go server runs as `pamdeploy` on loopback. [Caddy](deploy/Caddyfile) terminates TLS on TCP 443 and obtains a [short-lived IP certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) using TLS-ALPN-01. Keep port 443 reachable for renewals and preserve the private TLS state. No domain, Docker, HTTP redirect or public port 18080 is needed.
 

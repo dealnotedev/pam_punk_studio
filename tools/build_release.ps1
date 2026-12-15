@@ -6,11 +6,11 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $updaterRoot = Join-Path $projectRoot 'updater'
 
 function Build-WindowsRelease {
-    param([string]$Project, [string[]]$BuildOptions = @())
+    param([string]$Project)
 
     Push-Location -LiteralPath $Project
     try {
-        flutter build windows --release @BuildOptions
+        flutter build windows --release
         if ($LASTEXITCODE -ne 0) {
             throw "Windows build failed in $Project (exit code $LASTEXITCODE)."
         }
@@ -79,8 +79,7 @@ $versionNumber = $version.Groups[1].Value
 $releaseVersion = "$versionNumber+$($version.Groups[2].Value)"
 $releaseTag = "v$versionNumber"
 
-# Only the editor needs the public API origin. OAuth credentials stay on the server.
-Build-WindowsRelease -Project $projectRoot -BuildOptions '--dart-define=PAM_TIKTOK_API=https://142.93.141.245'
+Build-WindowsRelease -Project $projectRoot
 Build-WindowsRelease -Project $updaterRoot
 
 $appEntries = @(Get-BundleEntries -Project $projectRoot -Executable 'pam_punk_studio.exe' `

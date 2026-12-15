@@ -189,7 +189,7 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-These direct Flutter commands build the editor with local export only. The [Windows packaging script](tools/build_release.ps1) enables TikTok using the public HTTPS origin of the [Production service](backend/README.md#hosted-production).
+`flutter run`, `flutter build` and the [Windows packaging script](tools/build_release.ps1) enable **Export → TikTok** by default using the [Production service](backend/README.md#hosted-production). For a Discord-only build, run `flutter build windows --release --dart-define=PAM_TIKTOK_API=`. To use another service, pass `--dart-define=PAM_TIKTOK_API=https://<host>` or follow the [local Sandbox instructions](backend/README.md#local-sandbox-reference).
 
 Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data` and `ffmpeg` folders beside it. The gallery, editor and export window share [one player](lib/src/editor/source_player.dart). Its native decoder, `pam_preview.dll`, uses the same FFmpeg libraries as the bundled `ffmpeg.exe` and `ffprobe.exe` in `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
 
