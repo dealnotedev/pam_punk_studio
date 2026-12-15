@@ -182,6 +182,7 @@ class CaptionTimeline extends StatefulWidget {
     required this.frameRate,
     required this.enabled,
     required this.onSeek,
+    this.padding = EdgeInsets.zero,
     this.onSelect,
     this.soundPeaks,
     this.checked = const {},
@@ -195,6 +196,7 @@ class CaptionTimeline extends StatefulWidget {
   final double? frameRate;
   final bool enabled;
   final ValueChanged<Duration> onSeek;
+  final EdgeInsets padding;
   final ValueChanged<Caption>? onSelect;
   final List<double>? Function(String soundId)? soundPeaks;
   final Set<int> checked;

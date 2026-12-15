@@ -80,6 +80,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     // waveform painters intact until the inputs to a row actually change.
     final old = oldWidget.timeline;
     if (old.enabled != _timeline.enabled ||
+        old.padding != _timeline.padding ||
         old.checked != _timeline.checked ||
         old.frameRate != _timeline.frameRate ||
         old.duration != _timeline.duration ||
@@ -114,8 +115,9 @@ class _LayerTracksState extends State<_LayerTracks> {
       final index = _rows.indexWhere((r) => !r.isGroup && r.layer.id == id);
       if (index < 0) return;
       final view = _scroll.position;
+      // Reveal the selected row with the same clearance at either edge.
       final top = index * _height;
-      final bottom = top + _height;
+      final bottom = top + _height + _timeline.padding.vertical;
       if (top < view.pixels) {
         _scroll.jumpTo(top);
       } else if (bottom > view.pixels + view.viewportDimension) {
@@ -210,7 +212,7 @@ class _LayerTracksState extends State<_LayerTracks> {
               controller: _scroll,
               itemExtent: _height,
               scrollCacheExtent: const ScrollCacheExtent.pixels(_height * 2),
-              padding: EdgeInsets.zero,
+              padding: _timeline.padding,
               itemCount: _rows.length,
               findChildIndexCallback: (key) {
                 final index = _rows.indexWhere((row) => row.key == key);

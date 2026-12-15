@@ -48,6 +48,8 @@ class EditingTimeline extends StatefulWidget {
 }
 
 class _EditingTimelineState extends State<EditingTimeline> {
+  static const _verticalInset = 3.0;
+
   Set<int> _checked = const {};
   CaptionController get _controller => widget.controller;
   ClipTimeline get _clip => widget.filmstrip;
@@ -96,7 +98,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
     return DecoratedBox(
       decoration: theme.cardDecoration,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: LayoutBuilder(builder: _timeline),
       ),
     );
@@ -109,16 +111,15 @@ class _EditingTimelineState extends State<EditingTimeline> {
     final crop = cropByClip ? null : widget.crop;
     final room =
         box.maxWidth - 44 - (crop == null ? 0 : CropControls.width + 6);
-    final divider = Divider(
-      height: box.maxHeight >= 190 ? 9 : 1,
-      color: theme.border,
-    );
+    final gap = box.maxHeight >= 196 ? 4.0 : 0.0;
+    final divider = Divider(height: 1, color: theme.border);
     return ListenableBuilder(
       listenable: _controller,
       child: _video(context, cropByClip ? widget.crop : null),
       builder: (context, video) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const SizedBox(height: _verticalInset),
           SizedBox(
             height: 42,
             child: IgnorePointer(
@@ -129,12 +130,17 @@ class _EditingTimelineState extends State<EditingTimeline> {
               ),
             ),
           ),
-          divider,
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: gap),
+            child: divider,
+          ),
           video!,
           if (_controller.layers.isNotEmpty) ...[
+            SizedBox(height: gap),
             divider,
             Expanded(
               child: CaptionTimeline(
+                padding: EdgeInsets.only(top: gap, bottom: _verticalInset),
                 controller: _controller,
                 duration: _clip.duration,
                 position: _clip.position,

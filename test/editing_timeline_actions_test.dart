@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -147,6 +148,46 @@ void main() {
     expect(tester.getCenter(add), start);
     expect(tester.getCenter(playhead), clock);
     expect(tester.getRect(strip), filmstrip);
+    await controller.flush();
+  });
+
+  testWidgets('scrolled layers reach the divider and the bottom of the panel', (
+    tester,
+  ) async {
+    await show(tester, width: 1240);
+    for (var i = 1; i <= 8; i++) {
+      controller.add(
+        text: 'Layer $i',
+        start: Duration.zero,
+        end: controller.duration,
+      );
+    }
+    await tester.pumpAndSettle();
+    final divider = tester.getCenter(find.byType(Divider).last).dy;
+    final bottom = tester.getRect(find.byType(EditingTimeline)).bottom;
+    Finder button(int i) => find.byTooltip('Select layer · Layer $i');
+    final first = tester.getCenter(button(8));
+
+    Future<void> scrollTo(int layer, double y) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: first,
+          scrollDelta: Offset(0, tester.getCenter(button(layer)).dy - y),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(button(layer)).dy, closeTo(y, .01));
+      expect(button(layer).hitTestable(), findsOneWidget);
+    }
+
+    await scrollTo(7, divider + 2);
+    await scrollTo(3, bottom - 2);
+    controller.select(controller.layers.first.id);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(button(1)).bottom, lessThan(bottom));
+    controller.select(controller.layers.last.id);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(button(8)), first);
     await controller.flush();
   });
 
