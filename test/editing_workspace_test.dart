@@ -44,6 +44,69 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
+  testWidgets('layer undo and redo work with Cyrillic and Latin layouts', (
+    tester,
+  ) async {
+    controller.add(
+      text: 'Title',
+      start: Duration.zero,
+      end: controller.duration,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.light,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: EditingWorkspace(
+            filename: 'clip.mp4',
+            controller: controller,
+            enabled: true,
+            tool: null,
+            inspecting: false,
+            preview: const SizedBox.expand(),
+            previewAspectRatio: 16 / 9,
+            timeline: const TextField(),
+            palette: null,
+            onAdd: (_) {},
+            onDismiss: () {},
+            onDone: () {},
+            onExport: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The web key simulator accepts arbitrary Unicode logical keys.
+    Future<bool> cyrillicKey(int code, PhysicalKeyboardKey physical) =>
+        tester.sendKeyEvent(
+          LogicalKeyboardKey(code),
+          physicalKey: physical,
+          platform: 'web',
+        );
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await cyrillicKey(0x044f, PhysicalKeyboardKey.keyZ);
+    expect(controller.layers, isEmpty);
+    await cyrillicKey(0x043d, PhysicalKeyboardKey.keyY);
+    expect(controller.layers.single.text, 'Title');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    expect(controller.layers, isEmpty);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(controller.layers.single.text, 'Title');
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await cyrillicKey(0x044f, PhysicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(controller.layers.single.text, 'Title');
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
   testWidgets(
     'repeated text insertion selects the new placeholder and returns keyboard focus on Escape',
     (tester) async {

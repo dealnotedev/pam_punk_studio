@@ -97,6 +97,40 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     super.dispose();
   }
 
+  KeyEventResult _historyShortcut(FocusNode node, KeyEvent event) {
+    final keys = HardwareKeyboard.instance;
+    if (!widget.enabled ||
+        event is KeyUpEvent ||
+        !keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed ||
+        primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+            null) {
+      return KeyEventResult.ignored;
+    }
+
+    // Honor Latin layouts that swap Y and Z. Other scripts use the same
+    // physical keys even when Windows reports a different alphabet.
+    final key = event.logicalKey;
+    final latin =
+        key.keyId >= LogicalKeyboardKey.keyA.keyId &&
+        key.keyId <= LogicalKeyboardKey.keyZ.keyId;
+    final z = latin
+        ? key == LogicalKeyboardKey.keyZ
+        : event.physicalKey == PhysicalKeyboardKey.keyZ;
+    final y = latin
+        ? key == LogicalKeyboardKey.keyY
+        : event.physicalKey == PhysicalKeyboardKey.keyY;
+    if (z && !keys.isShiftPressed) {
+      widget.controller.undo();
+    } else if (z || (y && !keys.isShiftPressed)) {
+      widget.controller.redo();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
@@ -106,6 +140,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     },
     child: FocusScope(
       node: _scope,
+      onKeyEvent: _historyShortcut,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

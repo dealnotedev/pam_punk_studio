@@ -1593,17 +1593,6 @@ class _ClipEditorState extends State<ClipEditor> {
             unawaited(_pickVideo()),
         const SingleActivator(LogicalKeyboardKey.space): () =>
             unawaited(_togglePlayback()),
-        if (_editing) ...{
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-              _captions.undo,
-          const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-              _captions.redo,
-          const SingleActivator(
-            LogicalKeyboardKey.keyZ,
-            control: true,
-            shift: true,
-          ): _captions.redo,
-        },
       },
       child: Focus(
         autofocus: true,
