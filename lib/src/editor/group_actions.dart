@@ -85,7 +85,9 @@ class GroupActions extends StatelessWidget {
                 : '${l10n.layerGroup} (${checked.length})',
             style: CustomButtonStyle.secondary,
             prefixIcon: PunkGlyph.layers,
-            tooltip: ready ? l10n.layerGroupCreate : l10n.layerGroupHint,
+            tooltip: compact
+                ? (ready ? l10n.layerGroupCreate : l10n.layerGroupHint)
+                : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             onTap: ready ? () => _nameGroup(context) : null,
           ),

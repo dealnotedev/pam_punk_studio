@@ -50,37 +50,43 @@ class TrimControls extends StatelessWidget {
       required String tooltip,
       required Widget icon,
       required VoidCallback? onPressed,
+      bool alwaysExplain = false,
       ButtonStyle? style,
-    }) => Flexible(
-      child: Tooltip(
-        message: tooltip,
-        excludeFromSemantics: true,
-        child: TextButton(
-          onPressed: onPressed,
-          style: style ?? buttonStyle,
-          child: Semantics(
-            label: tooltip,
-            excludeSemantics: true,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                icon,
-                if (!compact) ...[
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+    }) {
+      final control = TextButton(
+        onPressed: onPressed,
+        style: style ?? buttonStyle,
+        child: Semantics(
+          label: tooltip,
+          excludeSemantics: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              icon,
+              if (!compact) ...[
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
-      ),
-    );
+      );
+      return Flexible(
+        child: compact || alwaysExplain
+            ? Tooltip(
+                message: tooltip,
+                excludeFromSemantics: true,
+                child: control,
+              )
+            : control,
+      );
+    }
 
     return Material(
       color: trimBackground,
@@ -119,6 +125,7 @@ class TrimControls extends StatelessWidget {
           button(
             label: l10n.resetTrim,
             tooltip: l10n.wholeClip,
+            alwaysExplain: true,
             icon: const PunkIcon(PunkGlyph.reset, size: 17),
             onPressed: onReset,
             style: buttonStyle.copyWith(

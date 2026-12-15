@@ -161,45 +161,41 @@ class _CaptionInspectorState extends State<CaptionInspector> {
                 button: true,
                 selected: _layer.preset == preset,
                 inMutuallyExclusiveGroup: true,
-                child: Tooltip(
-                  message: label,
-                  child: Material(
-                    color: Themes.dark.surfaceTertiary,
-                    clipBehavior: Clip.antiAlias,
-                    shape: BeveledRectangleBorder(
-                      borderRadius: const BorderRadius.only(
-                        topRight: Radius.circular(7),
-                        bottomLeft: Radius.circular(7),
-                      ),
-                      side: _layer.preset == preset
-                          ? BorderSide(width: 2, color: theme.accentColor)
-                          : BorderSide.none,
+                child: Material(
+                  color: Themes.dark.surfaceTertiary,
+                  clipBehavior: Clip.antiAlias,
+                  shape: BeveledRectangleBorder(
+                    borderRadius: const BorderRadius.only(
+                      topRight: Radius.circular(7),
+                      bottomLeft: Radius.circular(7),
                     ),
-                    child: InkWell(
-                      hoverColor: Colors.white.withValues(alpha: .1),
-                      focusColor: theme.accentColor.withValues(alpha: .3),
-                      onTap: () =>
-                          _controller.update(_layer.applyPreset(preset)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: Column(
-                          children: [
-                            CaptionPreview(caption: sample.applyPreset(preset)),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                label,
-                                style: TextStyle(
-                                  color: _layer.preset == preset
-                                      ? Themes.dark.colorScheme.secondary
-                                      : Themes.dark.textColorPrimary,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                    side: _layer.preset == preset
+                        ? BorderSide(width: 2, color: theme.accentColor)
+                        : BorderSide.none,
+                  ),
+                  child: InkWell(
+                    hoverColor: Colors.white.withValues(alpha: .1),
+                    focusColor: theme.accentColor.withValues(alpha: .3),
+                    onTap: () => _controller.update(_layer.applyPreset(preset)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: Column(
+                        children: [
+                          CaptionPreview(caption: sample.applyPreset(preset)),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                color: _layer.preset == preset
+                                    ? Themes.dark.colorScheme.secondary
+                                    : Themes.dark.textColorPrimary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

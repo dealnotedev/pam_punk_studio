@@ -214,7 +214,8 @@ void main() {
       expect(framing.editing, isTrue);
       expect(tester.getRect(crop), original);
       expect(trim.hitTestable(), findsOneWidget);
-      expect(find.byTooltip('Add layer').hitTestable(), findsOneWidget);
+      expect(find.text('Add layer').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Add layer'), findsNothing);
       await tester.tap(find.bySemanticsLabel('Original'));
       await tester.pumpAndSettle();
       expect(framing.applied, isNull);
@@ -267,7 +268,7 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      final add = find.byTooltip('Add layer');
+      final add = find.bySemanticsLabel('Add layer');
       final undo = find.byTooltip('Undo');
       final redo = find.byTooltip('Redo');
       final origin = tester.getCenter(add);

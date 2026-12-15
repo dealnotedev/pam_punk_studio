@@ -124,7 +124,7 @@ class _FunPanelState extends State<FunPanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 PunkMenu<int>.choice(
-                  tooltip: l10n.funTitle,
+                  tooltip: groupSettings == null ? null : l10n.funTitle,
                   placeholder: l10n.funTitle,
                   value: _controller.selected?.groupId,
                   items: [

@@ -307,6 +307,31 @@ class _StickerTileState extends State<_StickerTile>
     super.dispose();
   }
 
+  Widget _label(BuildContext context, BoxConstraints constraints) {
+    final style = DefaultTextStyle.of(context).style.copyWith(
+      fontSize: 10.5,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0,
+      color: Theme.of(context).textColorPrimary,
+    );
+    final label = Text(
+      widget.label,
+      textAlign: TextAlign.center,
+      overflow: TextOverflow.ellipsis,
+      maxLines: 1,
+      style: style,
+    );
+    final width = TextPainter.computeWidth(
+      text: TextSpan(text: widget.label, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    return width > constraints.maxWidth
+        ? Tooltip(message: widget.label, child: label)
+        : label;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -328,62 +353,48 @@ class _StickerTileState extends State<_StickerTile>
       ),
       child: Stack(
         children: [
-          Tooltip(
-            message: widget.label,
-            child: Semantics(
-              button: true,
-              label: '${l10n.stickerAdd} · ${widget.label}',
-              child: InkWell(
-                onTap: widget.onTap,
-                onHover: _hover,
-                hoverColor: theme.accentColor.withValues(alpha: .13),
-                focusColor: theme.accentColor.withValues(alpha: .2),
-                child: ExcludeSemantics(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(3, 17, 3, 6),
-                    child: Column(
-                      spacing: 4,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(
-                          height: 55,
-                          child: RepaintBoundary(
-                            child: source != null
-                                ? CustomPaint(
-                                    painter: _Art(
-                                      source,
-                                      _animation ??= AnimationController(
-                                        vsync: this,
-                                      ),
+          Semantics(
+            button: true,
+            label: '${l10n.stickerAdd} · ${widget.label}',
+            child: InkWell(
+              onTap: widget.onTap,
+              onHover: _hover,
+              hoverColor: theme.accentColor.withValues(alpha: .13),
+              focusColor: theme.accentColor.withValues(alpha: .2),
+              child: ExcludeSemantics(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(3, 17, 3, 6),
+                  child: Column(
+                    spacing: 4,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        height: 55,
+                        child: RepaintBoundary(
+                          child: source != null
+                              ? CustomPaint(
+                                  painter: _Art(
+                                    source,
+                                    _animation ??= AnimationController(
+                                      vsync: this,
                                     ),
-                                  )
-                                : thumbnail != null
-                                ? Image.memory(
-                                    thumbnail,
-                                    fit: BoxFit.contain,
-                                    errorBuilder: (_, _, _) => const Center(
-                                      child: PunkIcon(PunkGlyph.warning),
-                                    ),
-                                  )
-                                : const Center(
+                                  ),
+                                )
+                              : thumbnail != null
+                              ? Image.memory(
+                                  thumbnail,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, _, _) => const Center(
                                     child: PunkIcon(PunkGlyph.warning),
                                   ),
-                          ),
+                                )
+                              : const Center(
+                                  child: PunkIcon(PunkGlyph.warning),
+                                ),
                         ),
-                        Text(
-                          widget.label,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0,
-                            color: theme.textColorPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                      LayoutBuilder(builder: _label),
+                    ],
                   ),
                 ),
               ),

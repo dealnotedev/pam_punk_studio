@@ -81,6 +81,7 @@ void main() {
     tester,
   ) async {
     await load(tester);
+    expect(find.byTooltip('Create group'), findsNothing);
     await tap(tester, 'Group (2)');
     final input = find.byType(TextField);
     expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);

@@ -74,7 +74,7 @@ void main() {
   );
 
   Future<void> choose(WidgetTester tester, String label) async {
-    await tester.tap(find.byTooltip('Add layer'));
+    await tester.tap(find.bySemanticsLabel('Add layer'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MenuItemButton, label));
     await tester.pumpAndSettle();

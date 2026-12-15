@@ -267,16 +267,16 @@ void main() {
       ),
     );
 
-    const tooltips = ['Set start here', 'Set end here', 'Use the whole clip'];
-    for (final tooltip in tooltips) {
-      expect(find.semantics.byLabel(tooltip), findsOneWidget);
-      final button = find.descendant(
-        of: find.byWidgetPredicate(
-          (widget) => widget is Tooltip && widget.message == tooltip,
-        ),
-        matching: find.byType(TextButton),
-      );
-      await tester.tap(button);
+    expect(_tooltip('Set start here'), findsNothing);
+    expect(_tooltip('Set end here'), findsNothing);
+    expect(_tooltip('Use the whole clip'), findsOneWidget);
+    for (final label in [
+      'Set start here',
+      'Set end here',
+      'Use the whole clip',
+    ]) {
+      expect(find.semantics.byLabel(label), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel(label));
       await tester.pumpAndSettle();
     }
 
@@ -285,6 +285,24 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(actions, ['start', 'end', 'reset', 'start']);
+  });
+
+  testWidgets('icon-only trim buttons keep their hints', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        const TrimControls(onSetStart: null, onSetEnd: null, onReset: null),
+        maxWidth: 128,
+      ),
+    );
+    expect(find.text('Set start'), findsNothing);
+    expect(find.text('Set end'), findsNothing);
+    for (final hint in [
+      'Set start here',
+      'Set end here',
+      'Use the whole clip',
+    ]) {
+      expect(_tooltip(hint), findsOneWidget);
+    }
   });
 
   testWidgets('the trim group fits a narrow timeline with enlarged text', (
@@ -307,6 +325,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 }
+
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+);
 
 Widget _host(
   Widget controls, {

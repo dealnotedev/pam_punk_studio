@@ -163,7 +163,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
         : theme.textColorDisabled;
     return PunkMenu<EditorTool>(
       title: compact ? l10n.editAdd : null,
-      tooltip: l10n.editAdd,
+      tooltip: compact ? l10n.editAdd : null,
       triggerColor: enabled ? theme.buttonColorPrimary : theme.surfaceTertiary,
       triggerShape: const BeveledRectangleBorder(
         borderRadius: BorderRadius.only(

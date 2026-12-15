@@ -255,6 +255,10 @@ void main() {
         find.byType(CaptionPreview),
         findsNWidgets(CaptionPreset.values.length),
       );
+      for (final preset in ['Studio', 'Meme', 'Clean', 'Neon', 'Comic']) {
+        expect(find.text(preset), findsOneWidget);
+        expect(find.byTooltip(preset), findsNothing);
+      }
       await tap(tester, find.text('Comic'));
       expect(controller.selected!.preset, CaptionPreset.comic);
       await tap(tester, find.byTooltip('Font'));
@@ -341,6 +345,7 @@ void main() {
       height: 300,
     );
     final sticker = stickerPack.take(16).last;
+    expect(find.byTooltip(stickerPack.first.label), findsNothing);
     expect(find.text(sticker.label).hitTestable(), findsOneWidget);
     await tester.tap(find.text(sticker.label));
     await tester.pumpAndSettle();
@@ -448,16 +453,19 @@ void main() {
   testWidgets(
     'imports can be browsed and missing stickers reimported at narrow widths',
     (tester) async {
+      const longName = 'A sticker with a name wider than its tile';
+      final library = _Library()..imports[0] = longName;
       await load(
         tester,
         width: 240,
         height: 430,
         scale: 1.5,
-        library: _Library(),
+        library: library,
         empty: true,
       );
       await tap(tester, findPunkGlyph(PunkGlyph.folderOpen));
       expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.byTooltip(longName), findsOneWidget);
       await tap(tester, findPunkGlyph(PunkGlyph.arrowForward));
       await tap(tester, find.text('file:16'));
       expect(find.textContaining('A sticker is missing'), findsOneWidget);

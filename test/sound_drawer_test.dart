@@ -330,6 +330,9 @@ void main() {
         original.map((l) => l.start + delta),
       );
       expect(seeks.last, delta);
+      controller.select(null);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Fun Presets'), findsNothing);
       await tap(tester, find.text('Critical Hit'));
       await tap(tester, find.byTooltip('Fun Presets'));
       await tap(tester, find.textContaining('Bruh · #'));
