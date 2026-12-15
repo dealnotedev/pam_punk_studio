@@ -1,73 +1,96 @@
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/preview_viewport.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
-  testWidgets('the margins fade from the visible crop without tinting it', (
-    tester,
-  ) async {
-    const key = ValueKey('player');
-    for (final sideBars in [true, false]) {
-      final size = sideBars ? const Size(320, 160) : const Size(160, 320);
-      for (final left in [true, false]) {
-        await tester.pumpWidget(
-          Center(
-            child: RepaintBoundary(
-              key: key,
-              child: SizedBox.fromSize(
-                size: size,
-                child: PreviewViewport(
-                  available: size,
-                  sourceSize: (width: 400, height: 200),
-                  crop: VideoCrop.square.positioned(left ? 0 : 1, .5),
-                  matteColor: Colors.black,
-                  child: const Row(
-                    textDirection: TextDirection.ltr,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: ColoredBox(color: Color(0xFFFF0000))),
-                      Expanded(child: ColoredBox(color: Color(0xFF0000FF))),
-                    ],
+  testWidgets(
+    'a square-cornered outline sits outside the crop on solid margins',
+    (tester) async {
+      const key = ValueKey('player');
+      for (final sideBars in [true, false]) {
+        final size = sideBars ? const Size(320, 160) : const Size(160, 320);
+        for (final left in [true, false]) {
+          await tester.pumpWidget(
+            Center(
+              child: RepaintBoundary(
+                key: key,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: SizedBox.fromSize(
+                    size: size,
+                    child: ColoredBox(
+                      color: Colors.black,
+                      child: PreviewViewport(
+                        available: size,
+                        sourceSize: (width: 400, height: 200),
+                        crop: VideoCrop.square.positioned(left ? 0 : 1, .5),
+                        frameColor: Themes.dark.buttonColorPrimary,
+                        child: const Row(
+                          textDirection: TextDirection.ltr,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: ColoredBox(color: Color(0xFFFF0000)),
+                            ),
+                            Expanded(
+                              child: ColoredBox(color: Color(0xFF0000FF)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-        final player = tester.renderObject<RenderRepaintBoundary>(
-          find.byKey(key),
-        );
-        final bytes = await tester.runAsync(() async {
-          final image = await player.toImage();
-          try {
-            return (await image.toByteData())!;
-          } finally {
-            image.dispose();
+          );
+          expect(find.byType(Row), findsOneWidget);
+          final player = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(key),
+          );
+          final bytes = await tester.runAsync(() async {
+            final image = await player.toImage();
+            try {
+              return (await image.toByteData())!;
+            } finally {
+              image.dispose();
+            }
+          });
+          int index(int x, int y) => (y * player.size.width.toInt() + x) * 4;
+          final xs = sideBars ? [83, 248] : [3, 168];
+          final ys = sideBars ? [3, 168] : [83, 248];
+          for (final x in xs) {
+            for (final y in ys) {
+              expect(bytes!.getUint32(index(x, y)), 0xD6FA58FF);
+            }
           }
-        });
-        int channel(int distance, int color) {
-          final x = sideBars ? distance : 80;
-          final y = sideBars ? 80 : distance;
-          return bytes!.getUint8((y * size.width.toInt() + x) * 4 + color);
-        }
+          int channel(int distance, int color) {
+            final x = sideBars ? distance : 80;
+            final y = sideBars ? 80 : distance;
+            return bytes!.getUint8(index(x + 6, y + 6) + color);
+          }
 
-        final visible = left ? 0 : 2;
-        final hidden = left ? 2 : 0;
-        for (final edge in [78, 241]) {
-          expect(channel(edge, visible), inExclusiveRange(32, 255));
-          expect(channel(edge, hidden), 0);
+          final visible = left ? 0 : 2;
+          final hidden = left ? 2 : 0;
+          for (final background in [0, 76, 78, 79, 240, 241, 243, 319]) {
+            expect(channel(background, visible), 0);
+            expect(channel(background, hidden), 0);
+          }
+          for (final outline in [77, 242]) {
+            expect(channel(outline, visible), greaterThan(32));
+            expect(channel(outline, hidden), greaterThan(32));
+          }
+          for (final inside in [80, 160, 239]) {
+            expect(channel(inside, visible), 255);
+            expect(channel(inside, hidden), 0);
+          }
         }
-        for (final inside in [80, 160, 239]) {
-          expect(channel(inside, visible), 255);
-          expect(channel(inside, hidden), 0);
-        }
-        expect(channel(0, visible), lessThan(5));
-        expect(channel(319, visible), lessThan(5));
       }
-    }
-  });
+    },
+  );
 
   testWidgets('the effect input excludes bars and cropped source pixels', (
     tester,

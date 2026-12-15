@@ -1790,6 +1790,8 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  static const _previewInset = EdgeInsets.all(6);
+
   Widget _editor(VideoInfo video) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1797,6 +1799,7 @@ class _ClipEditorState extends State<ClipEditor> {
         // Leave room for the speed and volume rows in a short preview.
         final minimumPreviewHeight =
             PreviewSpeedControl.heightFor(MediaQuery.textScalerOf(context)) +
+            _previewInset.vertical +
             28 +
             16;
         final minimumPlayerHeight = _viewModel.state.current.error == null
@@ -1828,27 +1831,17 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _playerPane(VideoInfo video) {
     final theme = Theme.of(context);
     final state = _viewModel.state.current;
-    final preview = _preview(video);
-    const frame = BeveledRectangleBorder(
-      borderRadius: BorderRadius.only(bottomRight: Radius.circular(12)),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           flex: 3,
-          child: ClipPath(
-            clipper: const ShapeBorderClipper(shape: frame),
-            child: DecoratedBox(
-              position: DecorationPosition.foreground,
-              decoration: ShapeDecoration(
-                shape: frame.copyWith(
-                  side: BorderSide(color: theme.border, width: 1),
-                ),
-              ),
-              child: state.previewError == null
-                  ? preview
-                  : ColoredBox(color: theme.inputBackground, child: preview),
+          child: ClipRect(
+            child: ColoredBox(
+              color: state.previewError == null
+                  ? const Color(0xFF0D0D23)
+                  : theme.inputBackground,
+              child: Padding(padding: _previewInset, child: _preview(video)),
             ),
           ),
         ),
@@ -2177,7 +2170,7 @@ class _ClipEditorState extends State<ClipEditor> {
           sourceSize: size,
           crop: applied,
           filter: adjusting ? null : filter,
-          matteColor: const Color(0xFF0D0D23),
+          frameColor: adjusting ? null : Theme.of(context).buttonColorPrimary,
           child: _player.buildVideo(),
         );
         if (adjusting) {
