@@ -93,7 +93,7 @@ class Take {
       frameSize: (width: _w, height: _h),
       frameRate: 30,
       hasAudio: true,
-      crop: TikTokCrop.vertical,
+      crop: VideoCrop.vertical,
     )!;
     final scene = Scene(0, durationUs, plan.crop, layers);
     sampler = Sampler(

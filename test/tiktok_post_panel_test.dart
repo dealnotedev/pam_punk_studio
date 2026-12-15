@@ -215,6 +215,7 @@ Future<void> _showDrawer(
   Future<PostClip> Function(File)? inspect,
   double scale = 1,
   double width = 300,
+  VideoCrop? crop,
   String? fastUnavailableReason,
   bool starting = false,
 }) async {
@@ -222,7 +223,6 @@ Future<void> _showDrawer(
   final settings = AppSettings.inMemory();
   final video = _clip(duration: duration).video;
   var profile = ExportProfile.tiktok;
-  TikTokCrop? crop;
   var revision = 0;
   var speed = starting ? ExportSpeed.fast : ExportSpeed.quality;
   await tester.pumpWidget(
@@ -287,10 +287,6 @@ Future<void> _showDrawer(
                     start: Duration.zero,
                     end: duration,
                     profile: profile,
-                    tikTokCrop: crop,
-                    onTikTokCropChanged: starting
-                        ? null
-                        : (value) => setState(() => crop = value),
                     tikTokAvailable: true,
                     onProfileChanged: (value) =>
                         setState(() => profile = value),
@@ -952,37 +948,38 @@ void main() {
     expect(client.posts, isEmpty);
   });
 
-  testWidgets('changing format and speed keeps the TikTok draft and account', (
-    tester,
-  ) async {
-    final client = _Client();
-    final draft = TikTokDraft();
-    addTearDown(draft.dispose);
-    await _showDrawer(tester, client, draft, width: 368);
-    await tester.enterText(find.byType(TextField), 'Same clip');
-    await _audience(tester);
-    await _tap(tester, 'Allow comments', toggle: true);
-    await _tap(tester, 'Fast');
-    for (final (format, size) in [
-      ('1:1', '720 × 720'),
-      ('9:16', '396 × 704'),
-      ('Original', '1280 × 720'),
-    ]) {
-      await _tap(tester, format);
-      expect(find.textContaining('NVENC'), findsOneWidget);
-      expect(find.textContaining(size), findsOneWidget);
-      await _tap(tester, 'Quality');
-      expect(find.textContaining(_qualitySummary), findsOneWidget);
-      expect(find.textContaining(size), findsOneWidget);
-      expect(find.text('Same clip'), findsOneWidget);
-      expect(_audienceField('Only me'), findsOneWidget);
-      expect(_checkbox(tester, 'Allow comments').value, isTrue);
-      expect(_post(tester).onTap, isNotNull);
-      await _tap(tester, 'Fast');
-    }
-    expect(client.creatorCalls, 1);
-    expect(client.posts, isEmpty);
-  });
+  testWidgets(
+    'changing speed keeps the editor crop, TikTok draft and account',
+    (tester) async {
+      final client = _Client();
+      final draft = TikTokDraft();
+      addTearDown(draft.dispose);
+      await _showDrawer(
+        tester,
+        client,
+        draft,
+        width: 368,
+        crop: VideoCrop.vertical.positioned(.2, .5),
+      );
+      await tester.enterText(find.byType(TextField), 'Same clip');
+      await _audience(tester);
+      await _tap(tester, 'Allow comments', toggle: true);
+      for (final (speed, encoder) in [
+        ('Fast', 'NVENC'),
+        ('Quality', _qualitySummary),
+      ]) {
+        await _tap(tester, speed);
+        expect(find.textContaining(encoder), findsOneWidget);
+        expect(find.textContaining('396 × 704'), findsOneWidget);
+        expect(find.text('Same clip'), findsOneWidget);
+        expect(_audienceField('Only me'), findsOneWidget);
+        expect(_checkbox(tester, 'Allow comments').value, isTrue);
+        expect(_post(tester).onTap, isNotNull);
+      }
+      expect(client.creatorCalls, 1);
+      expect(client.posts, isEmpty);
+    },
+  );
 
   testWidgets('TikTok waits for GPU detection and explains CPU fallback', (
     tester,
@@ -990,17 +987,27 @@ void main() {
     final client = _Client();
     final draft = TikTokDraft();
     addTearDown(draft.dispose);
-    await _showDrawer(tester, client, draft, starting: true);
+    await _showDrawer(
+      tester,
+      client,
+      draft,
+      starting: true,
+      crop: VideoCrop.square,
+    );
     await _audience(tester);
     expect(find.textContaining('GPU ·'), findsOneWidget);
     expect(find.text('Checking the GPU…'), findsOneWidget);
     expect(_post(tester).onTap, isNull);
-    final square = find.widgetWithText(ExportToggleOption, '1:1');
-    expect(tester.widget<ExportToggleOption>(square).onTap, isNull);
+    expect(find.textContaining('720 × 720'), findsOneWidget);
 
     const reason = 'No supported GPU encoder was found. Exports use the CPU.';
-    await _showDrawer(tester, client, draft, fastUnavailableReason: reason);
-    await _tap(tester, '1:1');
+    await _showDrawer(
+      tester,
+      client,
+      draft,
+      fastUnavailableReason: reason,
+      crop: VideoCrop.square,
+    );
     expect(find.textContaining('720 × 720'), findsOneWidget);
     expect(find.text(reason), findsOneWidget);
     final fast = find.widgetWithText(ExportToggleOption, 'Fast');

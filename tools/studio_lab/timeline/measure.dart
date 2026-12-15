@@ -11,7 +11,7 @@ void main() {
     frameSize: (width: 3840, height: 2160),
     frameRate: 60000 / 1001,
     hasAudio: true,
-    crop: TikTokCrop.vertical,
+    crop: VideoCrop.vertical,
   )!;
   final grid = FrameGrid(plan.frameRateArgument);
   final box = CanvasBox.fit(plan, 600, 536);

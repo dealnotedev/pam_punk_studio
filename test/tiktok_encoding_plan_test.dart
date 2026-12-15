@@ -16,12 +16,18 @@ const _source = VideoInfo(
 );
 
 void main() {
-  for (final (crop, size, gpuTarget) in [
-    (null, (3840, 2160), 80000000),
-    (TikTokCrop.square, (2160, 2160), 45000000),
-    (TikTokCrop.vertical, (1206, 2144), 25000000),
+  for (final (crop, size, discordSize, gpuTarget) in [
+    (null, (3840, 2160), (1920, 1080), 80000000),
+    (VideoCrop.square, (2160, 2160), (1080, 1080), 45000000),
+    (
+      VideoCrop.vertical.positioned(.9, 0),
+      (1206, 2144),
+      (1080, 1920),
+      25000000,
+    ),
+    (VideoCrop.wide, (3840, 2160), (1920, 1080), 80000000),
   ]) {
-    final name = crop?.name ?? 'original';
+    final name = crop?.aspectRatioLabel ?? 'original';
     test('TikTok $name keeps framing across speed changes and retries', () {
       const duration = Duration(seconds: 12);
       final quality = ExportProfile.tiktok.planFor(
@@ -75,8 +81,8 @@ void main() {
         HevcEncoder.x265,
         crop: crop,
       )!;
-      expect(discord.crop, isNull);
-      expect((discord.width, discord.height), (1920, 1080));
+      expect(discord.crop, crop);
+      expect((discord.width, discord.height), discordSize);
       expect(discord.sizeLimitBytes, 20000000);
       expect(discord.crf, 18);
     });
@@ -93,11 +99,11 @@ void main() {
       ((7680, 4320), (2430, 4320), (2160, 3840)),
     ]) {
       final source = (width: input.$1, height: input.$2);
-      expect(TikTokCrop.vertical.sourceSize(source), (
+      expect(VideoCrop.vertical.sourceSize(source), (
         width: crop.$1,
         height: crop.$2,
       ));
-      expect(TikTokCrop.vertical.outputSize(source), (
+      expect(VideoCrop.vertical.outputSize(source), (
         width: output.$1,
         height: output.$2,
       ));
@@ -113,7 +119,7 @@ void main() {
       (7680, 4320, 2160),
       (640, 360, 360),
     ]) {
-      expect(TikTokCrop.square.outputSize((width: width, height: height)), (
+      expect(VideoCrop.square.outputSize((width: width, height: height)), (
         width: edge,
         height: edge,
       ));

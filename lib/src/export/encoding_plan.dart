@@ -17,15 +17,32 @@ enum HevcEncoder {
   bool get isHardware => this != x265;
 }
 
-/// TikTok crops use the same display coordinates for preview and encoding.
-enum TikTokCrop {
-  vertical(9, 16),
-  square(1, 1);
+/// The crop travels over the unused margins of the displayed source frame.
+/// A null crop keeps the original framing.
+final class VideoCrop {
+  static const vertical = VideoCrop._(9, 16);
+  static const square = VideoCrop._(1, 1);
+  static const wide = VideoCrop._(16, 9);
 
-  const TikTokCrop(this._width, this._height);
+  const VideoCrop._(this._width, this._height, [this.x = .5, this.y = .5]);
 
   final int _width;
   final int _height;
+  final double x, y;
+
+  VideoCrop positioned(double x, double y) =>
+      VideoCrop._(_width, _height, x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+
+  @override
+  bool operator ==(Object other) =>
+      other is VideoCrop &&
+      other._width == _width &&
+      other._height == _height &&
+      other.x == x &&
+      other.y == y;
+
+  @override
+  int get hashCode => Object.hash(_width, _height, x, y);
 
   String get aspectRatioLabel => '$_width:$_height';
 
@@ -36,10 +53,23 @@ enum TikTokCrop {
     return (width: units * _width, height: units * _height);
   }
 
+  /// Round only once, before scaling to the preview or output resolution.
+  ({int x, int y}) origin(({int width, int height}) source) {
+    final size = sourceSize(source);
+    return (
+      x: ((source.width - size.width) * x).round(),
+      y: ((source.height - size.height) * y).round(),
+    );
+  }
+
+  /// TikTok accepts a short edge from 360 pixels up to our UHD ceiling.
   ({int width, int height}) outputSize(({int width, int height}) source) {
-    final width = sourceSize(source).width
+    final size = sourceSize(source);
+    final edge = math
+        .min(size.width, size.height)
         .clamp(TikTokVideoLimits.minEdge, 2160);
-    return (width: width, height: width * _height ~/ _width);
+    final units = edge ~/ math.min(_width, _height);
+    return (width: units * _width, height: units * _height);
   }
 }
 
@@ -52,8 +82,8 @@ final class ExportPlan {
     required this.audioBitRate,
     this.crf,
     this.encoder = HevcEncoder.x265,
-  }) : crop = null,
-       isTikTok = false;
+    this.crop,
+  }) : isTikTok = false;
 
   const ExportPlan._tikTok({
     required this.width,
@@ -92,7 +122,7 @@ final class ExportPlan {
   final int height;
   final double frameRate;
   final bool isTikTok;
-  final TikTokCrop? crop;
+  final VideoCrop? crop;
 
   int get sizeLimitBytes =>
       isTikTok ? TikTokVideoLimits.maxBytes : maxOutputBytes;
@@ -123,7 +153,7 @@ final class ExportPlan {
     return '$frameRate';
   }
 
-  /// Keep the original or centered crop within UHD. The posting flow
+  /// Keep the original or selected crop within UHD. The posting flow
   /// checks the creator's duration limit independently of the encoder.
   static ExportPlan? forTikTok({
     required Duration duration,
@@ -131,7 +161,7 @@ final class ExportPlan {
     required double? frameRate,
     required bool hasAudio,
     HevcEncoder encoder = HevcEncoder.x265,
-    TikTokCrop? crop,
+    VideoCrop? crop,
   }) {
     if (duration <= Duration.zero ||
         frameSize == null ||
@@ -177,12 +207,15 @@ final class ExportPlan {
     int? sourceBitRate,
     required bool hasAudio,
     HevcEncoder encoder = HevcEncoder.x265,
+    VideoCrop? crop,
   }) {
     final microseconds = duration.inMicroseconds;
     if (microseconds <= 0) return null;
 
+    if (frameSize == null && crop != null) return null;
     final source = frameSize ?? (width: 1280, height: 720);
-    if (source.width < 2 || source.height < 2) return null;
+    final region = crop?.sourceSize(source) ?? source;
+    if (region.width < 2 || region.height < 2) return null;
     final sourceFps = _sourceFrameRate(frameRate);
     final fps = _outputFrameRate(sourceFps);
     final maximumBitRate =
@@ -201,7 +234,7 @@ final class ExportPlan {
           audioBitRate,
     );
 
-    final high = _fit(source, shortEdge: 1080, longEdge: 1920);
+    final high = _fit(region, shortEdge: 1080, longEdge: 1920);
     final highRateFloor = _minimumBitRateFor(
       high,
       fps,
@@ -214,7 +247,7 @@ final class ExportPlan {
     final hasHighResolutionBudget = videoBudget >= highRateFloor;
     final frame = hasHighResolutionBudget
         ? high
-        : _fit(source, shortEdge: 720, longEdge: 1280);
+        : _fit(region, shortEdge: 720, longEdge: 1280);
     final reduceFrameRate =
         !hasHighResolutionBudget &&
         (fps == 60 || fps == 60000 / 1001) &&
@@ -223,6 +256,7 @@ final class ExportPlan {
     final outputFps = reduceFrameRate ? fps / 2 : fps;
 
     return ExportPlan(
+      crop: crop,
       width: frame.width,
       height: frame.height,
       frameRate: outputFps,
@@ -261,6 +295,7 @@ final class ExportPlan {
   ExportPlan withVideoBitRate(int bitRate) {
     if (isTikTok) return _copyTikTok(encoder, bitRate);
     return ExportPlan(
+      crop: crop,
       width: width,
       height: height,
       frameRate: frameRate,
@@ -274,6 +309,7 @@ final class ExportPlan {
   ExportPlan withEncoder(HevcEncoder encoder) {
     if (isTikTok) return _copyTikTok(encoder, videoBitRate);
     return ExportPlan(
+      crop: crop,
       width: width,
       height: height,
       frameRate: frameRate,

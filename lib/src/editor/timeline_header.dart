@@ -4,6 +4,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/themes.dart';
+import 'crop_controls.dart';
 import 'trim_controls.dart';
 
 class TimelineHeader extends StatelessWidget {
@@ -13,6 +14,7 @@ class TimelineHeader extends StatelessWidget {
     required this.loading,
     required this.layerCount,
     required this.trimControls,
+    this.crop,
     this.position,
   });
 
@@ -20,10 +22,15 @@ class TimelineHeader extends StatelessWidget {
   final bool loading;
   final int layerCount;
   final TrimControls trimControls;
+  final CropControls? crop;
   final Widget? position;
 
   @override
   Widget build(BuildContext context) {
+    final framing = crop;
+    if (framing != null && framing.editing) {
+      return SizedBox(height: 40, child: framing);
+    }
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final hasLayers = !loading && layerCount > 0;
@@ -40,14 +47,27 @@ class TimelineHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-        final showTitle =
-            constraints.maxWidth >= (hasLayers ? 600 : 500) * scale;
+        final wide = constraints.maxWidth >= (hasLayers ? 740 : 640) * scale;
+        final showTitle = framing != null
+            ? wide
+            : constraints.maxWidth >= (hasLayers ? 600 : 500) * scale;
+        final cropButton = framing == null
+            ? null
+            : SizedBox(
+                width: wide
+                    ? 148 * scale
+                    : constraints.maxWidth >= (hasLayers ? 620 : 524) * scale
+                    ? 106 * scale
+                    : 36,
+                child: framing,
+              );
         if (!hasLayers && !showTitle && position == null && scale <= 1.2) {
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             spacing: 12,
             children: [
               edit,
+              ?cropButton,
               Flexible(child: trimControls),
             ],
           );
@@ -71,10 +91,13 @@ class TimelineHeader extends StatelessWidget {
                     ),
                   ),
                   Flexible(child: edit),
+                  ?cropButton,
                 ],
               )
-            else
+            else ...[
               edit,
+              ?cropButton,
+            ],
             ?position,
             trimControls,
           ],

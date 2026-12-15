@@ -28,6 +28,12 @@ In the simple clip view, choose **Export** above the preview to open the panel o
 
 *The screenshots show selected frames from Hunt: Showdown recordings. Folder paths are anonymized. The tool screenshots below show the earlier side-panel layout.*
 
+### Crop the video
+
+Open **Crop** on the timeline in either the simple clip view or **Edit video**. Choose **1:1** for a square, **16:9** for landscape or **9:16** for portrait. Drag the frame over the part you want to keep. It snaps to the center as you drag, or you can click **Center crop**.
+
+Choose **Apply** to keep the new framing or press **Esc** to cancel. The pencil beside the ratio reopens the frame. Click inside it and use the arrow keys to move one pixel, **Shift** plus an arrow to move ten, or **Home** to center it. **Crop → Original** restores the full frame. The preview, **Copy frame** and both Discord and TikTok exports use the applied crop. It lasts only while this clip is open.
+
 ### Edit video in the current window
 
 Choose **Edit video** above the simple timeline. If a clip already has layers, you can also click the layer count beside it. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible.
@@ -51,7 +57,7 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 2. Choose **Style** for Studio, Meme, Clean, Neon or Comic. Customize the font, alignment, fill, outline, background and shadow. Drag the words on the paused video. The left handle changes line wrapping, the corner changes font size and the upper handle rotates the layer. **Position** includes opacity and a reset button.
 3. Drag the center of the text strip below the video timeline to move the layer. Drag either edge or edit **Text start** and **Text end** for exact timing. Layer times refer to the recording. Trimming through an animation keeps its original timing.
 4. In **Motion**, pick **Fade**, **Slide**, **Pop**, **Bounce**, **Shake** or **Spin** independently for **In** and **Out**. Set the duration and choose **Preview animation** to play just that layer's time range. For overlapping text and stickers, select a layer on the timeline and use **Bring forward** or **Send backward** to change which layer is on top.
-5. Choose **Done**, then **Export** to check the framing. Layers follow the selected frame, including square and vertical TikTok crops. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
+5. Check the placement in the preview. Layers follow the selected crop. Choose **Done**, then **Export**. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
 
 ### Add stickers, pictures and GIFs
 
@@ -145,7 +151,7 @@ Pam Punk Studio remembers your export speed across profiles. For **Discord · 20
 - **Fast** uses NVIDIA NVENC, Intel Quick Sync or AMD AMF. A short test at startup checks for a working GPU encoder. If none passes, the panel explains why. If hardware encoding fails during export, Pam Punk Studio switches to x265.
 - **Quality** uses the x265 `slow` preset on the CPU. At 0.15 bits per pixel or higher it uses CRF with a bitrate ceiling. Tighter budgets use two passes with a fast first pass. Size retries repeat only the second pass.
 
-Both modes can use GPU decoding for compatible footage, including 4K AV1. Exports use H.265 (HEVC Main) in MP4 and preserve the aspect ratio. The Discord profile keeps up to 60 fps and lowers the resolution cap from 1080p to 720p as the bitrate budget tightens. If the budget is still too low, it reduces 60 fps to 30 fps or 59.94 fps to 29.97 fps. The export panel shows the planned resolution and frame rate as you trim. The editor rounds recorder averages such as 59.9998 fps to a standard rate. [Frame rate research](docs/discord-frame-rate-research.md)
+Both modes can use GPU decoding for compatible footage, including 4K AV1. Exports use H.265 (HEVC Main) in MP4 and preserve the aspect ratio selected in the editor. The Discord profile keeps up to 60 fps and lowers the resolution cap from 1080p to 720p as the bitrate budget tightens. If the budget is still too low, it reduces 60 fps to 30 fps or 59.94 fps to 29.97 fps. The export panel shows the planned resolution and frame rate as you trim. The editor rounds recorder averages such as 59.9998 fps to a standard rate. [Frame rate research](docs/discord-frame-rate-research.md)
 
 The app normally budgets 19 MB for video, audio and container overhead. It checks the file size before saving and retries if the result reaches 20,000,000 bytes. The progress dialog shows the current pass, speed and retries. Choose **Cancel** to stop, or play the finished export in the dialog.
 
@@ -157,9 +163,9 @@ Starting with version 1.5.1, open **Export → TikTok** in the Windows editor. C
 
 While the Direct Post audit is pending, choose **Only me** for each post. [TikTok limits](https://developers.tiktok.com/docs/en/content-sharing-guidelines) posting through the entire app to **five distinct accounts in any 24-hour period**. If the limit is reached, try again later. [See the step-by-step guide](https://dealnotedev.github.io/pam_punk_studio/tiktok/).
 
-Under **Video format**, choose **Original** to keep the full frame, **1:1** for a centered square or **9:16** for a centered vertical crop. The editor previews the selected area as you trim. Switching profiles retains your format for the current editor session. Discord always uses the full frame.
+To change the framing, [crop the video](#crop-the-video) on the timeline. Switching profiles keeps the same crop.
 
-All three formats support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to UHD at 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
+All aspect ratios support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to UHD at 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
 
 Check the connected account in the editor. Pam Punk Studio saves your session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 

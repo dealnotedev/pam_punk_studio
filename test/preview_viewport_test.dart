@@ -9,7 +9,7 @@ void main() {
   ) async {
     const filter = ValueKey('filter');
     const video = ValueKey('texture');
-    Future<void> show(TikTokCrop? crop) => tester.pumpWidget(
+    Future<void> show(VideoCrop? crop) => tester.pumpWidget(
       Center(
         child: PreviewViewport(
           available: const Size(600, 536),
@@ -23,19 +23,52 @@ void main() {
     await show(null);
     final element = tester.element(find.byKey(video));
     expect(tester.getSize(find.byKey(filter)), const Size(600, 337.5));
-    await show(TikTokCrop.vertical);
+    await show(VideoCrop.vertical);
     expect(tester.getSize(find.byKey(filter)), const Size(301.5, 536));
     expect(tester.getSize(find.byKey(video)), const Size(960, 540));
     expect(tester.element(find.byKey(video)), same(element));
   });
 
-  testWidgets('TikTok previews clip the same centered pixels as export', (
+  testWidgets('moving a crop shifts the source under a fixed effect canvas', (
+    tester,
+  ) async {
+    const video = ValueKey('source');
+    const filter = ValueKey('effect');
+    Future<void> show(VideoCrop crop) => tester.pumpWidget(
+      Center(
+        child: PreviewViewport(
+          available: const Size(600, 536),
+          sourceSize: (width: 3840, height: 2160),
+          crop: crop,
+          filter: (child) => SizedBox.expand(key: filter, child: child),
+          child: const SizedBox.expand(key: video),
+        ),
+      ),
+    );
+    await show(VideoCrop.vertical);
+    final surface = find.byKey(video);
+    final original = tester.getRect(surface);
+    final visible = tester.getRect(find.byKey(filter));
+    await show(VideoCrop.vertical.positioned(1, 0));
+    expect(tester.getRect(find.byKey(filter)), visible);
+    expect(tester.getRect(surface).topRight, visible.topRight);
+    // 2634 * .25 rounds to source pixel 659 before scaling by 1/4.
+    await show(VideoCrop.vertical.positioned(.25, .75));
+    expect(
+      visible.topLeft - tester.getTopLeft(surface),
+      const Offset(164.75, 3),
+    );
+    await show(VideoCrop.vertical);
+    expect(tester.getRect(surface), original);
+  });
+
+  testWidgets('previews clip the same centered pixels as export', (
     tester,
   ) async {
     const player = Size(600, 536);
     const video = ValueKey('video');
     var taps = 0;
-    Future<void> show(TikTokCrop? crop) => tester.pumpWidget(
+    Future<void> show(VideoCrop? crop) => tester.pumpWidget(
       Center(
         child: SizedBox.fromSize(
           size: player,
@@ -59,7 +92,7 @@ void main() {
     final bounds = tester.getRect(surface);
     expect(bounds.size, player);
 
-    await show(TikTokCrop.vertical);
+    await show(VideoCrop.vertical);
     // The 1206 x 2144 crop fits this player at one quarter scale.
     expect(tester.getRect(surface).center, bounds.center);
     expect(tester.getSize(surface), const Size(960, 540));
@@ -69,7 +102,7 @@ void main() {
     await tester.tapAt(bounds.centerLeft + const Offset(8, 0));
     expect(taps, 1);
 
-    await show(TikTokCrop.square);
+    await show(VideoCrop.square);
     final square = tester.getRect(find.byType(ClipRect));
     expect(square.center, bounds.center);
     expect(square.size, const Size.square(536));

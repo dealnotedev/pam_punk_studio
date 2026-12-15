@@ -77,6 +77,47 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Escape cancels a pending crop before leaving the workspace', (
+    tester,
+  ) async {
+    var cropping = true;
+    var done = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, update) => EditingWorkspace(
+              filename: 'clip.mp4',
+              controller: controller,
+              enabled: true,
+              tool: null,
+              inspecting: false,
+              preview: const SizedBox.expand(),
+              previewAspectRatio: 16 / 9,
+              timeline: timeline((_) {}),
+              palette: null,
+              onDismiss: () {},
+              onCancelCrop: cropping
+                  ? () => update(() => cropping = false)
+                  : null,
+              onDone: () => done = true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(cropping, isFalse);
+    expect(done, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(done, isTrue);
+  });
+
   testWidgets('the title bar keeps Done clear of dialogs in a small window', (
     tester,
   ) async {

@@ -14,15 +14,16 @@ The [offline catalog](../assets/emoji/catalog.json) uses [Unicode Emoji 18.0](ht
 
 ### Video format
 
-The **Video format** selector appears below **Export profile** when TikTok is selected. It starts on **Original**. The selection survives drawer and profile changes within the editor session. The player and encoder share the same framing, and the encoding summary updates as the selection changes.
+Open **Crop** on the timeline in the simple clip view or **Edit video**. Pick an aspect ratio and drag the frame over the subject. The frame snaps to the center, and **Center crop** returns it there. Choose **Apply** to keep the crop or press **Esc** to cancel. **Original** restores the full frame. The preview and both export profiles share this framing while the clip is open.
 
 | Format | Preview and export | Output from 3840 × 2160 |
 | --- | --- | --- |
 | Original | Full frame within UHD | 3840 × 2160 |
-| 1:1 | Centered square | 2160 × 2160 |
-| 9:16 | Centered vertical frame | 1206 × 2144 |
+| 1:1 | Square | 2160 × 2160 |
+| 16:9 | Landscape | 3840 × 2160 |
+| 9:16 | Portrait | 1206 × 2144 |
 
-For either crop, the editor uses the largest even rectangle of the selected ratio in display coordinates. Only crops with a short edge outside 360–2160 pixels need resizing. The encoder separates NV12 chroma into planar YUV before cropping so an odd horizontal offset such as 1317 preserves the U and V channels. The same filter runs in Fast and Quality, including after a GPU fallback.
+The editor uses the largest even rectangle of the selected ratio in display coordinates. For TikTok, only crops with a short edge outside 360–2160 pixels need resizing. The encoder separates NV12 chroma into planar YUV before cropping so an odd horizontal offset such as 1317 preserves the U and V channels. The same filter runs in Fast and Quality, including after a GPU fallback.
 
 ## Implementation map
 

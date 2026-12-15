@@ -2,6 +2,79 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
+  test(
+    'crop positions use the available display pixels and reset to center',
+    () {
+      const uhd = (width: 3840, height: 2160);
+      const vertical = VideoCrop.vertical;
+      expect(vertical.origin(uhd), (x: 1317, y: 8));
+      final corner = vertical.positioned(2, -.5);
+      expect(corner.origin(uhd), (x: 2634, y: 0));
+      expect((corner.x, corner.y), (1, 0));
+      expect(corner.aspectRatioLabel, '9:16');
+      expect(corner, isNot(vertical));
+      expect(corner.positioned(.5, .5), vertical);
+      expect({corner, vertical.positioned(1, 0)}, hasLength(1));
+      expect(VideoCrop.square.origin((width: 641, height: 360)), (
+        x: 141,
+        y: 0,
+      ));
+      const portrait = (width: 2160, height: 3840);
+      final wide = VideoCrop.wide.positioned(.25, .75);
+      expect(wide.sourceSize(portrait), (width: 2144, height: 1206));
+      expect(wide.origin(portrait), (x: 4, y: 1976));
+      expect(wide.aspectRatioLabel, '16:9');
+      expect(wide.outputSize((width: 7680, height: 4320)), (
+        width: 3840,
+        height: 2160,
+      ));
+      expect(wide.outputSize((width: 360, height: 640)), (
+        width: 640,
+        height: 360,
+      ));
+    },
+  );
+
+  test(
+    'Discord plans preserve the crop through budget and encoder changes',
+    () {
+      final crop = VideoCrop.vertical.positioned(.9, .25);
+      for (final seconds in [4, 120]) {
+        final duration = Duration(seconds: seconds);
+        final plan = ExportPlan.forClip(
+          duration: duration,
+          frameSize: (width: 3840, height: 2160),
+          frameRate: 60,
+          hasAudio: true,
+          crop: crop,
+        )!;
+        for (final encoder in HevcEncoder.values) {
+          final changed = plan.withEncoder(encoder);
+          final retried = changed.retryForSize(24000000, duration)!;
+          for (final next in [plan, changed, retried]) {
+            expect(next.crop, crop);
+            expect((
+              next.width,
+              next.height,
+            ), seconds == 4 ? (1080, 1920) : (720, 1280));
+            expect(next.isTikTok, isFalse);
+          }
+        }
+      }
+      for (final frame in [null, (width: 12, height: 12)]) {
+        expect(
+          ExportPlan.forClip(
+            duration: const Duration(seconds: 1),
+            frameSize: frame,
+            hasAudio: false,
+            crop: crop,
+          ),
+          isNull,
+        );
+      }
+    },
+  );
+
   test('a short high-resolution selection uses quality mode first', () {
     const duration = Duration(seconds: 4);
     final plan = ExportPlan.forClip(

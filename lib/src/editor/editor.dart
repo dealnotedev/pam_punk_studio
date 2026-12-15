@@ -48,6 +48,8 @@ import 'clip_tag_bar.dart';
 import 'clip_tags_dialog.dart';
 import 'clip_timeline.dart';
 import 'clip_workspace.dart';
+import 'crop_controls.dart';
+import 'crop_overlay.dart';
 import 'effects/effect_drawer.dart';
 import 'effects/effect_frame.dart';
 import 'effects/effect_kind.dart';
@@ -179,7 +181,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _warnedAboutEffects = false;
   bool _warnedAboutAudio = false;
   ExportProfile _profile = ExportProfile.discord;
-  TikTokCrop? _tikTokCrop;
+  final _framing = CropController();
   VideoInfo? _draftSource;
   TikTokDraft _draft = TikTokDraft();
   int _postRevision = 0;
@@ -219,7 +221,7 @@ class _ClipEditorState extends State<ClipEditor> {
         video,
         duration,
         _plannedEncoder,
-        crop: _tikTokCrop,
+        crop: _framing.applied,
         addedSound: _soundLayers.any(
           (layer) =>
               audible(layer) &&
@@ -237,6 +239,7 @@ class _ClipEditorState extends State<ClipEditor> {
   @override
   void initState() {
     super.initState();
+    _framing.addListener(_cropChanged);
     _settings.exportSpeed.addListener(_onExportSpeedChanged);
     _player = SourcePlayer(
       loadEngine: _loadEngine,
@@ -291,6 +294,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _draft = TikTokDraft();
         _draftSource = editorState.video;
         _monitor.open(_draftSource);
+        _framing.select(null);
         _exportOpen = false;
         _setEditing(false);
         _warnedAboutAudio = false;
@@ -345,6 +349,7 @@ class _ClipEditorState extends State<ClipEditor> {
       scheduleMicrotask(() => unawaited(session.cancel()));
     }
     _selectedClip.dispose();
+    _framing.dispose();
     _textFocus.dispose();
     _audio.dispose();
     _monitor.dispose();
@@ -1169,21 +1174,35 @@ class _ClipEditorState extends State<ClipEditor> {
         playerFramePosition(reported, state.video?.averageFrameRate);
   }
 
-  TikTokCrop? get _previewCrop =>
-      _profile == ExportProfile.tiktok &&
-          (_exportOpen || _editing || _captions.layers.isNotEmpty)
-      ? _tikTokCrop
-      : null;
+  void _cropChanged() {
+    if (_framing.editing) {
+      _returnToSource();
+      if (_isPlaying) _viewModel.seekPrecisely(_position);
+      _exportOpen = false;
+      _dismissTool();
+    } else {
+      setState(() {});
+    }
+  }
+
+  CropControls _cropControls(VideoInfo video) => CropControls(
+    controller: _framing,
+    source: video.frameSize,
+    enabled:
+        _canEdit &&
+        video.frameSize != null &&
+        _viewModel.state.current.previewError == null,
+  );
 
   Size _canvasSize(VideoInfo video) {
     final plan = _exportPlan(video, _selectionMap().duration);
+    if (plan != null) {
+      return Size(plan.width.toDouble(), plan.height.toDouble());
+    }
     final source = video.frameSize;
     final region = source == null
         ? null
-        : _previewCrop?.sourceSize(source) ?? source;
-    if (plan != null && plan.crop == _previewCrop) {
-      return Size(plan.width.toDouble(), plan.height.toDouble());
-    }
+        : _framing.applied?.sourceSize(source) ?? source;
     return region == null
         ? const Size(1920, 1080)
         : Size(region.width.toDouble(), region.height.toDouble());
@@ -1221,6 +1240,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _selectLayer(Caption layer) {
+    _framing.apply();
     _returnToSource();
     if (_tool != null && !_inspecting) _dismissTool();
     _captions.select(layer.id);
@@ -1267,6 +1287,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _finishEditing() {
     if (!_canEdit) return;
+    _framing.apply();
     _returnToSource();
     _captions.endGesture();
     setState(() => _setEditing(false));
@@ -1278,6 +1299,7 @@ class _ClipEditorState extends State<ClipEditor> {
     bool inspect = false,
     bool typeText = false,
   }) {
+    if (tool != null) _framing.apply();
     _textFocus.unfocus();
     _audio.audition(null);
     setState(() {
@@ -1436,7 +1458,7 @@ class _ClipEditorState extends State<ClipEditor> {
       final layers = _visibleLayers;
       final position = _textPosition(_monitorPosition);
       final size = _canvasSize(state.video!);
-      final crop = _previewCrop;
+      final crop = _framing.applied;
       final frame = await _viewModel.capturePausedFrame();
       if (!mounted || _exiting || frame == null) return;
       await WindowsImageClipboard.writePng(
@@ -1462,6 +1484,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _returnToSource();
     _audio.audition(null);
     if (!_canEdit) return;
+    _framing.apply();
     setState(() {
       _setEditing(false);
       _exportOpen = true;
@@ -1492,7 +1515,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _notify(context.l10n.soundMissing);
       return;
     }
-    final crop = _tikTokCrop;
+    final crop = _framing.applied;
     if (_gpuDetectionPending) {
       // GPU detection normally finishes during startup. Wait for it rather
       // than encoding a fast export on the CPU. Choosing Quality ends the
@@ -1518,7 +1541,7 @@ class _ClipEditorState extends State<ClipEditor> {
     // Never apply a post request to a different selection after GPU detection.
     if (submission != null &&
         (!identical(video, selection.video) ||
-            _tikTokCrop != crop ||
+            _framing.applied != crop ||
             state.start != selection.start ||
             state.end != selection.end ||
             state.previewError != null)) {
@@ -1593,6 +1616,11 @@ class _ClipEditorState extends State<ClipEditor> {
             unawaited(_pickVideo()),
         const SingleActivator(LogicalKeyboardKey.space): () =>
             unawaited(_togglePlayback()),
+        if (_framing.editing && _canEdit)
+          const SingleActivator(
+            LogicalKeyboardKey.escape,
+            includeRepeats: false,
+          ): _framing.cancel,
       },
       child: Focus(
         autofocus: true,
@@ -1707,6 +1735,7 @@ class _ClipEditorState extends State<ClipEditor> {
           video,
           (position) => EditingTimeline(
             controller: _captions,
+            crop: _cropControls(video),
             onAdd: _openTool,
             filmstrip: _filmstrip(video, position),
             soundPeaks: _peaks,
@@ -1722,6 +1751,7 @@ class _ClipEditorState extends State<ClipEditor> {
         inspecting: _inspecting,
         palette: _tool == null ? null : _layerTool(video),
         onDismiss: _dismissTool,
+        onCancelCrop: _framing.editing ? _framing.cancel : null,
         onDone: _finishEditing,
       );
     }
@@ -2167,7 +2197,9 @@ class _ClipEditorState extends State<ClipEditor> {
         );
         final size = video.frameSize;
         if (size != null) {
-          final crop = _previewCrop?.sourceSize(size) ?? size;
+          final crop = _framing.editing
+              ? size
+              : _framing.applied?.sourceSize(size) ?? size;
           final scale = math.min(
             constraints.maxWidth / crop.width,
             constraints.maxHeight / crop.height,
@@ -2179,6 +2211,25 @@ class _ClipEditorState extends State<ClipEditor> {
           );
         } else {
           _monitor.layout(960);
+        }
+        if (_framing.editing && size != null) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              _player.buildVideo(),
+              ValueListenableBuilder(
+                valueListenable: _framing.draft,
+                builder: (context, draft, _) => draft == null
+                    ? const SizedBox.shrink()
+                    : CropOverlay(
+                        source: size,
+                        crop: draft,
+                        onChanged: _framing.move,
+                        label: l10n.cropFrame,
+                      ),
+              ),
+            ],
+          );
         }
         final settingsWidth = headingSharesPlaybackRow
             ? headingMaxWidth
@@ -2197,7 +2248,7 @@ class _ClipEditorState extends State<ClipEditor> {
               child: PreviewViewport(
                 available: constraints.biggest,
                 sourceSize: video.frameSize,
-                crop: _previewCrop,
+                crop: _framing.applied,
                 filter: filter,
                 child: _player.buildVideo(),
               ),
@@ -2480,6 +2531,7 @@ class _ClipEditorState extends State<ClipEditor> {
           listenable: _captions,
           builder: (context, _) => TimelineHeader(
             onEdit: _canEdit ? _enterEditing : null,
+            crop: _cropControls(video),
             loading: _captions.loading,
             layerCount: _captions.layers.length,
             trimControls: _trimControls(position),
@@ -2545,10 +2597,6 @@ class _ClipEditorState extends State<ClipEditor> {
       end: state.end,
       profile: _profile,
       tikTokAvailable: client != null,
-      tikTokCrop: _tikTokCrop,
-      onTikTokCropChanged: _canEdit
-          ? (crop) => setState(() => _tikTokCrop = crop)
-          : null,
       onProfileChanged: _canEdit
           ? (profile) => setState(() => _profile = profile)
           : null,

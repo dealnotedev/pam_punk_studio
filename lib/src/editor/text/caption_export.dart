@@ -88,7 +88,7 @@ Future<Uint8List> captionedFrame({
   required List<Caption> layers,
   required Duration position,
   required Size canvasSize,
-  required TikTokCrop? crop,
+  required VideoCrop? crop,
   Map<String, StickerSource> stickers = const {},
 }) async {
   if (layers.isEmpty && crop == null) return frame;
@@ -107,10 +107,8 @@ Future<Uint8List> captionedFrame({
         position,
         canvasSize.aspectRatio,
       );
-      final offset = Offset(
-        -((source.width - target.width) ~/ 2).toDouble(),
-        -((source.height - target.height) ~/ 2).toDouble(),
-      );
+      final origin = crop?.origin(source) ?? (x: 0, y: 0);
+      final offset = Offset(-origin.x.toDouble(), -origin.y.toDouble());
       if (effects == null) {
         canvas.drawImage(image, offset, Paint());
       } else {

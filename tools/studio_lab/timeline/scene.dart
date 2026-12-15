@@ -60,20 +60,21 @@ final class CanvasBox {
     return (x: (x - left) / width, y: (y - top) / height);
   }
 
-  /// Map a canvas point back to the centered display crop before scaling.
+  /// Map a canvas point back to the selected display crop before scaling.
   /// The caller supplies VideoInfo.frameSize, after rotation and SAR correction.
   ({double x, double y})? sourcePoint(
     double x,
     double y,
     ({int width, int height}) source,
-    TikTokCrop crop,
+    VideoCrop crop,
   ) {
     final a = anchor(x, y);
     if (a == null) return null;
     final region = crop.sourceSize(source);
+    final origin = crop.origin(source);
     return (
-      x: (source.width - region.width) / 2 + a.x * region.width,
-      y: (source.height - region.height) / 2 + a.y * region.height,
+      x: origin.x + a.x * region.width,
+      y: origin.y + a.y * region.height,
     );
   }
 
@@ -184,7 +185,7 @@ final class Scene {
   }
 
   final int inUs, outUs;
-  final TikTokCrop? crop;
+  final VideoCrop? crop;
   final List<Layer> layers;
 
   Scene cheer(String group, int atUs) => Scene(inUs, outUs, crop, [
@@ -225,17 +226,29 @@ final class Scene {
     'version': 1,
     'inUs': inUs,
     'outUs': outUs,
-    'crop': crop?.name,
+    'crop': crop?.aspectRatioLabel,
+    if (crop != null) ...{'cropX': crop!.x, 'cropY': crop!.y},
     'layers': layers,
   });
 
   factory Scene.load(String json) {
     final m = jsonDecode(json) as Map<String, dynamic>;
     if (m['version'] != 1) throw const FormatException('Unknown scene version');
+    // The first snapshots used enum names and always centered the crop.
+    final crop = switch (m['crop']) {
+      null => null,
+      'vertical' || '9:16' => VideoCrop.vertical,
+      'square' || '1:1' => VideoCrop.square,
+      '16:9' => VideoCrop.wide,
+      _ => throw const FormatException('Unknown crop'),
+    };
     return Scene(
       m['inUs'],
       m['outUs'],
-      m['crop'] == null ? null : TikTokCrop.values.byName(m['crop']),
+      crop?.positioned(
+        (m['cropX'] as num?)?.toDouble() ?? .5,
+        (m['cropY'] as num?)?.toDouble() ?? .5,
+      ),
       [for (final l in m['layers']) Layer.fromJson(l)],
     );
   }

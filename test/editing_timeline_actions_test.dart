@@ -5,11 +5,13 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
+import 'package:pam_punk_studio/src/editor/crop_controls.dart';
 import 'package:pam_punk_studio/src/editor/editing_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 class _MemoryStore extends CaptionStore {
@@ -26,6 +28,7 @@ class _MemoryStore extends CaptionStore {
 
 void main() {
   late CaptionController controller;
+  late CropController framing;
   final added = <EditorTool>[];
 
   Future<void> show(WidgetTester tester, {double width = 440}) async {
@@ -36,6 +39,8 @@ void main() {
     added.clear();
     controller = CaptionController(store: _MemoryStore());
     addTearDown(controller.dispose);
+    framing = CropController();
+    addTearDown(framing.dispose);
     await controller.open(
       const VideoInfo(
         path: 'clip.mp4',
@@ -52,28 +57,32 @@ void main() {
             alignment: Alignment.bottomCenter,
             child: SizedBox(
               height: 280,
-              child: EditingTimeline(
-                controller: controller,
-                onAdd: added.add,
-                onSelect: (layer) => controller.select(layer.id),
-                onInspect: (_) {},
-                onInspectGroup: () {},
-                onTrim: () {},
-                onSeek: (_) {},
-                onReset: () {},
-                filmstrip: ClipTimeline(
-                  duration: controller.duration,
-                  position: Duration.zero,
-                  start: Duration.zero,
-                  end: controller.duration,
-                  enabled: true,
-                  thumbnails: const [],
-                  onStart: (_) {},
-                  onEnd: (_) {},
+              child: ListenableBuilder(
+                listenable: framing,
+                builder: (context, _) => EditingTimeline(
+                  crop: CropControls(controller: framing, enabled: true),
+                  controller: controller,
+                  onAdd: added.add,
+                  onSelect: (layer) => controller.select(layer.id),
+                  onInspect: (_) {},
+                  onInspectGroup: () {},
+                  onTrim: () {},
                   onSeek: (_) {},
-                  onStep: (_, _) {},
-                  onPreviewStart: () {},
-                  onPreviewEnd: () {},
+                  onReset: () {},
+                  filmstrip: ClipTimeline(
+                    duration: controller.duration,
+                    position: Duration.zero,
+                    start: Duration.zero,
+                    end: controller.duration,
+                    enabled: true,
+                    thumbnails: const [],
+                    onStart: (_) {},
+                    onEnd: (_) {},
+                    onSeek: (_) {},
+                    onStep: (_, _) {},
+                    onPreviewStart: () {},
+                    onPreviewEnd: () {},
+                  ),
                 ),
               ),
             ),
@@ -82,6 +91,43 @@ void main() {
       ),
     );
   }
+
+  testWidgets('the layer timeline can adjust, cancel and recenter a crop', (
+    tester,
+  ) async {
+    await show(tester, width: 1240);
+    final menu = find.byTooltip('Crop video');
+    expect(
+      tester.getCenter(menu).dy,
+      closeTo(tester.getCenter(find.byTooltip('Add layer')).dy, 1),
+    );
+    Future<void> select(String ratio) async {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, ratio));
+      await tester.pumpAndSettle();
+    }
+
+    await select('9:16');
+    final shifted = VideoCrop.vertical.positioned(.8, .5);
+    framing.move(shifted);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(framing.applied, shifted);
+    await select('1:1');
+    await tester.tap(find.byTooltip('Cancel crop (Esc)'));
+    await tester.pumpAndSettle();
+    expect(framing.applied, shifted);
+    await tester.tap(find.byTooltip('Adjust crop'));
+    await tester.pumpAndSettle();
+    expect(framing.draft.value, shifted);
+    await tester.tap(find.text('Center crop'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(framing.applied, VideoCrop.vertical);
+    expect(find.byTooltip('Add layer'), findsOneWidget);
+    expect(added, isEmpty);
+  });
 
   testWidgets(
     'the first timeline control opens all six layer tools by keyboard',
@@ -162,6 +208,7 @@ void main() {
           undo,
           redo,
           find.byTooltip('Duplicate layer'),
+          find.byTooltip('Crop video'),
         ]) {
           expect(button.hitTestable(), findsOneWidget);
         }

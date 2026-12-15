@@ -33,6 +33,7 @@ void main() {
     bool locked = false,
     double scale = 1,
     ExportProfile initialProfile = ExportProfile.discord,
+    VideoCrop? crop,
     VoidCallback? onExport,
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -42,7 +43,6 @@ void main() {
     var open = false;
     var end = _video.duration;
     var profile = initialProfile;
-    TikTokCrop? crop;
     var speed = ExportSpeed.quality;
     await tester.pumpWidget(
       MaterialApp(
@@ -100,10 +100,6 @@ void main() {
                   end: end,
                   profile: profile,
                   tikTokAvailable: configured,
-                  tikTokCrop: crop,
-                  onTikTokCropChanged: locked
-                      ? null
-                      : (choice) => setState(() => crop = choice),
                   onProfileChanged: locked
                       ? null
                       : (choice) => setState(() => profile = choice),
@@ -295,9 +291,10 @@ void main() {
       await tester.tap(tikTok);
       await tester.pumpAndSettle();
       expect(
-        find.text('Video format'),
+        find.text('Post to TikTok'),
         endpoint.isEmpty ? findsNothing : findsOneWidget,
       );
+      expect(find.text('Video format'), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
@@ -354,9 +351,6 @@ void main() {
       closeButton(),
       find.text('Discord · 20 MB'),
       find.text('TikTok'),
-      find.text('Original'),
-      find.text('1:1'),
-      find.text('9:16'),
     ]) {
       expect(target, findsOneWidget);
       expect(
@@ -373,101 +367,66 @@ void main() {
     }
   });
 
-  testWidgets('TikTok formats update the plan and keep the selected trim', (
-    tester,
-  ) async {
-    await load(tester, const Size(1280, 800));
-    await openDrawer(tester);
-    expect(find.text('Original'), findsNothing);
-    await tester.tap(find.text('TikTok'));
-    await tester.pumpAndSettle();
-
-    final profile = find.widgetWithText(ExportToggle, 'TikTok');
-    final formats = find.widgetWithText(ExportToggle, 'Original');
-    expect(find.text('Video format'), findsOneWidget);
-    expect(tester.getRect(formats).left, tester.getRect(profile).left);
-    expect(tester.getSize(formats).width, tester.getSize(profile).width);
-    expect(
-      tester.getRect(formats).top,
-      greaterThan(tester.getRect(profile).bottom),
-    );
-    expect(tester.widget<ExportToggle>(formats).axis, Axis.horizontal);
-    expect(
-      find.descendant(
-        of: find.widgetWithText(ExportCard, 'TikTok'),
-        matching: formats,
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getSemantics(find.text('Original')),
-      isSemantics(isSelected: true),
-    );
-    for (final (label, size) in [
-      ('1:1', '1080 × 1080'),
-      ('9:16', '594 × 1056'),
-      ('Original', '1920 × 1080'),
-    ]) {
-      await tester.tap(find.text(label));
+  testWidgets(
+    'both profiles keep the editor crop and trim without a crop picker',
+    (tester) async {
+      final crop = VideoCrop.vertical.positioned(.8, .5);
+      await load(tester, const Size(1280, 800), crop: crop);
+      await openDrawer(tester);
+      await tester.tap(find.text('Trim'));
       await tester.pumpAndSettle();
-      expect(
-        tester.getSemantics(find.text(label)),
-        isSemantics(isSelected: true),
-      );
-      expect(find.text('H.265 · MP4 · $size · 60 fps'), findsOneWidget);
+
+      void expectEditorFraming() {
+        final summary = tester.widget<ExportPlanSummary>(
+          find.byType(ExportPlanSummary),
+        );
+        expect(summary.plan.crop, crop);
+        expect(find.textContaining('594 × 1056'), findsOneWidget);
+        expect(find.textContaining('00:05.000'), findsOneWidget);
+        for (final label in [
+          'Crop',
+          'Video format',
+          'Original',
+          '1:1',
+          '16:9',
+          '9:16',
+        ]) {
+          expect(find.text(label), findsNothing);
+        }
+      }
+
+      expectEditorFraming();
+      await tester.tap(find.text('TikTok'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('x265 · CRF 14'), findsOneWidget);
-      expect(find.textContaining('03:00.000'), findsOneWidget);
-    }
+      expectEditorFraming();
+      await closeDrawer(tester);
+      await openDrawer(tester);
+      expectEditorFraming();
+      await tester.tap(find.text('Discord · 20 MB'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('< 20 MB'), findsOneWidget);
+      expectEditorFraming();
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-    await tester.tap(find.text('9:16'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Trim'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('00:05.000'), findsOneWidget);
-    expect(find.textContaining('594 × 1056'), findsOneWidget);
-    await tester.tap(find.text('Discord · 20 MB'));
-    await tester.pumpAndSettle();
-    expect(formats, findsNothing);
-    expect(find.textContaining('1920 × 1080'), findsOneWidget);
-    expect(find.textContaining('< 20 MB'), findsOneWidget);
-    await tester.tap(find.text('TikTok'));
-    await tester.pumpAndSettle();
-    await closeDrawer(tester);
-    await openDrawer(tester);
-    expect(
-      tester.getSemantics(find.text('9:16')),
-      isSemantics(isSelected: true),
-    );
-    expect(find.textContaining('594 × 1056'), findsOneWidget);
-    expect(find.textContaining('00:05.000'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('a narrow locked drawer keeps all TikTok formats readable', (
+  testWidgets('a narrow locked drawer shows the cropped output size', (
     tester,
   ) async {
     await load(
       tester,
       const Size(330, 720),
       initialProfile: ExportProfile.tiktok,
+      crop: VideoCrop.square,
       locked: true,
       scale: 2,
     );
     await openDrawer(tester);
-    final formats = find.widgetWithText(ExportToggle, 'Original');
-    expect(tester.widget<ExportToggle>(formats).axis, Axis.vertical);
-    for (final label in ['Original', '1:1', '9:16']) {
-      final option = find.text(label);
-      await tester.ensureVisible(option);
-      await tester.pumpAndSettle();
-      expect(
-        tester.getSemantics(option),
-        isSemantics(isEnabled: false, isSelected: label == 'Original'),
-      );
-    }
-    await tester.tap(find.text('9:16'));
+    final size = find.textContaining('1080 × 1080');
+    await tester.ensureVisible(size);
     await tester.pumpAndSettle();
-    expect(find.textContaining('1920 × 1080'), findsOneWidget);
+    expect(size.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -494,7 +453,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSemantics(discord), isSemantics(isSelected: false));
     expect(tester.getSemantics(tikTok), isSemantics(isSelected: true));
-    expect(find.byType(ExportToggle), findsNWidgets(3));
+    expect(find.byType(ExportToggle), findsNWidgets(2));
     expect(find.text('Export clip'), findsNothing);
     expect(find.text('Post to TikTok'), findsOneWidget);
     expect(find.textContaining('< 20 MB'), findsNothing);

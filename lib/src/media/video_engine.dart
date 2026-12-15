@@ -311,8 +311,10 @@ final class VideoEngine {
     VideoInfo video,
     Duration duration, {
     HevcEncoder encoder = HevcEncoder.x265,
+    VideoCrop? crop,
     bool addedSound = false,
   }) => ExportPlan.forClip(
+    crop: crop,
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
@@ -325,7 +327,7 @@ final class VideoEngine {
     required VideoInfo video,
     required Duration duration,
     HevcEncoder encoder = HevcEncoder.x265,
-    TikTokCrop? crop,
+    VideoCrop? crop,
     bool addedSound = false,
   }) => ExportPlan.forTikTok(
     crop: crop,
@@ -1063,7 +1065,7 @@ final class VideoEngine {
     VideoInfo video,
     HardwareSupport hardware,
   ) => [
-    // Exact centered crops use a planar CPU filter, even with GPU encoding.
+    // Exact crops use a planar CPU filter, even with GPU encoding.
     if (plan.crop == null &&
         plan.encoder == HevcEncoder.nvenc &&
         hardware.decoder == HardwareDecoder.cuda &&
@@ -1358,16 +1360,19 @@ final class VideoEngine {
         'setpts=PTS-STARTPTS+round(STARTPTS*TB*($rate))/(($rate)*TB),'
         'fps=$rate,trim=start=0';
     if (plan.crop case final framing?) {
-      // FFmpeg autorotates before the filter chain. Map the displayed crop
-      // back to samples for anamorphic sources. The default crop origin is
-      // centered. exact=1 keeps odd offsets, such as x=1317 on UHD input.
+      // FFmpeg autorotates before the filter chain. Map both the rectangle
+      // and its origin from display pixels to samples for anamorphic sources.
+      // exact=1 keeps odd offsets, such as x=1317 on UHD input.
       final source = video.frameSize!;
       final crop = framing.sourceSize(source);
+      final origin = framing.origin(source);
       // Hardware decoders can return NV12 with interleaved U and V. Split
       // the planes before an odd horizontal offset can swap the channels.
       return '$timing,format=yuv420p,'
           'crop=w=round(iw*${crop.width}/${source.width}):'
-          'h=round(ih*${crop.height}/${source.height}):exact=1,'
+          'h=round(ih*${crop.height}/${source.height}):'
+          'x=round(iw*${origin.x}/${source.width}):'
+          'y=round(ih*${origin.y}/${source.height}):exact=1,'
           'scale=${plan.width}:${plan.height}:flags=lanczos,setsar=1';
     }
     if (!gpu) return '$timing,${_fitAndPad(plan.width, plan.height)}';

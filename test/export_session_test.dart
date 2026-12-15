@@ -54,12 +54,13 @@ void main() {
     await outputDirectory.delete(recursive: true);
   });
 
-  for (final (crop, dimensions) in [
-    (null, '3840:2160'),
-    (TikTokCrop.vertical, '1206:2144'),
-    (TikTokCrop.square, '2160:2160'),
+  for (final (crop, dimensions, x, y) in [
+    (null, '3840:2160', 0, 0),
+    (VideoCrop.vertical, '1206:2144', 1317, 8),
+    (VideoCrop.square.positioned(.75, .5), '2160:2160', 1260, 0),
+    (VideoCrop.wide, '3840:2160', 0, 0),
   ]) {
-    final name = crop?.name ?? 'original';
+    final name = crop?.aspectRatioLabel ?? 'original';
     for (final (speed, encoder) in [
       ('Quality', HevcEncoder.x265),
       ('Fast', HevcEncoder.nvenc),
@@ -105,6 +106,10 @@ void main() {
             // NV12 chroma must be separated before the odd x offset of 1317
             // used by the vertical crop, even when encoding back to NV12.
             expect(filter, contains('trim=start=0,format=yuv420p,crop='));
+            expect(
+              filter,
+              contains('x=round(iw*$x/3840):y=round(ih*$y/2160):'),
+            );
             expect(
               filter,
               contains('exact=1,scale=$dimensions:flags=lanczos,setsar=1'),

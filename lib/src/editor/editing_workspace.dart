@@ -51,6 +51,7 @@ class EditingWorkspace extends StatefulWidget {
     required this.palette,
     required this.onDismiss,
     required this.onDone,
+    this.onCancelCrop,
   });
 
   final String filename;
@@ -64,6 +65,7 @@ class EditingWorkspace extends StatefulWidget {
   final Widget? palette;
   final VoidCallback onDismiss;
   final VoidCallback onDone;
+  final VoidCallback? onCancelCrop;
 
   @override
   State<EditingWorkspace> createState() => _EditingWorkspaceState();
@@ -136,6 +138,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
   KeyEventResult _historyShortcut(FocusNode node, KeyEvent event) {
     final keys = HardwareKeyboard.instance;
     if (!widget.enabled ||
+        widget.onCancelCrop != null ||
         event is KeyUpEvent ||
         !keys.isControlPressed ||
         keys.isAltPressed ||
@@ -172,7 +175,8 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     bindings: {
       if (widget.enabled)
         const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
-            widget.tool == null ? widget.onDone : widget.onDismiss,
+            widget.onCancelCrop ??
+            (widget.tool == null ? widget.onDone : widget.onDismiss),
     },
     child: FocusScope(
       node: _scope,

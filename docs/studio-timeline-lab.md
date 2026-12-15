@@ -28,11 +28,11 @@ This example uses a group prefix in the layer IDs. Production should save the gr
 
 ## Mapping the canvas
 
-Keep the canvas format in the project. The [current editor](../lib/src/editor/editor.dart#L1165-L1181) applies a TikTok crop only while the export panel is open. Closing that panel during editing would change the canvas under a placed sticker. The [preview viewport](../lib/src/editor/preview_viewport.dart) already centers the cropped video. Put the object painting and hit testing in a clipped sibling above the video and below playback controls. Let taps on empty space reach playback.
+Keep the canvas format in the project. The [current editor](../lib/src/editor/crop_controls.dart) keeps the crop for the open clip across both timelines and export profiles. The [preview viewport](../lib/src/editor/preview_viewport.dart) uses the selected frame position. Put the object painting and hit testing in a clipped sibling above the video and below playback controls. Let taps on empty space reach playback.
 
 | Measured geometry for a 3840 × 2160 source | Result |
 | --- | --- |
-| Exact 9:16 display crop using `TikTokCrop.sourceSize` | 1206 × 2144 at x = 1317 and y = 8 |
+| Centered 9:16 display crop using `VideoCrop.sourceSize` and `VideoCrop.origin` | 1206 × 2144 at x = 1317 and y = 8 |
 | Visible canvas in a 600 × 536 preview | 301.5 × 536 starting at x = 149.25 |
 | Same preview with a square crop | 536 × 536 starting at x = 32 |
 | Full 16:9 image in the same preview | 600 × 337.5 starting at y = 99.25 |

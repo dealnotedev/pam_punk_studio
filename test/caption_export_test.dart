@@ -98,6 +98,40 @@ void main() {
   });
 
   test(
+    'copying an offset crop uses the preview origin at source resolution',
+    () async {
+      final recorder = PictureRecorder();
+      Canvas(recorder)
+        ..drawColor(const Color(0xff000000), BlendMode.src)
+        ..drawRect(
+          const Rect.fromLTWH(332, 8, 198, 352),
+          Paint()..color = const Color(0xff00ff00),
+        );
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(640, 360);
+      final png = (await image.toByteData(format: ImageByteFormat.png))!.buffer
+          .asUint8List();
+      image.dispose();
+      picture.dispose();
+      final bytes = await captionedFrame(
+        frame: png,
+        layers: const [],
+        position: Duration.zero,
+        canvasSize: const Size(360, 640),
+        crop: VideoCrop.vertical.positioned(.75, 1),
+      );
+      final codec = await instantiateImageCodec(bytes);
+      final output = (await codec.getNextFrame()).image;
+      expect((output.width, output.height), (198, 352));
+      final rgba = (await output.toByteData())!;
+      expect(rgba.getUint32(0), 0x00ff00ff);
+      expect(rgba.getUint32(rgba.lengthInBytes - 4), 0x00ff00ff);
+      output.dispose();
+      codec.dispose();
+    },
+  );
+
+  test(
     'the copied frame uses the cropped canvas and paints in layer order',
     () async {
       final recorder = PictureRecorder();
@@ -120,7 +154,7 @@ void main() {
         ],
         position: const Duration(seconds: 2),
         canvasSize: const Size(360, 640),
-        crop: TikTokCrop.vertical,
+        crop: VideoCrop.vertical,
       );
       final codec = await instantiateImageCodec(bytes);
       final output = (await codec.getNextFrame()).image;
@@ -225,6 +259,10 @@ void main() {
   // Opt in after building the Windows runtime. A full ffmpeg on PATH creates
   // the fixture and reads pixels back. Only the app runtime encodes the MP4.
   if (const bool.fromEnvironment('PAM_TEST_CAPTION_EXPORT')) {
+    test(
+      'both profiles retain the chosen edge after SAR and rotation',
+      _verifyCrop,
+    );
     for (final vertical in [false, true]) {
       test(
         'Windows runtime composites PNG streams, vertical=$vertical',
@@ -240,6 +278,102 @@ void main() {
         () => _exerciseRuntime(vertical, effects: true),
         timeout: const Timeout(Duration(minutes: 2)),
       );
+    }
+  }
+}
+
+Future<void> _verifyCrop() async {
+  final dir = await Directory.systemTemp.createTemp('video crop ');
+  addTearDown(() => dir.delete(recursive: true));
+  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
+      .absolute
+      .path;
+  final engine = VideoEngine.withTools(
+    ffmpeg: '$bin/ffmpeg.exe',
+    ffprobe: '$bin/ffprobe.exe',
+    hardware: HardwareSupport.none,
+  );
+  final source = '${dir.path}/source.mp4';
+  final rotated = '${dir.path}/rotated.mp4';
+  // The rightmost 150 samples are white (200 display pixels). After
+  // rotation this band is at the top. A centered crop is entirely black.
+  final fixture = await Process.run('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:s=720x360:r=30:d=0.3,drawbox=x=570:w=150:c=white:t=fill,setsar=4/3',
+    '-c:v',
+    'libx264',
+    source,
+  ]);
+  expect(fixture.exitCode, 0, reason: fixture.stderr.toString());
+  final rotation = await Process.run('ffmpeg', [
+    '-v',
+    'error',
+    '-display_rotation',
+    '90',
+    '-i',
+    source,
+    '-c',
+    'copy',
+    rotated,
+  ]);
+  expect(rotation.exitCode, 0, reason: rotation.stderr.toString());
+  for (final (path, crop, luma) in [
+    (source, VideoCrop.vertical.positioned(1, 1), 235),
+    (rotated, VideoCrop.wide.positioned(0, 0), 235),
+    (rotated, VideoCrop.wide, 16),
+  ]) {
+    final video = await engine.probe(path);
+    expect(
+      video.frameSize,
+      path == source ? (width: 960, height: 360) : (width: 360, height: 960),
+    );
+    for (final plan in [
+      VideoEngine.planExport(video, video.duration, crop: crop)!,
+      VideoEngine.planTikTokExport(
+        video: video,
+        duration: video.duration,
+        crop: crop,
+      )!,
+    ]) {
+      final output = '$path-${plan.isTikTok}-$luma.mp4';
+      await engine
+          .encode(
+            video: video,
+            start: Duration.zero,
+            end: video.duration,
+            outputPath: output,
+            plan: plan,
+          )
+          .result;
+      final info = await engine.probe(output);
+      expect(info.frameSize, (width: plan.width, height: plan.height));
+      final pixels = await Process.run('ffmpeg', [
+        '-v',
+        'error',
+        '-i',
+        output,
+        '-frames:v',
+        '1',
+        '-vf',
+        'extractplanes=y',
+        '-f',
+        'rawvideo',
+        '-',
+      ], stdoutEncoding: null);
+      expect(pixels.exitCode, 0, reason: pixels.stderr.toString());
+      final raw = pixels.stdout as List<int>;
+      expect(raw.length, plan.width * plan.height);
+      for (final index in [
+        0,
+        raw.length ~/ 2 + plan.width ~/ 2,
+        raw.length - 1,
+      ]) {
+        expect(raw[index], closeTo(luma, 10), reason: '$output pixel $index');
+      }
     }
   }
 }
@@ -285,7 +419,7 @@ Future<void> _exerciseRuntime(bool vertical, {bool effects = false}) async {
           frameSize: video.frameSize,
           frameRate: 30000 / 1001,
           hasAudio: true,
-          crop: TikTokCrop.vertical,
+          crop: VideoCrop.vertical,
           encoder: encoder,
         )!
       : _plan;

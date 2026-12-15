@@ -23,13 +23,14 @@ enum ExportProfile {
     VideoInfo video,
     Duration duration,
     HevcEncoder encoder, {
-    TikTokCrop? crop,
+    VideoCrop? crop,
     bool addedSound = false,
   }) => switch (this) {
     discord => VideoEngine.planExport(
       video,
       duration,
       encoder: encoder,
+      crop: crop,
       addedSound: addedSound,
     ),
     tiktok => VideoEngine.planTikTokExport(
@@ -75,8 +76,6 @@ class ExportDrawer extends StatelessWidget {
     required this.profile,
     required this.tikTokAvailable,
     required this.onProfileChanged,
-    this.tikTokCrop,
-    this.onTikTokCropChanged,
     required this.onClose,
     required this.child,
   });
@@ -88,10 +87,6 @@ class ExportDrawer extends StatelessWidget {
   final ExportProfile profile;
   final bool tikTokAvailable;
   final ValueChanged<ExportProfile>? onProfileChanged;
-
-  /// A null crop keeps the original aspect ratio.
-  final TikTokCrop? tikTokCrop;
-  final ValueChanged<TikTokCrop?>? onTikTokCropChanged;
   final VoidCallback? onClose;
   final Widget child;
 
@@ -192,12 +187,6 @@ class ExportDrawer extends StatelessWidget {
           Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
           const SizedBox(height: 8),
           _profileToggle(context),
-          if (tikTokAvailable && profile == ExportProfile.tiktok) ...[
-            const SizedBox(height: 12),
-            Text(l10n.exportVideoFormat, style: theme.textTheme.labelLarge),
-            const SizedBox(height: 8),
-            _formatToggle(context),
-          ],
         ],
       ),
     );
@@ -276,36 +265,6 @@ class ExportDrawer extends StatelessWidget {
               : () => changeProfile(ExportProfile.tiktok),
         ),
       ],
-    );
-  }
-
-  Widget _formatToggle(BuildContext context) {
-    final l10n = context.l10n;
-    final changeCrop = onTikTokCropChanged;
-    const options = [
-      (null, PunkGlyph.frameOriginal),
-      (TikTokCrop.square, PunkGlyph.frameSquare),
-      (TikTokCrop.vertical, PunkGlyph.frameVertical),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final minWidth = MediaQuery.textScalerOf(context).scale(82);
-        final stacked = constraints.maxWidth < options.length * minWidth;
-        return ExportToggle(
-          label: l10n.exportVideoFormat,
-          axis: stacked ? Axis.vertical : Axis.horizontal,
-          options: [
-            for (final (crop, icon) in options)
-              ExportToggleOption(
-                selected: tikTokCrop == crop,
-                dense: !stacked,
-                icon: icon,
-                label: crop?.aspectRatioLabel ?? l10n.exportOriginal,
-                onTap: changeCrop == null ? null : () => changeCrop(crop),
-              ),
-          ],
-        );
-      },
     );
   }
 }

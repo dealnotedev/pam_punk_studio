@@ -17,7 +17,7 @@ class PreviewViewport extends StatelessWidget {
 
   final Size available;
   final ({int width, int height})? sourceSize;
-  final TikTokCrop? crop;
+  final VideoCrop? crop;
   final Widget child;
   final Widget Function(Widget)? filter;
 
@@ -25,6 +25,7 @@ class PreviewViewport extends StatelessWidget {
   Widget build(BuildContext context) {
     var viewport = available;
     var frame = available;
+    var alignment = Alignment.center;
     final source = sourceSize;
     final mode = crop;
     if (source != null && (mode != null || filter != null)) {
@@ -36,12 +37,22 @@ class PreviewViewport extends StatelessWidget {
         );
         viewport = Size(region.width * scale, region.height * scale);
         frame = Size(source.width * scale, source.height * scale);
+        if (mode != null) {
+          final origin = mode.origin(source);
+          double align(int start, int margin) =>
+              margin == 0 ? 0 : 2 * start / margin - 1;
+          alignment = Alignment(
+            align(origin.x, source.width - region.width),
+            align(origin.y, source.height - region.height),
+          );
+        }
       }
     }
 
     // Filter the crop, excluding letterboxing and the hidden source margins.
     final clipped = ClipRect(
       child: OverflowBox(
+        alignment: alignment,
         minWidth: frame.width,
         maxWidth: frame.width,
         minHeight: frame.height,

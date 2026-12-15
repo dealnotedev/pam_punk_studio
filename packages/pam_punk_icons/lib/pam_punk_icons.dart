@@ -41,6 +41,7 @@ enum PunkGlyph {
   frameOriginal,
   frameSquare,
   frameVertical,
+  frameWide,
   friends,
   fun,
   glitch,
@@ -528,6 +529,8 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.beveledBox(4, 4, 20, 20, 2.5);
     case PunkGlyph.frameVertical:
       draw.beveledBox(6.5, 2.5, 17.5, 21.5, 2.5);
+    case PunkGlyph.frameWide:
+      draw.beveledBox(2.5, 6.5, 21.5, 17.5, 2.5);
     case PunkGlyph.friends:
       draw.person();
       draw.line([(15.5, 4), (17, 4), (19, 6), (19, 9), (17, 11), (15.5, 11)]);

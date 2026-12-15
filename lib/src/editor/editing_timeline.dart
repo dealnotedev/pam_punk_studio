@@ -8,6 +8,7 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import 'clip_timeline.dart';
+import 'crop_controls.dart';
 import 'editing_workspace.dart';
 import 'group_actions.dart';
 import 'text/caption.dart';
@@ -30,11 +31,13 @@ class EditingTimeline extends StatefulWidget {
     required this.onTrim,
     required this.onReset,
     required this.onSeek,
+    this.crop,
     this.soundPeaks,
   });
 
   final CaptionController controller;
   final ClipTimeline filmstrip;
+  final CropControls? crop;
   final ValueChanged<EditorTool> onAdd;
   final ValueChanged<Caption> onSelect;
   final ValueChanged<Caption> onInspect;
@@ -184,6 +187,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
   }
 
   Widget _actions(BuildContext context) {
+    final framing = widget.crop;
+    if (framing != null && framing.editing) return framing;
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final selected = _controller.selected;
@@ -206,17 +211,21 @@ class _EditingTimelineState extends State<EditingTimeline> {
                 .scale(13)
                 .clamp(13.0, double.infinity) /
             13;
-        final tight = box.maxWidth < 540;
-        final compact = box.maxWidth < 760 * scale;
-        final showTrim = box.maxWidth >= 1060 * scale;
+        final tight = box.maxWidth < 610 * scale;
+        final compact = box.maxWidth < 866 * scale;
+        final showTrim = box.maxWidth >= 1180 * scale;
         final shortCount =
             tight && _checked.isEmpty && selected?.groupId != null;
         return Row(
-          spacing: tight ? 2 : 6,
+          spacing: box.maxWidth < 420
+              ? 0
+              : tight
+              ? 2
+              : 6,
           children: [
             SizedBox(
               width: shortCount
-                  ? 64
+                  ? 58
                   : compact
                   ? 124
                   : CaptionTimeline.labelWidth - 6,
@@ -240,7 +249,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
             ),
             if (_checked.isNotEmpty || selected?.groupId != null)
               ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: tight ? 96 : 178),
+                constraints: BoxConstraints(maxWidth: tight ? 86 : 178),
                 child: GroupActions(
                   controller: _controller,
                   checked: _checked,
@@ -290,6 +299,15 @@ class _EditingTimelineState extends State<EditingTimeline> {
                     color: theme.textColorSecondary,
                   ),
                 ),
+              ),
+            if (framing != null)
+              SizedBox(
+                width: tight
+                    ? 34
+                    : compact
+                    ? 104 * scale
+                    : 148 * scale,
+                child: framing,
               ),
             history(
               PunkGlyph.undo,

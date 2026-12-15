@@ -13,7 +13,7 @@ void check(bool pass, String message) {
 void main() {
   const source = (width: 3840, height: 2160);
   const at = 1729003;
-  final original = Scene(at, at + 2000000, TikTokCrop.vertical, []);
+  final original = Scene(at, at + 2000000, VideoCrop.vertical, []);
   final inserted = original.cheer('one', at);
   final changed = inserted.replace(
     inserted.layers.last.edit(content: 'NEW PLAN', x: .65, y: .3, aspect: 4),
@@ -43,7 +43,7 @@ void main() {
     // Expected.
   }
 
-  ExportPlan plan(TikTokCrop? crop, double fps) => ExportPlan.forTikTok(
+  ExportPlan plan(VideoCrop? crop, double fps) => ExportPlan.forTikTok(
     duration: const Duration(seconds: 2),
     frameSize: source,
     frameRate: fps,
@@ -63,16 +63,23 @@ void main() {
   );
   check(canvas.anchor(149.24, 268) == null, 'Outside vertical viewport');
   check(
-    canvas.sourcePoint(149.25, 0, source, TikTokCrop.vertical) ==
+    canvas.sourcePoint(149.25, 0, source, VideoCrop.vertical) ==
         (x: 1317.0, y: 8.0),
     'Odd crop offset',
+  );
+  final shifted = VideoCrop.vertical.positioned(.25, 1);
+  final moved = Scene(at, at + 2000000, shifted, []);
+  check(Scene.load(moved.save()).crop == shifted, 'Save crop position');
+  check(
+    canvas.sourcePoint(149.25, 0, source, shifted) == (x: 659.0, y: 16.0),
+    'Offset crop maps to rounded display pixels',
   );
   final wide = CanvasBox.fit(plan(null, 60), 600, 536);
   check(
     wide.height == 337.5 && wide.anchor(300, 90) == null,
     'Widescreen letterbox',
   );
-  final square = CanvasBox.fit(plan(TikTokCrop.square, 60), 600, 536);
+  final square = CanvasBox.fit(plan(VideoCrop.square, 60), 600, 536);
   check(square.left == 32 && square.width == 536, 'Square 1:1 crop');
   final grid = FrameGrid(vertical.frameRateArgument);
   final sampler = Sampler(inserted, canvas, grid);

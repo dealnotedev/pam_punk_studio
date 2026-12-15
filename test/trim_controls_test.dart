@@ -2,10 +2,61 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/editor/crop_controls.dart';
 import 'package:pam_punk_studio/src/editor/timeline_header.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
+  testWidgets('the simple timeline applies a crop and restores Original', (
+    tester,
+  ) async {
+    final framing = CropController();
+    addTearDown(framing.dispose);
+    await tester.pumpWidget(
+      _host(
+        ListenableBuilder(
+          listenable: framing,
+          builder: (context, _) => TimelineHeader(
+            crop: CropControls(controller: framing, enabled: true),
+            onEdit: () {},
+            loading: false,
+            layerCount: 8,
+            trimControls: const TrimControls(
+              onSetStart: null,
+              onSetEnd: null,
+              onReset: null,
+            ),
+          ),
+        ),
+        maxWidth: 760,
+      ),
+    );
+    final menu = find.byTooltip('Crop video');
+    expect(
+      tester.getCenter(menu).dy,
+      closeTo(tester.getCenter(find.text('Timeline')).dy, 1),
+    );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    for (final label in ['Original', '1:1', '16:9', '9:16']) {
+      expect(find.widgetWithText(MenuItemButton, label), findsOneWidget);
+    }
+    await tester.tap(find.widgetWithText(MenuItemButton, '16:9'));
+    await tester.pumpAndSettle();
+    expect(framing.applied, isNull);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(framing.applied, VideoCrop.wide);
+    expect(find.text('8 layers'), findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Original'));
+    await tester.pumpAndSettle();
+    expect(framing.applied, isNull);
+    expect(find.text('Apply'), findsNothing);
+  });
+
   testWidgets(
     'Edit video stays beside the timeline controls in a narrow window',
     (tester) async {
