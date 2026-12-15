@@ -28,9 +28,9 @@ Choose **Export** in the editor’s top toolbar to open the panel on the right. 
 
 *The screenshots show selected frames from Hunt: Showdown recordings. Folder paths are anonymized. The tool screenshots below show the earlier side-panel layout.*
 
-### Edit video in full screen
+### Edit video in the current window
 
-Choose **Edit video** above the preview to enter full screen on Windows. The gallery and export panel disappear. Choose **Done** to return to the same clip or **Export** to leave full screen and open export settings. **Esc** closes the current tool first. With no tool open, **Esc** finishes editing.
+Choose **Edit video** above the preview to use the entire workspace below the title bar. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible. Choose **Done** to return to the same clip or **Export** to open export settings. **Esc** closes the current tool first. With no tool open, **Esc** finishes editing.
 
 - **Add a layer.** Move the playhead to the insertion point. Click **Text** to start typing immediately, or open a library such as **Stickers** and click a tile. The new layer’s settings open automatically. Drag the title bar of a library or its settings to uncover the video. In narrow windows the tools appear under **Add layer**.
 - **Edit an existing layer.** Each layer has its own timeline row, even when several overlap. Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration.
@@ -115,9 +115,9 @@ Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen
 | Move between suggestions, select a tag or close the list | Up or Down, Enter or Esc |
 | Play or pause the selection | Space |
 | Toggle bold or italic while typing a text layer | Ctrl+B or Ctrl+I |
-| Undo a layer or group edit in full screen, outside a text field | Ctrl+Z |
+| Undo a layer or group edit outside a text field | Ctrl+Z |
 | Redo a layer or group edit | Ctrl+Y or Ctrl+Shift+Z |
-| Cancel a layer drag, close the active tool or leave full screen | Esc |
+| Cancel a layer drag, close the active tool or finish editing | Esc |
 | Move a focused group, layer or layer edge by one frame | Left or Right |
 | Focus a timeline marker | Tab |
 | Move the focused marker by one frame | Left or Right |

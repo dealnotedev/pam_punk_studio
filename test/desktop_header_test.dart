@@ -14,39 +14,6 @@ import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'punk_glyph_finder.dart';
 
 void main() {
-  testWidgets(
-    'entering and leaving full screen restores the window and title bar',
-    (tester) async {
-      const channel = MethodChannel('window_manager');
-      final messenger = tester.binding.defaultBinaryMessenger;
-      final calls = <bool>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'setFullScreen') {
-          calls.add(call.arguments['isFullScreen'] as bool);
-        }
-        return false;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      const home = SizedBox.expand();
-      await tester.pumpWidget(
-        PamPunkStudioApp(
-          settings: AppSettings.inMemory(),
-          customFrame: true,
-          home: home,
-        ),
-      );
-      await tester.pumpAndSettle();
-      final context = tester.element(find.byWidget(home));
-      DesktopFrame.setFullScreen(context, true);
-      await tester.pumpAndSettle();
-      expect(find.byType(DesktopHeader), findsNothing);
-      DesktopFrame.setFullScreen(context, false);
-      await tester.pumpAndSettle();
-      expect(find.byType(DesktopHeader), findsOneWidget);
-      expect(calls, [true, false]);
-    },
-  );
-
   testWidgets('the title bar cycles system, light and dark themes', (
     tester,
   ) async {

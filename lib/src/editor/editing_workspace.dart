@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -46,6 +47,7 @@ class EditingWorkspace extends StatefulWidget {
     required this.controller,
     required this.enabled,
     required this.preview,
+    required this.previewAspectRatio,
     required this.timeline,
     required this.tool,
     required this.inspecting,
@@ -60,6 +62,7 @@ class EditingWorkspace extends StatefulWidget {
   final CaptionController controller;
   final bool enabled;
   final Widget preview;
+  final double previewAspectRatio;
   final Widget timeline;
   final EditorTool? tool;
   final bool inspecting;
@@ -157,12 +160,12 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
           spacing: compact ? 4 : 8,
           children: [
             if (compact)
-              action(PunkGlyph.exitFullscreen, l10n.editExit, widget.onDone)
+              action(PunkGlyph.check, l10n.editExit, widget.onDone)
             else
               CustomButton(
                 text: l10n.editDone,
                 tooltip: l10n.editExit,
-                prefixIcon: PunkGlyph.exitFullscreen,
+                prefixIcon: PunkGlyph.check,
                 style: CustomButtonStyle.secondary,
                 onTap: enabled ? widget.onDone : null,
               ),
@@ -316,6 +319,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
               cursor: SystemMouseCursors.resizeUpDown,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
                 onVerticalDragUpdate: (event) => setState(() {
                   final current = (_timelineHeight ?? tracks).clamp(min, max);
                   _timelineHeight = (current - event.delta.dy).clamp(min, max);
@@ -353,15 +357,15 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     final tool = widget.tool!;
     final trim = tool == EditorTool.trim;
     final inspect = widget.inspecting;
-    // Leave the playback controls accessible above the floating inspector.
-    final top = inspect && previewHeight >= 390 ? 46.0 : 8.0;
+    // Fit libraries beside the frame when the preview has room on the right.
+    final margin =
+        (space.width - previewHeight * widget.previewAspectRatio) / 2;
+    final top = previewHeight >= 390 ? 46.0 : 8.0;
     final width = math.min(
       space.width,
-      trim
-          ? 612.0
-          : inspect
+      inspect
           ? (space.width * .21).clamp(344.0, 392.0)
-          : 664.0,
+          : (margin - 16).clamp(384.0, trim ? 612.0 : 664.0),
     );
     final height = math.min(
       space.height,
@@ -372,7 +376,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     final initial = inspect ? _inspector : _library;
     Offset clamp(Offset value) =>
         Offset(value.dx.clamp(0, dx), value.dy.clamp(0, dy));
-    final origin = clamp(initial ?? Offset(inspect ? 8 : dx / 2, top));
+    final origin = clamp(initial ?? Offset(inspect ? 8 : dx - 8, top));
     final l10n = context.l10n;
     final title = inspect && tool == EditorTool.fun
         ? widget.controller.selected?.groupName ?? l10n.layerGroupEdit
@@ -407,6 +411,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
                         cursor: SystemMouseCursors.move,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
+                          dragStartBehavior: DragStartBehavior.down,
                           onPanUpdate: (event) => setState(() {
                             final current = inspect ? _inspector : _library;
                             final next = clamp(

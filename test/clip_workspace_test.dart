@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/app_settings.dart';
+import 'package:pam_punk_studio/src/app/desktop_header.dart';
+import 'package:pam_punk_studio/src/app/pam_punk_studio_app.dart';
 import 'package:pam_punk_studio/src/app/ui/workspace_toolbar.dart';
 import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
@@ -15,7 +18,7 @@ import 'punk_glyph_finder.dart';
 
 void main() {
   testWidgets(
-    'full-screen editing keeps the clip mounted and restores the gallery',
+    'editing fills the area below the title bar and restores the gallery',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1400, 740);
@@ -23,8 +26,18 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       final editing = ValueNotifier(false);
       addTearDown(editing.dispose);
+      const channel = MethodChannel('window_manager');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final windowCalls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        windowCalls.add(call.method);
+        return false;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(
-        MaterialApp(
+        PamPunkStudioApp(
+          settings: AppSettings.inMemory(),
+          customFrame: true,
           home: Scaffold(
             body: ValueListenableBuilder(
               valueListenable: editing,
@@ -44,6 +57,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       final player = find.byKey(const ValueKey('player'));
+      final header = find.byType(DesktopHeader);
+      final titleBar = tester.getRect(header);
+      windowCalls.clear();
       final element = tester.element(player);
       final gallery = tester.element(find.text('Gallery'));
       expect(find.text('Split'), findsOneWidget);
@@ -54,11 +70,17 @@ void main() {
       expect(find.text('Gallery'), findsNothing);
       expect(find.text('Export'), findsNothing);
       expect(find.text('Full'), findsOneWidget);
-      expect(tester.getSize(player), const Size(1400, 740));
+      expect(tester.getRect(header), titleBar);
+      expect(
+        tester.getRect(player),
+        Rect.fromLTRB(0, titleBar.bottom, 1400, 740),
+      );
       expect(tester.element(player), same(element));
 
       editing.value = false;
       await tester.pumpAndSettle();
+      expect(tester.getRect(header), titleBar);
+      expect(windowCalls, isEmpty);
       expect(tester.element(find.text('Gallery')), same(gallery));
       expect(find.text('Export'), findsOneWidget);
       expect(tester.element(player), same(element));

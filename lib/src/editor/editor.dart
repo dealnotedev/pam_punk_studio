@@ -14,7 +14,6 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/app_settings.dart';
-import '../app/desktop_header.dart';
 import '../app/preview_quality.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
@@ -1243,7 +1242,6 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _setEditing(bool editing) {
     if (_editing == editing) return;
-    DesktopFrame.setFullScreen(context, editing);
     _editing = editing;
     _exportOpen = false;
     _toolRequest++;
@@ -1716,6 +1714,7 @@ class _ClipEditorState extends State<ClipEditor> {
         controller: _captions,
         enabled: _canEdit,
         preview: _playerPane(video),
+        previewAspectRatio: _canvasSize(video).aspectRatio,
         timeline: _positionBuilder(
           video,
           (position) => EditingTimeline(
@@ -1999,7 +1998,7 @@ class _ClipEditorState extends State<ClipEditor> {
               final enabled = _canEdit && !_captions.loading;
               final hint = _captions.loading
                   ? l10n.captionLoading
-                  : l10n.editFullScreen;
+                  : l10n.editVideo;
               if (compactTools) {
                 return RippleIcon(
                   size: 19,

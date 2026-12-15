@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -89,6 +91,7 @@ void main() {
                     tool: writing ? EditorTool.text : null,
                     inspecting: writing,
                     preview: const SizedBox.expand(),
+                    previewAspectRatio: 16 / 9,
                     timeline: const SizedBox.expand(),
                     palette: writing
                         ? CaptionDrawer(
@@ -237,7 +240,13 @@ void main() {
                 enabled: true,
                 tool: tool,
                 inspecting: false,
-                preview: const SizedBox.expand(),
+                previewAspectRatio: 9 / 16,
+                preview: const Center(
+                  child: AspectRatio(
+                    key: ValueKey('portrait'),
+                    aspectRatio: 9 / 16,
+                  ),
+                ),
                 timeline: const SizedBox.expand(key: ValueKey('timeline')),
                 palette: tool == null ? null : const Text('Library'),
                 onAdd: (next) => update(() => tool = next),
@@ -259,14 +268,22 @@ void main() {
       final timeline = find.byKey(const ValueKey('timeline'));
       final height = tester.getSize(timeline).height;
       final handle = find.byTooltip('Drag to move');
+      final portrait = tester.getRect(find.byKey(const ValueKey('portrait')));
+      expect(tester.getRect(handle).left, greaterThan(portrait.right));
       final start = tester.getCenter(handle);
-      await tester.drag(handle, const Offset(130, 0));
+      await tester.drag(handle, const Offset(-130, 0));
       await tester.pumpAndSettle();
-      expect(tester.getCenter(handle).dx, greaterThan(start.dx + 90));
+      expect(tester.getCenter(handle).dx, lessThan(start.dx - 90));
       expect(tester.getSize(timeline).height, height);
-      await tester.drag(divider, const Offset(0, -86));
+      // A fast mouse drag can arrive as a single movement between down and up.
+      final mouse = await tester.startGesture(
+        tester.getCenter(divider),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(0, -86));
+      await mouse.up();
       await tester.pumpAndSettle();
-      expect(tester.getSize(timeline).height, greaterThan(height + 46));
+      expect(tester.getSize(timeline).height, closeTo(height + 86, 0.01));
       await tester.tap(divider);
       await tester.pump(const Duration(milliseconds: 90));
       await tester.tap(divider);
