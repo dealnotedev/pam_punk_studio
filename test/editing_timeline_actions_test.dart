@@ -106,7 +106,7 @@ void main() {
     final strip = find.byType(ClipTimeline);
     expect(find.text('No layers'), findsNothing);
     expect(find.text('Timeline'), findsNothing);
-    expect(find.text('Drop an image or sound here'), findsOneWidget);
+    expect(find.text('Drop an image or sound here'), findsNothing);
     final start = tester.getCenter(add);
     final clock = tester.getCenter(playhead);
     final filmstrip = tester.getRect(strip);

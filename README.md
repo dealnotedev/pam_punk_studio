@@ -67,7 +67,7 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 ![The sticker collection, preview handles and selected interval in Pam Punk Studio](docs/images/editor-stickers.png)
 
 - Choose **+ → Stickers** and click one of the 16 original designs. Four animate in a loop. Hover over a moving sticker to preview it. Click its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
-- Choose **Import** or drop a PNG, JPEG, WebP or GIF onto an open recording. Find it again under **Imported**. Animated images repeat throughout the selected interval, keeping their frame delays when you seek, trim or export.
+- Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images repeat throughout the selected interval, keeping their frame delays when you seek, trim or export.
 - Drag a sticker on the paused video, resize it from the corner or turn it with the top handle. **Position** includes horizontal and vertical flips and opacity. Use the same timing strip, layer order, motion presets and undo history as text.
 
 Imports are limited to 16 MiB per file. Small animations work best. A sequence can contain up to 180 frames and 32 million decoded pixels across those frames. The editor keeps up to 64 million decoded pixels of imported artwork per open recording.
@@ -99,7 +99,7 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 ![The mixer and a selected waveform below the clip timeline](docs/images/editor-sounds.png)
 
-- Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Import an MP3 or WAV with **Import** or drag it onto an open clip.
+- Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file.
 - Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
 - Set **Volume**, **Fade in** and **Fade out**. **Ducking** lowers the original soundtrack while the cue plays. A 70% setting leaves 30% of the original level. **Mute sound** keeps the layer for later. **Preview sound** plays its interval with the other layers.
 

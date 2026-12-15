@@ -169,7 +169,6 @@ class _ClipEditorState extends State<ClipEditor> {
         )
         ..addListener(_followSelection)
         ..addListener(_timingChanged);
-  static const _stickerExtensions = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
   bool _importing = false;
   final _textFocus = FocusNode();
   bool _editing = false;
@@ -766,7 +765,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  Future<void> _addSticker({String? id, File? file}) async {
+  Future<void> _addSticker({String? id}) async {
     if (!_canEdit || !_captions.ready) return;
     final video = _draftSource;
     final missing = _captions.layers.where(_missingSticker).toList();
@@ -777,19 +776,16 @@ class _ClipEditorState extends State<ClipEditor> {
       if (id != null) {
         source = await _stickers.load(id);
       } else {
-        if (file == null) {
-          final selected = await openFile(
-            acceptedTypeGroups: [
-              XTypeGroup(
-                label: l10n.stickerTitle,
-                extensions: _stickerExtensions,
-              ),
-            ],
-          );
-          if (selected == null || !mounted || _exiting) return;
-          file = File(selected.path);
-        }
-        source = await _stickers.importFile(file);
+        final selected = await openFile(
+          acceptedTypeGroups: [
+            XTypeGroup(
+              label: l10n.stickerTitle,
+              extensions: const ['png', 'jpg', 'jpeg', 'gif', 'webp'],
+            ),
+          ],
+        );
+        if (selected == null || !mounted || _exiting) return;
+        source = await _stickers.importFile(File(selected.path));
       }
     } catch (error) {
       if (mounted && !_exiting) {
@@ -820,8 +816,6 @@ class _ClipEditorState extends State<ClipEditor> {
     _showTool(EditorTool.stickers, inspect: true);
     unawaited(_updateLibrary(_stickers.recordUse(source.id)));
   }
-
-  static const _soundExtensions = ['mp3', 'wav'];
 
   Future<void> _openAudio() => _openingAudio ??= _readAudio();
 
@@ -858,7 +852,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  Future<void> _importSound({File? file}) async {
+  Future<void> _importSound() async {
     if (!_canEdit || !_captions.ready) return;
     final video = _draftSource;
     final l10n = context.l10n;
@@ -869,18 +863,15 @@ class _ClipEditorState extends State<ClipEditor> {
     setState(() => _importing = true);
     late final SoundSource sound;
     try {
-      if (file == null) {
-        final chosen = await openFile(
-          acceptedTypeGroups: [
-            XTypeGroup(label: l10n.soundTitle, extensions: _soundExtensions),
-          ],
-        );
-        if (chosen == null || !mounted || _exiting) return;
-        file = File(chosen.path);
-      }
+      final chosen = await openFile(
+        acceptedTypeGroups: [
+          XTypeGroup(label: l10n.soundTitle, extensions: const ['mp3', 'wav']),
+        ],
+      );
+      if (chosen == null || !mounted || _exiting) return;
       await _openAudio();
       if (!mounted || _exiting) return;
-      sound = await _sounds!.importFile(file);
+      sound = await _sounds!.importFile(File(chosen.path));
     } catch (error) {
       if (mounted && !_exiting) {
         _notify(switch (error) {
@@ -1634,23 +1625,6 @@ class _ClipEditorState extends State<ClipEditor> {
             onDragDone: (details) {
               setState(() => _dragging = false);
               if (_busy) return;
-              if (video != null &&
-                  _captions.ready &&
-                  details.files.length == 1) {
-                final file = details.files.single;
-                if (_soundExtensions.contains(
-                  file.name.split('.').last.toLowerCase(),
-                )) {
-                  unawaited(_importSound(file: File(file.path)));
-                  return;
-                }
-                if (_stickerExtensions.contains(
-                  file.name.split('.').last.toLowerCase(),
-                )) {
-                  unawaited(_addSticker(file: File(file.path)));
-                  return;
-                }
-              }
               final file = details.files
                   .where((file) => HighlightsGallery.accepts(file.path))
                   .firstOrNull;
@@ -2680,9 +2654,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
                 const SizedBox(height: 9),
                 Text(
-                  _canEdit
-                      ? context.l10n.dropMediaHere
-                      : context.l10n.dropVideoHere,
+                  context.l10n.dropVideoHere,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ],

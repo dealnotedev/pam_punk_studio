@@ -149,32 +149,24 @@ class _EditingTimelineState extends State<EditingTimeline> {
           ),
           divider,
           video!,
-          divider,
-          Expanded(
-            child: _controller.layers.isEmpty
-                ? Center(
-                    child: Text(
-                      context.l10n.editEmpty,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.textColorSecondary,
-                      ),
-                    ),
-                  )
-                : CaptionTimeline(
-                    controller: _controller,
-                    duration: _clip.duration,
-                    position: _clip.position,
-                    frameRate: _clip.frameRate,
-                    enabled: _clip.enabled,
-                    onSeek: widget.onSeek,
-                    onSelect: widget.onSelect,
-                    onInspect: widget.onInspect,
-                    checked: _checked,
-                    onCheck: _check,
-                    soundPeaks: widget.soundPeaks,
-                  ),
-          ),
+          if (_controller.layers.isNotEmpty) ...[
+            divider,
+            Expanded(
+              child: CaptionTimeline(
+                controller: _controller,
+                duration: _clip.duration,
+                position: _clip.position,
+                frameRate: _clip.frameRate,
+                enabled: _clip.enabled,
+                onSeek: widget.onSeek,
+                onSelect: widget.onSelect,
+                onInspect: widget.onInspect,
+                checked: _checked,
+                onCheck: _check,
+                soundPeaks: widget.soundPeaks,
+              ),
+            ),
+          ],
         ],
       ),
     );
