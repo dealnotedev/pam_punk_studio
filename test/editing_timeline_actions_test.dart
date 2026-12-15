@@ -97,29 +97,39 @@ void main() {
     );
   }
 
-  testWidgets('Add layer and Playhead stay aligned as layers appear', (
+  testWidgets('the playhead beside the filmstrip opens precise timing', (
     tester,
   ) async {
     await show(tester, width: 1240);
     final add = find.text('Add layer');
-    final playhead = find.text('Playhead');
-    final video = find.text('Video');
-    final trim = find.text('Trim');
+    final playhead = find.text('00:00.000');
+    final strip = find.byType(ClipTimeline);
     expect(find.text('No layers'), findsNothing);
     expect(find.text('Timeline'), findsNothing);
     expect(find.text('Drop an image or sound here'), findsOneWidget);
     final start = tester.getCenter(add);
     final clock = tester.getCenter(playhead);
-    expect(clock.dx, greaterThan(start.dx));
-    expect(clock.dy, closeTo(start.dy, 1));
-    expect(tester.getCenter(find.text('00:00.000')).dy, closeTo(clock.dy, 1));
-    expect(tester.getCenter(trim).dy, closeTo(tester.getCenter(video).dy, 1));
+    final filmstrip = tester.getRect(strip);
+    for (final width in [416.0, 1240.0]) {
+      tester.view.physicalSize = Size(width, 620);
+      await tester.pumpAndSettle();
+      expect(find.text('Video'), findsNothing);
+      expect(find.text('Trim'), findsNothing);
+      expect(playhead, findsOneWidget);
+      final bounds = tester.getRect(strip);
+      expect(tester.getRect(playhead).right, lessThan(bounds.left));
+      expect(
+        tester.getCenter(playhead).dy,
+        inInclusiveRange(bounds.top, bounds.bottom),
+      );
+      await tester.tap(playhead);
+      await tester.pumpAndSettle();
+    }
+    expect(trims, 2);
     expect(
-      tester.getRect(trim).right,
-      lessThan(tester.getRect(find.byType(ClipTimeline)).left),
+      find.byTooltip('Edit start, playhead and end times'),
+      findsOneWidget,
     );
-    await tester.tap(trim);
-    expect(trims, 1);
     await tester.tap(add);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(MenuItemButton, 'Text'));
@@ -135,6 +145,7 @@ void main() {
     expect(find.text('1'), findsOneWidget);
     expect(tester.getCenter(add), start);
     expect(tester.getCenter(playhead), clock);
+    expect(tester.getRect(strip), filmstrip);
     await controller.flush();
   });
 
@@ -232,7 +243,7 @@ void main() {
       ]) {
         expect(find.text(label), findsOneWidget);
       }
-      expect(find.byTooltip('Trim clip'), findsOneWidget);
+      expect(find.text('Trim clip'), findsNothing);
       expect(added, isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();

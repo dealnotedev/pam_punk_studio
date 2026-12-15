@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
-import '../app/ui/buttons.dart';
 import '../app/ui/menu.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
@@ -118,19 +117,18 @@ class _EditingTimelineState extends State<EditingTimeline> {
             .clamp(13.0, double.infinity) /
         13;
     // Reserve the right-hand controls before deciding how much text fits.
-    // Selecting a layer or grouping it must not move Add layer or the clock.
+    // Selecting a layer or grouping it must not move Add layer.
     final available =
         box.maxWidth - (crop == null ? 0 : CropControls.width + 6);
     final trimWidth = available >= 810 * scale ? 305 * scale : 0.0;
     final room = available - trimWidth;
-    final clockInBar = room >= 700;
     final divider = Divider(
       height: box.maxHeight >= 190 ? 9 : 1,
       color: theme.border,
     );
     return ListenableBuilder(
       listenable: _controller,
-      child: _video(context, cropByClip ? widget.crop : null, clockInBar),
+      child: _video(context, cropByClip ? widget.crop : null),
       builder: (context, video) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -145,7 +143,6 @@ class _EditingTimelineState extends State<EditingTimeline> {
                   room: room,
                   crop: crop,
                   trimWidth: trimWidth,
-                  clockInBar: clockInBar,
                 ),
               ),
             ),
@@ -252,7 +249,6 @@ class _EditingTimelineState extends State<EditingTimeline> {
     BuildContext context, {
     required double room,
     required double trimWidth,
-    required bool clockInBar,
     required CropControls? crop,
   }) {
     final l10n = context.l10n;
@@ -310,13 +306,6 @@ class _EditingTimelineState extends State<EditingTimeline> {
             ],
           ),
         ),
-        if (clockInBar) ...[
-          SizedBox(
-            height: 22,
-            child: VerticalDivider(width: 1, color: theme.border),
-          ),
-          SizedBox(width: 150, child: _playhead(context)),
-        ],
         if (_checked.isNotEmpty || selected?.groupId != null)
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: tight ? 86 : 178),
@@ -370,98 +359,71 @@ class _EditingTimelineState extends State<EditingTimeline> {
     );
   }
 
-  Widget _playhead(BuildContext context, {bool compact = false}) {
+  Widget _playhead(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.centerStart,
-      child: Row(
-        spacing: 9,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!compact)
-            Text(
-              context.l10n.timelinePlayheadTime,
-              style: TextStyle(
-                color: theme.textColorSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+    final time = timecode(_clip.position);
+    return Tooltip(
+      message: context.l10n.editTimecodes,
+      child: TextButton(
+        onPressed: _clip.enabled ? widget.onTrim : null,
+        style: TextButton.styleFrom(
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          foregroundColor: theme.colorScheme.secondary,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!compact)
+                Text(
+                  context.l10n.timelinePlayheadTime,
+                  style: TextStyle(
+                    color: theme.textColorSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              Text(
+                time,
+                semanticsLabel: compact
+                    ? '${context.l10n.timelinePlayheadTime} $time'
+                    : null,
+                style: TextStyle(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontSize: compact ? 17 : 21,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
-          Text(
-            timecode(_clip.position),
-            style: TextStyle(
-              color: theme.colorScheme.secondary,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _video(BuildContext context, CropControls? crop, bool clockInBar) {
+  Widget _video(BuildContext context, CropControls? crop) {
     final theme = Theme.of(context);
-    final l10n = context.l10n;
-    final trim = CustomButton(
-      text: l10n.editTrimShort,
-      tooltip: l10n.editTrim,
-      prefixIcon: PunkGlyph.trimStart,
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 9),
-      style: CustomButtonStyle.secondary,
-      onTap: _clip.enabled ? widget.onTrim : null,
-    );
     return Row(
       children: [
         SizedBox(
           width: CaptionTimeline.labelWidth,
           height: 82,
-          child: Padding(
-            padding: const EdgeInsetsDirectional.only(start: 2, end: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (crop != null)
-                  crop
-                else
-                  SizedBox(
-                    height: 22,
-                    child: clockInBar ? null : _playhead(context),
-                  ),
-                Expanded(
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      if (crop == null) ...[
-                        PunkIcon(
-                          PunkGlyph.movie,
-                          size: 18,
-                          color: theme.colorScheme.secondary,
-                        ),
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: AlignmentDirectional.centerStart,
-                            child: Text(
-                              l10n.editVideoTrack,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: theme.textColorPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ] else
-                        Expanded(child: _playhead(context, compact: true)),
-                      trim,
-                    ],
-                  ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ?crop,
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _playhead(context, compact: crop != null),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         Expanded(
