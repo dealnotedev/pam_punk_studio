@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -221,26 +222,18 @@ void main() {
     const outside = Offset(0, 100);
     await mouse.addPointer(location: outside);
 
-    void expectEyes({required bool closed}) {
-      bool eye(Symbol method, List<dynamic> args) {
-        if (method != #drawPath) return false;
-        final paint = args[1] as Paint;
-        if (paint.color.toARGB32() != 0xFF121027 ||
-            paint.style != PaintingStyle.fill) {
-          return false;
-        }
-        final bounds = (args[0] as Path).getBounds();
-        if (bounds.top > 150) return false;
-        return closed ? bounds.height < 30 : bounds.height > 60;
+    // Compare the mascot's own frames so the test is independent of its palette.
+    final boundary = tester
+        .element(pam)
+        .findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
+    Future<Uint8List?> frame() => tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        return (await image.toByteData())!.buffer.asUint8List();
+      } finally {
+        image.dispose();
       }
-
-      expect(
-        pam,
-        paints
-          ..something(eye)
-          ..something(eye),
-      );
-    }
+    });
 
     Future<void> hover(Offset point) async {
       await mouse.moveTo(point);
@@ -248,26 +241,28 @@ void main() {
       await tester.pump(const Duration(milliseconds: 110));
     }
 
+    final idle = (await frame())!;
     await hover(title);
-    expectEyes(closed: false);
+    expect(await frame(), idle);
     await hover(target);
-    expectEyes(closed: true);
+    final blink = (await frame())!;
+    expect(blink, isNot(equals(idle)));
     await tester.pump(const Duration(milliseconds: 210));
-    expectEyes(closed: false);
+    expect(await frame(), idle);
     await hover(target + const Offset(2, 0));
-    expectEyes(closed: false);
+    expect(await frame(), idle);
     await mouse.moveTo(outside);
     await hover(target);
-    expectEyes(closed: true);
+    expect(await frame(), blink);
 
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await tester.pump();
-    expectEyes(closed: false);
+    expect(await frame(), idle);
     await mouse.moveTo(outside);
     await hover(target);
-    expectEyes(closed: false);
+    expect(await frame(), idle);
 
     for (final start in [target, title]) {
       dragged = false;
