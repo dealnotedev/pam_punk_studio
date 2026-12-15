@@ -22,6 +22,52 @@ void _drawPam(_GlyphCanvas draw, double blink) {
     ..drawPath(_PamFace.tongue, _PamFace.tongueFill);
 }
 
+void _drawPamUpdater(_GlyphCanvas draw, double blink) {
+  final canvas = draw.canvas;
+  canvas
+    ..save()
+    ..scale(.88);
+  _drawPam(draw, blink);
+  canvas
+    ..restore()
+    ..scale(24 / 256)
+    ..translate(148, 146)
+    ..drawPicture(_updaterBadge);
+}
+
+final _updaterBadge = _recordUpdaterBadge();
+
+ui.Picture _recordUpdaterBadge() {
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+
+  // Match the faceplate bevel, with a full ink border to separate the badge.
+  final ink = _GlyphCanvas(canvas, _PamFace.ink);
+  ink.fill(const [(0, 0), (83, 0), (106, 23), (106, 108), (23, 108), (0, 85)]);
+  _GlyphCanvas(
+    canvas,
+    const Color(0xFFD6FA58),
+  ).fill(const [(9, 9), (79, 9), (97, 27), (97, 99), (27, 99), (9, 81)]);
+  _GlyphCanvas(
+    canvas,
+    const Color(0xFFF9FFD0),
+  ).fill(const [(9, 9), (79, 9), (74, 15), (15, 15), (9, 81)]);
+  _GlyphCanvas(
+    canvas,
+    const Color(0xFF90C427),
+  ).fill(const [(97, 27), (97, 99), (27, 99), (21, 93), (91, 93)]);
+  ink.fill(const [
+    (43, 23),
+    (63, 23),
+    (63, 52),
+    (82, 52),
+    (53, 83),
+    (24, 52),
+    (43, 52),
+  ]);
+  return recorder.endRecording();
+}
+
 // Only the eyes move. Keep the beveled shell as a reusable vector picture.
 final _pamShell = _recordPamShell();
 

@@ -1,8 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-
-import '../app/ui/themes.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 const _violet = Color(0xFFA58AFF);
 const _cyan = Color(0xFF56E6FF);
@@ -133,10 +132,7 @@ class _EncodingEffectState extends State<EncodingEffect>
           const SizedBox(height: 10),
           readout!,
           const SizedBox(height: 6),
-          SizedBox(
-            height: 9,
-            child: CustomPaint(painter: _ChargePainter(charge, theme.border)),
-          ),
+          ExcludeSemantics(child: PunkProgressBar(value: charge)),
         ],
       ),
       child: Row(
@@ -354,47 +350,4 @@ class _CrystalPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CrystalPainter oldDelegate) =>
       charge != oldDelegate.charge;
-}
-
-class _ChargePainter extends CustomPainter {
-  const _ChargePainter(this.charge, this.trackColor);
-
-  final double charge;
-  final Color trackColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final count = (size.width / 17).round().clamp(12, 34);
-    final step = size.width / count;
-    final slant = math.min(3.0, step * 0.22);
-    final gap = math.min(3.0, step * 0.25);
-    final segments = Path();
-    for (var i = 0; i < count; i++) {
-      final left = step * i;
-      final right = left + step - gap;
-      segments
-        ..moveTo(left + slant, 0)
-        ..lineTo(right, 0)
-        ..lineTo(right - slant, size.height)
-        ..lineTo(left, size.height)
-        ..close();
-    }
-
-    canvas.drawPath(segments, Paint()..color = trackColor);
-    if (charge == 0) return;
-    final bounds = Offset.zero & size;
-    canvas.save();
-    canvas.clipRect(Rect.fromLTWH(0, 0, size.width * charge, size.height));
-    canvas.drawPath(
-      segments,
-      Paint()
-        ..shader = const LinearGradient(colors: [_violet, _cyan])
-            .createShader(bounds),
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _ChargePainter oldDelegate) =>
-      charge != oldDelegate.charge || trackColor != oldDelegate.trackColor;
 }

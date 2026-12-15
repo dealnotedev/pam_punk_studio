@@ -50,7 +50,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Point origin(100, 80);
-  Win32Window::Size size(720, 680);
+  Win32Window::Size size(560, 500);
   if (!window.Create(studio_update::kUpdaterTitle, origin, size)) {
     ::CoUninitialize();
     return EXIT_FAILURE;

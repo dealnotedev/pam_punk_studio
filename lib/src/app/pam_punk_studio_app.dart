@@ -23,7 +23,7 @@ Future<void> runPamPunkStudio(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     for (final entry in const {
-      'Chakra Petch': 'assets/fonts/chakra_petch/OFL.txt',
+      'Chakra Petch': 'packages/pam_punk_ui/assets/fonts/chakra_petch/OFL.txt',
       'Noto Color Emoji': 'assets/fonts/noto_emoji/OFL.txt',
       'Unicode Emoji and CLDR': 'assets/emoji/LICENSE.txt',
     }.entries) {

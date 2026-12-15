@@ -5,10 +5,10 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart';
 import 'package:win32/win32.dart';
 
 import 'l10n/generated/updater_localizations.dart';
-import 'updater_theme.dart';
 
 /// Selectable release notes, styled to match the updater.
 class ReleaseNotes extends StatelessWidget {
@@ -62,13 +62,13 @@ class ReleaseNotes extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final text = TextStyle(
+      fontFamily: Themes.fontFamily,
       color: theme.textColorPrimary,
-      fontSize: 13,
-      height: 1.65,
+      fontSize: 14,
+      height: 1.45,
     );
-    final heading = TextStyle(
-      color: theme.textColorPrimary,
-      fontWeight: FontWeight.w600,
+    final heading = text.copyWith(
+      fontWeight: FontWeight.w700,
       height: 1.35,
     );
     return MarkdownBody(
@@ -99,8 +99,8 @@ class ReleaseNotes extends StatelessWidget {
       },
       styleSheet: MarkdownStyleSheet(
         p: text,
-        h1: heading.copyWith(fontSize: 22),
-        h2: heading.copyWith(fontSize: 18),
+        h1: heading.copyWith(fontSize: 19),
+        h2: heading.copyWith(fontSize: 16),
         h3: heading.copyWith(fontSize: 15),
         h4: heading.copyWith(fontSize: 14),
         h5: heading.copyWith(fontSize: 13),
@@ -111,11 +111,11 @@ class ReleaseNotes extends StatelessWidget {
         ),
         strong: TextStyle(
           color: theme.textColorPrimary,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
         ),
         listBullet: text.copyWith(color: theme.accentColor),
-        blockSpacing: 12,
-        listIndent: 22,
+        blockSpacing: 8,
+        listIndent: 16,
         blockquote: text,
         blockquotePadding: const EdgeInsets.symmetric(
           horizontal: 14,

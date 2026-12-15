@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <algorithm>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -12,6 +13,24 @@ FlutterWindow::~FlutterWindow() {}
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
+  }
+
+  // Center the scaled window before Flutter creates its first surface.
+  const HWND window = GetHandle();
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  RECT bounds{};
+  if (GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                     &monitor) &&
+      GetWindowRect(window, &bounds)) {
+    const RECT& work = monitor.rcWork;
+    const LONG available_width = work.right - work.left;
+    const LONG available_height = work.bottom - work.top;
+    const LONG width = std::min(bounds.right - bounds.left, available_width);
+    const LONG height = std::min(bounds.bottom - bounds.top, available_height);
+    SetWindowPos(window, nullptr, work.left + (available_width - width) / 2,
+                 work.top + (available_height - height) / 2, width, height,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
   RECT frame = GetClientArea();
@@ -60,7 +79,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == WM_GETMINMAXINFO) {
     auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
     const UINT dpi = GetDpiForWindow(hwnd);
-    info->ptMinTrackSize = {MulDiv(660, dpi, 96), MulDiv(650, dpi, 96)};
+    info->ptMinTrackSize = {MulDiv(464, dpi, 96), MulDiv(420, dpi, 96)};
     return 0;
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.

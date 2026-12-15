@@ -1,0 +1,32 @@
+name: pam_punk_ui
+description: Shared themes, fonts and widgets for Pam Punk Studio and its updater.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  pam_punk_icons:
+    path: ../pam_punk_icons
+
+flutter:
+  assets:
+    - assets/fonts/chakra_petch/OFL.txt
+  fonts:
+    - family: Chakra Petch Studio
+      fonts:
+        - asset: assets/fonts/chakra_petch/ChakraPetch-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/chakra_petch/ChakraPetch-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/chakra_petch/ChakraPetch-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/chakra_petch/ChakraPetch-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf
+          weight: 700
+          style: italic

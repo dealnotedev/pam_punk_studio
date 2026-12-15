@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 import 'l10n/generated/updater_localizations.dart';
 import 'launch_options.dart';
 import 'platform/updater_host.dart';
 import 'update_view_model.dart';
-import 'updater_theme.dart';
 import 'updater_view.dart';
 
 void main(List<String> arguments) {
@@ -50,8 +50,8 @@ class _UpdaterAppState extends State<UpdaterApp> {
       UpdaterLocalizations.delegate,
       ...GlobalMaterialLocalizations.delegates,
     ],
-    theme: updaterTheme(Brightness.light),
-    darkTheme: updaterTheme(),
+    theme: Themes.light,
+    darkTheme: Themes.dark,
     themeMode: widget.themeMode,
     home: ValueListenableBuilder(
       valueListenable: widget.model.state,

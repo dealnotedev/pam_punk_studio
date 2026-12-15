@@ -1,16 +1,16 @@
 # Pam Punk Studio UI components
 
-Use these components when building or updating the Flutter UI. Shared controls live in [app/ui](../lib/src/app/ui/). Feature-specific widgets live alongside the feature.
+The editor and standalone updater share themes, Chakra Petch Studio fonts and widgets through [`pam_punk_ui`](../packages/pam_punk_ui/lib/pam_punk_ui.dart). The editor's [app/ui](../lib/src/app/ui/) directory re-exports these widgets and contains editor controls. Keep feature-specific widgets with their feature.
 
 ## Shared controls
 
 | Need | Use |
 | --- | --- |
-| Color, type and surfaces | [`Themes` and `ThemeExt`](../lib/src/app/ui/themes.dart) provide light and dark themes, text colors, surfaces, accent colors and `cardDecoration`. Read them through `Theme.of(context)`. |
+| Color, type and surfaces | [`Themes` and `ThemeExt`](../packages/pam_punk_ui/lib/src/themes.dart) provide light and dark themes, text colors, surfaces, accent colors and `cardDecoration`. Read them through `Theme.of(context)`. |
 | Icons | [`PunkIcon` and `PunkGlyph`](../packages/pam_punk_icons/lib/pam_punk_icons.dart) provide the app's original icon set. Draw new glyphs by hand in the same package with the shared canvas helpers. |
-| Actions | [`CustomButton`](../lib/src/app/ui/buttons.dart) supports primary and secondary actions, icons and loading states. Use [`RippleIcon`](../lib/src/app/ui/ripple_icon.dart) for icon-only actions. |
+| Actions | [`CustomButton`](../packages/pam_punk_ui/lib/src/buttons.dart) supports primary and secondary actions, icons and loading states. Use [`RippleIcon`](../lib/src/app/ui/ripple_icon.dart) for icon-only actions. |
 | Menus | Use [`PunkMenu`](../lib/src/app/ui/menu.dart) for actions and `PunkMenu.choice` for a single selection. Both support inline, button, and custom triggers. See [Menu examples](#menu-examples). |
-| Text entry | Use [`PunkTextField`](../lib/src/app/ui/punk_text_field.dart) for a labeled field with an optional live counter. Specialized fields such as [timecodes](../lib/src/editor/timeline_timecodes.dart) can keep their keyboard handling and inherit [`PunkInputBorder`](../lib/src/app/ui/punk_input_border.dart) through the theme's `inputDecorationTheme`. |
+| Text entry | Use [`PunkTextField`](../lib/src/app/ui/punk_text_field.dart) for a labeled field with an optional live counter. Specialized fields such as [timecodes](../lib/src/editor/timeline_timecodes.dart) can keep their keyboard handling and inherit [`PunkInputBorder`](../packages/pam_punk_ui/lib/src/punk_input_border.dart) through the theme's `inputDecorationTheme`. |
 | Emoji input | Wrap the field with [`PunkEmojiPicker`](../lib/src/app/ui/punk_emoji_picker.dart) and place its button in `PunkTextField.labelAction`. Share the field's focus node and use `PunkEmojiPicker.fontFamily` as a font fallback. [`TikTokPostForm`](../lib/src/tiktok/post_form.dart) shows how to replace the selection, update the draft and record recent picks. |
 | Independent settings | [`PunkCheckbox` and `PunkSwitch`](../lib/src/app/ui/punk_toggle.dart) handle binary choices. Only the control responds to clicks and hover. Keep the label and surrounding row passive. |
 | Segmented choices | [`ExportToggle` and `ExportToggleOption`](../lib/src/export/export_toggle.dart) provide the selectors for export profile and TikTok video format in [`ExportDrawer`](../lib/src/export/export_drawer.dart) and for speed in [`ExportSpeedToggle`](../lib/src/export/export_speed_toggle.dart). |
@@ -20,11 +20,11 @@ Use these components when building or updating the Flutter UI. Shared controls l
 
 | Need | Use |
 | --- | --- |
-| Desktop frame | [`DesktopFrame` and `DesktopHeader`](../lib/src/app/desktop_header.dart) own the window controls, the theme button, Pam and the text-only [`StudioWordmark`](../lib/src/app/ui/studio_wordmark.dart). [`TitleBarHover`](../lib/src/app/ui/title_bar_hover.dart) makes Pam blink once on hover and respects reduced motion. Users can drag the window by either Pam or the title. |
+| Desktop frame | [`DesktopFrame` and `DesktopHeader`](../lib/src/app/desktop_header.dart) own the window controls, the theme button, Pam and the text-only [`StudioWordmark`](../packages/pam_punk_ui/lib/src/studio_wordmark.dart). [`TitleBarHover`](../packages/pam_punk_ui/lib/src/title_bar_hover.dart) makes Pam blink once on hover and respects reduced motion. Users can drag the window by either Pam or the title. |
 | Workspace panes | [`ClipWorkspace`](../lib/src/editor/clip_workspace.dart) lays out the gallery, editor and export drawer. [`WorkspaceToolbar` and `WorkspaceToolbarGroup`](../lib/src/app/ui/workspace_toolbar.dart) align their headers and bottom borders. |
 | Export settings | [`ExportButton` and `ExportDrawer`](../lib/src/export/export_drawer.dart) open and present the panel. Group related controls in [`ExportCard`](../lib/src/export/export_card.dart). Use [`ExportPlanSummary`](../lib/src/export/export_plan_summary.dart) for encoding details. |
-| Dialogs and progress | Follow the beveled dialog patterns in [`showClipTagsDialog`](../lib/src/editor/clip_tags_dialog.dart) and [`showExportSheet`](../lib/src/export/export_result_sheet.dart). [`EncodingEffect`](../lib/src/export/encoding_effect.dart) shows encoding progress. |
-| Notices and errors | See [`UpdateNotice`](../lib/src/app/updates/update_notice.dart) for update messaging, [`localizedFailure`](../lib/src/app/ui/localized_failure.dart) for error text and [`Themes`](../lib/src/app/ui/themes.dart) for snackbar styling. |
+| Dialogs and progress | Follow the beveled dialog patterns in [`showClipTagsDialog`](../lib/src/editor/clip_tags_dialog.dart) and [`showExportSheet`](../lib/src/export/export_result_sheet.dart). [`EncodingEffect`](../lib/src/export/encoding_effect.dart) and the updater share [`PunkProgressBar`](../packages/pam_punk_ui/lib/src/punk_progress_bar.dart). Omit its value when progress is unknown. |
+| Notices and errors | See [`UpdateNotice`](../lib/src/app/updates/update_notice.dart) for update messaging, [`localizedFailure`](../lib/src/app/ui/localized_failure.dart) for error text and [`Themes`](../packages/pam_punk_ui/lib/src/themes.dart) for snackbar styling. |
 
 ## Media and clips
 

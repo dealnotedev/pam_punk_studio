@@ -19,10 +19,10 @@ const assets = [
   'docs/images/editor.png', 'docs/images/gallery.png',
   'docs/images/gallery-light.png', 'docs/images/gallery-dark.png',
   'docs/images/tiktok-export.png', 'docs/images/tiktok-post.png',
-  'assets/fonts/chakra_petch/ChakraPetch-Regular.ttf',
-  'assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf',
-  'assets/fonts/chakra_petch/ChakraPetch-Bold.ttf',
-  'assets/fonts/chakra_petch/OFL.txt',
+  'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-Regular.ttf',
+  'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf',
+  'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-Bold.ttf',
+  'packages/pam_punk_ui/assets/fonts/chakra_petch/OFL.txt',
 ];
 
 // Only check files produced by this run, even when an older local build exists.

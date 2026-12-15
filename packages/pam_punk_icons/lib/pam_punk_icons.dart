@@ -40,11 +40,14 @@ enum PunkGlyph {
   movie,
   musicNote,
   openVideo,
+  package,
   pam,
+  pamUpdater,
   pause,
   play,
   recycle,
   refresh,
+  releaseNotes,
   reset,
   restore,
   search,
@@ -77,14 +80,18 @@ class PunkIcon extends StatelessWidget {
     this.color,
     this.semanticLabel,
     this.blink,
-  }) : assert(blink == null || glyph == PunkGlyph.pam);
+  }) : assert(
+         blink == null ||
+             glyph == PunkGlyph.pam ||
+             glyph == PunkGlyph.pamUpdater,
+       );
 
   final PunkGlyph glyph;
   final double? size;
   final Color? color;
   final String? semanticLabel;
 
-  /// One complete blink of [PunkGlyph.pam] from 0 to 1.
+  /// One complete blink of [PunkGlyph.pam] or [PunkGlyph.pamUpdater] from 0 to 1.
   final Animation<double>? blink;
 
   @override
@@ -456,8 +463,15 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(11, 5), (18, 5), (21, 8), (21, 19), (11, 19)]);
       draw.line([(3, 12), (15, 12)]);
       draw.line([(11, 8), (15, 12), (11, 16)]);
+    case PunkGlyph.package:
+      draw.outline([(3, 7), (12, 2.5), (21, 7), (21, 17), (12, 21.5), (3, 17)]);
+      draw.line([(3, 7), (12, 11.5), (21, 7)]);
+      draw.line([(12, 11.5), (12, 21)]);
+      draw.line([(7.5, 5), (16.5, 9.25), (16.5, 12.5)]);
     case PunkGlyph.pam:
       _drawPam(draw, blink);
+    case PunkGlyph.pamUpdater:
+      _drawPamUpdater(draw, blink);
     case PunkGlyph.pause:
       draw.fill([(6, 4), (10.5, 4), (10.5, 18.5), (9, 20), (6, 20)]);
       draw.fill([(14, 4), (18.5, 4), (18.5, 18.5), (17, 20), (14, 20)]);
@@ -489,6 +503,20 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
         (4, 15),
       ]);
       draw.line([(8, 17), (4, 13.5), (2, 17.5)]);
+    case PunkGlyph.releaseNotes:
+      draw.line([(19, 12), (19, 21), (6, 21), (3, 18), (3, 4), (11, 4)]);
+      draw.bar(7, 9, 5, 2);
+      draw.bar(7, 14, 8, 2);
+      draw.fill([
+        (18, 1),
+        (19.6, 4.4),
+        (23, 6),
+        (19.6, 7.6),
+        (18, 11),
+        (16.4, 7.6),
+        (13, 6),
+        (16.4, 4.4),
+      ]);
     case PunkGlyph.reset:
       draw.line([(4, 5), (4, 10), (9, 10)]);
       draw.line([

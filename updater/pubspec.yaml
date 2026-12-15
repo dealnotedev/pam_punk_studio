@@ -20,6 +20,8 @@ dependencies:
   material_ui: ^1.13.0
   pam_punk_icons:
     path: ../packages/pam_punk_icons
+  pam_punk_ui:
+    path: ../packages/pam_punk_ui
   path: ^1.9.1
   win32: ^6.4.0
 

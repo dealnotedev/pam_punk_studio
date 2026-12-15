@@ -22,6 +22,8 @@ dependencies:
   media_kit_video: ^2.0.1
   pam_punk_icons:
     path: packages/pam_punk_icons
+  pam_punk_ui:
+    path: packages/pam_punk_ui
   win32: ^6.4.0
   window_manager: ^0.5.2
   shared_preferences: ^2.5.6
@@ -46,22 +48,8 @@ flutter:
   assets:
     - assets/emoji/catalog.json
     - assets/emoji/LICENSE.txt
-    - assets/fonts/chakra_petch/OFL.txt
     - assets/fonts/noto_emoji/OFL.txt
   fonts:
     - family: Noto Color Emoji
       fonts:
         - asset: assets/fonts/noto_emoji/NotoColorEmoji_WindowsCompatible.ttf
-    - family: Chakra Petch Studio
-      fonts:
-        - asset: assets/fonts/chakra_petch/ChakraPetch-Regular.ttf
-          weight: 400
-        - asset: assets/fonts/chakra_petch/ChakraPetch-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/chakra_petch/ChakraPetch-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/chakra_petch/ChakraPetch-Bold.ttf
-          weight: 700
-        - asset: assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf
-          weight: 700
-          style: italic

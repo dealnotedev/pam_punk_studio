@@ -2,86 +2,117 @@ import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 import 'core/update_failure.dart';
 import 'l10n/failure_message.dart';
 import 'l10n/generated/updater_localizations.dart';
 import 'release_notes.dart';
 import 'update_view_model.dart';
-import 'updater_theme.dart';
+import 'updater_header.dart';
+
+String _megabytes(int bytes, UpdaterLocalizations strings) =>
+    NumberFormat('0.0', strings.localeName).format(bytes / 1048576);
 
 final class UpdatePresentation {
   const UpdatePresentation({
     required this.phase,
     required this.title,
     required this.detail,
-    required this.action,
-    this.current = '—',
-    this.latest = '—',
+    this.action,
+    this.current,
+    this.latest,
+    this.packageSize,
+    this.cancelled = false,
     this.notes = '',
-    this.busy = false,
   });
+
   factory UpdatePresentation.fromState(
     UpdateState state,
     UpdaterLocalizations strings,
   ) {
-    String megabytes(int bytes) =>
-        NumberFormat('0.0', strings.localeName).format(bytes / 1048576);
-    final (title, detail) = switch (state.phase) {
-      UpdatePhase.checking => (strings.checkingTitle, strings.checkingDetail),
-      UpdatePhase.current => (strings.currentTitle, strings.currentDetail),
-      UpdatePhase.available => (
-        switch (state.releaseComparison) {
-          > 0 => strings.availableTitle,
-          0 => strings.reinstallTitle,
-          _ => strings.downgradeTitle,
-        },
-        strings.packageSize(megabytes(state.release!.size)),
+    final release = state.release;
+    final cancelled = state.error == UpdateIssue.cancelled;
+    final (title, detail, action) = switch (state.phase) {
+      UpdatePhase.checking => (
+        strings.checkingTitle,
+        strings.checkingDetail,
+        null,
       ),
+      UpdatePhase.current => (
+        strings.currentTitle,
+        strings.currentDetail,
+        strings.openStudio,
+      ),
+      UpdatePhase.available => switch (state.releaseComparison) {
+        > 0 => (
+          strings.availableTitle,
+          strings.installFolderDetail,
+          strings.updateStudio,
+        ),
+        0 => (
+          strings.reinstallTitle,
+          strings.installFolderDetail,
+          strings.reinstallStudio,
+        ),
+        _ => (
+          strings.downgradeTitle,
+          strings.installFolderDetail,
+          strings.downgradeStudio(release!.version.toString()),
+        ),
+      },
       UpdatePhase.downloading => (
         strings.downloadTitle,
         strings.downloadDetail,
+        strings.cancelDownload,
       ),
-      UpdatePhase.verifying => (strings.verifyTitle, strings.verifyDetail),
-      UpdatePhase.stopping => (strings.stopTitle, strings.stopDetail),
-      UpdatePhase.installing => (strings.installTitle, strings.installDetail),
-      UpdatePhase.recovering => (strings.recoveryTitle, strings.recoveryDetail),
-      UpdatePhase.done => (strings.doneTitle, strings.doneDetail),
-      UpdatePhase.opening => (strings.openingStudio, ''),
+      UpdatePhase.verifying => (
+        strings.verifyTitle,
+        strings.verifyDetail,
+        null,
+      ),
+      UpdatePhase.stopping => (strings.stopTitle, strings.stopDetail, null),
+      UpdatePhase.installing => (
+        strings.installTitle,
+        strings.installDetail,
+        null,
+      ),
+      UpdatePhase.recovering => (
+        strings.recoveryTitle,
+        strings.recoveryDetail,
+        null,
+      ),
+      UpdatePhase.done => (
+        strings.doneTitle,
+        strings.doneDetail,
+        strings.openStudio,
+      ),
+      UpdatePhase.opening => (strings.openingStudio, '', null),
       UpdatePhase.error => (
-        strings.errorTitle,
+        cancelled ? strings.cancelledTitle : strings.errorTitle,
         failureMessage(strings, state.error ?? UpdateIssue.unexpected),
+        strings.retry,
       ),
-    };
-    final action = switch (state.phase) {
-      UpdatePhase.error => strings.retry,
-      UpdatePhase.current || UpdatePhase.done => strings.openStudio,
-      UpdatePhase.available => switch (state.releaseComparison) {
-        > 0 => strings.updateStudio,
-        0 => strings.reinstallStudio,
-        _ => strings.downgradeStudio(state.release!.version.toString()),
-      },
-      UpdatePhase.downloading => strings.downloadingAction,
-      UpdatePhase.checking => strings.checkingAction,
-      UpdatePhase.opening => strings.openingStudio,
-      _ => strings.preparingAction,
     };
     return UpdatePresentation(
       phase: state.phase,
       title: title,
       detail: detail,
       action: action,
-      current: state.installedVersion?.toString() ?? '—',
-      latest:
-          state.release?.version.toString() ??
-          (state.phase == UpdatePhase.checking ? strings.checkingAction : '—'),
-      notes: state.release?.notes ?? '',
-      busy: state.busy,
+      current: state.installedVersion?.toString(),
+      latest: release?.version.toString(),
+      packageSize: state.phase == UpdatePhase.available
+          ? strings.packageSize(_megabytes(release!.size, strings))
+          : null,
+      notes: release?.notes.trim() ?? '',
+      cancelled: cancelled,
     );
   }
+
   final UpdatePhase phase;
-  final String current, latest, notes, title, detail, action;
-  final bool busy;
+  final String title, detail, notes;
+  final String? action, current, latest, packageSize;
+  final bool cancelled;
 }
 
 class UpdaterView extends StatelessWidget {
@@ -99,180 +130,81 @@ class UpdaterView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final strings = UpdaterLocalizations.of(context);
+    final header = UpdaterHeader(
+      phase: state.phase,
+      cancelled: state.cancelled,
+      title: state.title,
+      current: state.current,
+      latest: state.latest,
+      packageSize: state.packageSize,
+    );
+    final footer = _Footer(
+      state: state,
+      download: download,
+      onAction: onAction,
+      onCancel: onCancel,
+    );
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const _BrandHeader(),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: theme.cardDecoration,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _Version(
-                          label: strings.installedLabel,
-                          value: state.current,
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: PunkIcon(
-                          PunkGlyph.arrowForward,
-                          size: 18,
-                          color: theme.textColorSecondary,
-                        ),
-                      ),
-                      Expanded(
-                        child: _Version(
-                          label: strings.latestLabel,
-                          value: state.latest,
-                          accent: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Expanded(child: _NotesPanel(state: state)),
-                const SizedBox(height: 16),
-                if (download case final source?)
-                  ValueListenableBuilder<DownloadProgress>(
-                    valueListenable: source,
-                    builder: (context, download, _) => _Status(
-                      state: state,
-                      download: download,
-                      onCancel: onCancel,
-                    ),
-                  )
-                else
-                  _Status(state: state, onCancel: onCancel),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: state.phase == UpdatePhase.available
-                          ? Text(
-                              strings.installFolderDetail,
-                              style: TextStyle(
-                                color: theme.textColorSecondary,
-                                fontSize: 12,
-                                height: 1.4,
-                              ),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                    const SizedBox(width: 16),
-                    FilledButton(
-                      onPressed: state.busy ? null : onAction,
-                      child: Text(
-                        state.action,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BrandHeader extends StatelessWidget {
-  const _BrandHeader();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final strings = UpdaterLocalizations.of(context);
-    final cyan = theme.colorScheme.secondary;
-    return Container(
-      decoration: theme.cardDecoration.copyWith(
-        gradient: LinearGradient(
-          colors: [
-            theme.dark ? const Color(0xFF292050) : theme.accentSubtle,
-            theme.surfaceSecondary,
-          ],
-          stops: const [0, .66],
-        ),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: cyan.withValues(alpha: .13),
-              shape: const BeveledRectangleBorder(
-                borderRadius: BorderRadius.only(
-                  topRight: Radius.circular(8),
-                  bottomLeft: Radius.circular(8),
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    if (state.latest == null) {
+                      return SingleChildScrollView(child: header);
+                    }
+                    // Keep actions in reach. When space is tight, let the header
+                    // scroll with the notes instead of shrinking their viewport.
+                    final scale =
+                        MediaQuery.textScalerOf(context).scale(14) / 14;
+                    final inline = bounds.maxHeight < 235 * scale;
+                    final notes = _NotesPanel(
+                      notes: state.notes,
+                      inline: inline,
+                    );
+                    final content = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        header,
+                        inline ? notes : Expanded(child: notes),
+                      ],
+                    );
+                    return inline
+                        ? SingleChildScrollView(child: content)
+                        : content;
+                  },
                 ),
               ),
-            ),
-            child: SizedBox.square(
-              dimension: 36,
-              child: PunkIcon(PunkGlyph.lightning, color: cyan, size: 26),
-            ),
+              footer,
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  strings.appName.toUpperCase(),
-                  style: TextStyle(
-                    color: theme.textColorPrimary,
-                    fontSize: 17,
-                    letterSpacing: .45,
-                    fontStyle: FontStyle.italic,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  strings.heading,
-                  style: TextStyle(
-                    color: theme.textColorSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
 class _NotesPanel extends StatefulWidget {
-  const _NotesPanel({required this.state});
-  final UpdatePresentation state;
+  const _NotesPanel({required this.notes, required this.inline});
+  final String notes;
+  final bool inline;
+
   @override
   State<_NotesPanel> createState() => _NotesPanelState();
 }
 
 class _NotesPanelState extends State<_NotesPanel> {
   final _scroll = ScrollController();
+
   @override
   void didUpdateWidget(covariant _NotesPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.state.notes != widget.state.notes && _scroll.hasClients) {
+    if (oldWidget.notes != widget.notes && _scroll.hasClients) {
       _scroll.jumpTo(0);
     }
   }
@@ -287,210 +219,228 @@ class _NotesPanelState extends State<_NotesPanel> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final strings = UpdaterLocalizations.of(context);
-    final state = widget.state;
-    return Container(
-      decoration: theme.cardDecoration,
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: theme.surfaceTertiary,
-              border: Border(
-                bottom: BorderSide(color: theme.border, width: .5),
+    final body = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: widget.notes.isEmpty
+          ? Text(
+              strings.noNotes,
+              style: TextStyle(color: theme.textColorSecondary),
+            )
+          : ReleaseNotes(data: widget.notes),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Material(
+        color: theme.surfaceSecondary,
+        shape: BeveledRectangleBorder(
+          borderRadius: const BorderRadius.only(
+            topRight: Radius.circular(14),
+            bottomLeft: Radius.circular(14),
+          ),
+          side: BorderSide(color: theme.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+              child: Row(
+                children: [
+                  PunkIcon(
+                    PunkGlyph.releaseNotes,
+                    color: theme.colorScheme.secondary,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 9),
+                  Text(
+                    strings.whatsNew,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.2,
+                      color: theme.textColorPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
             ),
-            child: Row(
-              children: [
-                PunkIcon(
-                  PunkGlyph.document,
-                  size: 16,
-                  color: theme.textColorSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  strings.whatsNew,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: theme.textColorPrimary,
-                    fontWeight: FontWeight.w600,
+            Divider(
+              height: 1,
+              thickness: 1,
+              color: theme.border,
+              indent: 16,
+              endIndent: 16,
+            ),
+            if (widget.inline)
+              body
+            else
+              Expanded(
+                child: Scrollbar(
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  thickness: 4,
+                  radius: const Radius.circular(4),
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context)
+                        .copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      child: body,
+                    ),
                   ),
                 ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Scrollbar(
-              controller: _scroll,
-              thumbVisibility: true,
-              thickness: 4,
-              radius: const Radius.circular(4),
-              child: SingleChildScrollView(
-                controller: _scroll,
-                padding: const EdgeInsets.all(16),
-                child: state.notes.trim().isEmpty
-                    ? SelectableText(
-                        state.phase == UpdatePhase.checking
-                            ? strings.loadingNotes
-                            : strings.noNotes,
-                        style: TextStyle(
-                          color: theme.textColorSecondary,
-                          fontSize: 13,
-                          height: 1.6,
-                        ),
-                      )
-                    : ReleaseNotes(data: state.notes),
               ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _Version extends StatelessWidget {
-  const _Version({
-    required this.label,
-    required this.value,
-    this.accent = false,
+class _Footer extends StatelessWidget {
+  const _Footer({
+    required this.state,
+    required this.download,
+    required this.onAction,
+    required this.onCancel,
   });
-  final String label, value;
-  final bool accent;
+
+  final UpdatePresentation state;
+  final ValueListenable<DownloadProgress>? download;
+  final VoidCallback onAction, onCancel;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
+    final strings = UpdaterLocalizations.of(context);
+    final phase = state.phase;
+    final downloading = phase == UpdatePhase.downloading;
+    final message = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: theme.textColorSecondary,
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
+        if (phase == UpdatePhase.available) ...[
+          Text(
+            strings.installWarning,
+            style: TextStyle(
+              color: theme.textColorPrimary,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-        ),
-        const SizedBox(height: 5),
-        Text(
-          value,
-          style: TextStyle(
-            color: accent ? theme.accentColor : theme.textColorPrimary,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
+          const SizedBox(height: 3),
+        ],
+        if (state.detail.isNotEmpty)
+          Text(
+            state.detail,
+            style: TextStyle(
+              color: theme.textColorSecondary,
+              fontSize: phase == UpdatePhase.available ? 12 : 13,
+              height: 1.4,
+            ),
           ),
-        ),
+        if (state.action == null) ...[
+          const SizedBox(height: 10),
+          const PunkProgressBar(),
+        ],
       ],
     );
+    final info = downloading && download != null
+        ? ValueListenableBuilder<DownloadProgress>(
+            valueListenable: download!,
+            builder: (context, progress, _) =>
+                _DownloadStatus(progress: progress, fallback: state.detail),
+          )
+        : message;
+
+    final action = state.action;
+    final button = action == null
+        ? null
+        : CustomButton(
+            text: action,
+            style: downloading
+                ? CustomButtonStyle.secondary
+                : CustomButtonStyle.primary,
+            prefixIcon: switch (phase) {
+              UpdatePhase.downloading => PunkGlyph.close,
+              UpdatePhase.error => PunkGlyph.refresh,
+              UpdatePhase.done || UpdatePhase.current => PunkGlyph.openVideo,
+              _ => PunkGlyph.download,
+            },
+            onTap: downloading ? onCancel : onAction,
+          );
+    return Padding(
+      padding: const EdgeInsets.all(18),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          if (button == null) return info;
+          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+          if (bounds.maxWidth < 430 * scale) {
+            return Column(
+              crossAxisAlignment: downloading
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.stretch,
+              children: [info, const SizedBox(height: 12), button],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: info),
+              const SizedBox(width: 16),
+              button,
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 
-class _Status extends StatelessWidget {
-  const _Status({required this.state, required this.onCancel, this.download});
-  final UpdatePresentation state;
-  final DownloadProgress? download;
-  final VoidCallback onCancel;
+class _DownloadStatus extends StatelessWidget {
+  const _DownloadStatus({required this.progress, required this.fallback});
+
+  final DownloadProgress progress;
+  final String fallback;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final error = state.phase == UpdatePhase.error;
-    final downloading = state.phase == UpdatePhase.downloading;
     final strings = UpdaterLocalizations.of(context);
-    final progress = downloading ? download?.fraction : null;
-    String megabytes(int bytes) =>
-        NumberFormat('0.0', strings.localeName).format(bytes / 1048576);
-    final detail = downloading && download != null && download!.received > 0
-        ? strings.downloadProgress(
-            megabytes(download!.received),
-            megabytes(download!.total),
-          )
-        : state.detail;
-    final completed =
-        state.phase == UpdatePhase.done || state.phase == UpdatePhase.current;
-    final statusColor = error
-        ? theme.colorScheme.error
-        : completed
-        ? theme.positiveColor
-        : theme.accentColor;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: theme.cardDecoration,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              PunkIcon(
-                error
-                    ? PunkGlyph.error
-                    : completed
-                    ? PunkGlyph.success
-                    : PunkGlyph.downloading,
-                size: 16,
-                color: statusColor,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  state.title,
-                  style: TextStyle(
-                    color: theme.textColorPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+    final fraction = progress.fraction;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                fraction == null
+                    ? fallback
+                    : strings.downloadProgress(
+                        _megabytes(progress.received, strings),
+                        _megabytes(progress.total, strings),
+                      ),
+                style: TextStyle(
+                  color: theme.textColorPrimary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
                 ),
-              ),
-              if (downloading && progress != null)
-                Text(
-                  '${(progress * 100).round()}%',
-                  style: TextStyle(color: theme.accentColor, fontSize: 12),
-                ),
-              if (downloading) ...[
-                const SizedBox(width: 12),
-                TextButton(
-                  onPressed: onCancel,
-                  style: TextButton.styleFrom(
-                    foregroundColor: theme.accentColor,
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 2,
-                    ),
-                    textStyle: const TextStyle(fontSize: 11),
-                  ),
-                  child: Text(strings.cancelDownload),
-                ),
-              ],
-            ],
-          ),
-          if (detail.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Text(
-              detail,
-              style: TextStyle(
-                color: theme.textColorSecondary,
-                fontSize: 12,
-                height: 1.4,
               ),
             ),
-          ],
-          if (state.busy && !error) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 3,
-                backgroundColor: theme.surfaceTertiary,
-                color: theme.accentColor,
+            if (fraction != null)
+              Text(
+                '${(fraction * 100).round()}%',
+                style: TextStyle(
+                  color: theme.colorScheme.secondary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
           ],
-        ],
-      ),
+        ),
+        const SizedBox(height: 8),
+        PunkProgressBar(value: fraction),
+      ],
     );
   }
 }

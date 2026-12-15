@@ -453,6 +453,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  pam_punk_ui:
+    dependency: "direct main"
+    description:
+      path: "packages/pam_punk_ui"
+      relative: true
+    source: path
+    version: "1.0.0"
   path:
     dependency: transitive
     description:
