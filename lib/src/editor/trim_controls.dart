@@ -17,7 +17,11 @@ class TrimControls extends StatelessWidget {
   final VoidCallback? onReset;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => _buttons(context, compact: box.maxWidth < 220),
+  );
+
+  Widget _buttons(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final accent = theme.colorScheme.secondary;
@@ -30,8 +34,8 @@ class TrimControls extends StatelessWidget {
       foregroundColor: theme.textColorPrimary,
       disabledForegroundColor: theme.textColorDisabled,
       overlayColor: accent,
-      minimumSize: const Size(44, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+      minimumSize: Size(compact ? 40 : 44, 40),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 11, vertical: 8),
       shape: const RoundedRectangleBorder(),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
@@ -61,14 +65,16 @@ class TrimControls extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 icon,
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                if (!compact) ...[
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

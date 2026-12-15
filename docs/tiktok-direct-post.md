@@ -14,7 +14,7 @@ The [offline catalog](../assets/emoji/catalog.json) uses [Unicode Emoji 18.0](ht
 
 ### Video format
 
-Open **Crop** on the timeline in the simple clip view or **Edit video**. Pick an aspect ratio and drag the frame over the subject. The frame snaps to the center, and **Center crop** returns it there. Choose **Apply** to keep the crop or press **Esc** to cancel. **Original** restores the full frame. The preview and both export profiles share this framing while the clip is open.
+In either editor, click a frame icon near the trim controls to apply the format immediately. Hover over an icon to see its name. For a vertical post, choose **Portrait · 9:16**. Click the highlighted portrait icon again to [reposition the crop](../README.md#crop-the-video), then click the checkmark over the preview. **Original** restores the full frame. Both export profiles use the framing shown in the preview while this clip is open.
 
 | Format | Preview and export | Output from 3840 × 2160 |
 | --- | --- | --- |

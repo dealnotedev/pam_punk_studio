@@ -30,9 +30,11 @@ In the simple clip view, choose **Export** above the preview to open the panel o
 
 ### Crop the video
 
-Open **Crop** on the timeline in either the simple clip view or **Edit video**. Choose **1:1** for a square, **16:9** for landscape or **9:16** for portrait. Drag the frame over the part you want to keep. It snaps to the center as you drag, or you can click **Center crop**.
+In either editor, hover over the four frame icons near the trim controls to see their names. Click **Square · 1:1**, **Landscape · 16:9** or **Portrait · 9:16** to apply that crop immediately. **Original** restores the full frame.
 
-Choose **Apply** to keep the new framing or press **Esc** to cancel. The pencil beside the ratio reopens the frame. Click inside it and use the arrow keys to move one pixel, **Shift** plus an arrow to move ten, or **Home** to center it. **Crop → Original** restores the full frame. The preview, **Copy frame** and both Discord and TikTok exports use the applied crop. It lasts only while this clip is open.
+To reposition a crop, click its highlighted icon again. Drag the frame over the subject. It snaps to the center as you drag. The controls over the preview let you center the frame, keep the new position with the checkmark or cancel with **×** or **Esc**.
+
+For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop while this clip is open.
 
 ### Edit video in the current window
 

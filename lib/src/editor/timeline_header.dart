@@ -27,10 +27,6 @@ class TimelineHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final framing = crop;
-    if (framing != null && framing.editing) {
-      return SizedBox(height: 40, child: framing);
-    }
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final hasLayers = !loading && layerCount > 0;
@@ -47,59 +43,55 @@ class TimelineHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-        final wide = constraints.maxWidth >= (hasLayers ? 740 : 640) * scale;
-        final showTitle = framing != null
-            ? wide
-            : constraints.maxWidth >= (hasLayers ? 600 : 500) * scale;
-        final cropButton = framing == null
-            ? null
-            : SizedBox(
-                width: wide
-                    ? 148 * scale
-                    : constraints.maxWidth >= (hasLayers ? 620 : 524) * scale
-                    ? 106 * scale
-                    : 36,
-                child: framing,
-              );
-        if (!hasLayers && !showTitle && position == null && scale <= 1.2) {
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            spacing: 12,
-            children: [
-              edit,
-              ?cropButton,
-              Flexible(child: trimControls),
-            ],
-          );
-        }
-        return Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        final room =
+            constraints.maxWidth - (crop == null ? 0 : CropControls.width + 10);
+        final showTitle = room >= (hasLayers ? 590 : 500) * scale;
+        final heading = Row(
+          mainAxisSize: MainAxisSize.min,
           spacing: 12,
-          runSpacing: 6,
           children: [
             if (showTitle)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 12,
-                children: [
-                  Text(
-                    l10n.clipTimeline,
-                    style: TextStyle(
-                      color: theme.textColorPrimary,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Flexible(child: edit),
-                  ?cropButton,
-                ],
-              )
-            else ...[
-              edit,
-              ?cropButton,
-            ],
-            ?position,
-            trimControls,
+              Text(
+                l10n.clipTimeline,
+                style: TextStyle(
+                  color: theme.textColorPrimary,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            Flexible(child: edit),
+          ],
+        );
+        final wrap = position != null || room < (hasLayers ? 380 : 290) * scale;
+        final compact = !wrap && room < (hasLayers ? 530 : 440) * scale;
+        final actions = Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 10,
+          children: [
+            ?crop,
+            Flexible(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: compact ? 128 : 305 * scale,
+                ),
+                child: trimControls,
+              ),
+            ),
+          ],
+        );
+        if (wrap) {
+          return Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 6,
+            children: [heading, ?position, actions],
+          );
+        }
+        return Row(
+          spacing: 12,
+          children: [
+            Expanded(child: heading),
+            actions,
           ],
         );
       },

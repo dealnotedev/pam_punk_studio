@@ -2228,6 +2228,14 @@ class _ClipEditorState extends State<ClipEditor> {
                         label: l10n.cropFrame,
                       ),
               ),
+              PositionedDirectional(
+                top: 8,
+                end: 8,
+                child: CropAdjustmentActions(
+                  controller: _framing,
+                  enabled: _canEdit,
+                ),
+              ),
             ],
           );
         }

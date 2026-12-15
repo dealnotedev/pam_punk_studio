@@ -11,6 +11,7 @@ import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -92,42 +93,51 @@ void main() {
     );
   }
 
-  testWidgets('the layer timeline can adjust, cancel and recenter a crop', (
-    tester,
-  ) async {
-    await show(tester, width: 1240);
-    final menu = find.byTooltip('Crop video');
-    expect(
-      tester.getCenter(menu).dy,
-      closeTo(tester.getCenter(find.byTooltip('Add layer')).dy, 1),
-    );
-    Future<void> select(String ratio) async {
-      await tester.tap(menu);
+  testWidgets(
+    'the layer timeline applies a crop in one tap beside the trim controls',
+    (tester) async {
+      await show(tester, width: 1240);
+      final trim = find.byType(TrimControls);
+      final redo = find.byTooltip('Redo');
+      final crop = find.byType(CropControls);
+      final original = tester.getRect(crop);
+      expect(original.center.dy, closeTo(tester.getCenter(trim).dy, 1));
+      expect(original.left, greaterThan(tester.getRect(redo).right));
+      expect(
+        tester.getRect(trim).left - original.right,
+        inInclusiveRange(1, 16),
+      );
+      for (final label in [
+        'Original',
+        'Square · 1:1',
+        'Landscape · 16:9',
+        'Portrait · 9:16',
+      ]) {
+        final option = find.bySemanticsLabel(label);
+        expect(option.hitTestable(), findsOneWidget);
+        final hint = tester.widget<Tooltip>(
+          find.descendant(of: option, matching: find.byType(Tooltip)),
+        );
+        expect(hint.message, label);
+      }
+      await tester.tap(find.bySemanticsLabel('Portrait · 9:16'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(MenuItemButton, ratio));
+      expect(framing.applied, VideoCrop.vertical);
+      expect(framing.editing, isFalse);
+      expect(tester.getRect(crop), original);
+      await tester.tap(find.bySemanticsLabel('Portrait · 9:16'));
       await tester.pumpAndSettle();
-    }
-
-    await select('9:16');
-    final shifted = VideoCrop.vertical.positioned(.8, .5);
-    framing.move(shifted);
-    await tester.tap(find.text('Apply'));
-    await tester.pumpAndSettle();
-    expect(framing.applied, shifted);
-    await select('1:1');
-    await tester.tap(find.byTooltip('Cancel crop (Esc)'));
-    await tester.pumpAndSettle();
-    expect(framing.applied, shifted);
-    await tester.tap(find.byTooltip('Adjust crop'));
-    await tester.pumpAndSettle();
-    expect(framing.draft.value, shifted);
-    await tester.tap(find.text('Center crop'));
-    await tester.tap(find.text('Apply'));
-    await tester.pumpAndSettle();
-    expect(framing.applied, VideoCrop.vertical);
-    expect(find.byTooltip('Add layer'), findsOneWidget);
-    expect(added, isEmpty);
-  });
+      expect(framing.editing, isTrue);
+      expect(tester.getRect(crop), original);
+      expect(trim.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Add layer').hitTestable(), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Original'));
+      await tester.pumpAndSettle();
+      expect(framing.applied, isNull);
+      expect(framing.editing, isFalse);
+      expect(added, isEmpty);
+    },
+  );
 
   testWidgets(
     'the first timeline control opens all six layer tools by keyboard',
@@ -200,7 +210,16 @@ void main() {
       await tester.tap(redo);
       await tester.pumpAndSettle();
       expect(controller.selectedGroup, hasLength(2));
-      for (final width in [416.0, 560.0, 780.0, 1080.0, 1440.0]) {
+      for (final width in [
+        416.0,
+        560.0,
+        680.0,
+        780.0,
+        990.0,
+        1080.0,
+        1240.0,
+        1440.0,
+      ]) {
         tester.view.physicalSize = Size(width, 620);
         await tester.pumpAndSettle();
         for (final button in [
@@ -208,11 +227,23 @@ void main() {
           undo,
           redo,
           find.byTooltip('Duplicate layer'),
-          find.byTooltip('Crop video'),
+          find.bySemanticsLabel('Original'),
+          find.bySemanticsLabel('Square · 1:1'),
+          find.bySemanticsLabel('Landscape · 16:9'),
+          find.bySemanticsLabel('Portrait · 9:16'),
         ]) {
           expect(button.hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
+        if (width >= 990) {
+          expect(find.byType(TrimControls).hitTestable(), findsOneWidget);
+        }
+        if (width == 416) {
+          await tester.tap(find.bySemanticsLabel('Square · 1:1'));
+          await tester.pumpAndSettle();
+          expect(framing.applied, VideoCrop.square);
+          expect(controller.selectedGroup, hasLength(2));
+        }
       }
       expect(
         tester.getCenter(add).dx,

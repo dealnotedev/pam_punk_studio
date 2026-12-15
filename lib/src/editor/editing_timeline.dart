@@ -101,51 +101,63 @@ class _EditingTimelineState extends State<EditingTimeline> {
       decoration: theme.cardDecoration,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: ListenableBuilder(
-          listenable: _controller,
-          child: _video(context),
-          builder: (context, video) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 42,
-                child: IgnorePointer(
-                  ignoring: !_clip.enabled,
-                  child: ExcludeFocus(
-                    excluding: !_clip.enabled,
-                    child: _actions(context),
-                  ),
+        child: LayoutBuilder(builder: _timeline),
+      ),
+    );
+  }
+
+  Widget _timeline(BuildContext context, BoxConstraints box) {
+    final theme = Theme.of(context);
+    // Keep the group actions and all four crop options reachable even when
+    // the window is too narrow for them to share the toolbar.
+    final cropByClip = box.maxWidth < 386 + CropControls.width;
+    return ListenableBuilder(
+      listenable: _controller,
+      child: _video(context, cropByClip ? widget.crop : null),
+      builder: (context, video) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 42,
+            child: IgnorePointer(
+              ignoring: !_clip.enabled,
+              child: ExcludeFocus(
+                excluding: !_clip.enabled,
+                child: _actions(
+                  context,
+                  box.maxWidth,
+                  cropByClip ? null : widget.crop,
                 ),
               ),
-              video!,
-              Expanded(
-                child: _controller.layers.isEmpty
-                    ? Center(
-                        child: Text(
-                          context.l10n.editEmpty,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.textColorSecondary,
-                          ),
-                        ),
-                      )
-                    : CaptionTimeline(
-                        controller: _controller,
-                        duration: _clip.duration,
-                        position: _clip.position,
-                        frameRate: _clip.frameRate,
-                        enabled: _clip.enabled,
-                        onSeek: widget.onSeek,
-                        onSelect: widget.onSelect,
-                        onInspect: widget.onInspect,
-                        checked: _checked,
-                        onCheck: _check,
-                        soundPeaks: widget.soundPeaks,
-                      ),
-              ),
-            ],
+            ),
           ),
-        ),
+          video!,
+          Expanded(
+            child: _controller.layers.isEmpty
+                ? Center(
+                    child: Text(
+                      context.l10n.editEmpty,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.textColorSecondary,
+                      ),
+                    ),
+                  )
+                : CaptionTimeline(
+                    controller: _controller,
+                    duration: _clip.duration,
+                    position: _clip.position,
+                    frameRate: _clip.frameRate,
+                    enabled: _clip.enabled,
+                    onSeek: widget.onSeek,
+                    onSelect: widget.onSelect,
+                    onInspect: widget.onInspect,
+                    checked: _checked,
+                    onCheck: _check,
+                    soundPeaks: widget.soundPeaks,
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -186,9 +198,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
     );
   }
 
-  Widget _actions(BuildContext context) {
-    final framing = widget.crop;
-    if (framing != null && framing.editing) return framing;
+  Widget _actions(BuildContext context, double width, CropControls? crop) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final selected = _controller.selected;
@@ -204,142 +214,138 @@ class _EditingTimelineState extends State<EditingTimeline> {
           onTap: enabled ? action : null,
         );
 
-    return LayoutBuilder(
-      builder: (context, box) {
-        final scale =
-            MediaQuery.textScalerOf(context)
-                .scale(13)
-                .clamp(13.0, double.infinity) /
-            13;
-        final tight = box.maxWidth < 610 * scale;
-        final compact = box.maxWidth < 866 * scale;
-        final showTrim = box.maxWidth >= 1180 * scale;
-        final shortCount =
-            tight && _checked.isEmpty && selected?.groupId != null;
-        return Row(
-          spacing: box.maxWidth < 420
-              ? 0
-              : tight
-              ? 2
-              : 6,
-          children: [
-            SizedBox(
-              width: shortCount
-                  ? 58
-                  : compact
-                  ? 124
-                  : CaptionTimeline.labelWidth - 6,
-              child: Row(
-                spacing: tight ? 4 : 8,
-                children: [
-                  _addLayer(context),
-                  Expanded(
-                    child: Text(
-                      shortCount ? '$count' : l10n.editLayerCount(count),
-                      semanticsLabel: l10n.editLayerCount(count),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_checked.isNotEmpty || selected?.groupId != null)
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: tight ? 86 : 178),
-                child: GroupActions(
-                  controller: _controller,
-                  checked: _checked,
-                  onClear: () => setState(() => _checked = const {}),
-                  onInspectGroup: widget.onInspectGroup,
-                  compact: compact,
-                ),
-              ),
-            if (selected != null && _checked.isEmpty) ...[
-              if (compact)
-                RippleIcon(
-                  iconWidget: const PunkIcon(PunkGlyph.edit, size: 17),
-                  size: 17,
-                  padding: 6,
-                  tooltip: l10n.funEdit,
-                  onTap: () => widget.onInspect(selected),
-                )
-              else
-                CustomButton(
-                  text: l10n.funEdit,
-                  prefixIcon: PunkGlyph.edit,
-                  style: CustomButtonStyle.secondary,
-                  onTap: () => widget.onInspect(selected),
-                ),
-              LayerActions(
-                controller: _controller,
-                reorder: selected.isForeground,
-              ),
-            ],
-            if (shortCount)
-              const Spacer()
-            else
+    final scale =
+        MediaQuery.textScalerOf(context)
+            .scale(13)
+            .clamp(13.0, double.infinity) /
+        13;
+    final available = width - (crop == null ? 0 : CropControls.width + 6);
+    // Reserve room for the trim shortcuts before expanding the layer labels.
+    final tight = available < 500 * scale;
+    final showTrim = available >= 810 * scale;
+    final compact = available < 1060 * scale;
+    final shortCount = tight && _checked.isEmpty && selected?.groupId != null;
+    return Row(
+      spacing: width < 420
+          ? 0
+          : tight
+          ? 2
+          : 6,
+      children: [
+        SizedBox(
+          width: shortCount
+              ? 58
+              : compact
+              ? 124
+              : CaptionTimeline.labelWidth - 6,
+          child: Row(
+            spacing: tight ? 4 : 8,
+            children: [
+              _addLayer(context),
               Expanded(
                 child: Text(
-                  _checked.length > 1
-                      ? l10n.layerGroupCreate
-                      : _checked.isNotEmpty
-                      ? l10n.layerGroupHint
-                      : selected != null
-                      ? layerName(context, selected)
-                      : count > 0
-                      ? l10n.editSelectHint
-                      : l10n.clipTimeline,
+                  shortCount ? '$count' : l10n.editLayerCount(count),
+                  semanticsLabel: l10n.editLayerCount(count),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.textColorSecondary,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
-            if (framing != null)
-              SizedBox(
-                width: tight
-                    ? 34
-                    : compact
-                    ? 104 * scale
-                    : 148 * scale,
-                child: framing,
-              ),
-            history(
-              PunkGlyph.undo,
-              l10n.captionUndo,
-              _controller.canUndo ? _controller.undo : null,
+            ],
+          ),
+        ),
+        if (_checked.isNotEmpty || selected?.groupId != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: tight ? 86 : 178),
+            child: GroupActions(
+              controller: _controller,
+              checked: _checked,
+              onClear: () => setState(() => _checked = const {}),
+              onInspectGroup: widget.onInspectGroup,
+              compact: compact,
             ),
-            history(
-              PunkGlyph.redo,
-              l10n.captionRedo,
-              _controller.canRedo ? _controller.redo : null,
+          ),
+        if (selected != null && _checked.isEmpty) ...[
+          if (compact)
+            RippleIcon(
+              iconWidget: const PunkIcon(PunkGlyph.edit, size: 17),
+              size: 17,
+              padding: 6,
+              tooltip: l10n.funEdit,
+              onTap: () => widget.onInspect(selected),
+            )
+          else
+            CustomButton(
+              text: l10n.funEdit,
+              prefixIcon: PunkGlyph.edit,
+              style: CustomButtonStyle.secondary,
+              onTap: () => widget.onInspect(selected),
             ),
-            if (showTrim)
-              SizedBox(
-                width: 305 * scale,
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: TrimControls(
-                    onSetStart: () => _clip.onStart(_clip.position),
-                    onSetEnd: () => _clip.onEnd(_clip.position),
-                    onReset: widget.onReset,
-                  ),
-                ),
+          LayerActions(controller: _controller, reorder: selected.isForeground),
+        ],
+        if (shortCount)
+          const Spacer()
+        else
+          Expanded(
+            child: Text(
+              _checked.length > 1
+                  ? l10n.layerGroupCreate
+                  : _checked.isNotEmpty
+                  ? l10n.layerGroupHint
+                  : selected != null
+                  ? layerName(context, selected)
+                  : count > 0
+                  ? l10n.editSelectHint
+                  : l10n.clipTimeline,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.textColorSecondary,
               ),
-          ],
-        );
-      },
+            ),
+          ),
+        history(
+          PunkGlyph.undo,
+          l10n.captionUndo,
+          _controller.canUndo ? _controller.undo : null,
+        ),
+        history(
+          PunkGlyph.redo,
+          l10n.captionRedo,
+          _controller.canRedo ? _controller.redo : null,
+        ),
+        ?crop,
+        if (showTrim)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 305 * scale),
+            child: TrimControls(
+              onSetStart: () => _clip.onStart(_clip.position),
+              onSetEnd: () => _clip.onEnd(_clip.position),
+              onReset: widget.onReset,
+            ),
+          ),
+      ],
     );
   }
 
-  Widget _video(BuildContext context) {
+  Widget _video(BuildContext context, CropControls? crop) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
+    final trim = CustomButton(
+      text: l10n.editTrim,
+      prefixIcon: PunkGlyph.trimStart,
+      style: CustomButtonStyle.secondary,
+      onTap: _clip.enabled ? widget.onTrim : null,
+    );
+    final position = Text(
+      timecode(_clip.position),
+      style: theme.textTheme.labelLarge?.copyWith(
+        color: theme.colorScheme.secondary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
     return Row(
       children: [
         SizedBox(
@@ -347,21 +353,16 @@ class _EditingTimelineState extends State<EditingTimeline> {
           child: Column(
             spacing: 5,
             children: [
-              CustomButton(
-                text: l10n.editTrim,
-                prefixIcon: PunkGlyph.trimStart,
-                style: CustomButtonStyle.secondary,
-                onTap: _clip.enabled ? widget.onTrim : null,
-              ),
+              crop ?? trim,
               FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(
-                  timecode(_clip.position),
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.secondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
+                child: crop == null
+                    ? position
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [trim, position],
+                      ),
               ),
             ],
           ),

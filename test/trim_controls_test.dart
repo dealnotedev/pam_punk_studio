@@ -8,7 +8,7 @@ import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
-  testWidgets('the simple timeline applies a crop and restores Original', (
+  testWidgets('the simple timeline changes framing beside trim in one click', (
     tester,
   ) async {
     final framing = CropController();
@@ -32,29 +32,124 @@ void main() {
         maxWidth: 760,
       ),
     );
-    final menu = find.byTooltip('Crop video');
+    final trim = find.byType(TrimControls);
+    final toggle = find.byType(CropControls);
+    final bounds = tester.getRect(toggle);
     expect(
-      tester.getCenter(menu).dy,
+      bounds.center.dy,
       closeTo(tester.getCenter(find.text('Timeline')).dy, 1),
     );
-    await tester.tap(menu);
-    await tester.pumpAndSettle();
-    for (final label in ['Original', '1:1', '16:9', '9:16']) {
-      expect(find.widgetWithText(MenuItemButton, label), findsOneWidget);
+    expect(bounds.center.dy, closeTo(tester.getCenter(trim).dy, 1));
+    expect(tester.getRect(trim).left - bounds.right, inInclusiveRange(4, 14));
+    expect(
+      find.descendant(of: toggle, matching: find.byType(Text)),
+      findsNothing,
+    );
+    for (final (label, crop) in [
+      ('Landscape · 16:9', VideoCrop.wide),
+      ('Portrait · 9:16', VideoCrop.vertical),
+      ('Square · 1:1', VideoCrop.square),
+      ('Original', null),
+    ]) {
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pumpAndSettle();
+      expect(framing.applied, crop);
+      expect(framing.editing, isFalse);
+      expect(tester.getRect(toggle), bounds);
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+      expect(find.text('8 layers'), findsOneWidget);
+      expect(find.text('Set start'), findsOneWidget);
+      expect(find.text('Set end'), findsOneWidget);
     }
-    await tester.tap(find.widgetWithText(MenuItemButton, '16:9'));
-    await tester.pumpAndSettle();
-    expect(framing.applied, isNull);
-    await tester.tap(find.text('Apply'));
-    await tester.pumpAndSettle();
-    expect(framing.applied, VideoCrop.wide);
-    expect(find.text('8 layers'), findsOneWidget);
-    await tester.tap(menu);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, 'Original'));
-    await tester.pumpAndSettle();
-    expect(framing.applied, isNull);
-    expect(find.text('Apply'), findsNothing);
+  });
+
+  testWidgets(
+    'only a second click opens repositioning and preserves the offset',
+    (tester) async {
+      final framing = CropController();
+      addTearDown(framing.dispose);
+      await tester.pumpWidget(
+        _host(
+          ListenableBuilder(
+            listenable: framing,
+            builder: (context, _) => Column(
+              children: [
+                CropControls(controller: framing, enabled: true),
+                if (framing.editing)
+                  CropAdjustmentActions(controller: framing, enabled: true),
+              ],
+            ),
+          ),
+        ),
+      );
+      Future<void> click(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final square = find.bySemanticsLabel('Square · 1:1');
+      final center = find.byTooltip('Center crop');
+      await click(square);
+      expect(center, findsNothing);
+      final hint = tester.widget<Tooltip>(
+        find.descendant(of: square, matching: find.byType(Tooltip)),
+      );
+      expect(hint.message, contains('Click again to reposition'));
+      await click(square);
+      final offset = VideoCrop.square.positioned(.8, .5);
+      framing.move(offset);
+      await click(find.byTooltip('Apply crop'));
+      expect(framing.applied, offset);
+      await click(square);
+      expect(framing.draft.value, offset);
+      await click(center);
+      expect(framing.draft.value, VideoCrop.square);
+      await click(find.byTooltip('Cancel crop (Esc)'));
+      expect(framing.applied, offset);
+      await click(square);
+      await click(center);
+      await click(square);
+      expect(framing.applied, VideoCrop.square);
+      expect(center, findsNothing);
+      await click(square);
+      await click(find.bySemanticsLabel('Original'));
+      expect(framing.applied, isNull);
+      expect(framing.editing, isFalse);
+    },
+  );
+
+  testWidgets('crop and trim stay adjacent with narrow or enlarged controls', (
+    tester,
+  ) async {
+    final framing = CropController();
+    addTearDown(framing.dispose);
+    for (final width in [416.0, 548.0, 760.0]) {
+      for (final scale in [1.0, 2.0]) {
+        await tester.pumpWidget(
+          _host(
+            TimelineHeader(
+              crop: CropControls(controller: framing, enabled: true),
+              onEdit: () {},
+              loading: false,
+              layerCount: 8,
+              trimControls: const TrimControls(
+                onSetStart: null,
+                onSetEnd: null,
+                onReset: null,
+              ),
+            ),
+            maxWidth: width,
+            textScaler: TextScaler.linear(scale),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        final crop = tester.getRect(find.byType(CropControls));
+        final trim = tester.getRect(find.byType(TrimControls));
+        expect(crop.center.dy, closeTo(trim.center.dy, 1));
+        expect(trim.left - crop.right, inInclusiveRange(4, 14));
+        expect(find.bySemanticsLabel('Set end here'), findsOneWidget);
+      }
+    }
   });
 
   testWidgets(
