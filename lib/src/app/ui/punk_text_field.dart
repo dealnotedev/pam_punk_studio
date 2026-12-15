@@ -1,10 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'punk_input_border.dart';
 import 'themes.dart';
 
-/// A labeled input with an optional soft limit measured in UTF-16 code units.
-/// Keep the full draft editable when it exceeds a service's limit.
+/// A labeled field with an optional live counter. [limit] is a soft UTF-16
+/// limit for service drafts. [maxCharacters] enforces a grapheme limit.
 class PunkTextField extends StatefulWidget {
   const PunkTextField({
     super.key,
@@ -16,9 +17,10 @@ class PunkTextField extends StatefulWidget {
     this.fontFamilyFallback,
     this.hintText,
     this.limit,
+    this.maxCharacters,
     this.minLines = 1,
     this.maxLines = 1,
-  });
+  }) : assert(limit == null || maxCharacters == null);
 
   final String label;
   final TextEditingController controller;
@@ -28,6 +30,7 @@ class PunkTextField extends StatefulWidget {
   final List<String>? fontFamilyFallback;
   final String? hintText;
   final int? limit;
+  final int? maxCharacters;
   final int minLines;
   final int maxLines;
 
@@ -51,8 +54,11 @@ class _PunkTextFieldState extends State<PunkTextField> {
     return ListenableBuilder(
       listenable: Listenable.merge([_focus, widget.controller]),
       builder: (context, _) {
-        final length = widget.controller.text.length;
-        final limit = widget.limit;
+        final text = widget.controller.text;
+        final length = widget.maxCharacters == null
+            ? text.length
+            : text.characters.length;
+        final limit = widget.limit ?? widget.maxCharacters;
         final over = limit != null && length > limit;
         final error = theme.colorScheme.error;
         final invalidBorder = over
@@ -106,6 +112,13 @@ class _PunkTextFieldState extends State<PunkTextField> {
                 controller: widget.controller,
                 minLines: widget.minLines,
                 maxLines: widget.maxLines,
+                inputFormatters: [
+                  if (widget.maxCharacters case final max?)
+                    LengthLimitingTextInputFormatter(
+                      max,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                    ),
+                ],
                 onChanged: widget.onChanged,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontFamilyFallback: widget.fontFamilyFallback,

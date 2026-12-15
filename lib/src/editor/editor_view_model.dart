@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../media/preview_errors.dart';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
@@ -67,10 +68,17 @@ final class EditorViewModel {
     required this._probe,
     required this._loadThumbnails,
     this._isBlocked,
+    this._onAudioUnavailable,
   }) {
     _positions = _playback.positions.listen(_stopAtOutPoint);
     _playerErrors = _playback.errors.listen((error) {
-      if (!_disposed && _video != null && !_loading) _setPreviewError(error);
+      if (_disposed || _video == null || _loading) return;
+      if (isAudioOutputUnavailable(error)) {
+        if (!_audioUnavailable) _onAudioUnavailable?.call();
+        _audioUnavailable = true;
+        return;
+      }
+      _setPreviewError(error);
     });
   }
 
@@ -84,6 +92,8 @@ final class EditorViewModel {
   })
   _loadThumbnails;
   final bool Function()? _isBlocked;
+  final void Function()? _onAudioUnavailable;
+  bool _audioUnavailable = false;
   final _state = ObservableValue(current: const EditorState());
   late final StreamSubscription<Duration> _positions;
   late final StreamSubscription<String> _playerErrors;
@@ -102,6 +112,7 @@ final class EditorViewModel {
   bool _loading = false;
   bool _disposed = false;
   bool _playPastOutPoint = false;
+  Duration? _previewEnd;
   int _seekRevision = 0;
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
@@ -265,6 +276,7 @@ final class EditorViewModel {
     _cancelFrameLoad();
     _video = video;
     _selectedPath = video?.path;
+    _audioUnavailable = false;
     _error = null;
     _previewError = null;
     _frames = const [];
@@ -272,6 +284,7 @@ final class EditorViewModel {
     _end = video?.duration ?? Duration.zero;
     _precisePosition = null;
     _playPastOutPoint = false;
+    _previewEnd = null;
   }
 
   void _startFrameLoad(VideoInfo video) {
@@ -334,16 +347,18 @@ final class EditorViewModel {
     _setPrecisePosition(Duration.zero);
   }
 
-  void previewStart() => _previewTrimBoundary(_start);
+  void previewStart() => previewFrom(_start);
 
-  void previewEnd() => _previewTrimBoundary(
+  void previewEnd() => previewFrom(
     clampTimelinePosition(_end - const Duration(seconds: 2), _start, _end),
   );
 
-  void _previewTrimBoundary(Duration position) {
+  /// Preview an individual layer without moving the clip's trim handles.
+  void previewFrom(Duration position, {Duration? until}) {
     if (!_canPreview) return;
     _clearPrecisePosition();
-    _requestSeek(position, playback: _SeekPlayback.play);
+    _requestSeek(position, playback: _SeekPlayback.play, until: until);
+    _playPastOutPoint = until == null && position >= _end;
   }
 
   void seekOnTimeline(Duration position) {
@@ -412,19 +427,22 @@ final class EditorViewModel {
   }
 
   void _stopAtOutPoint(Duration position) {
+    final limit = _previewEnd ?? _end;
     if (_canEdit &&
         !_playPastOutPoint &&
         _seekWork == null &&
         _playback.isPlaying &&
-        position >= _end) {
-      _requestSeek(_end);
+        position >= limit) {
+      _requestSeek(limit);
     }
   }
 
   void _requestSeek(
     Duration position, {
     _SeekPlayback playback = _SeekPlayback.pause,
+    Duration? until,
   }) {
+    _previewEnd = until;
     _seekRevision++;
     if (playback != _SeekPlayback.preserve) _playPastOutPoint = false;
     _requestedSeek = (
@@ -477,6 +495,7 @@ final class EditorViewModel {
         return;
       }
       _playPastOutPoint = false;
+      _previewEnd = null;
       final position = _precisePosition ?? _playback.position;
       _clearPrecisePosition();
       if (position < _start || position >= _end) {

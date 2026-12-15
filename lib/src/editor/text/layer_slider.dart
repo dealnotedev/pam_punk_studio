@@ -1,0 +1,95 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/ui/themes.dart';
+import 'caption_controller.dart';
+
+/// A single slider drag produces one entry in the layer edit history.
+class LayerSlider extends StatelessWidget {
+  const LayerSlider({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.focusNode,
+    this.min = 0,
+    this.max = 100,
+    this.suffix = '',
+  });
+
+  final CaptionController controller;
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final String suffix;
+  final ValueChanged<double> onChanged;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    String format(double n) => '${n.round()}$suffix';
+    final title = Text(label, style: theme.textTheme.labelMedium);
+    final number = Text(
+      format(value),
+      textAlign: TextAlign.end,
+      style: theme.textTheme.labelMedium?.copyWith(
+        color: theme.accentColor,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+    final track = Semantics(
+      container: true,
+      label: label,
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 3,
+          activeTrackColor: theme.accentColor,
+          inactiveTrackColor: theme.accentColor.withValues(alpha: .18),
+          thumbColor: theme.accentColor,
+          overlayColor: theme.accentColor.withValues(alpha: .16),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+          tickMarkShape: SliderTickMarkShape.noTickMark,
+        ),
+        child: SizedBox(
+          height: 28,
+          child: Slider(
+            focusNode: focusNode,
+            min: min,
+            max: max,
+            divisions: (max - min).round(),
+            value: value.clamp(min, max),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            semanticFormatterCallback: format,
+            onChangeStart: (_) => controller.beginGesture(),
+            onChangeEnd: (_) => controller.endGesture(),
+            onChanged: (v) => onChanged(v.roundToDouble()),
+          ),
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          constraints.maxWidth < MediaQuery.textScalerOf(context).scale(245)
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [title, number],
+                ),
+                track,
+              ],
+            )
+          : Row(
+              children: [
+                SizedBox(width: 76, child: title),
+                Expanded(child: track),
+                SizedBox(width: suffix == ' ms' ? 65 : 42, child: number),
+              ],
+            ),
+    );
+  }
+}

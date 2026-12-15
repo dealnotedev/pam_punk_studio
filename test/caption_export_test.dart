@@ -1,0 +1,459 @@
+import 'dart:io';
+import 'dart:ui';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/effects/effect_frame.dart';
+import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
+import 'package:pam_punk_studio/src/editor/stickers/sticker_library.dart';
+import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_export.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/media/video_overlay.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart';
+
+const _plan = ExportPlan(
+  width: 640,
+  height: 360,
+  frameRate: 30,
+  videoBitRate: 800000,
+  audioBitRate: 96000,
+);
+const _start = Duration(seconds: 1);
+const _end = Duration(seconds: 3);
+const _layer = Caption(
+  id: 1,
+  text: 'Clip #1',
+  start: Duration(milliseconds: 1200),
+  end: Duration(milliseconds: 2800),
+  color: Color(0xffffffff),
+  background: Color(0xffffffff),
+  shadow: false,
+);
+
+List<VideoOverlay> _overlays(List<Caption> layers, {ExportPlan plan = _plan}) =>
+    captionOverlays(layers: layers, start: _start, end: _end, plan: plan);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    const font =
+        'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf';
+    await (FontLoader(
+      Themes.fontFamily,
+    )..addFont(rootBundle.load(font))).load();
+  });
+
+  test(
+    'still text reuses one frame and ignores blank or out-of-trim layers',
+    () async {
+      final layer = _overlays([
+        _layer,
+        _layer.copyWith(text: '   '),
+        _layer.copyWith(opacity: 0),
+        _layer.copyWith(start: Duration.zero, end: _start),
+        _layer.copyWith(start: _end, end: const Duration(seconds: 4)),
+      ]).single;
+      expect((layer.first, layer.end), (6, 54));
+      expect(layer.frames, [6]);
+      expect(layer.left.isEven && layer.top.isEven, isTrue);
+      final png = await layer.render(layer.frames).single;
+      final codec = await instantiateImageCodec(png);
+      final image = (await codec.getNextFrame()).image;
+      expect(image.width.isEven && image.width < _plan.width, isTrue);
+      expect(image.height.isEven && image.height < _plan.height, isTrue);
+      image.dispose();
+      codec.dispose();
+    },
+  );
+
+  test('a cut through the entrance keeps the original animation phase', () {
+    final layer = _overlays([
+      _layer.copyWith(
+        start: const Duration(milliseconds: 800),
+        entrance: CaptionMotion.pop,
+        exit: CaptionMotion.slide,
+      ),
+    ]).single;
+    expect(layer.frames, [0, 1, 2, 3, for (var i = 45; i < 54; i++) i]);
+  });
+
+  test('fractional frame boundaries round trip and keep the end exclusive', () {
+    const fps = 60000 / 1001;
+    Duration tick(int i) =>
+        _start + Duration(microseconds: (i * 1000000 / fps).round());
+    final layer = _overlays(
+      [_layer.copyWith(start: tick(20), end: tick(21))],
+      plan: const ExportPlan(
+        width: 640,
+        height: 360,
+        frameRate: fps,
+        videoBitRate: 800000,
+        audioBitRate: 0,
+      ),
+    ).single;
+    expect((layer.first, layer.end), (20, 21));
+  });
+
+  test(
+    'the copied frame uses the cropped canvas and paints in layer order',
+    () async {
+      final recorder = PictureRecorder();
+      Canvas(recorder).drawColor(const Color(0xff000000), BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(640, 360);
+      final png = (await image.toByteData(format: ImageByteFormat.png))!.buffer
+          .asUint8List();
+      image.dispose();
+      picture.dispose();
+      final bytes = await captionedFrame(
+        frame: png,
+        layers: [
+          _layer,
+          _layer.copyWith(
+            id: 2,
+            color: const Color(0xffff0000),
+            background: const Color(0xffff0000),
+          ),
+        ],
+        position: const Duration(seconds: 2),
+        canvasSize: const Size(360, 640),
+        crop: TikTokCrop.vertical,
+      );
+      final codec = await instantiateImageCodec(bytes);
+      final output = (await codec.getNextFrame()).image;
+      expect((output.width, output.height), (198, 352));
+      final rgba = await output.toByteData();
+      expect(rgba!.getUint32(4 * (176 * 198 + 99)), 0xff0000ff);
+      output.dispose();
+      codec.dispose();
+    },
+  );
+
+  test(
+    'cancelling during rasterization removes temporary layer files',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('cancel-text-');
+      addTearDown(() => dir.delete(recursive: true));
+      final engine = VideoEngine.withTools(
+        ffmpeg: 'unused',
+        ffprobe: 'unused',
+        hardware: HardwareSupport.none,
+      );
+      late EncodeTask task;
+      task = engine.encode(
+        video: const VideoInfo(path: 'source', duration: _end, hasAudio: false),
+        start: _start,
+        end: _end,
+        plan: _plan,
+        outputPath: '${dir.path}/out.mp4',
+        overlays: [
+          VideoOverlay(
+            left: 0,
+            top: 0,
+            first: 0,
+            end: 10,
+            stillStart: 0,
+            stillEnd: 10,
+            render: (frames) async* {
+              task.cancel();
+              yield Uint8List(1);
+            },
+          ),
+        ],
+      );
+      await expectLater(task.result, throwsA(isA<EncodeCancelled>()));
+      expect(dir.listSync(), isEmpty);
+    },
+  );
+
+  test(
+    'two animated loops reuse their 12 frames at fractional output rates',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('sticker loop ');
+      addTearDown(() => dir.delete(recursive: true));
+      final source = stickerPack.firstWhere((s) => s.id == 'pam');
+      const plan = ExportPlan(
+        width: 640,
+        height: 360,
+        frameRate: 30000 / 1001,
+        videoBitRate: 800000,
+        audioBitRate: 0,
+      );
+      final layers = captionOverlays(
+        layers: [
+          Caption(
+            id: 1,
+            text: source.label,
+            stickerId: source.id,
+            start: _start,
+            end: _end,
+            width: .3,
+          ),
+        ],
+        stickers: {source.id: source},
+        start: _start,
+        end: _end,
+        plan: plan,
+      );
+      final args = await VideoOverlay.prepare(
+        layers: layers,
+        work: dir,
+        baseFilter: 'null',
+        rate: plan.frameRateArgument,
+        frameRate: plan.frameRate,
+        checkCancelled: () {},
+      );
+      expect(args, contains('concat'));
+      final files = dir.listSync().whereType<File>();
+      expect(files.where((f) => f.path.endsWith('.png')), hasLength(12));
+      final lines = await files
+          .singleWhere((f) => f.path.endsWith('.ffconcat'))
+          .readAsLines();
+      final names = lines.where((l) => l.startsWith('file ')).toList();
+      expect(names, hasLength(24));
+      expect(names.take(12), names.skip(12));
+      final timestamps = lines
+          .where((l) => l.startsWith('duration '))
+          .map((l) => int.parse(l.substring(9, l.length - 2)));
+      expect(timestamps.take(12).reduce((a, b) => a + b), 1001000);
+    },
+  );
+
+  // Opt in after building the Windows runtime. A full ffmpeg on PATH creates
+  // the fixture and reads pixels back. Only the app runtime encodes the MP4.
+  if (const bool.fromEnvironment('PAM_TEST_CAPTION_EXPORT')) {
+    for (final vertical in [false, true]) {
+      test(
+        'Windows runtime composites PNG streams, vertical=$vertical',
+        () => _exerciseRuntime(vertical),
+        timeout: const Timeout(Duration(minutes: 2)),
+      );
+    }
+  }
+  if (const bool.fromEnvironment('PAM_TEST_EFFECT_EXPORT')) {
+    for (final vertical in [false, true]) {
+      test(
+        'source effects precede animated stickers and text, vertical=$vertical',
+        () => _exerciseRuntime(vertical, effects: true),
+        timeout: const Timeout(Duration(minutes: 2)),
+      );
+    }
+  }
+}
+
+Future<void> _exerciseRuntime(bool vertical, {bool effects = false}) async {
+  final dir = await Directory.systemTemp.createTemp('text export ');
+  addTearDown(() => dir.delete(recursive: true));
+  final source = '${dir.path}/source.mp4';
+  final output = '${dir.path}/result.mp4';
+  final fixture = await Process.run('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:s=640x360:r=30:d=4',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=duration=4',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    source,
+  ]);
+  expect(fixture.exitCode, 0, reason: fixture.stderr.toString());
+  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
+      .absolute
+      .path;
+  final engine = VideoEngine.withTools(
+    ffmpeg: '$bin/ffmpeg.exe',
+    ffprobe: '$bin/ffprobe.exe',
+    hardware: vertical ? null : HardwareSupport.none,
+  );
+  final video = await engine.probe(source);
+  final encoder = vertical
+      ? (await engine.hardware).encoder ?? HevcEncoder.x265
+      : HevcEncoder.x265;
+  final plan = vertical
+      ? ExportPlan.forTikTok(
+          duration: _end - _start,
+          frameSize: video.frameSize,
+          frameRate: 30000 / 1001,
+          hasAudio: true,
+          crop: TikTokCrop.vertical,
+          encoder: encoder,
+        )!
+      : _plan;
+  // A real two-frame GIF with unequal delays. The cut starts in the red
+  // frame, then the sticker loops between white (100 ms) and red (200 ms).
+  final library = StickerLibrary(
+    directory: Directory('${dir.path}/images'),
+    builtIns: [],
+  );
+  addTearDown(library.dispose);
+  final gif = await File('${dir.path}/test.gif').writeAsBytes([
+    ...'GIF89a'.codeUnits,
+    1,
+    0,
+    1,
+    0,
+    0x80,
+    0,
+    0,
+    255,
+    255,
+    255,
+    255,
+    0,
+    0,
+    0x21,
+    0xff,
+    11,
+    ...'NETSCAPE2.0'.codeUnits,
+    3,
+    1,
+    0,
+    0,
+    0,
+    for (var i = 0; i < 2; i++) ...[
+      0x21,
+      0xf9,
+      4,
+      0,
+      10 + i * 10,
+      0,
+      0,
+      0,
+      0x2c,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      2,
+      2,
+      0x44 | (i << 3),
+      1,
+      0,
+    ],
+    0x3b,
+  ]);
+  final imported = await library.importFile(gif);
+  expect(imported.period, const Duration(milliseconds: 300));
+  final layers = captionOverlays(
+    start: _start,
+    end: _end,
+    stickers: library.sources,
+    layers: [
+      Caption(
+        id: 3,
+        text: imported.label,
+        stickerId: imported.id,
+        width: .18,
+        y: .24,
+        start: const Duration(milliseconds: 850),
+        end: const Duration(milliseconds: 2550),
+      ),
+      _layer.copyWith(entrance: CaptionMotion.fade, exit: CaptionMotion.fade),
+      _layer.copyWith(
+        id: 2,
+        y: .75,
+        start: const Duration(milliseconds: 2100),
+        end: const Duration(milliseconds: 2400),
+      ),
+    ],
+    plan: plan,
+  );
+  final passes = <int>{};
+  final encoders = <HevcEncoder?>{};
+  final task = engine.encode(
+    video: video,
+    start: _start,
+    end: _end,
+    outputPath: output,
+    plan: plan,
+    effects: effects
+        ? EffectFrame.track([
+            const Caption(
+              id: 4,
+              text: 'Negative',
+              effect: EffectKind.negative,
+              start: Duration(milliseconds: 2100),
+              end: Duration(milliseconds: 2400),
+            ),
+          ], plan.width / plan.height)
+        : null,
+    overlays: layers,
+    onProgress: (p) {
+      passes.add(p.pass);
+      encoders.add(p.plan?.encoder);
+    },
+  );
+  try {
+    await task.result;
+  } on VideoEncodingFailure catch (error) {
+    fail(error.diagnostics);
+  }
+  final info = await engine.probe(output);
+  expect(info.hasAudio, isTrue);
+  expect(info.duration.inMilliseconds, closeTo(2000, 35));
+  expect(info.frameSize, (width: plan.width, height: plan.height));
+  expect(encoders, {encoder});
+  if (!vertical) expect(passes, {1, 2});
+  final pixels = await Process.run('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    output,
+    '-vf',
+    'extractplanes=y',
+    '-f',
+    'rawvideo',
+    '-',
+  ], stdoutEncoding: null);
+  expect(pixels.exitCode, 0, reason: pixels.stderr.toString());
+  final raw = pixels.stdout as List<int>;
+  final stride = plan.width * plan.height;
+  expect(raw.length, stride * 60);
+  int at(int i, [double y = .5]) =>
+      raw[i * stride +
+          plan.width * (y * plan.height).round() +
+          plan.width ~/ 2];
+  for (var i = 0; i < 60; i++) {
+    final t = (i * 1000000 / plan.frameRate).round();
+    expect(
+      at(i, .1),
+      closeTo(effects && i >= 33 && i < 42 ? 235 : 16, 12),
+      reason: 'Background at frame $i',
+    );
+    final expected = t >= 1550000
+        ? 16
+        : ((t + 150000) % 300000 < 100000 ? 235 : 81);
+    expect(at(i, .24), closeTo(expected, 12), reason: 'GIF at frame $i');
+  }
+  expect(at(6), lessThan(30));
+  expect(at(9), inInclusiveRange(100, 180));
+  expect(at(15), greaterThan(215));
+  expect(at(44), greaterThan(215));
+  expect(at(51), inInclusiveRange(100, 180));
+  expect(at(54), lessThan(30));
+  expect(at(32, .75), lessThan(30));
+  expect(at(33, .75), greaterThan(215));
+  expect(at(41, .75), greaterThan(215));
+  expect(at(42, .75), lessThan(30));
+  expect(
+    dir.listSync().whereType<Directory>().map(
+      (d) => d.uri.pathSegments.reversed.elementAt(1),
+    ),
+    ['images'],
+  );
+}

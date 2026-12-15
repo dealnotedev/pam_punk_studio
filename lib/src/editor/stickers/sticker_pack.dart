@@ -1,0 +1,131 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'sticker_source.dart';
+
+part 'comic_art.dart';
+part 'character_art.dart';
+
+/// IDs are stored with the project. All artwork is drawn in local coordinates.
+final List<StickerSource> stickerPack = const [
+  _Sticker('gg', 'GG!', _gg, width: 320),
+  _Sticker('nope', 'Nope', _nope, width: 320),
+  _Sticker('bruh', 'Bruh', _bruh, width: 320),
+  _Sticker('huh', 'Wait, what?', _huh),
+  _Sticker('pointer', 'Look here', _pointer, width: 320, loop: true),
+  _Sticker('swoop', 'This way', _swoop),
+  _Sticker('bolt', 'High voltage', _bolt),
+  _Sticker('comet', 'Shooting star', _comet, width: 320),
+  _Sticker('pam', 'Pam winks', _pam, loop: true),
+  _Sticker('laugh', 'Cracking up', _laugh),
+  _Sticker('panic', 'Panic mode', _panic),
+  _Sticker('heart', 'Heartbeat', _heart, loop: true),
+  _Sticker('crown', 'Champion', _crown),
+  _Sticker('alien', 'Space hopper', _alien, loop: true),
+  _Sticker('ghost', 'Boo!', _ghost),
+  _Sticker('gamepad', 'Player one', _gamepad, width: 320),
+];
+
+class _Sticker implements StickerSource {
+  const _Sticker(
+    this.id,
+    this.label,
+    this._draw, {
+    this.width = 240,
+    this.loop = false,
+  });
+
+  @override
+  final String id;
+  @override
+  final String label;
+  final void Function(Canvas, int) _draw;
+  final double width;
+  final bool loop;
+
+  @override
+  double get aspectRatio => width / 240;
+
+  @override
+  Duration get period => loop ? const Duration(seconds: 1) : Duration.zero;
+
+  @override
+  int frameAt(Duration elapsed) => loop
+      ? (elapsed.inMicroseconds % period.inMicroseconds) *
+            12 ~/
+            period.inMicroseconds
+      : 0;
+
+  @override
+  void paint(Canvas canvas, Size size, Duration elapsed) {
+    if (size.isEmpty) return;
+    canvas.save();
+    canvas.scale(size.width / width, size.height / 240);
+    _draw(canvas, frameAt(elapsed));
+    canvas.restore();
+  }
+}
+
+// Printed vinyl palette stays the same in light and dark editor themes.
+const _ink = Color(0xff101126);
+const _paper = Color(0xfffcfbff);
+const _lime = Color(0xffd6fa58);
+const _cyan = Color(0xff56e6ff);
+const _blue = Color(0xff258be6);
+const _violet = Color(0xffa58aff);
+const _grape = Color(0xff693ada);
+const _coral = Color(0xffff5776);
+const _pink = Color(0xffff77c6);
+const _red = Color(0xffcc255a);
+const _gold = Color(0xffffd145);
+const _orange = Color(0xffff823b);
+
+Path _poly(List<(double, double)> points) =>
+    Path()..addPolygon([for (final p in points) Offset(p.$1, p.$2)], true);
+
+Path _oval(double x, double y, double rx, [double? ry]) => Path()
+  ..addOval(
+    Rect.fromCenter(
+      center: Offset(x, y),
+      width: rx * 2,
+      height: (ry ?? rx) * 2,
+    ),
+  );
+
+void _fill(Canvas c, Path shape, Color color) =>
+    c.drawPath(shape, Paint()..color = color);
+
+void _line(Canvas c, Path shape, double width, [Color color = _ink]) =>
+    c.drawPath(
+      shape,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+void _piece(Canvas c, Path shape, Color color, {double border = 7}) {
+  _fill(c, shape, color);
+  _line(c, shape, border);
+}
+
+void _cut(Canvas c, Path shape, Color color) {
+  _line(c, shape, 22, _paper);
+  _piece(c, shape, color, border: 9);
+}
+
+void _spark(Canvas c, double x, double y, double radius, Color color) {
+  final r = radius;
+  _fill(
+    c,
+    Path()
+      ..moveTo(x, y - r)
+      ..quadraticBezierTo(x + 1, y - 1, x + r * .8, y)
+      ..quadraticBezierTo(x + 1, y + 1, x, y + r)
+      ..quadraticBezierTo(x - 1, y + 1, x - r * .8, y)
+      ..quadraticBezierTo(x - 1, y - 1, x, y - r),
+    color,
+  );
+}

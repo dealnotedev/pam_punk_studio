@@ -24,6 +24,18 @@ Duration clampTimelinePosition(Duration position, Duration min, Duration max) {
   return position;
 }
 
+/// Restore frame timestamps truncated by the player without snapping seeks
+/// or variable-rate samples that are between nominal frames.
+Duration playerFramePosition(Duration position, double? frameRate) {
+  if (frameRate == null || !frameRate.isFinite || frameRate <= 0) {
+    return position;
+  }
+  final period = Duration.microsecondsPerSecond / frameRate;
+  final exact = (position.inMicroseconds / period).round() * period;
+  if ((exact - position.inMicroseconds).abs() > 1) return position;
+  return Duration(microseconds: exact.round());
+}
+
 /// Moves to the adjacent timestamp on the source's nominal frame grid.
 Duration stepTimelineFrame(
   Duration position,

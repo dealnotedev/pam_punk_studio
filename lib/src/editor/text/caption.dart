@@ -1,0 +1,448 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/widgets.dart' show StringCharacters, immutable;
+import 'package:pam_punk_ui/pam_punk_ui.dart';
+
+import '../effects/effect_kind.dart';
+
+enum CaptionMotion { none, fade, slide, pop, bounce, shake, spin }
+
+typedef MotionTransform = ({
+  double opacity,
+  double scale,
+  double dx,
+  double dy,
+  double angle,
+});
+
+enum CaptionPreset { studio, meme, clean, neon, comic }
+
+enum CaptionFont {
+  studio(Themes.fontFamily),
+  sans('Arial'),
+  serif('Georgia'),
+  mono('Consolas');
+
+  const CaptionFont(this.family);
+  final String family;
+}
+
+/// One text, sticker or effect interval on the source timeline. Text doubles
+/// as a display name for stickers and effects. A sticker references a reusable
+/// source by ID. Position is relative to the final crop and doubles as the
+/// focus point for effects.
+/// Font and stroke sizes use a 1080-unit reference width at every aspect ratio.
+@immutable
+final class Caption {
+  static const maxLength = 512;
+  static const stickerWidth = .36;
+
+  const Caption({
+    required this.id,
+    required this.text,
+    required this.start,
+    required this.end,
+    this.stickerId,
+    this.effect,
+    this.intensity = 1,
+    this.bypassed = false,
+    this.flipX = false,
+    this.flipY = false,
+    this.x = .5,
+    this.y = .5,
+    this.angle = 0,
+    this.width = .8,
+    this.entrance = CaptionMotion.none,
+    this.exit = CaptionMotion.none,
+    this.motionDuration = const Duration(milliseconds: 300),
+    this.font = CaptionFont.studio,
+    this.preset = CaptionPreset.studio,
+    this.color = const Color(0xfff7f4ff),
+    this.background = const Color(0xff101126),
+    this.strokeColor = const Color(0xff101126),
+    this.fontSize = 76,
+    this.strokeWidth = 0,
+    this.opacity = 1,
+    this.shadow = true,
+    this.bold = true,
+    this.italic = true,
+    this.alignment = TextAlign.center,
+  }) : assert(effect == null || stickerId == null),
+       assert(intensity >= 0 && intensity <= 1);
+
+  final int id;
+  final String text;
+  final String? stickerId;
+  final EffectKind? effect;
+  final double intensity;
+  final bool bypassed;
+  final bool flipX, flipY;
+  bool get isText => !isSticker && !isEffect;
+  bool get isSticker => stickerId != null;
+  bool get isEffect => effect != null;
+
+  /// Whether the foreground painter has anything to draw. Source effects
+  /// are applied separately, underneath both text and stickers.
+  bool get hasContent => !isEffect && (isSticker || text.trim().isNotEmpty);
+  final Duration start;
+  final Duration end;
+  final double x, y, angle, width;
+  final CaptionMotion entrance, exit;
+  final Duration motionDuration;
+  final CaptionFont font;
+  final CaptionPreset preset;
+  final Color color, background, strokeColor;
+  final double fontSize, strokeWidth, opacity;
+  final bool shadow, bold, italic;
+  final TextAlign alignment;
+
+  bool visibleAt(Duration position) => position >= start && position < end;
+
+  int get motionMicroseconds => math.min(
+    motionDuration.inMicroseconds,
+    (end - start).inMicroseconds ~/ 2,
+  );
+
+  static const slideOffset = .08;
+  static const bounceOffset = .14;
+  static const shakeOffset = .04;
+
+  bool uses(CaptionMotion motion) => entrance == motion || exit == motion;
+
+  /// Translation uses fractions of the output size. Rotation is in radians.
+  MotionTransform motionAt(Duration position) {
+    const still = (opacity: 1.0, scale: 1.0, dx: 0.0, dy: 0.0, angle: 0.0);
+    final duration = motionMicroseconds;
+    if (duration <= 0) return still;
+    final elapsed = (position - start).inMicroseconds;
+    final left = (end - position).inMicroseconds;
+    final distance = math.min(elapsed, left);
+    if (distance >= duration) return still;
+    final f = distance.clamp(0, duration) / duration;
+    final u = 1 - (1 - f) * (1 - f);
+    return switch (elapsed < left ? entrance : exit) {
+      CaptionMotion.none => still,
+      CaptionMotion.fade => (
+        opacity: u,
+        scale: 1.0,
+        dx: 0.0,
+        dy: 0.0,
+        angle: 0.0,
+      ),
+      CaptionMotion.slide => (
+        opacity: 1.0,
+        scale: 1.0,
+        dx: 0.0,
+        dy: slideOffset * (1 - u),
+        angle: 0.0,
+      ),
+      CaptionMotion.pop => (
+        opacity: 1.0,
+        scale: .6 + .4 * u,
+        dx: 0.0,
+        dy: 0.0,
+        angle: 0.0,
+      ),
+      CaptionMotion.bounce => (
+        opacity: 1.0,
+        scale: 1.0,
+        dx: 0.0,
+        dy: -bounceOffset * _bounceHeight(f),
+        angle: 0.0,
+      ),
+      CaptionMotion.shake => (
+        opacity: 1.0,
+        scale: 1.0,
+        dx: shakeOffset * (1 - f) * math.sin(6 * math.pi * f),
+        dy: 0.0,
+        angle: 0.0,
+      ),
+      CaptionMotion.spin => (
+        opacity: 1.0,
+        scale: .6 + .4 * u,
+        dx: 0.0,
+        dy: 0.0,
+        angle: (u - 1) * 2 * math.pi,
+      ),
+    };
+  }
+
+  static double _bounceHeight(double t) {
+    // A free fall followed by two progressively shorter rebounds.
+    if (t < .5) return 1 - 4 * t * t;
+    if (t < .82) return 4 * (t - .5) * (.82 - t) * 2;
+    return 4 * (t - .82) * (1 - t) * 2;
+  }
+
+  /// Change typography and paint while preserving placement, timing and size.
+  Caption applyPreset(CaptionPreset value) {
+    final base = copyWith(
+      preset: value,
+      font: CaptionFont.studio,
+      color: const Color(0xfff7f4ff),
+      background: const Color(0xff101126),
+      strokeColor: const Color(0xff101126),
+      strokeWidth: 0,
+      bold: true,
+      italic: true,
+      shadow: true,
+    );
+    const clear = Color(0x00000000);
+    return switch (value) {
+      CaptionPreset.studio => base,
+      CaptionPreset.meme => base.copyWith(
+        font: CaptionFont.sans,
+        color: const Color(0xffffffff),
+        background: clear,
+        strokeColor: const Color(0xff000000),
+        strokeWidth: 7,
+        italic: false,
+      ),
+      CaptionPreset.clean => base.copyWith(
+        font: CaptionFont.sans,
+        background: const Color(0xb3101126),
+        italic: false,
+        bold: false,
+        shadow: false,
+      ),
+      CaptionPreset.neon => base.copyWith(
+        color: const Color(0xff56e6ff),
+        background: clear,
+        italic: false,
+      ),
+      CaptionPreset.comic => base.copyWith(
+        color: const Color(0xff101126),
+        background: const Color(0xffd6fa58),
+        shadow: false,
+      ),
+    };
+  }
+
+  Caption copyWith({
+    int? id,
+    String? text,
+    EffectKind? effect,
+    double? intensity,
+    bool? bypassed,
+    bool? flipX,
+    bool? flipY,
+    Duration? start,
+    Duration? end,
+    double? x,
+    double? y,
+    double? angle,
+    double? width,
+    CaptionMotion? entrance,
+    CaptionMotion? exit,
+    Duration? motionDuration,
+    CaptionFont? font,
+    CaptionPreset? preset,
+    Color? color,
+    Color? background,
+    Color? strokeColor,
+    double? fontSize,
+    double? strokeWidth,
+    double? opacity,
+    bool? shadow,
+    bool? bold,
+    bool? italic,
+    TextAlign? alignment,
+  }) => Caption(
+    id: id ?? this.id,
+    text: text ?? effect?.label ?? this.text,
+    stickerId: stickerId,
+    effect: effect ?? this.effect,
+    intensity: intensity ?? this.intensity,
+    bypassed: bypassed ?? this.bypassed,
+    flipX: flipX ?? this.flipX,
+    flipY: flipY ?? this.flipY,
+    start: start ?? this.start,
+    end: end ?? this.end,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    angle: angle ?? this.angle,
+    width: width ?? this.width,
+    entrance: entrance ?? this.entrance,
+    exit: exit ?? this.exit,
+    motionDuration: motionDuration ?? this.motionDuration,
+    font: font ?? this.font,
+    preset: preset ?? this.preset,
+    color: color ?? this.color,
+    background: background ?? this.background,
+    strokeColor: strokeColor ?? this.strokeColor,
+    fontSize: fontSize ?? this.fontSize,
+    strokeWidth: strokeWidth ?? this.strokeWidth,
+    opacity: opacity ?? this.opacity,
+    shadow: shadow ?? this.shadow,
+    bold: bold ?? this.bold,
+    italic: italic ?? this.italic,
+    alignment: alignment ?? this.alignment,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'text': text,
+    if (isSticker) ...{'stickerId': stickerId, 'flipX': flipX, 'flipY': flipY},
+    if (effect case final kind?) ...{
+      'effect': kind.name,
+      'intensity': intensity,
+      'bypassed': bypassed,
+    },
+    'startUs': start.inMicroseconds,
+    'endUs': end.inMicroseconds,
+    'x': x,
+    'y': y,
+    'angle': angle,
+    'width': width,
+    'entrance': entrance.name,
+    'exit': exit.name,
+    'motionUs': motionDuration.inMicroseconds,
+    'font': font.name,
+    'preset': preset.name,
+    'color': color.toARGB32(),
+    'background': background.toARGB32(),
+    'strokeColor': strokeColor.toARGB32(),
+    'fontSize': fontSize,
+    'strokeWidth': strokeWidth,
+    'opacity': opacity,
+    'shadow': shadow,
+    'bold': bold,
+    'italic': italic,
+    'alignment': alignment.name,
+  };
+
+  factory Caption.fromJson(Map<String, dynamic> json) {
+    Never invalid(String key) => throw FormatException('Invalid caption $key.');
+    T field<T>(String key) {
+      final value = json[key];
+      return value is T ? value : invalid(key);
+    }
+
+    T choice<T extends Enum>(String key, List<T> values) =>
+        values.asNameMap()[json[key]] ?? invalid(key);
+    double number(String key, double min, double max) {
+      final n = field<num>(key).toDouble();
+      return n.isFinite && n >= min && n <= max ? n : invalid(key);
+    }
+
+    Color paint(String key) {
+      final n = field<int>(key);
+      return n < 0 || n > 0xffffffff ? invalid(key) : Color(n);
+    }
+
+    final start = field<int>('startUs');
+    final end = field<int>('endUs');
+    final motion = field<int>('motionUs');
+    final text = field<String>('text');
+    final sticker = json.containsKey('stickerId')
+        ? field<String>('stickerId')
+        : null;
+    final effect = json.containsKey('effect')
+        ? choice('effect', EffectKind.values)
+        : null;
+    if (effect != null && sticker != null) invalid('effect');
+    if (sticker != null &&
+        !RegExp(r'^(?:[a-z][a-z0-9_-]{0,63}|file:[0-9a-f]{64})$')
+            .hasMatch(sticker)) {
+      invalid('stickerId');
+    }
+    if (text.characters.length > maxLength) invalid('text');
+    if (start < 0 || end <= start) invalid('range');
+    if (motion < 0 || motion > 5000000) invalid('motion');
+    return Caption(
+      id: field<int>('id'),
+      text: text,
+      stickerId: sticker,
+      effect: effect,
+      intensity: effect == null ? 1 : number('intensity', 0, 1),
+      bypassed: effect != null && field<bool>('bypassed'),
+      flipX: sticker != null && field<bool>('flipX'),
+      flipY: sticker != null && field<bool>('flipY'),
+      start: Duration(microseconds: start),
+      end: Duration(microseconds: end),
+      x: number('x', 0, 1),
+      y: number('y', 0, 1),
+      angle: number('angle', -2 * math.pi, 2 * math.pi),
+      width: number('width', sticker == null ? .1 : .05, 1),
+      entrance: choice('entrance', CaptionMotion.values),
+      exit: choice('exit', CaptionMotion.values),
+      motionDuration: Duration(microseconds: motion),
+      font: choice('font', CaptionFont.values),
+      preset: choice('preset', CaptionPreset.values),
+      color: paint('color'),
+      background: paint('background'),
+      strokeColor: paint('strokeColor'),
+      fontSize: number('fontSize', 14, 240),
+      strokeWidth: number('strokeWidth', 0, 20),
+      opacity: number('opacity', 0, 1),
+      shadow: field<bool>('shadow'),
+      bold: field<bool>('bold'),
+      italic: field<bool>('italic'),
+      alignment: choice('alignment', [
+        TextAlign.left,
+        TextAlign.center,
+        TextAlign.right,
+      ]),
+    );
+  }
+
+  // Used to decide when the retained drawing must be recreated.
+  Record get artwork => (
+    stickerId,
+    text,
+    width,
+    font,
+    preset,
+    color,
+    background,
+    strokeColor,
+    fontSize,
+    strokeWidth,
+    shadow,
+    bold,
+    italic,
+    alignment,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is Caption &&
+          other.id == id &&
+          other.start == start &&
+          other.end == end &&
+          other.x == x &&
+          other.y == y &&
+          other.angle == angle &&
+          other.flipX == flipX &&
+          other.flipY == flipY &&
+          other.effect == effect &&
+          other.intensity == intensity &&
+          other.bypassed == bypassed &&
+          other.entrance == entrance &&
+          other.exit == exit &&
+          other.motionDuration == motionDuration &&
+          other.opacity == opacity &&
+          other.artwork == artwork;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    start,
+    end,
+    x,
+    y,
+    angle,
+    flipX,
+    flipY,
+    effect,
+    intensity,
+    bypassed,
+    entrance,
+    exit,
+    motionDuration,
+    opacity,
+    artwork,
+  );
+}

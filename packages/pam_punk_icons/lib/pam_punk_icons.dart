@@ -7,8 +7,12 @@ part 'src/pam.dart';
 
 enum PunkGlyph {
   add,
+  alignCenter,
+  alignLeft,
+  alignRight,
   arrowBack,
   arrowForward,
+  bold,
   chat,
   check,
   checkbox,
@@ -18,21 +22,32 @@ enum PunkGlyph {
   close,
   copy,
   crosshair,
+  delete,
   diamond,
   document,
   download,
   downloading,
+  effects,
   emoji,
   error,
   exitFullscreen,
+  favorite,
+  favoriteFilled,
+  flipX,
+  flipY,
   folderOpen,
   followers,
   frameOriginal,
   frameSquare,
   frameVertical,
   friends,
+  glitch,
   globe,
   info,
+  italic,
+  layerDown,
+  layerUp,
+  layers,
   lightning,
   lock,
   maximize,
@@ -45,25 +60,32 @@ enum PunkGlyph {
   pamUpdater,
   pause,
   play,
+  recent,
   recycle,
+  redo,
   refresh,
   releaseNotes,
   reset,
   restore,
+  rotate,
   search,
   skipBack,
   skipForward,
   skull,
   speed,
+  sticker,
   success,
   tag,
+  text,
   themeDark,
   themeLight,
   themeSystem,
   trimEnd,
   trimStart,
+  undo,
   untagged,
   update,
+  upload,
   videoCamera,
   videoLibrary,
   volumeLow,
@@ -279,6 +301,28 @@ class _GlyphCanvas {
     bar(17.5, 5, 2, 14);
   }
 
+  void textLines(double inset) {
+    bar(3, 4, 18, 2.2);
+    bar(3 + inset, 8.6, 12, 2.2);
+    bar(3, 13.2, 18, 2.2);
+    bar(3 + inset, 17.8, 12, 2.2);
+  }
+
+  void undo() {
+    line([(8, 4), (3, 9), (8, 14)]);
+    line([(4, 9), (17, 9), (21, 13), (21, 19), (15, 19)]);
+  }
+
+  void layer(double y) {
+    fill([(3, y), (12, y - 4.5), (21, y), (12, y + 4.5)]);
+  }
+
+  void flip() {
+    bar(11.1, 2, 1.8, 20);
+    fill([(2, 17.5), (7, 5), (8, 5), (8, 19), (2, 19)]);
+    outline([(16.5, 7), (21, 18), (16.5, 18)]);
+  }
+
   void mirrored(void Function() draw) {
     canvas.save();
     canvas.translate(24, 0);
@@ -294,12 +338,43 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
     case PunkGlyph.add:
       draw.line([(5, 12), (19, 12)]);
       draw.line([(12, 5), (12, 19)]);
+    case PunkGlyph.alignCenter:
+      draw.textLines(3);
+    case PunkGlyph.alignLeft:
+      draw.textLines(0);
+    case PunkGlyph.alignRight:
+      draw.textLines(6);
     case PunkGlyph.arrowBack:
       draw.line([(5, 12), (19.5, 12)]);
       draw.line([(11, 6), (5, 12), (11, 18)]);
     case PunkGlyph.arrowForward:
       draw.line([(4.5, 12), (19, 12)]);
       draw.line([(13, 6), (19, 12), (13, 18)]);
+    case PunkGlyph.bold:
+      draw.bar(5, 3, 3.5, 18);
+      draw.fill([
+        (8, 3),
+        (15, 3),
+        (18.5, 6.5),
+        (18.5, 10),
+        (16.8, 11.7),
+        (19.5, 14.4),
+        (19.5, 17.5),
+        (16, 21),
+        (8, 21),
+        (8, 18),
+        (14.4, 18),
+        (16, 16.4),
+        (16, 15),
+        (14.3, 13.3),
+        (8, 13.3),
+        (8, 10.3),
+        (13.5, 10.3),
+        (15, 8.8),
+        (15, 7.5),
+        (13.5, 6),
+        (8, 6),
+      ]);
     case PunkGlyph.chat:
       draw.outline([
         (3, 4),
@@ -346,6 +421,12 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(2, 12), (7, 12)]);
       draw.line([(17, 12), (22, 12)]);
       draw.bar(11, 11, 2, 2);
+    case PunkGlyph.delete:
+      draw.line([(3, 6.5), (21, 6.5)]);
+      draw.line([(9, 6), (9, 3), (15, 3), (15, 6)]);
+      draw.line([(5, 7), (6, 19), (8, 21), (18, 21), (19, 7)]);
+      draw.bar(9, 10, 1.8, 7.5);
+      draw.bar(13.2, 10, 1.8, 7.5);
     case PunkGlyph.diamond:
       draw.outline([(3, 9), (6.5, 4), (17.5, 4), (21, 9), (12, 21)]);
       draw.line([(3, 9), (21, 9)]);
@@ -361,6 +442,29 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.downArrow(5, 15);
       draw.line([(5, 9), (5, 6), (8, 3), (16, 3), (19, 6), (19, 9)]);
       draw.line([(5, 15), (5, 18), (8, 21), (16, 21), (19, 18), (19, 15)]);
+    case PunkGlyph.effects:
+      draw.outline([
+        (9, 5),
+        (11.3, 10.7),
+        (17, 13),
+        (11.3, 15.3),
+        (9, 21),
+        (6.7, 15.3),
+        (1.9, 13),
+        (6.7, 10.7),
+      ]);
+      draw.fill([
+        (17.5, 1),
+        (19, 4.5),
+        (22.5, 6),
+        (19, 7.5),
+        (17.5, 11),
+        (16, 7.5),
+        (12.5, 6),
+        (16, 4.5),
+      ]);
+      draw.bar(18, 16, 2, 6);
+      draw.bar(16, 18, 6, 2);
     case PunkGlyph.emoji:
       draw.beveledBox(3, 3, 21, 21, 4);
       draw.bar(7, 8, 2, 2);
@@ -374,6 +478,30 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(15, 4), (15, 9), (20, 9)]);
       draw.line([(4, 15), (9, 15), (9, 20)]);
       draw.line([(15, 20), (15, 15), (20, 15)]);
+    case PunkGlyph.favorite:
+    case PunkGlyph.favoriteFilled:
+      const points = <(double, double)>[
+        (12, 2.5),
+        (15, 8.5),
+        (21.5, 9.5),
+        (16.8, 14.2),
+        (18, 21),
+        (12, 17.8),
+        (6, 21),
+        (7.2, 14.2),
+        (2.5, 9.5),
+        (9, 8.5),
+      ];
+      draw.outline(points);
+      if (glyph == PunkGlyph.favoriteFilled) draw.fill(points);
+    case PunkGlyph.flipX:
+      draw.flip();
+    case PunkGlyph.flipY:
+      draw.canvas.save();
+      draw.canvas.translate(24, 0);
+      draw.canvas.rotate(math.pi / 2);
+      draw.flip();
+      draw.canvas.restore();
     case PunkGlyph.folderOpen:
       draw.line([(3, 19.5), (3, 5), (9, 5), (11, 7), (19, 7), (19, 10.5)]);
       draw.outline([(3, 19.5), (6.5, 10.5), (22, 10.5), (19, 19.5)]);
@@ -394,6 +522,13 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.person();
       draw.line([(15.5, 4), (17, 4), (19, 6), (19, 9), (17, 11), (15.5, 11)]);
       draw.line([(16.5, 14), (19, 14), (22, 17), (22, 20)]);
+    case PunkGlyph.glitch:
+      draw.line([(4, 8), (4, 4), (17, 4), (20, 7), (20, 9)]);
+      draw.line([(20, 16), (20, 20), (7, 20), (4, 17), (4, 15)]);
+      draw.bar(2, 10, 6, 2);
+      draw.bar(11, 10, 7, 2);
+      draw.bar(6, 13, 7, 2);
+      draw.bar(16, 13, 6, 2);
     case PunkGlyph.globe:
       draw.outline([
         (3, 8),
@@ -418,6 +553,21 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.statusFrame();
       draw.bar(11, 7, 2, 2);
       draw.bar(11, 11, 2, 6);
+    case PunkGlyph.italic:
+      draw.bar(10, 3, 11, 2.5);
+      draw.fill([(14, 5), (17.2, 5), (10, 19), (6.8, 19)]);
+      draw.bar(3, 18.5, 11, 2.5);
+    case PunkGlyph.layerDown:
+      draw.layer(7);
+      draw.downArrow(13, 21);
+    case PunkGlyph.layerUp:
+      draw.layer(17);
+      draw.line([(12, 3), (12, 11)]);
+      draw.line([(8, 7), (12, 3), (16, 7)]);
+    case PunkGlyph.layers:
+      draw.layer(7);
+      draw.line([(3.5, 12), (12, 16.2), (20.5, 12)]);
+      draw.line([(3.5, 17), (12, 21.2), (20.5, 17)]);
     case PunkGlyph.lightning:
       draw.fill([
         (11, 2),
@@ -484,6 +634,9 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
         (8.2, 20.5),
         (6.5, 20.5),
       ]);
+    case PunkGlyph.recent:
+      draw.statusFrame();
+      draw.line([(12, 7), (12, 12), (16, 14)]);
     case PunkGlyph.recycle:
       draw.line([(7, 8), (10, 3.5), (13.5, 3.5), (17.5, 9.5)]);
       draw.line([(13.5, 8.5), (17.5, 9.5), (18.5, 5.5)]);
@@ -491,6 +644,8 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(14.5, 16.5), (12, 19.5), (14.5, 22)]);
       draw.line([(8, 19.5), (4.5, 19.5), (3, 16.5), (6.5, 10.5)]);
       draw.line([(7.5, 14.5), (6.5, 10.5), (2.5, 11.5)]);
+    case PunkGlyph.redo:
+      draw.mirrored(draw.undo);
     case PunkGlyph.refresh:
       draw.line([(4, 9), (4, 7), (8, 3.5), (16, 3.5), (20, 7.5), (20, 9)]);
       draw.line([(16, 7), (20, 10.5), (22, 6.5)]);
@@ -532,6 +687,11 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
     case PunkGlyph.restore:
       draw.beveledBox(4, 8, 16, 20, 2);
       draw.line([(8, 4), (18, 4), (20, 6), (20, 16)]);
+    case PunkGlyph.rotate:
+      draw.line([(4, 13), (4, 9), (9, 4), (15, 4), (20, 9), (20, 10)]);
+      draw.line([(15, 10), (20, 10), (20, 5)]);
+      draw.line([(20, 15), (15, 20), (9, 20), (5, 16)]);
+      draw.bar(10.5, 10.5, 3, 3);
     case PunkGlyph.search:
       draw.outline([
         (4, 8),
@@ -575,12 +735,46 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       ]);
       draw.line([(12, 15.5), (16.5, 11)]);
       draw.bar(11, 14.5, 2, 2);
+    case PunkGlyph.sticker:
+      draw.outline([
+        (3, 3),
+        (18, 3),
+        (21, 6),
+        (21, 14),
+        (14, 21),
+        (6, 21),
+        (3, 18),
+      ]);
+      draw.line([(14, 20), (14, 15.5), (15.5, 14), (20, 14)]);
+      draw.bar(7, 7.5, 2, 2.5);
+      draw.bar(14, 7.5, 2, 2.5);
+      draw.line([(7.5, 13), (9.5, 15), (11, 15)]);
     case PunkGlyph.success:
       draw.statusFrame();
       draw.checkMark();
     case PunkGlyph.tag:
       draw.outline([(3, 3), (11, 3), (21, 13), (13, 21), (3, 11)]);
       draw.bar(6, 6, 2.8, 2.8);
+    case PunkGlyph.text:
+      draw.fill([
+        (3, 3),
+        (18, 3),
+        (21, 6),
+        (21, 9),
+        (18.5, 9),
+        (18.5, 6),
+        (13.7, 6),
+        (13.7, 18.5),
+        (17, 18.5),
+        (17, 21),
+        (7, 21),
+        (7, 18.5),
+        (10.3, 18.5),
+        (10.3, 6),
+        (5.5, 6),
+        (5.5, 9),
+        (3, 9),
+      ]);
     case PunkGlyph.themeDark:
       draw.outline([
         (11, 3),
@@ -624,6 +818,8 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.trimMarker();
     case PunkGlyph.trimStart:
       draw.mirrored(draw.trimMarker);
+    case PunkGlyph.undo:
+      draw.undo();
     case PunkGlyph.untagged:
       draw.line([(13.5, 5.5), (11, 3), (3, 3), (3, 11), (5.5, 13.5)]);
       draw.bar(6, 6, 2.8, 2.8);
@@ -634,6 +830,10 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(17, 5), (19, 5), (21, 7), (21, 18), (3, 18), (3, 5)]);
       draw.downArrow(3, 13);
       draw.bar(8, 20, 8, 1.8);
+    case PunkGlyph.upload:
+      draw.line([(12, 3), (12, 15)]);
+      draw.line([(7, 8), (12, 3), (17, 8)]);
+      draw.downloadTray();
     case PunkGlyph.videoCamera:
       draw.beveledBox(3, 6, 15, 18, 2);
       draw.line([(15, 10), (21, 7), (21, 17), (15, 14)]);

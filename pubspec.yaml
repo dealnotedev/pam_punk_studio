@@ -45,6 +45,8 @@ dependency_overrides:
 
 flutter:
   generate: true
+  shaders:
+    - shaders/studio_effects.frag
   assets:
     - assets/emoji/catalog.json
     - assets/emoji/LICENSE.txt

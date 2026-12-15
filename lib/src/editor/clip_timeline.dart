@@ -11,6 +11,9 @@ import '../media/timeline_thumbnails.dart';
 import 'timeline_position.dart';
 
 class ClipTimeline extends StatefulWidget {
+  /// Shared origin for the filmstrip, playhead and text timing row.
+  static const trackInset = 9.0;
+
   const ClipTimeline({
     super.key,
     required this.duration,
@@ -49,7 +52,7 @@ class ClipTimeline extends StatefulWidget {
 }
 
 class _ClipTimelineState extends State<ClipTimeline> {
-  static const double _edge = 9;
+  static const double _edge = ClipTimeline.trackInset;
   static const double _handleWidth = 14;
   static const double _trackTop = 12;
   static const double _trackBottom = 3;

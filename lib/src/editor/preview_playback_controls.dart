@@ -49,6 +49,7 @@ class PreviewPlaybackControls extends StatefulWidget {
   const PreviewPlaybackControls({
     super.key,
     required this.playing,
+    this.showCenterButton = true,
     required this.onTogglePlayback,
     required this.iconSize,
     required this.padding,
@@ -58,6 +59,7 @@ class PreviewPlaybackControls extends StatefulWidget {
   });
 
   final bool playing;
+  final bool showCenterButton;
   final VoidCallback? onTogglePlayback;
   final double iconSize;
   final double padding;
@@ -153,25 +155,26 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
         fit: StackFit.expand,
         children: [
           widget.child,
-          Center(
-            child: IgnorePointer(
-              ignoring: !showButton,
-              child: ExcludeFocus(
-                excluding: !showButton,
-                child: ExcludeSemantics(
+          if (widget.showCenterButton)
+            Center(
+              child: IgnorePointer(
+                ignoring: !showButton,
+                child: ExcludeFocus(
                   excluding: !showButton,
-                  child: AnimatedOpacity(
-                    opacity: showButton ? 1 : 0,
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : _fadeDuration,
-                    curve: Curves.easeInOut,
-                    child: playbackButton,
+                  child: ExcludeSemantics(
+                    excluding: !showButton,
+                    child: AnimatedOpacity(
+                      opacity: showButton ? 1 : 0,
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : _fadeDuration,
+                      curve: Curves.easeInOut,
+                      child: playbackButton,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

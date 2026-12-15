@@ -1,0 +1,173 @@
+{
+  "versions": {
+    "fullGraph": "ffmpeg version 7.0.1-full_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers",
+    "fullPcm": "ffmpeg version 7.0.1-full_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers",
+    "compactPcm": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "results": {
+    "baseline-fullPcm.mp4": {
+      "milliseconds": [
+        158.122,
+        153.262,
+        164.85,
+        158.28,
+        162.174,
+        155.295
+      ],
+      "medianMs": 158.20100000000002,
+      "frames": 90,
+      "sourceFrameMatches": 90,
+      "holdFramesChecked": 0,
+      "decodedPaddingSamples": 384,
+      "audioSnrDb": 31.6
+    },
+    "baseline-compactPcm.mp4": {
+      "milliseconds": [
+        161.499,
+        147.952,
+        141.503,
+        141.901,
+        143.15,
+        140.962
+      ],
+      "medianMs": 142.52550000000002,
+      "frames": 90,
+      "sourceFrameMatches": 90,
+      "holdFramesChecked": 0,
+      "decodedPaddingSamples": 384,
+      "audioSnrDb": 54.0
+    },
+    "punch-fullGraph.mp4": {
+      "milliseconds": [
+        286.493,
+        281.971,
+        273.481,
+        275.739,
+        281.329,
+        273.727
+      ],
+      "medianMs": 278.534,
+      "frames": 90,
+      "sourceFrameMatches": 76,
+      "holdFramesChecked": 0,
+      "decodedPaddingSamples": 384,
+      "audioSnrDb": 31.0,
+      "peakSamplesAfterMarker": 25
+    },
+    "punch-fullPcm.mp4": {
+      "milliseconds": [
+        301.511,
+        277.537,
+        285.877,
+        280.659,
+        297.019,
+        338.296
+      ],
+      "medianMs": 291.448,
+      "frames": 90,
+      "sourceFrameMatches": 76,
+      "holdFramesChecked": 0,
+      "decodedPaddingSamples": 384,
+      "audioSnrDb": 31.4,
+      "peakSamplesAfterMarker": 25
+    },
+    "punch-compactPcm.mp4": {
+      "milliseconds": [
+        268.723,
+        276.601,
+        265.347,
+        268.599,
+        266.965,
+        265.754
+      ],
+      "medianMs": 267.782,
+      "frames": 90,
+      "sourceFrameMatches": 76,
+      "holdFramesChecked": 0,
+      "decodedPaddingSamples": 384,
+      "audioSnrDb": 54.1,
+      "peakSamplesAfterMarker": 25
+    },
+    "hang-fullGraph.mp4": {
+      "milliseconds": [
+        254.748,
+        271.823,
+        264.979,
+        253.24,
+        259.908,
+        255.192
+      ],
+      "medianMs": 257.55,
+      "frames": 105,
+      "sourceFrameMatches": 78,
+      "holdFramesChecked": 15,
+      "decodedPaddingSamples": 960,
+      "audioSnrDb": 31.2,
+      "peakSamplesAfterMarker": 25
+    },
+    "hang-fullPcm.mp4": {
+      "milliseconds": [
+        264.396,
+        273.769,
+        286.589,
+        297.81,
+        270.701,
+        269.574
+      ],
+      "medianMs": 272.235,
+      "frames": 105,
+      "sourceFrameMatches": 78,
+      "holdFramesChecked": 15,
+      "decodedPaddingSamples": 960,
+      "audioSnrDb": 31.3,
+      "peakSamplesAfterMarker": 25
+    },
+    "hang-compactPcm.mp4": {
+      "milliseconds": [
+        268.457,
+        263.753,
+        261.973,
+        260.282,
+        252.73,
+        257.028
+      ],
+      "medianMs": 261.1275,
+      "frames": 105,
+      "sourceFrameMatches": 78,
+      "holdFramesChecked": 15,
+      "decodedPaddingSamples": 960,
+      "audioSnrDb": 53.9,
+      "peakSamplesAfterMarker": 25
+    }
+  },
+  "edges": {
+    "first-fullGraph.mp4": {
+      "frames": 92,
+      "sourceFrameMatches": 92,
+      "holdFramesChecked": 2,
+      "decodedPaddingSamples": 256,
+      "audioSnrDb": 53.9
+    },
+    "first-compactPcm.mp4": {
+      "frames": 92,
+      "sourceFrameMatches": 92,
+      "holdFramesChecked": 2,
+      "decodedPaddingSamples": 256,
+      "audioSnrDb": 56.8
+    },
+    "last-fullGraph.mp4": {
+      "frames": 91,
+      "sourceFrameMatches": 91,
+      "holdFramesChecked": 1,
+      "decodedPaddingSamples": 832,
+      "audioSnrDb": 31.6
+    },
+    "last-compactPcm.mp4": {
+      "frames": 91,
+      "sourceFrameMatches": 91,
+      "holdFramesChecked": 1,
+      "decodedPaddingSamples": 832,
+      "audioSnrDb": 53.7
+    }
+  }
+}

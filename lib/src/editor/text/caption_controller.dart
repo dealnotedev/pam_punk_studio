@@ -1,0 +1,334 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../catalog/clip_file_key.dart';
+import '../../media/video_engine.dart';
+import '../effects/effect_kind.dart';
+import '../timeline_position.dart';
+import 'caption.dart';
+import 'caption_store.dart';
+
+typedef _Snapshot = ({List<Caption> layers, int? selection});
+
+/// A previous clip may still be saving while its replacement is loading.
+final class CaptionReadFailure implements Exception {
+  const CaptionReadFailure(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'Could not load layers: $cause';
+}
+
+/// One editor session. Layers are ordered from back to front, in source time.
+final class CaptionController extends ChangeNotifier {
+  CaptionController({CaptionStore? store, this.onFailure, this.loadStickers})
+    : _store = store ?? CaptionStore();
+
+  final CaptionStore _store;
+  final ValueChanged<Object>? onFailure;
+  final Future<void> Function(Set<String> ids)? loadStickers;
+  final _undo = <_Snapshot>[];
+  final _redo = <_Snapshot>[];
+  final _unsaved = <ClipFileKey, List<Caption>>{};
+  Future<void> _writes = Future.value();
+  Timer? _debounce;
+  bool _disposed = false;
+  int _generation = 0;
+  ClipFileKey? _key;
+  VideoInfo? _video;
+  _Snapshot _current = (layers: const [], selection: null);
+  _Snapshot? _gesture;
+  Object? _coalesce;
+  DateTime? _lastEdit;
+  int _nextId = 1;
+  bool _loading = false;
+
+  bool get loading => _loading;
+  bool get ready => _key != null && !_disposed;
+  bool get dirty =>
+      _unsaved.isNotEmpty ||
+      _gesture != null && !identical(_gesture?.layers, layers);
+  Duration get duration => _video?.duration ?? Duration.zero;
+  double? get frameRate => _video?.averageFrameRate;
+  List<Caption> get layers => _current.layers;
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+  int get _index => layers.indexWhere((l) => l.id == _current.selection);
+  Caption? get selected {
+    final i = _index;
+    return i < 0 ? null : layers[i];
+  }
+
+  bool get canMoveForward => _canMove(1);
+  bool get canMoveBackward => _canMove(-1);
+
+  bool _canMove(int direction) {
+    final i = _index;
+    final target = i + direction;
+    return i >= 0 &&
+        !layers[i].isEffect &&
+        target >= 0 &&
+        target < layers.length &&
+        !layers[target].isEffect;
+  }
+
+  static bool _normalized(double value) => value >= 0 && value <= 1;
+
+  Future<void> open(VideoInfo? video) async {
+    if (_disposed || identical(video, _video) && ready) return;
+    final generation = ++_generation;
+    final saved = flush();
+    _key = null;
+    _video = video;
+    _current = (layers: const [], selection: null);
+    _loading = video != null;
+    _undo.clear();
+    _redo.clear();
+    _coalesce = null;
+    notifyListeners();
+    await saved;
+    if (video == null || generation != _generation) return;
+    try {
+      final key = await _store.identify(video);
+      if (generation != _generation) return;
+      final restored = _unsaved[key] ?? await _store.read(key);
+      if (generation != _generation) return;
+      for (final layer in restored) {
+        if (layer.start < Duration.zero ||
+            layer.end <= layer.start ||
+            layer.end > video.duration) {
+          throw const FormatException('Invalid layer interval');
+        }
+        if (layer.id >= _nextId) _nextId = layer.id + 1;
+      }
+      final sources = restored
+          .map((layer) => layer.stickerId)
+          .whereType<String>()
+          .toSet();
+      if (sources.isNotEmpty) {
+        await loadStickers?.call(sources);
+        if (generation != _generation) return;
+      }
+      _key = key;
+      _current = (layers: restored, selection: null);
+    } catch (error) {
+      // Do not overwrite a project that we failed to read.
+      if (generation == _generation) onFailure?.call(CaptionReadFailure(error));
+    } finally {
+      if (generation == _generation) {
+        _loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void select(int? id) {
+    if (!ready ||
+        _current.selection == id ||
+        id != null && !layers.any((l) => l.id == id)) {
+      return;
+    }
+    endGesture();
+    _coalesce = null;
+    _current = (layers: layers, selection: id);
+    notifyListeners();
+  }
+
+  void add({
+    required Duration start,
+    required Duration end,
+    String text = '',
+    String? stickerId,
+    EffectKind? effect,
+    double? intensity,
+  }) {
+    if (!ready || effect != null && stickerId != null) return;
+    final strength = intensity ?? effect?.defaultIntensity ?? 1.0;
+    if (!_normalized(strength)) return;
+    final from = clampTimelinePosition(start, Duration.zero, duration);
+    final to = clampTimelinePosition(end, from, duration);
+    if (from == to) return;
+    final layer = Caption(
+      id: _nextId++,
+      text: effect?.label ?? text,
+      start: from,
+      end: to,
+      stickerId: stickerId,
+      effect: effect,
+      intensity: effect == null ? 1 : strength,
+      width: stickerId == null ? .8 : Caption.stickerWidth,
+    );
+    _insert(layer);
+  }
+
+  // The video pass has a fixed composition order. Its intervals always sit
+  // below the reorderable foreground, in the order the user added them.
+  void _insert(Caption layer) {
+    final next = [...layers];
+    final index = layer.isEffect
+        ? layers.takeWhile((l) => l.isEffect).length
+        : layers.length;
+    next.insert(index, layer);
+    _change(next, layer.id);
+  }
+
+  void duplicate() {
+    final layer = selected;
+    if (layer == null) return;
+    double shift(double n) => n > .94 ? n - .04 : n + .04;
+    _insert(
+      layer.copyWith(
+        id: _nextId++,
+        x: layer.isEffect ? layer.x : shift(layer.x),
+        y: layer.isEffect ? layer.y : shift(layer.y),
+      ),
+    );
+  }
+
+  void remove() {
+    final i = _index;
+    if (i < 0) return;
+    final next = [...layers]..removeAt(i);
+    final effects = layers[i].isEffect;
+    final above = next.elementAtOrNull(i);
+    final below = i > 0 ? next[i - 1] : null;
+    final adjacent = above?.isEffect == effects ? above : below;
+    _change(next, adjacent?.isEffect == effects ? adjacent?.id : null);
+  }
+
+  void moveForward() => _move(1);
+  void moveBackward() => _move(-1);
+
+  void _move(int direction) {
+    if (!_canMove(direction)) return;
+    final i = _index;
+    final target = i + direction;
+    final next = [...layers];
+    next.insert(target, next.removeAt(i));
+    _change(next, _current.selection);
+  }
+
+  void update(Caption layer, {Object? coalesceKey}) {
+    final current = selected;
+    if (!ready ||
+        current == null ||
+        layer.id != current.id ||
+        layer == current ||
+        layer.isEffect != current.isEffect ||
+        layer.start < Duration.zero ||
+        layer.end > duration ||
+        layer.end <= layer.start) {
+      return;
+    }
+    if (layer.isEffect &&
+        (!_normalized(layer.x) ||
+            !_normalized(layer.y) ||
+            !_normalized(layer.intensity))) {
+      return;
+    }
+    _change([...layers]..[_index] = layer, layer.id, coalesceKey: coalesceKey);
+  }
+
+  void _change(List<Caption> next, int? id, {Object? coalesceKey}) {
+    if (!ready) return;
+    final before = _current;
+    _current = (layers: List.unmodifiable(next), selection: id);
+    if (_gesture == null) {
+      final now = DateTime.now();
+      final merge =
+          coalesceKey != null &&
+          coalesceKey == _coalesce &&
+          before.selection == id &&
+          _lastEdit != null &&
+          now.difference(_lastEdit!) < const Duration(milliseconds: 700);
+      _lastEdit = now;
+      _coalesce = coalesceKey;
+      _commit(before, merge: merge);
+    }
+    notifyListeners();
+  }
+
+  void _commit(_Snapshot before, {bool merge = false}) {
+    if (!merge) _undo.add(before);
+    if (_undo.length > 100) _undo.removeAt(0);
+    _redo.clear();
+    _scheduleWrite();
+  }
+
+  void beginGesture() {
+    if (!ready) return;
+    _coalesce = null;
+    _gesture ??= _current;
+  }
+
+  void endGesture() {
+    final before = _gesture;
+    _gesture = null;
+    if (before == null || listEquals(before.layers, layers)) return;
+    _commit(before);
+    notifyListeners();
+  }
+
+  void cancelGesture() {
+    final before = _gesture;
+    if (before == null) return;
+    _gesture = null;
+    _current = before;
+    notifyListeners();
+  }
+
+  void undo() => _restore(_undo, _redo);
+  void redo() => _restore(_redo, _undo);
+
+  void _restore(List<_Snapshot> from, List<_Snapshot> to) {
+    endGesture();
+    if (from.isEmpty || !ready) return;
+    _coalesce = null;
+    to.add(_current);
+    _current = from.removeLast();
+    _scheduleWrite();
+    notifyListeners();
+  }
+
+  void _scheduleWrite() {
+    _unsaved[_key!] = layers;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), _save);
+  }
+
+  /// Serialize writes across clip changes. A failed snapshot stays in memory
+  /// for a retry, and can be restored even before its disk write succeeds.
+  Future<void> _save() {
+    _debounce?.cancel();
+    if (_unsaved.isEmpty) return _writes;
+    final pending = Map.of(_unsaved);
+    return _writes = _writes.then((_) async {
+      for (final entry in pending.entries) {
+        if (!identical(_unsaved[entry.key], entry.value)) continue;
+        try {
+          await _store.write(entry.key, entry.value);
+          if (identical(_unsaved[entry.key], entry.value)) {
+            _unsaved.remove(entry.key);
+          }
+        } catch (error) {
+          if (!_disposed) onFailure?.call(error);
+        }
+      }
+    });
+  }
+
+  Future<void> flush() {
+    endGesture();
+    return _save();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _disposed = true;
+    if (_gesture != null && _key != null) _unsaved[_key!] = layers;
+    unawaited(_save());
+    super.dispose();
+  }
+}

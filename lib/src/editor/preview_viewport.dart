@@ -12,12 +12,14 @@ class PreviewViewport extends StatelessWidget {
     required this.sourceSize,
     required this.crop,
     required this.child,
+    this.filter,
   });
 
   final Size available;
   final ({int width, int height})? sourceSize;
   final TikTokCrop? crop;
   final Widget child;
+  final Widget Function(Widget)? filter;
 
   @override
   Widget build(BuildContext context) {
@@ -25,8 +27,8 @@ class PreviewViewport extends StatelessWidget {
     var frame = available;
     final source = sourceSize;
     final mode = crop;
-    if (source != null && mode != null) {
-      final region = mode.sourceSize(source);
+    if (source != null && (mode != null || filter != null)) {
+      final region = mode?.sourceSize(source) ?? source;
       if (region.width > 0 && region.height > 0) {
         final scale = math.min(
           available.width / region.width,
@@ -37,19 +39,20 @@ class PreviewViewport extends StatelessWidget {
       }
     }
 
-    // Keep the same video texture mounted when switching profiles.
+    // Filter the crop, excluding letterboxing and the hidden source margins.
+    final clipped = ClipRect(
+      child: OverflowBox(
+        minWidth: frame.width,
+        maxWidth: frame.width,
+        minHeight: frame.height,
+        maxHeight: frame.height,
+        child: child,
+      ),
+    );
     return Center(
       child: SizedBox.fromSize(
         size: viewport,
-        child: ClipRect(
-          child: OverflowBox(
-            minWidth: frame.width,
-            maxWidth: frame.width,
-            minHeight: frame.height,
-            maxHeight: frame.height,
-            child: child,
-          ),
-        ),
+        child: filter?.call(clipped) ?? clipped,
       ),
     );
   }

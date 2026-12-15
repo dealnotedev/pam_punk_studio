@@ -12,7 +12,8 @@ set(cache_manifest "${FFMPEG_CACHE_DIR}/runtime-files.txt")
 file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" prepare_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/build-runtime.sh" build_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/stage-runtime.sh" stage_hash)
-string(SHA256 input_hash "${prepare_hash}${build_hash}${stage_hash}")
+file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/vf_pamfx.c" filter_hash)
+string(SHA256 input_hash "${prepare_hash}${build_hash}${stage_hash}${filter_hash}")
 
 if(EXISTS "${cache_manifest}")
   file(STRINGS "${cache_manifest}" cached_files)
@@ -38,11 +39,12 @@ set(work_hash "")
 if(EXISTS "${work}/inputs.sha256")
   file(READ "${work}/inputs.sha256" work_hash)
 endif()
-if(NOT work_hash STREQUAL input_hash)
+# Keep a partially built toolchain when only the local filter has changed.
+if(NOT work_hash STREQUAL prepare_hash)
   file(REMOVE_RECURSE "${work}")
 endif()
 file(MAKE_DIRECTORY "${work}")
-file(WRITE "${work}/inputs.sha256" "${input_hash}")
+file(WRITE "${work}/inputs.sha256" "${prepare_hash}")
 
 function(run log)
   execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${work}"
@@ -104,6 +106,10 @@ if(NOT EXISTS "${work}/toolchain-ready")
     make -C "$(cygpath -au -- "$1")" PREFIX=/ucrt64 install
   ]=] prepare-toolchain "${nvidia_source}")
   file(WRITE "${work}/toolchain-ready" "")
+endif()
+
+if(FFMPEG_TOOLCHAIN_ONLY)
+  return()
 endif()
 
 set(candidate "${work}/runtime")

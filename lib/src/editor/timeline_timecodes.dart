@@ -65,7 +65,7 @@ class TimelineTimecodes extends StatelessWidget {
             ])
               SizedBox(
                 width: fieldWidth,
-                child: _TimecodeField(
+                child: TimecodeField(
                   label: label,
                   value: value,
                   bounds: timelineBounds(
@@ -94,8 +94,9 @@ class TimelineTimecodes extends StatelessWidget {
   }
 }
 
-class _TimecodeField extends StatefulWidget {
-  const _TimecodeField({
+class TimecodeField extends StatefulWidget {
+  const TimecodeField({
+    super.key,
     required this.label,
     required this.value,
     required this.bounds,
@@ -110,10 +111,10 @@ class _TimecodeField extends StatefulWidget {
   final ValueChanged<Duration> onChanged;
 
   @override
-  State<_TimecodeField> createState() => _TimecodeFieldState();
+  State<TimecodeField> createState() => _TimecodeFieldState();
 }
 
-class _TimecodeFieldState extends State<_TimecodeField> {
+class _TimecodeFieldState extends State<TimecodeField> {
   late final TextEditingController _controller;
   final _focus = FocusNode();
   String? _textAtFocus;
@@ -127,7 +128,7 @@ class _TimecodeFieldState extends State<_TimecodeField> {
   }
 
   @override
-  void didUpdateWidget(covariant _TimecodeField oldWidget) {
+  void didUpdateWidget(covariant TimecodeField oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.enabled && oldWidget.enabled) {
       _textAtFocus = null;

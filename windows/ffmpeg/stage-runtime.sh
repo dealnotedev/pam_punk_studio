@@ -13,6 +13,7 @@ fail() {
 profile_bin=$(realpath -- "$1/bin")
 runtime_dir=$(realpath -m -- "$2")
 ffmpeg_source=$(realpath -- "$3")
+recipe_dir=$(dirname -- "$(cygpath -au -- "$0")")
 toolchain_bin=/ucrt64/bin
 windows_dir=$(cygpath -u "${SYSTEMROOT:-${SystemRoot:-C:\Windows}}")
 system_bin="$windows_dir/System32"
@@ -67,11 +68,16 @@ for name in "${pending[@]}"; do
     cp -- "${files[$name]}" "$runtime_dir/bin/$name"
 done
 cp -- "$ffmpeg_source/"COPYING.* "$ffmpeg_source/LICENSE.md" "$runtime_dir/licenses/ffmpeg/"
+mkdir -p -- "$runtime_dir/licenses/ffmpeg/pamfx"
+cp -- "$recipe_dir/"{vf_pamfx.c,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
+    "$runtime_dir/licenses/ffmpeg/pamfx/"
 
 {
     printf '# Staged FFmpeg runtime\n\n'
     PATH="$system_bin" "$runtime_dir/bin/ffmpeg.exe" -version
     PATH="$system_bin" "$runtime_dir/bin/ffprobe.exe" -version
+    printf '\n# Local modification by Pam Punk Studio\n'
+    printf 'The pamfx video filter and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
 
     printf '\n# Staged files and MSYS2 package ownership\n'
     for name in "${pending[@]}"; do

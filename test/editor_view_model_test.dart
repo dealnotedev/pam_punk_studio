@@ -8,6 +8,23 @@ import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
+  test(
+    'missing audio output keeps the video and effects preview active',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+      playback.errorsController.add(
+        'Could not open/initialize audio device -> no sound.',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.state.current.previewError, isNull);
+      playback.errorsController.add('Video decoder failed');
+      await Future<void>.delayed(Duration.zero);
+      expect(model.state.current.previewError, 'Video decoder failed');
+    },
+  );
+
   test('trim clamps both handles and keeps a minimum selection', () async {
     final model = _editor(_FakePlayback());
     await model.loadClip('clip.mp4');
@@ -170,6 +187,36 @@ void main() {
     expect(playback.calls, ['seek 2000', 'pause', 'seek 7000']);
     expect(playback.isPlaying, isFalse);
   });
+
+  test(
+    'a layer preview stops at its own end and leaves the trim intact',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+      model.setEnd(const Duration(seconds: 5));
+      await pumpEventQueue();
+      playback.calls.clear();
+      model.previewFrom(
+        const Duration(seconds: 4),
+        until: const Duration(seconds: 6),
+      );
+      await pumpEventQueue();
+      playback.tick(const Duration(seconds: 5));
+      await pumpEventQueue();
+      expect(playback.isPlaying, isTrue);
+      playback.tick(const Duration(milliseconds: 6050));
+      await pumpEventQueue();
+      expect(playback.calls, ['seek 4000', 'play', 'pause', 'seek 6000']);
+      expect(model.state.current.end, const Duration(seconds: 5));
+      playback.calls.clear();
+      await model.togglePlayback();
+      playback.tick(const Duration(seconds: 5));
+      await pumpEventQueue();
+      expect(playback.calls, ['seek 0', 'play', 'pause', 'seek 5000']);
+      model.dispose();
+    },
+  );
 
   test('playback stops at the out point unless seeking beyond it', () async {
     final playback = _FakePlayback();
@@ -699,6 +746,7 @@ final class _FakePlayback implements EditorPlayback {
   final calls = <String>[];
   final openedPaths = <String>[];
   final _positions = StreamController<Duration>.broadcast();
+  final errorsController = StreamController<String>.broadcast();
   Future<void>? pauseGate;
   Future<void>? seekGate;
   Future<Uint8List?>? captureGate;
@@ -713,7 +761,7 @@ final class _FakePlayback implements EditorPlayback {
   Stream<Duration> get positions => _positions.stream;
 
   @override
-  Stream<String> get errors => const Stream.empty();
+  Stream<String> get errors => errorsController.stream;
 
   @override
   bool isPlaying = false;
@@ -782,5 +830,8 @@ final class _FakePlayback implements EditorPlayback {
     _positions.add(value);
   }
 
-  Future<void> close() => _positions.close();
+  Future<void> close() async {
+    await _positions.close();
+    await errorsController.close();
+  }
 }

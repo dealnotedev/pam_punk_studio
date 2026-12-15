@@ -4,6 +4,31 @@ import 'package:pam_punk_studio/src/editor/preview_viewport.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
 void main() {
+  testWidgets('the effect input excludes bars and cropped source pixels', (
+    tester,
+  ) async {
+    const filter = ValueKey('filter');
+    const video = ValueKey('texture');
+    Future<void> show(TikTokCrop? crop) => tester.pumpWidget(
+      Center(
+        child: PreviewViewport(
+          available: const Size(600, 536),
+          sourceSize: (width: 3840, height: 2160),
+          crop: crop,
+          filter: (child) => SizedBox.expand(key: filter, child: child),
+          child: const SizedBox.expand(key: video),
+        ),
+      ),
+    );
+    await show(null);
+    final element = tester.element(find.byKey(video));
+    expect(tester.getSize(find.byKey(filter)), const Size(600, 337.5));
+    await show(TikTokCrop.vertical);
+    expect(tester.getSize(find.byKey(filter)), const Size(301.5, 536));
+    expect(tester.getSize(find.byKey(video)), const Size(960, 540));
+    expect(tester.element(find.byKey(video)), same(element));
+  });
+
   testWidgets('TikTok previews clip the same centered pixels as export', (
     tester,
   ) async {

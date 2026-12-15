@@ -9,6 +9,7 @@ fi
 source_dir=$(cygpath -au -- "$1")
 build_dir=$(cygpath -au -- "$2")
 install_prefix=$(cygpath -au -- "$3")
+recipe_dir=$(dirname -- "$(cygpath -au -- "$0")")
 
 if [[ ! -f "$source_dir/configure" ]]; then
   printf 'FFmpeg configure script not found in %s\n' "$source_dir" >&2
@@ -22,6 +23,12 @@ cd -- "$build_dir"
 # to FFmpeg's build scripts relative so the checkout can contain spaces.
 mkdir -p src
 cp -a -- "$source_dir/." src/
+
+# Register the local filter in the private FFmpeg 9.1 source copy. Each run
+# starts from the original Makefile and registry, including after a retry.
+cp -- "$recipe_dir/vf_pamfx.c" src/libavfilter/
+sed -i '/^extern const FFFilter ff_vf_pad;$/a extern const FFFilter ff_vf_pamfx;' src/libavfilter/allfilters.c
+printf '\nOBJS-$(CONFIG_PAMFX_FILTER) += vf_pamfx.o\n' >> src/libavfilter/Makefile
 
 # The hardware probes use lavfi. The decoder probe uses the null muxer's
 # default video encoder, wrapped_avframe.
@@ -41,7 +48,7 @@ TMPDIR=. sh ./src/configure \
   --disable-muxers --enable-muxer=mp4,null,image2pipe \
   --disable-protocols --enable-protocol=file,pipe \
   --disable-filters \
-  --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc
+  --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc,overlay,pamfx
 
 for feature in \
   FFMPEG FFPROBE SHARED AVDEVICE CUDA NVDEC NVENC D3D11VA LIBVPL AMF \
@@ -53,7 +60,8 @@ for feature in \
   MP4_MUXER NULL_MUXER IMAGE2PIPE_MUXER FILE_PROTOCOL PIPE_PROTOCOL \
   SCALE_FILTER SETSAR_FILTER PAD_FILTER FPS_FILTER ARESAMPLE_FILTER \
   PREMULTIPLY_DYNAMIC_FILTER SETPTS_FILTER SCALE_CUDA_FILTER PAD_CUDA_FILTER \
-  TESTSRC2_FILTER NULLSRC_FILTER TRIM_FILTER ATRIM_FILTER TRANSPOSE_FILTER
+  TESTSRC2_FILTER NULLSRC_FILTER TRIM_FILTER ATRIM_FILTER TRANSPOSE_FILTER \
+  OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER
 do
   if ! grep -Fqx "#define CONFIG_${feature} 1" config.h config_components.h; then
     printf 'FFmpeg configure did not enable %s. See ffbuild/config.log.\n' "$feature" >&2

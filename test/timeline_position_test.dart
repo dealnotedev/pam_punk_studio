@@ -3,6 +3,19 @@ import 'package:pam_punk_studio/src/app/ui/timecode.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 
 void main() {
+  test(
+    'restore a truncated fractional frame without snapping off-grid samples',
+    () {
+      const rate = 30000 / 1001;
+      expect(
+        playerFramePosition(const Duration(microseconds: 33366), rate),
+        const Duration(microseconds: 33367),
+      );
+      const between = Duration(microseconds: 33700);
+      expect(playerFramePosition(between, rate), between);
+      expect(playerFramePosition(between, null), between);
+    },
+  );
   test('fractional frame stepping stays on the same grid late in a clip', () {
     const period = 1001000 / 30;
     const frameRate = 30000 / 1001;

@@ -9,6 +9,8 @@ import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
 import 'timeline_thumbnails.dart';
+import 'video_effects.dart';
+import 'video_overlay.dart';
 
 final class VideoInfo {
   const VideoInfo({
@@ -225,6 +227,7 @@ final class _EncodeJob {
     required this.start,
     required this.interval,
     required this.work,
+    required this.overlayArguments,
     required this.hardware,
     required this.onProgress,
   });
@@ -234,6 +237,7 @@ final class _EncodeJob {
   final Duration start;
   final Duration interval;
   final Directory work;
+  final List<String> overlayArguments;
   final HardwareSupport hardware;
   final void Function(EncodeProgress progress)? onProgress;
 
@@ -812,6 +816,8 @@ final class VideoEngine {
     required Duration end,
     required String outputPath,
     required ExportPlan plan,
+    List<VideoOverlay> overlays = const [],
+    VideoEffects? effects,
     void Function(EncodeProgress progress)? onProgress,
   }) {
     final task = _EncodeTask();
@@ -821,6 +827,8 @@ final class VideoEngine {
       start: start,
       end: end,
       output: File(outputPath).absolute,
+      overlays: List.unmodifiable(overlays),
+      effects: effects,
       plan: plan,
       onProgress: onProgress,
     );
@@ -833,6 +841,8 @@ final class VideoEngine {
     required Duration start,
     required Duration end,
     required File output,
+    required List<VideoOverlay> overlays,
+    required VideoEffects? effects,
     required ExportPlan plan,
     required void Function(EncodeProgress progress)? onProgress,
   }) async {
@@ -859,17 +869,37 @@ final class VideoEngine {
     await output.parent.create(recursive: true);
     task._checkCancelled();
     final work = await output.parent.createTemp('.pam-punk-studio-encode-');
-    final job = _EncodeJob(
-      task: task,
-      video: video,
-      start: start,
-      interval: end - start,
-      work: work,
-      hardware: hardware,
-      onProgress: onProgress,
-    );
-
     try {
+      final filtered =
+          await effects?.prepare(
+            work: work,
+            start: start,
+            end: end,
+            frameRate: plan.frameRate,
+            checkCancelled: task._checkCancelled,
+          ) ??
+          false;
+      final job = _EncodeJob(
+        task: task,
+        video: video,
+        start: start,
+        interval: end - start,
+        work: work,
+        hardware: hardware,
+        onProgress: onProgress,
+        overlayArguments: overlays.isEmpty && !filtered
+            ? const []
+            : await VideoOverlay.prepare(
+                layers: overlays,
+                work: work,
+                baseFilter:
+                    _videoFilter(plan, video, gpu: false) +
+                    (filtered ? ',format=rgb0,pamfx' : ''),
+                rate: plan.frameRateArgument,
+                frameRate: plan.frameRate,
+                checkCancelled: task._checkCancelled,
+              ),
+      );
       var activePlan = plan;
       if (activePlan.encoder.isHardware &&
           activePlan.encoder != hardware.encoder) {
@@ -914,6 +944,7 @@ final class VideoEngine {
   ) async {
     final task = job.task;
     final paths = _framePaths(plan, job.video, job.hardware);
+    if (job.overlayArguments.isNotEmpty) paths.remove(_FramePath.gpu);
     var pathIndex = 0;
     var activePlan = plan;
     var firstPassReady = false;
@@ -978,6 +1009,7 @@ final class VideoEngine {
           plan: plan,
           path: path,
           hardware: job.hardware,
+          overlayArguments: job.overlayArguments,
           pass: pass,
         ),
         work: job.work,
@@ -1014,6 +1046,7 @@ final class VideoEngine {
     required ExportPlan plan,
     required _FramePath path,
     required HardwareSupport hardware,
+    required List<String> overlayArguments,
     required int pass,
   }) {
     final writesOutput = pass != 1;
@@ -1049,12 +1082,15 @@ final class VideoEngine {
       _timestamp(start),
       '-i',
       File(video.path).absolute.path,
+      ...overlayArguments,
       '-t',
       _timestamp(interval),
-      '-map',
-      '0:V:0',
-      '-vf',
-      _videoFilter(plan, video, gpu: path == _FramePath.gpu),
+      if (overlayArguments.isEmpty) ...[
+        '-map',
+        '0:V:0',
+        '-vf',
+        _videoFilter(plan, video, gpu: path == _FramePath.gpu),
+      ],
       if (hardwareEncoder)
         ..._hardwareVideoArguments(
           plan.encoder,

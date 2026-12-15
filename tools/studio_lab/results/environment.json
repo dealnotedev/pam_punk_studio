@@ -1,0 +1,16 @@
+{
+  "cpu": "13th Gen Intel(R) Core(TM) i7-13700K",
+  "node": "v22.12.0",
+  "gpu": "NVIDIA GeForce RTX 4080, 621.14",
+  "full": "ffmpeg version 7.0.1-full_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers",
+  "compact": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "compactFilters": {
+    "overlay": false,
+    "overlay_cuda": false,
+    "drawtext": false,
+    "amix": false,
+    "scale_cuda": true,
+    "rotate": true,
+    "crop": true
+  }
+}

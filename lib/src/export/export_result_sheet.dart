@@ -17,6 +17,7 @@ import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../media/preview_errors.dart';
 import '../media/video_engine.dart' show VideoFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
@@ -447,7 +448,9 @@ class _ExportPreviewState extends State<_ExportPreview> {
     super.initState();
     _player = Player();
     _controller = VideoController(_player);
-    _playerErrors = _player.stream.error.listen((_) => _previewUnavailable());
+    _playerErrors = _player.stream.error.listen((error) {
+      if (!isAudioOutputUnavailable(error)) _previewUnavailable();
+    });
     unawaited(_openPreview());
   }
 

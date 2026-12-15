@@ -28,6 +28,37 @@ Choose **Export** in the editor’s top toolbar to open the panel on the right. 
 
 *The screenshots show selected frames from Hunt: Showdown recordings. Folder paths are anonymized.*
 
+### Add text to the video
+
+![Text styles, positioning handles and a timed layer in the Windows editor](docs/images/editor-text.png)
+
+1. Pause where the words should appear. Choose **Text → Add text** and type over the selected sample. A new layer lasts up to two seconds inside the trim. Use **Add text** again for another layer, or duplicate the current one.
+2. Choose **Style** for Studio, Meme, Clean, Neon or Comic. Customize the font, alignment, fill, outline, background and shadow. Drag the words on the paused video. The left handle changes line wrapping, the corner changes font size and the upper handle rotates the layer. **Position** includes opacity and a reset button.
+3. Drag the center of the text strip below the video timeline to move the layer. Drag either edge or edit **Text start** and **Text end** for exact timing. Layer times refer to the recording. Trimming through an animation keeps its original timing.
+4. In **Motion**, pick **Fade**, **Slide**, **Pop**, **Bounce**, **Shake** or **Spin** independently for **In** and **Out**. Set the duration and choose **Preview animation** to play just that layer's time range. The layer menu selects overlapping text and stickers. Use **Bring forward** and **Send backward** to change which layer is on top.
+5. Check the framing in **Export**. Layers follow the selected frame, including square and vertical TikTok crops. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
+
+### Add stickers, pictures and GIFs
+
+![The sticker collection, preview handles and selected interval in Pam Punk Studio](docs/images/editor-stickers.png)
+
+- Open **Stickers** and click one of the 16 original designs. Four animate in a loop. Hover over a moving sticker to preview it. Click its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
+- Choose **Import** or drop a PNG, JPEG, WebP or GIF onto an open recording. Find it again under **Imported**. Animated images repeat throughout the selected interval, keeping their frame delays when you seek, trim or export.
+- Drag a sticker on the paused video, resize it from the corner or turn it with the top handle. **Position** includes horizontal and vertical flips and opacity. Use the same timing strip, layer order, motion presets and undo history as text.
+
+Imports are limited to 16 MiB per file. Small animations work best. A sequence can contain up to 180 frames and 32 million decoded pixels across those frames. The editor keeps up to 64 million decoded pixels of imported artwork per open recording.
+
+### Add video effects
+
+![Digital Glitch, overlapping effects and the timing controls in the Windows editor](docs/images/editor-effects.png)
+
+1. Pause at the start of the action and open **Effects**. Browse **Camera**, **Glitch**, **Light** and **Fun**. Hover over a tile to watch it, then click to insert it at the playhead.
+2. Drag the strip or its edges on the timeline, enter exact start and end times or choose a quick duration. Select an overlapping marker to choose which effect to edit.
+3. Adjust **Intensity** and, for zoom, impact and fisheye effects, the focus point. Use **Preview effect** to play the interval. **Bypass effect** lets you compare the original while keeping that layer's settings.
+4. Combine effects on the same interval. Text and stickers stay on top. The selected crop and effects carry through to **Copy frame** and **Export**. See [all 19 effects and performance measurements](docs/effects.md).
+
+Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen the same recording to continue. Renaming, moving or modifying the recording changes its identity. The editor keeps each version's layers separately. Imported artwork is copied to `%LOCALAPPDATA%\Pam Punk Studio\stickers`, so moving the original picture is safe. If a local copy goes missing, import the exact same file again to reconnect it without losing its placement or timing.
+
 <details>
 <summary>Keyboard controls</summary>
 
@@ -37,6 +68,9 @@ Choose **Export** in the editor’s top toolbar to open the panel on the right. 
 | Search tags in the gallery | Ctrl+F |
 | Move between suggestions, select a tag or close the list | Up or Down, Enter or Esc |
 | Play or pause the selection | Space |
+| Toggle bold or italic while typing a text layer | Ctrl+B or Ctrl+I |
+| Undo or redo layer edits with Text, Stickers or Effects open and the cursor outside a field | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z |
+| Move a focused layer interval or one edge by one frame | Left or Right |
 | Focus a timeline marker | Tab |
 | Move the focused marker by one frame | Left or Right |
 | Apply or cancel an edit to Start, Playhead or End | Enter or Esc |

@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../media/video_engine.dart';
+import '../media/video_effects.dart';
+import '../media/video_overlay.dart';
 import 'encoding_plan.dart';
 
 enum ExportStatus { ready, running, cancelling, cancelled, succeeded, failed }
@@ -39,6 +41,8 @@ final class ExportSession extends ChangeNotifier {
     required Duration end,
     required ExportPlan plan,
     required Directory outputDirectory,
+    List<VideoOverlay> overlays = const [],
+    VideoEffects? effects,
     Future<void> Function()? prepare,
   }) {
     final sourceName = File(video.path).uri.pathSegments.last;
@@ -58,6 +62,8 @@ final class ExportSession extends ChangeNotifier {
           start: start,
           end: end,
           outputPath: path,
+          overlays: overlays,
+          effects: effects,
           plan: plan,
           onProgress: report,
         );
