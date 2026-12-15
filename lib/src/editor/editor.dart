@@ -1199,13 +1199,12 @@ class _ClipEditorState extends State<ClipEditor> {
         : Size(region.width.toDouble(), region.height.toDouble());
   }
 
-  Duration _samplePosition(Caption layer) {
+  Duration _insertionPreviewPosition(Caption layer) {
     final length = layer.end - layer.start;
     return layer.start +
         switch (layer.effect) {
           EffectKind.punchZoom || EffectKind.spin => length * .16,
           EffectKind.smoothZoom => length * .65,
-          null => Duration(microseconds: layer.motionMicroseconds),
           _ => Duration.zero,
         };
   }
@@ -1226,7 +1225,7 @@ class _ClipEditorState extends State<ClipEditor> {
     );
     final added = _captions.selected;
     if (added == null) return;
-    _viewModel.seekPrecisely(effect != null ? _samplePosition(added) : from);
+    _viewModel.seekPrecisely(_insertionPreviewPosition(added));
     _showTool(_toolFor(added), inspect: true, typeText: added.isText);
   }
 
@@ -1235,9 +1234,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _returnToSource();
     if (_tool != null && !_inspecting) _dismissTool();
     _captions.select(layer.id);
-    final time = _position;
-    final inside = layer.visibleAt(time) && layer.motionAt(time).opacity > 0;
-    _viewModel.seekPrecisely(inside ? time : _samplePosition(layer));
+    _viewModel.seekPrecisely(layer.selectionPosition(_position));
   }
 
   void _inspectLayer(Caption layer) {

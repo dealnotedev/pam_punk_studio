@@ -27,6 +27,7 @@ void main() {
     bool enabled = true,
     double width = 702,
     double height = 180,
+    Duration position = Duration.zero,
     ValueChanged<Caption>? onSelect,
     ValueChanged<Caption>? onInspect,
     ValueChanged<int>? onCheck,
@@ -71,7 +72,7 @@ void main() {
                   : CaptionTimeline(
                       controller: controller,
                       duration: _duration,
-                      position: Duration.zero,
+                      position: position,
                       frameRate: 30,
                       enabled: enabled,
                       onSeek: seeks.add,
@@ -125,6 +126,40 @@ void main() {
       isTrue,
     );
   }
+
+  testWidgets('selecting a sticker ignores its entrance animation', (
+    tester,
+  ) async {
+    const position = Duration(seconds: 3);
+    await show(tester, position: position);
+    controller.add(
+      text: 'Star',
+      stickerId: 'star',
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 6),
+    );
+    final sticker = controller.selected!;
+    const later = Duration(seconds: 4);
+    final fading = sticker.copyWith(
+      entrance: CaptionMotion.fade,
+      motionDuration: const Duration(milliseconds: 1500),
+    );
+    for (final (layer, expected) in [
+      (sticker, position),
+      (fading, position),
+      (fading.copyWith(start: position), position),
+      (fading.copyWith(end: position), sticker.start),
+      (fading.copyWith(start: later), later),
+    ]) {
+      controller.update(layer);
+      await tester.pump();
+      seeks.clear();
+      await tester.tap(find.byTooltip('Select layer · Star'));
+      await tester.pump();
+      expect(seeks, [expected]);
+    }
+    await controller.flush();
+  });
 
   testWidgets(
     'scrolling reveals every layer and only the checkbox marks it for grouping',

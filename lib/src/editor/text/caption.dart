@@ -155,6 +155,9 @@ final class Caption {
 
   bool visibleAt(Duration position) => position >= start && position < end;
 
+  Duration selectionPosition(Duration playhead) =>
+      visibleAt(playhead) ? playhead : start;
+
   static final _soundId = RegExp(
     r'^(?:(?!file-)[a-z][a-z0-9_-]{0,63}|file-[a-f0-9]{64})$',
   );

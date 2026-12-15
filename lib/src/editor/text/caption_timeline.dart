@@ -400,7 +400,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       select(layer);
     } else {
       widget.controller.select(layer.id);
-      widget.onSeek(layer.start);
+      widget.onSeek(layer.selectionPosition(widget.position));
     }
   }
 
@@ -477,8 +477,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             final focus = Focus.of(context);
             void begin(PointerDownEvent event) {
               if (!context.mounted || !widget.enabled) return;
-              // Selecting a new bar already seeks to a visible frame. Do not
-              // replace that frame with a second seek to its entrance.
+              // Selecting a new bar already positions the playhead.
               final seekOnTap =
                   !span || widget.controller.selected?.id == layer.id;
               if (!_activate(row)) return;
