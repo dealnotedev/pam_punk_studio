@@ -31,6 +31,8 @@ void main() {
   late CaptionController controller;
   late CropController framing;
   final added = <EditorTool>[];
+  final inspected = <Caption>[];
+  var trims = 0;
 
   Future<void> show(WidgetTester tester, {double width = 440}) async {
     tester.view.devicePixelRatio = 1;
@@ -38,6 +40,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     added.clear();
+    inspected.clear();
+    trims = 0;
     controller = CaptionController(store: _MemoryStore());
     addTearDown(controller.dispose);
     framing = CropController();
@@ -65,9 +69,9 @@ void main() {
                   controller: controller,
                   onAdd: added.add,
                   onSelect: (layer) => controller.select(layer.id),
-                  onInspect: (_) {},
+                  onInspect: inspected.add,
                   onInspectGroup: () {},
-                  onTrim: () {},
+                  onTrim: () => trims++,
                   onSeek: (_) {},
                   onReset: () {},
                   filmstrip: ClipTimeline(
@@ -92,6 +96,74 @@ void main() {
       ),
     );
   }
+
+  testWidgets('Add layer and Playhead stay aligned as layers appear', (
+    tester,
+  ) async {
+    await show(tester, width: 1240);
+    final add = find.text('Add layer');
+    final playhead = find.text('Playhead');
+    final video = find.text('Video');
+    final trim = find.text('Trim');
+    expect(find.text('No layers'), findsNothing);
+    expect(find.text('Timeline'), findsNothing);
+    expect(find.text('Drop an image or sound here'), findsOneWidget);
+    final start = tester.getCenter(add);
+    final clock = tester.getCenter(playhead);
+    expect(clock.dx, greaterThan(start.dx));
+    expect(clock.dy, closeTo(start.dy, 1));
+    expect(tester.getCenter(find.text('00:00.000')).dy, closeTo(clock.dy, 1));
+    expect(tester.getCenter(trim).dy, closeTo(tester.getCenter(video).dy, 1));
+    expect(
+      tester.getRect(trim).right,
+      lessThan(tester.getRect(find.byType(ClipTimeline)).left),
+    );
+    await tester.tap(trim);
+    expect(trims, 1);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Text'));
+    await tester.pumpAndSettle();
+    expect(added, [EditorTool.text]);
+    controller.add(
+      text: 'Hello',
+      start: Duration.zero,
+      end: controller.duration,
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('1 layer'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(tester.getCenter(add), start);
+    expect(tester.getCenter(playhead), clock);
+    await controller.flush();
+  });
+
+  testWidgets('only the row pencil opens the settings for that layer', (
+    tester,
+  ) async {
+    await show(tester, width: 1440);
+    for (final name in ['First', 'Second']) {
+      controller.add(
+        text: name,
+        start: Duration.zero,
+        end: controller.duration,
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(controller.selected!.text, 'Second');
+    for (final width in [1440.0, 440.0]) {
+      tester.view.physicalSize = Size(width, 620);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit layer'), findsNothing);
+      expect(find.byTooltip('Edit layer'), findsNothing);
+      expect(find.byTooltip('Duplicate layer').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Edit layer · First'));
+      await tester.pumpAndSettle();
+      expect(inspected.last.text, 'First');
+    }
+    expect(inspected, hasLength(2));
+    await controller.flush();
+  });
 
   testWidgets(
     'the layer timeline applies a crop in one tap beside the trim controls',
@@ -160,7 +232,7 @@ void main() {
       ]) {
         expect(find.text(label), findsOneWidget);
       }
-      expect(find.text('Trim clip'), findsOneWidget);
+      expect(find.byTooltip('Trim clip'), findsOneWidget);
       expect(added, isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
@@ -247,7 +319,7 @@ void main() {
       }
       expect(
         tester.getCenter(add).dx,
-        lessThan(tester.getCenter(find.text('2 layers')).dx),
+        lessThan(tester.getCenter(find.bySemanticsLabel('2 layers')).dx),
       );
       await controller.flush();
     },

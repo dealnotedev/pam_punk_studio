@@ -40,9 +40,10 @@ For precise placement, click inside the frame. Use the arrow keys to move one pi
 
 Choose **Edit video** above the simple timeline. If a clip already has layers, you can also click the layer count beside it. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible.
 
-- **Add a layer.** Position the playhead and click **+** beside the layer count above the filmstrip. The **Add layer** menu offers **Text**, **Stickers**, **Effects**, **Speed & Time**, **Sound FX** and **Fun Presets** at every window size. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Drag the title bar of a library or its settings to uncover the video.
+- **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. The menu offers **Text**, **Stickers**, **Effects**, **Speed & Time**, **Sound FX** and **Fun Presets**. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Once you add a layer, the number beside the button shows the layer count. Drag the title bar of a library or its settings to uncover the video.
 - **Edit an existing layer.** Each layer has its own timeline row, even when several overlap. Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration.
-- **Make room.** Scroll through the layers below the fixed video strip. Drag the divider above the timeline to resize it, or double-click the divider to reset its height. Choose **Trim clip** beside the video strip for exact start, playhead and end times.
+- **Adjust timing.** In wide windows, **Playhead** in the toolbar shows the current position. Click **Trim** beside **Video** to set exact start, playhead and end times.
+- **Make room.** Scroll through the layers below the fixed video strip. Drag the divider above the timeline to resize it, or double-click the divider to reset its height.
 - **Finish editing.** Use **Undo** and **Redo** above the filmstrip to review changes. Choose **Done** in the window title bar to return to the clip, then **Export** when you’re ready. **Esc** closes the active tool first. With no tool open, **Esc** finishes editing.
 
 ### Group layers
