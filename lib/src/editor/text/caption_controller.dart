@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../../catalog/clip_file_key.dart';
+import '../../export/encoding_plan.dart';
 import '../../media/video_engine.dart';
 import '../effects/effect_kind.dart';
 import '../time/time_edit.dart';
@@ -11,7 +13,30 @@ import '../timeline_position.dart';
 import 'caption.dart';
 import 'caption_store.dart';
 
-typedef _Snapshot = ({List<Caption> layers, int? selection});
+typedef ProjectFraming = ({Duration start, Duration end, VideoCrop? crop});
+typedef _Snapshot = ({
+  List<Caption> layers,
+  int? selection,
+  ProjectFraming framing,
+});
+
+_Snapshot _empty(Duration duration) => (
+  layers: const [],
+  selection: null,
+  framing: (start: Duration.zero, end: duration, crop: null),
+);
+
+enum ProjectLoadState {
+  closed,
+  loading,
+  newProject,
+  loaded,
+  unavailable,
+  damaged,
+  newer;
+
+  bool get failed => this == unavailable || this == damaged || this == newer;
+}
 
 /// A previous clip may still be saving while its replacement is loading.
 final class CaptionReadFailure implements Exception {
@@ -37,26 +62,33 @@ final class CaptionController extends ChangeNotifier {
   final Future<void> Function(Set<String> ids)? loadSounds;
   final _undo = <_Snapshot>[];
   final _redo = <_Snapshot>[];
-  final _unsaved = <ClipFileKey, List<Caption>>{};
+  final _unsaved = <ClipFileKey, CaptionProject>{};
   Future<void> _writes = Future.value();
   Timer? _debounce;
   bool _disposed = false;
   int _generation = 0;
   ClipFileKey? _key;
   VideoInfo? _video;
-  _Snapshot _current = (layers: const [], selection: null);
+  _Snapshot _current = _empty(Duration.zero);
+  String? _projectId;
   _Snapshot? _gesture;
   Object? _coalesce;
   DateTime? _lastEdit;
   int _nextId = 1;
   int _nextGroupId = 1;
-  bool _loading = false;
+  ProjectLoadState _loadState = ProjectLoadState.closed;
+  ClipFileKey? _sourceKey;
 
-  bool get loading => _loading;
+  ProjectLoadState get loadState => _loadState;
+  bool get loading => _loadState == ProjectLoadState.loading;
+  bool get canExportWithoutLayers =>
+      !_disposed && _sourceKey != null && _loadState.failed;
+  ClipFileKey? get sourceKey => _sourceKey;
+  VideoInfo? get source => _video;
   bool get ready => _key != null && !_disposed;
   bool get dirty =>
-      _unsaved.isNotEmpty ||
-      _gesture != null && !identical(_gesture?.layers, layers);
+      _unsaved.isNotEmpty || _gesture != null && _gesture != _current;
+  ProjectFraming get framing => _current.framing;
   Duration get duration => _video?.duration ?? Duration.zero;
   double? get frameRate => _video?.averageFrameRate;
   List<Caption> get layers => _current.layers;
@@ -130,14 +162,21 @@ final class CaptionController extends ChangeNotifier {
 
   static bool _normalized(double value) => value >= 0 && value <= 1;
 
-  Future<void> open(VideoInfo? video) async {
-    if (_disposed || identical(video, _video) && ready) return;
+  Future<void> open(VideoInfo? video, {bool reload = false}) async {
+    if (_disposed || !reload && identical(video, _video) && ready) return;
     final generation = ++_generation;
-    final saved = flush();
+    // Only completed edits have a pending snapshot. Navigating away must
+    // not commit the transient position of a pointer still held down.
+    _gesture = null;
+    final saved = _save();
     _key = null;
+    _sourceKey = null;
     _video = video;
-    _current = (layers: const [], selection: null);
-    _loading = video != null;
+    _projectId = null;
+    _current = _empty(duration);
+    _loadState = video == null
+        ? ProjectLoadState.closed
+        : ProjectLoadState.loading;
     _undo.clear();
     _redo.clear();
     _coalesce = null;
@@ -147,14 +186,17 @@ final class CaptionController extends ChangeNotifier {
     try {
       final key = await _store.identify(video);
       if (generation != _generation) return;
-      final restored = _unsaved[key] ?? await _store.read(key);
+      _sourceKey = key;
+      final project = _unsaved[key] ?? await _store.readProject(key);
       if (generation != _generation) return;
+      final restored = project?.layers ?? const <Caption>[];
+      final start = project?.start ?? Duration.zero;
+      final end = project?.end ?? duration;
+      final crop = project?.crop;
+      if (project != null && !project.fits(video)) {
+        throw const FormatException('Project does not fit this recording');
+      }
       for (final layer in restored) {
-        if (layer.start < Duration.zero ||
-            layer.end <= layer.start ||
-            layer.end > video.duration) {
-          throw const FormatException('Invalid layer interval');
-        }
         if (layer.id >= _nextId) _nextId = layer.id + 1;
         final group = layer.groupId;
         if (group != null && group >= _nextGroupId) _nextGroupId = group + 1;
@@ -176,13 +218,27 @@ final class CaptionController extends ChangeNotifier {
         if (generation != _generation) return;
       }
       _key = key;
-      _current = (layers: restored, selection: null);
+      _projectId = project?.projectId;
+      _loadState = project == null
+          ? ProjectLoadState.newProject
+          : ProjectLoadState.loaded;
+      _current = (
+        layers: restored,
+        selection: null,
+        framing: (start: start, end: end, crop: crop),
+      );
     } catch (error) {
       // Do not overwrite a project that we failed to read.
-      if (generation == _generation) onFailure?.call(CaptionReadFailure(error));
+      if (generation == _generation) {
+        _loadState = switch (error) {
+          NewerProjectException() => ProjectLoadState.newer,
+          FormatException() || TypeError() => ProjectLoadState.damaged,
+          _ => ProjectLoadState.unavailable,
+        };
+        onFailure?.call(CaptionReadFailure(error));
+      }
     } finally {
       if (generation == _generation) {
-        _loading = false;
         notifyListeners();
       }
     }
@@ -196,7 +252,29 @@ final class CaptionController extends ChangeNotifier {
     }
     endGesture();
     _coalesce = null;
-    _current = (layers: layers, selection: id);
+    _current = (layers: layers, selection: id, framing: framing);
+    notifyListeners();
+  }
+
+  void setFraming({
+    required Duration start,
+    required Duration end,
+    required VideoCrop? crop,
+  }) {
+    final next = (start: start, end: end, crop: crop);
+    if (!ready ||
+        next == framing ||
+        start.isNegative ||
+        end > duration ||
+        end <= start ||
+        (end - start < const Duration(milliseconds: 100) &&
+            end - start < duration)) {
+      return;
+    }
+    final before = _current;
+    _current = (layers: layers, selection: before.selection, framing: next);
+    _coalesce = null;
+    if (_gesture == null) _commit(before);
     notifyListeners();
   }
 
@@ -506,7 +584,11 @@ final class CaptionController extends ChangeNotifier {
   void _change(List<Caption> next, int? id, {Object? coalesceKey}) {
     if (!ready) return;
     final before = _current;
-    _current = (layers: List.unmodifiable(next), selection: id);
+    _current = (
+      layers: List.unmodifiable(next),
+      selection: id,
+      framing: framing,
+    );
     if (_gesture == null) {
       final now = DateTime.now();
       final merge =
@@ -538,7 +620,10 @@ final class CaptionController extends ChangeNotifier {
   void endGesture() {
     final before = _gesture;
     _gesture = null;
-    if (before == null || listEquals(before.layers, layers)) return;
+    if (before == null ||
+        (before.framing == framing && listEquals(before.layers, layers))) {
+      return;
+    }
     _commit(before);
     notifyListeners();
   }
@@ -564,8 +649,20 @@ final class CaptionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _remember() {
+    final project = CaptionProject(
+      projectId: _projectId,
+      layers: layers,
+      start: framing.start,
+      end: framing.end == duration ? null : framing.end,
+      crop: framing.crop,
+    );
+    _projectId = project.projectId;
+    _unsaved[_key!] = project;
+  }
+
   void _scheduleWrite() {
-    _unsaved[_key!] = layers;
+    _remember();
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 450), _save);
   }
@@ -580,7 +677,7 @@ final class CaptionController extends ChangeNotifier {
       for (final entry in pending.entries) {
         if (!identical(_unsaved[entry.key], entry.value)) continue;
         try {
-          await _store.write(entry.key, entry.value);
+          await _store.writeProject(entry.key, entry.value);
           if (identical(_unsaved[entry.key], entry.value)) {
             _unsaved.remove(entry.key);
           }
@@ -596,11 +693,20 @@ final class CaptionController extends ChangeNotifier {
     return _save();
   }
 
+  /// Include failed writes from previously opened clips. A copy outside the
+  /// project directory never marks the original as successfully saved.
+  Future<void> saveCopies(Directory directory) async {
+    await _writes;
+    for (final entry in Map.of(_unsaved).entries) {
+      await _store.saveCopy(entry.key, entry.value, directory);
+    }
+  }
+
   @override
   void dispose() {
     _generation++;
     _disposed = true;
-    if (_gesture != null && _key != null) _unsaved[_key!] = layers;
+    _gesture = null;
     unawaited(_save());
     super.dispose();
   }

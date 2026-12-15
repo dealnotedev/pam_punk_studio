@@ -25,10 +25,10 @@ class _MemoryStore extends CaptionStore {
       (pathKey: video.path, sizeBytes: 100, modifiedAtUs: 0);
 
   @override
-  Future<List<Caption>> read(ClipFileKey key) async => const [];
+  Future<CaptionProject?> readProject(ClipFileKey key) async => null;
 
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
 }
 
 class _Library extends StickerLibrary {
@@ -297,6 +297,40 @@ void main() {
       await controller.flush();
     },
   );
+
+  testWidgets('transparent backgrounds show no active swatch or hex value', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('Meme'));
+    await tap(tester, find.text('Background'));
+    Finder check(String hex) => find.descendant(
+      of: find.byTooltip('#$hex'),
+      matching: findPunkGlyph(PunkGlyph.check),
+    );
+
+    expect(check('000000'), findsNothing);
+    expect(find.text('000000'), findsNothing);
+    expect(find.text('None'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('#FF68BC'));
+    expect(check('FF68BC'), findsOneWidget);
+    expect(find.text('FF68BC'), findsOneWidget);
+    controller.update(
+      controller.selected!.copyWith(background: const Color(0x00ff68bc)),
+    );
+    await tester.pumpAndSettle();
+    expect(check('FF68BC'), findsNothing);
+    expect(find.text('FF68BC'), findsNothing);
+    expect(find.text('None'), findsOneWidget);
+
+    final hex = find.bySemanticsLabel(RegExp('Hex color'));
+    await tester.enterText(hex, '000000');
+    await tester.pumpAndSettle();
+    expect(controller.selected!.background, Colors.black);
+    expect(check('000000'), findsOneWidget);
+    await controller.flush();
+  });
 
   testWidgets('moving and animating text does not reset the other settings', (
     tester,

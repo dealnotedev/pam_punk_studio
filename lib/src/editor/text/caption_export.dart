@@ -10,6 +10,50 @@ import '../stickers/sticker_source.dart';
 import 'caption.dart';
 import 'caption_art.dart';
 
+typedef VisualFrameAdjustment = ({Duration start, Duration end, bool conflict});
+
+/// Adjacent visuals can land on one frame when the output rate is lower
+/// than the editing rate. Concurrent layers are intentional and need no warning.
+List<VisualFrameAdjustment> visualFrameAdjustments({
+  required List<Caption> layers,
+  required Duration start,
+  required Duration end,
+  required ExportPlan plan,
+}) {
+  final grid = FrameGrid(start, end, plan.frameRate);
+  final spans = <({Caption layer, FrameSpan frames})>[];
+  for (final layer in layers) {
+    if (layer.isEffect
+        ? layer.bypassed || layer.intensity <= 0
+        : !layer.hasContent || layer.opacity <= 0) {
+      continue;
+    }
+    final frames = grid.span(layer.start, layer.end);
+    if (frames != null) spans.add((layer: layer, frames: frames));
+  }
+  final adjusted = <int, bool>{};
+  for (final a in spans) {
+    if (a.frames.representative == null) continue;
+    final frame = a.frames.first;
+    adjusted[frame] =
+        adjusted[frame] == true ||
+        spans.any(
+          (b) =>
+              (a.layer.end <= b.layer.start || b.layer.end <= a.layer.start) &&
+              b.frames.first <= a.frames.first &&
+              a.frames.first < b.frames.end,
+        );
+  }
+  return [
+    for (final frame in adjusted.keys.toList()..sort())
+      (
+        start: grid.time(frame) - start,
+        end: grid.time(frame + 1) - start,
+        conflict: adjusted[frame]!,
+      ),
+  ];
+}
+
 /// Resolve source time against the trimmed output grid. Sampling the original
 /// timestamps preserves the phase of an animation already running at the cut.
 List<VideoOverlay> captionOverlays({
@@ -21,16 +65,25 @@ List<VideoOverlay> captionOverlays({
 }) {
   final size = Size(plan.width.toDouble(), plan.height.toDouble());
   final grid = FrameGrid(start, end, plan.frameRate);
-  final time = grid.time;
   final boundary = grid.boundary;
 
   final result = <VideoOverlay>[];
   for (final layer in layers) {
-    final first = boundary(layer.start);
-    final last = boundary(layer.end);
-    if (first >= last || layer.opacity == 0 || !layer.hasContent) {
-      continue;
-    }
+    if (layer.opacity <= 0 || !layer.hasContent) continue;
+    final span = grid.span(layer.start, layer.end);
+    if (span == null) continue;
+    final first = span.first;
+    final last = span.end;
+    // A fade starting exactly on its only sample would be fully transparent.
+    final singleFade =
+        last == first + 1 &&
+        layer.entrance == CaptionMotion.fade &&
+        grid.time(first) == layer.start;
+    final until = layer.end < end ? layer.end : end;
+    final representative = singleFade
+        ? layer.start + (until - layer.start) ~/ 2
+        : span.representative;
+    Duration time(int frame) => representative ?? grid.time(frame);
     final sticker = stickers[layer.stickerId];
     final motion = Duration(microseconds: layer.motionMicroseconds);
     final region = CaptionArt.bounds(
@@ -55,10 +108,11 @@ List<VideoOverlay> captionOverlays({
         loopFrame: sticker != null && sticker.period > Duration.zero
             ? (frame) => sticker.frameAt(time(frame) - layer.start)
             : null,
-        stillStart: layer.entrance == CaptionMotion.none
+        stillStart:
+            representative != null || layer.entrance == CaptionMotion.none
             ? first
             : boundary(layer.start + motion),
-        stillEnd: layer.exit == CaptionMotion.none
+        stillEnd: representative != null || layer.exit == CaptionMotion.none
             ? last
             : boundary(layer.end - motion),
         render: (frames) async* {

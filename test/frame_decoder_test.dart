@@ -617,8 +617,26 @@ void _cases() {
       ]);
       final video = await engine.probe(file);
       for (final adapter in <int?>[null, if (_gpu) 0]) {
+        final forward = open(video, adapter: adapter);
+        final before = forward.format.index(const Duration(milliseconds: 1300));
+        final after = forward.format.index(const Duration(milliseconds: 1833));
+        // Step from the last real image through the hold to the first new
+        // image. The tiny cache has room for just these two frames.
+        forward.resize(
+          PreviewFormat(video, cacheBytes: 2 * forward.format.bytes),
+        );
+        for (var i = before; i < after; i++) {
+          await _verifyFrame(forward, i, expected: 39);
+        }
+        await _verifyFrame(forward, after, expected: 55);
+
         final decoder = open(video, adapter: adapter);
         await _verifyFrame(decoder, 1);
+        await _verifyFrame(
+          decoder,
+          decoder.format.index(const Duration(seconds: 7)),
+          expected: 210,
+        );
         // Scrub across an intentional half-second hold after a distant read.
         for (final ms in [1550, 1640, 1720, 1510, 1420]) {
           await _verifyFrame(

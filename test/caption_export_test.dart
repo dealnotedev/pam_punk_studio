@@ -10,6 +10,7 @@ import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_export.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/media/time_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/media/video_overlay.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
@@ -95,6 +96,192 @@ void main() {
       ),
     ).single;
     expect((layer.first, layer.end), (20, 21));
+  });
+
+  test('a brief fade renders a visible pose on or between samples', () async {
+    const plan = ExportPlan(
+      width: 640,
+      height: 360,
+      frameRate: 60,
+      videoBitRate: 800000,
+      audioBitRate: 0,
+    );
+    final brief = _layer.copyWith(
+      start: _start + const Duration(microseconds: 8333),
+      end: _start + const Duration(microseconds: 16667),
+      entrance: CaptionMotion.fade,
+      exit: CaptionMotion.fade,
+    );
+    final layers = _overlays([
+      brief.copyWith(start: _start),
+      brief,
+    ], plan: plan);
+    expect(layers.map((l) => (l.first, l.end)), [(0, 1), (1, 2)]);
+    for (final layer in layers) {
+      final png = await layer.render(layer.frames).single;
+      final codec = await instantiateImageCodec(png);
+      final image = (await codec.getNextFrame()).image;
+      final pixels = await image.toByteData();
+      final center = (image.height ~/ 2) * image.width + image.width ~/ 2;
+      expect(pixels!.getUint32(4 * center), 0xffffffff);
+      image.dispose();
+      codec.dispose();
+    }
+  });
+
+  test(
+    'brief stickers stay in the trim and sample a valid animation phase',
+    () {
+      final source = stickerPack.firstWhere((s) => s.id == 'pam');
+      final last = Caption(
+        id: 2,
+        text: source.label,
+        stickerId: source.id,
+        start: _end - const Duration(milliseconds: 3),
+        end: _end + const Duration(milliseconds: 50),
+      );
+      final layer = captionOverlays(
+        layers: [
+          last,
+          last.copyWith(start: _end),
+          last.copyWith(opacity: 0),
+        ],
+        start: _start,
+        end: _end,
+        plan: _plan,
+        stickers: {source.id: source},
+      ).single;
+      expect((layer.first, layer.end), (59, 60));
+      expect(
+        layer.loopFrame!(59),
+        source.frameAt(const Duration(microseconds: 1500)),
+      );
+    },
+  );
+
+  test('only disjoint visible layers sharing an output sample conflict', () {
+    List<VisualFrameAdjustment> adjustments(List<Caption> layers) =>
+        visualFrameAdjustments(
+          layers: layers,
+          start: _start,
+          end: _end,
+          plan: _plan,
+        );
+    bool conflict(List<Caption> layers) =>
+        adjustments(layers).any((change) => change.conflict);
+    final label = _layer.copyWith(
+      start: _start,
+      end: _start + const Duration(milliseconds: 2),
+    );
+    final effect = label.copyWith(
+      id: 2,
+      effect: EffectKind.negative,
+      start: label.end,
+      end: _start + const Duration(milliseconds: 6),
+    );
+    expect(adjustments([label, effect]), [
+      (
+        start: Duration.zero,
+        end: const Duration(microseconds: 33333),
+        conflict: true,
+      ),
+    ]);
+    expect(adjustments([effect.copyWith(bypassed: true)]), isEmpty);
+    expect(conflict([label, effect]), isTrue);
+    expect(conflict([label, effect.copyWith(start: _start)]), isFalse);
+    expect(conflict([label.copyWith(opacity: 0), effect]), isFalse);
+    expect(conflict([label, effect.copyWith(bypassed: true)]), isFalse);
+    expect(conflict([label, effect.copyWith(intensity: 0)]), isFalse);
+    expect(
+      conflict([label, effect.copyWith(start: Duration.zero, end: _start)]),
+      isFalse,
+    );
+    expect(
+      conflict([
+        label,
+        effect.copyWith(
+          start: _start + const Duration(milliseconds: 23),
+          end: _start + const Duration(milliseconds: 24),
+        ),
+      ]),
+      isFalse,
+    );
+  });
+
+  test('color conversion depends on transfer and gamut, not bit depth', () {
+    VideoInfo video({String? transfer, String? primaries, String? matrix}) =>
+        VideoInfo(
+          path: 'source',
+          duration: _end,
+          hasAudio: false,
+          pixelFormat: 'yuv420p10le',
+          colorTransfer: transfer,
+          colorPrimaries: primaries,
+          colorSpace: matrix,
+        );
+    expect(video().requiresColorConversion, isFalse);
+    expect(
+      video(transfer: 'bt709', primaries: 'bt709').requiresColorConversion,
+      isFalse,
+    );
+    expect(video(transfer: 'smpte2084').requiresColorConversion, isTrue);
+    expect(video(transfer: 'arib-std-b67').requiresColorConversion, isTrue);
+    expect(
+      video(transfer: 'bt709', primaries: 'bt2020').requiresColorConversion,
+      isTrue,
+    );
+    expect(video(matrix: 'bt2020nc').requiresColorConversion, isTrue);
+    expect(video(primaries: 'smpte432').requiresColorConversion, isTrue);
+  });
+
+  test('unsupported compositions fail before creating a workspace', () async {
+    final dir = await Directory.systemTemp.createTemp('color-guard-');
+    addTearDown(() => dir.delete(recursive: true));
+    final engine = VideoEngine.withTools(
+      ffmpeg: 'unused',
+      ffprobe: 'unused',
+      hardware: HardwareSupport.none,
+    );
+    const video = VideoInfo(
+      path: 'source',
+      duration: _end,
+      hasAudio: false,
+      colorTransfer: 'smpte2084',
+    );
+    for (final useEffect in [false, true]) {
+      final task = engine.encode(
+        video: video,
+        start: _start,
+        end: _end,
+        outputPath: '${dir.path}/new/result.mp4',
+        plan: _plan,
+        overlays: useEffect ? [] : _overlays([_layer]),
+        timing: useEffect
+            ? TimePlan([
+                const TimePass(
+                  from: Duration.zero,
+                  to: _start,
+                  start: Duration.zero,
+                  end: _start,
+                ),
+              ])
+            : null,
+        effects: useEffect
+            ? EffectFrame.track([
+                _layer.copyWith(
+                  effect: EffectKind.negative,
+                  start: Duration.zero,
+                  end: _start,
+                ),
+              ], 1)
+            : null,
+      );
+      await expectLater(
+        task.result,
+        throwsA(VideoFailure.unsupportedColorComposition),
+      );
+      expect(dir.listSync(), isEmpty);
+    }
   });
 
   test(
@@ -260,6 +447,10 @@ void main() {
   // the fixture and reads pixels back. Only the app runtime encodes the MP4.
   if (const bool.fromEnvironment('PAM_TEST_CAPTION_EXPORT')) {
     test(
+      '10-bit sources preserve plain export and guard unsupported compositions',
+      _verifyColor,
+    );
+    test(
       'both profiles retain the chosen edge after SAR and rotation',
       _verifyCrop,
     );
@@ -277,6 +468,119 @@ void main() {
         'source effects precede animated stickers and text, vertical=$vertical',
         () => _exerciseRuntime(vertical, effects: true),
         timeout: const Timeout(Duration(minutes: 2)),
+      );
+    }
+  }
+}
+
+Future<void> _verifyColor() async {
+  final dir = await Directory.systemTemp.createTemp('video color ');
+  addTearDown(() => dir.delete(recursive: true));
+  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
+      .absolute
+      .path;
+  final engine = VideoEngine.withTools(
+    ffmpeg: '$bin/ffmpeg.exe',
+    ffprobe: '$bin/ffprobe.exe',
+    hardware: HardwareSupport.none,
+  );
+  for (final (transfer, primaries, matrix, supported) in [
+    ('smpte2084', 'bt2020', 'bt2020nc', false),
+    ('arib-std-b67', 'bt2020', 'bt2020nc', false),
+    ('bt709', 'bt709', 'bt709', true),
+  ]) {
+    final source = '${dir.path}/$transfer.mp4';
+    final fixture = await Process.run('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=black:s=320x180:r=60:d=0.2,format=yuv420p10le',
+      '-color_primaries',
+      primaries,
+      '-color_trc',
+      transfer,
+      '-colorspace',
+      matrix,
+      '-color_range',
+      'tv',
+      '-c:v',
+      'libx264',
+      source,
+    ]);
+    expect(fixture.exitCode, 0, reason: fixture.stderr.toString());
+    final video = await engine.probe(source);
+    expect(video.pixelFormat, 'yuv420p10le');
+    expect(video.colorPrimaries, primaries);
+    expect(video.colorTransfer, transfer);
+    expect(video.colorSpace, matrix);
+    expect(video.colorRange, 'tv');
+    final plan = VideoEngine.planExport(video, video.duration)!;
+    expect(plan.frameRate, 60);
+    final brief = _layer.copyWith(
+      start: const Duration(microseconds: 8333),
+      end: const Duration(microseconds: 16667),
+    );
+    final output = '${dir.path}/$transfer-result.mp4';
+    Future<File> encode(bool decorate) => engine
+        .encode(
+          video: video,
+          start: Duration.zero,
+          end: video.duration,
+          outputPath: output,
+          plan: plan,
+          overlays: decorate
+              ? captionOverlays(
+                  layers: [brief],
+                  start: Duration.zero,
+                  end: video.duration,
+                  plan: plan,
+                )
+              : const [],
+          effects: EffectFrame.track([
+            _layer.copyWith(
+              effect: EffectKind.negative,
+              start: decorate
+                  ? const Duration(milliseconds: 199)
+                  : video.duration,
+              end: _end,
+            ),
+          ], plan.width / plan.height),
+        )
+        .result;
+    if (!supported) {
+      await expectLater(
+        encode(true),
+        throwsA(VideoFailure.unsupportedColorComposition),
+      );
+      expect(File(output).existsSync(), isFalse);
+      // The only effect is entirely outside the trim in this case.
+      expect(await (await encode(false)).length(), greaterThan(0));
+      continue;
+    }
+    await encode(true);
+    final pixels = await Process.run('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      output,
+      '-vf',
+      'extractplanes=y',
+      '-f',
+      'rawvideo',
+      '-',
+    ], stdoutEncoding: null);
+    expect(pixels.exitCode, 0, reason: pixels.stderr.toString());
+    final raw = pixels.stdout as List<int>;
+    final stride = plan.width * plan.height;
+    expect(raw.length, stride * 12);
+    for (var frame = 0; frame < 12; frame++) {
+      final center = raw[frame * stride + stride ~/ 2 + plan.width ~/ 2];
+      expect(
+        center,
+        frame == 1 || frame == 11 ? greaterThan(215) : lessThan(30),
+        reason: 'luma at frame $frame',
       );
     }
   }

@@ -342,6 +342,22 @@ final class EditorViewModel {
     }
   }
 
+  /// Install the saved endpoints together. Either handle can be outside the
+  /// current range after undo, so applying the two setters would clamp it.
+  void restoreRange(VideoInfo source, Duration start, Duration end) {
+    if (!_canEdit ||
+        !identical(source, _video) ||
+        start.isNegative ||
+        end > source.duration ||
+        end - start < state.current.minimumClip ||
+        (start == _start && end == _end)) {
+      return;
+    }
+    _start = start;
+    _end = end;
+    _setPrecisePosition(start);
+  }
+
   void setStart(Duration value) {
     if (!_canEdit) return;
     _start = _clampForTarget(TimelineTarget.start, value);

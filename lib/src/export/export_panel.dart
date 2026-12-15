@@ -22,7 +22,8 @@ class ExportPanel extends StatelessWidget {
     this.encoderLabel,
     this.fastUnavailableReason,
     this.starting = false,
-  });
+    this.withoutLayers = false,
+  }) : assert(!withoutLayers || postOptionsBuilder == null);
 
   /// Panels narrower than this, scaled with the text size, show the speed
   /// options as icons.
@@ -46,6 +47,7 @@ class ExportPanel extends StatelessWidget {
 
   /// Shows progress while the export waits for GPU detection.
   final bool starting;
+  final bool withoutLayers;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +65,7 @@ class ExportPanel extends StatelessWidget {
           loading: starting,
           tooltip: starting ? l10n.exportCheckingGpu : null,
           prefixIcon: PunkGlyph.lightning,
-          text: l10n.exportClip,
+          text: withoutLayers ? l10n.projectExportPlain : l10n.exportClip,
         );
     Widget speedToggle(bool compact) => ExportSpeedToggle(
       value: speed,
@@ -115,7 +117,7 @@ class ExportPanel extends StatelessWidget {
         builder: (context, constraints) {
           final scaler = MediaQuery.textScalerOf(context);
           final rowWidth = constraints.maxWidth - panelPadding.horizontal;
-          if (postOptionsBuilder != null || rowWidth < 400) {
+          if (withoutLayers || postOptionsBuilder != null || rowWidth < 400) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

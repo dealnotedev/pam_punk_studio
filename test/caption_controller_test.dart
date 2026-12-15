@@ -5,10 +5,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
+import 'package:pam_punk_studio/src/editor/project_export.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
@@ -180,7 +182,7 @@ void main() {
       expect(c.layers, [earlier, later, text]);
       await c.open(null);
       final file = await store.directory!.list().single as File;
-      expect(jsonDecode(await file.readAsString())['version'], 5);
+      expect(jsonDecode(await file.readAsString())['version'], 6);
       await c.open(first);
       expect(c.layers, [earlier, later, text]);
       expect(errors, isEmpty);
@@ -324,7 +326,7 @@ void main() {
       expect(c.layers, saved);
       await c.open(null);
       final file = await store.directory!.list().single as File;
-      expect(jsonDecode(await file.readAsString())['version'], 4);
+      expect(jsonDecode(await file.readAsString())['version'], 6);
       await c.open(first);
       expect(c.layers, saved);
       expect(loaded, [
@@ -580,25 +582,22 @@ void main() {
     await c.flush();
   });
 
-  test(
-    'grouped text uses version four and saves as legacy text once ungrouped',
-    () async {
-      final c = controller();
-      await c.open(first);
-      insert(c);
-      c.addPreset('Words', [c.selected!]);
-      final layer = c.selected!;
-      await c.open(null);
-      final file = await store.directory!.list().single as File;
-      expect(jsonDecode(await file.readAsString())['version'], 4);
-      await c.open(first);
-      c.select(layer.id);
-      expect(c.selectedGroup, [layer]);
-      c.ungroup();
-      await c.flush();
-      expect(jsonDecode(await file.readAsString())['version'], 1);
-    },
-  );
+  test('grouped and ungrouped text retain the project schema', () async {
+    final c = controller();
+    await c.open(first);
+    insert(c);
+    c.addPreset('Words', [c.selected!]);
+    final layer = c.selected!;
+    await c.open(null);
+    final file = await store.directory!.list().single as File;
+    expect(jsonDecode(await file.readAsString())['version'], 6);
+    await c.open(first);
+    c.select(layer.id);
+    expect(c.selectedGroup, [layer]);
+    c.ungroup();
+    await c.flush();
+    expect(jsonDecode(await file.readAsString())['version'], 6);
+  });
 
   test('all 19 effect kinds preserve settings without drawing their names', () {
     expect(EffectKind.values, hasLength(19));
@@ -698,7 +697,7 @@ void main() {
       final file = (await store.directory!.list().single) as File;
       Future<int> version() async =>
           jsonDecode(await file.readAsString())['version'];
-      expect(await version(), 3);
+      expect(await version(), 6);
       await c.open(first);
       expect(c.layers, saved);
       c.select(copy.id);
@@ -710,11 +709,11 @@ void main() {
       c.remove();
       expect(c.selected, isNull);
       await c.flush();
-      expect(await version(), 2);
+      expect(await version(), 6);
       c.select(heart.id);
       c.remove();
       await c.flush();
-      expect(await version(), 1);
+      expect(await version(), 6);
       expect(errors, isEmpty);
     },
   );
@@ -849,11 +848,27 @@ void main() {
       next.remove();
       expect(next.layers, isEmpty);
       await next.flush();
-      expect(await store.directory!.list().toList(), isEmpty);
+      expect(
+        (await store.readProject(await store.identify(first)))!.layers,
+        isEmpty,
+      );
       expect(await File(first.path).readAsBytes(), [1, 2, 3]);
       expect(errors, isEmpty);
     },
   );
+
+  test('switching clips never saves an unfinished drag', () async {
+    final c = controller();
+    await c.open(first);
+    insert(c);
+    final previous = c.selected!;
+    c.beginGesture();
+    c.update(previous.copyWith(x: .95));
+    await c.open(second);
+    expect(c.gestureActive, isFalse);
+    await c.open(first);
+    expect(c.layers.single, previous);
+  });
 
   test('typing and pointer gestures each create one reversible edit', () async {
     final c = controller();
@@ -888,6 +903,137 @@ void main() {
     await c.flush();
     expect(errors, isEmpty);
   });
+
+  test(
+    'read failure keeps the project intact and offers a local recovery path',
+    () async {
+      final c = controller();
+      await c.open(first);
+      expect(c.loadState, ProjectLoadState.newProject);
+      insert(c);
+      await c.open(null);
+      final file = await store.directory!
+          .list()
+          .where((e) => e is File)
+          .cast<File>()
+          .single;
+      final original = await file.readAsString();
+      const newer = '{"version":99,"layers":[]}';
+      await file.writeAsString(newer);
+      await c.open(first);
+      expect(c.loadState, ProjectLoadState.newer);
+      expect(c.canExportWithoutLayers, isTrue);
+      expect(c.ready, isFalse);
+      await c.flush();
+      expect(await file.readAsString(), newer);
+      await file.writeAsString(original);
+      await c.open(first);
+      expect(c.loadState, ProjectLoadState.loaded);
+      expect(c.canExportWithoutLayers, isFalse);
+      expect(c.layers.single.text, 'My caption');
+    },
+  );
+
+  test(
+    'trim, crop and layers share history, including an empty reopened edit',
+    () async {
+      final c = controller();
+      await c.open(first);
+      final crop = VideoCrop.vertical.positioned(.8, .5);
+      c.beginGesture();
+      c.setFraming(start: seconds(1), end: seconds(8), crop: null);
+      c.setFraming(start: seconds(2), end: seconds(8), crop: null);
+      c.endGesture();
+      c.setFraming(start: seconds(2), end: seconds(8), crop: crop);
+      insert(c);
+      c.undo();
+      expect(c.layers, isEmpty);
+      expect(c.framing.crop, crop);
+      c.undo();
+      expect(c.framing, (start: seconds(2), end: seconds(8), crop: null));
+      c.undo();
+      expect(c.framing, (start: seconds(0), end: seconds(10), crop: null));
+      expect(c.canUndo, isFalse);
+      c.redo();
+      c.redo();
+      c.beginGesture();
+      c.setFraming(start: seconds(3), end: seconds(7), crop: null);
+      c.cancelGesture();
+      await c.open(second);
+      expect(c.framing.crop, isNull);
+      final reopened = controller();
+      await reopened.open(first);
+      expect(reopened.framing, (
+        start: seconds(2),
+        end: seconds(8),
+        crop: crop,
+      ));
+      expect(reopened.layers, isEmpty);
+    },
+  );
+
+  test(
+    'a renamed recording keeps the crop, exact trim and all five layer types',
+    () async {
+      VideoInfo rotated(String path) => VideoInfo(
+        path: path,
+        duration: seconds(10),
+        hasAudio: true,
+        averageFrameRate: 60,
+        rotation: 90,
+        codedFrameSize: (width: 1080, height: 1920),
+        frameSize: (width: 1920, height: 1080),
+      );
+      final c = controller();
+      await c.open(rotated(first.path));
+      final oldKey = c.sourceKey!;
+      final crop = VideoCrop.vertical.positioned(.85, .5);
+      c.setFraming(
+        start: const Duration(microseconds: 123456),
+        end: seconds(9),
+        crop: crop,
+      );
+      insert(c);
+      c.add(start: seconds(2), end: seconds(5), stickerId: 'heart');
+      c.add(start: seconds(1), end: seconds(3), effect: EffectKind.negative);
+      c.addSound(
+        id: 'pop',
+        label: 'Pop',
+        start: seconds(4),
+        end: seconds(5),
+        duration: seconds(3),
+      );
+      c.addTime(timing: reverse, start: seconds(2), end: seconds(4));
+      final layers = c.layers;
+      final frame = c.framing;
+      expect(layers, hasLength(5));
+      await c.open(null);
+      final id = (await store.readProject(oldKey))!.projectId;
+      final renamed = await File(first.path)
+          .rename('${folder.path}/renamed.mp4');
+      final target = rotated(renamed.path);
+      final key = await store.identify(target);
+      await store.relink(oldKey, key, () async {}, video: target);
+      final restored = controller();
+      await restored.open(target);
+      expect(restored.framing, frame);
+      expect(restored.layers, layers);
+      expect((await store.readProject(key))!.projectId, id);
+      final snapshot = ProjectExport.capture(
+        restored,
+        target,
+        frame,
+        withoutLayers: false,
+        posting: false,
+      )!;
+      expect(snapshot.clock.duration, frame.end - frame.start);
+      expect(
+        snapshot.frame.crop!.origin(target.frameSize!),
+        crop.origin(target.frameSize!),
+      );
+      expect(await snapshot.verifySource(store), isTrue);
+    },
+  );
 
   test('new file versions never inherit text from the old recording', () async {
     final c = controller();
@@ -925,7 +1071,7 @@ void main() {
           .cast<File>()
           .single;
       for (final data in [
-        {'version': 6, 'layers': []},
+        {'version': 7, 'layers': []},
         {
           'version': 5,
           'layers': [timed(1, 4).toJson(), timed(2, 3, id: 2).toJson()],
@@ -996,6 +1142,48 @@ void main() {
     },
   );
 
+  test(
+    'a local recovery export cannot be reused for another clip or post',
+    () async {
+      final c = controller();
+      await c.open(second);
+      insert(c);
+      final key = await store.identify(first);
+      final file = store.projectFile(key);
+      await file.parent.create(recursive: true);
+      await file.writeAsString('{"version":7}');
+      await c.open(first);
+      const frame = (
+        start: Duration(microseconds: 123456),
+        end: Duration(seconds: 4),
+        crop: VideoCrop.square,
+      );
+      ProjectExport? capture({bool plain = true, bool post = false}) =>
+          ProjectExport.capture(
+            c,
+            first,
+            frame,
+            withoutLayers: plain,
+            posting: post,
+          );
+      expect(capture(plain: false), isNull);
+      expect(capture(post: true), isNull);
+      final snapshot = capture()!;
+      expect(snapshot.layers, isEmpty);
+      expect(snapshot.clock.plan, isNull);
+      expect(snapshot.clock.start, frame.start);
+      expect(await snapshot.verifySource(store), isTrue);
+      expect(snapshot.matches(c, first, frame), isTrue);
+      expect(snapshot.matches(c, first, c.framing), isFalse);
+      await c.open(second);
+      expect(snapshot.matches(c, second, frame), isFalse);
+      expect(capture(), isNull);
+      await File(first.path).writeAsBytes([5]);
+      expect(await snapshot.verifySource(store), isFalse);
+      expect(await file.readAsString(), '{"version":7}');
+    },
+  );
+
   test('an in-flight save and a later edit finish in source order', () async {
     final delayed = _DelayedWriteStore(store.directory!);
     final c = controller(delayed);
@@ -1011,7 +1199,13 @@ void main() {
     await Future.wait([writing, opening]);
     await c.open(first);
     expect(c.layers.single.text, 'Later edit');
-    expect(await store.directory!.list().toList(), hasLength(1));
+    expect(
+      await store.directory!
+          .list()
+          .where((f) => f.path.endsWith('.json'))
+          .toList(),
+      hasLength(1),
+    );
     expect(errors, isEmpty);
   });
 }
@@ -1023,12 +1217,12 @@ class _DelayedWriteStore extends CaptionStore {
   final resume = Completer<void>();
 
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {
     if (!entered.isCompleted) {
       entered.complete();
       await resume.future;
     }
-    return super.write(key, layers);
+    return super.writeProject(key, project);
   }
 }
 
@@ -1040,17 +1234,17 @@ class _DelayedStore extends CaptionStore {
   final resume = Completer<void>();
 
   @override
-  Future<List<Caption>> read(ClipFileKey key) async {
+  Future<CaptionProject?> readProject(ClipFileKey key) async {
     if (!entered.isCompleted) {
       entered.complete();
       await resume.future;
     }
-    return super.read(key);
+    return super.readProject(key);
   }
 
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) {
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) {
     if (!writable) throw const FileSystemException('Store unavailable');
-    return super.write(key, layers);
+    return super.writeProject(key, project);
   }
 }

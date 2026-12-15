@@ -19,6 +19,30 @@ const _plan = ExportPlan(
 );
 
 void main() {
+  testWidgets('recovery explicitly offers local export without layers', (
+    tester,
+  ) async {
+    var exports = 0;
+    for (final width in [320.0, 420.0, 680.0]) {
+      await tester.pumpWidget(
+        _app(
+          width,
+          ExportPanel(
+            plan: _plan,
+            speed: ExportSpeed.quality,
+            onSpeedChanged: null,
+            onExport: () => exports++,
+            withoutLayers: true,
+          ),
+        ),
+      );
+      expect(find.text('Export clip'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Export without layers'));
+    }
+    expect(exports, 3);
+  });
+
   testWidgets('the summary, speed toggle, and export button share a row', (
     tester,
   ) async {

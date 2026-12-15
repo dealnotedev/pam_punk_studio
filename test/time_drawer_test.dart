@@ -24,9 +24,9 @@ class _Store extends CaptionStore {
   Future<ClipFileKey> identify(VideoInfo video) async =>
       (pathKey: video.path, sizeBytes: 1, modifiedAtUs: 0);
   @override
-  Future<List<Caption>> read(ClipFileKey key) async => const [];
+  Future<CaptionProject?> readProject(ClipFileKey key) async => null;
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
 }
 
 void main() {
@@ -234,6 +234,38 @@ void main() {
       await controller.flush();
     },
   );
+
+  for (final ramp in [false, true]) {
+    final control = ramp ? 'ramp graph' : 'speed slider';
+    testWidgets('a cancelled $control drag stays cancelled until release', (
+      tester,
+    ) async {
+      await load(tester);
+      await tap(tester, find.text(ramp ? 'Speed Ramp' : 'Slow Motion'));
+      await controller.flush();
+      final original = controller.selected!;
+      final graph = find
+          .descendant(
+            of: find.byType(RampGraph),
+            matching: find.byType(CustomPaint),
+          )
+          .last;
+      final start = ramp
+          ? tester.getTopLeft(graph) + const Offset(8, 50)
+          : tester.getCenter(find.byType(Slider).first);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(ramp ? const Offset(0, -30) : const Offset(30, 0));
+      await tester.pump();
+      expect(controller.selected, isNot(original));
+      controller.cancelGesture();
+      await tester.pump();
+      await drag.moveBy(ramp ? const Offset(0, -12) : const Offset(24, 0));
+      await drag.up();
+      await tester.pump();
+      expect(controller.selected, original);
+      expect(controller.dirty, isFalse);
+    });
+  }
 
   testWidgets(
     'the ramp graph and shortcuts update both rates and support undo',

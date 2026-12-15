@@ -28,9 +28,9 @@ class _Store extends CaptionStore {
   Future<ClipFileKey> identify(VideoInfo video) async =>
       (pathKey: video.path, sizeBytes: 1, modifiedAtUs: 0);
   @override
-  Future<List<Caption>> read(ClipFileKey key) async => const [];
+  Future<CaptionProject?> readProject(ClipFileKey key) async => null;
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
 }
 
 void main() {
@@ -367,6 +367,33 @@ void main() {
       await controller.flush();
     },
   );
+
+  for (final waveform in [true, false]) {
+    final control = waveform ? 'waveform' : 'volume';
+    testWidgets('a cancelled $control drag stays cancelled until release', (
+      tester,
+    ) async {
+      await load(tester);
+      await tap(tester, find.text('Big boom'));
+      await controller.flush();
+      final original = controller.selected!;
+      final start = waveform
+          ? tester.getTopLeft(find.byType(Waveform).first) + const Offset(2, 18)
+          : tester.getCenter(find.byType(Slider).first);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(60, 0));
+      await tester.pump();
+      expect(controller.selected, isNot(original));
+      controller.cancelGesture();
+      await tester.pump();
+      await drag.moveBy(const Offset(24, 0));
+      await drag.up();
+      await tester.pump();
+      expect(controller.selected, original);
+      expect(controller.dirty, isFalse);
+      expect(seeks, isEmpty);
+    });
+  }
 
   testWidgets('source trims and mix changes are independent and undoable', (
     tester,

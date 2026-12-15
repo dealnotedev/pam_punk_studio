@@ -55,6 +55,66 @@ void main() {
   });
 
   test(
+    'brief effects share a frame without displacing active effects',
+    () async {
+      final work = await Directory.systemTemp.createTemp('brief-effects-');
+      addTearDown(() => work.delete(recursive: true));
+      final layers = [
+        for (final effect in [EffectKind.spin, EffectKind.blackFlash])
+          _zoom.copyWith(
+            effect: effect,
+            end: _start + const Duration(microseconds: 6000),
+            intensity: 1,
+          ),
+        _zoom.copyWith(
+          effect: EffectKind.negative,
+          end: _start + const Duration(microseconds: 16667),
+        ),
+        _zoom.copyWith(
+          effect: EffectKind.whiteFlash,
+          start: _start + const Duration(microseconds: 1000),
+          end: _start + const Duration(microseconds: 3000),
+        ),
+        _zoom.copyWith(
+          effect: EffectKind.rgbSplit,
+          start: _start + const Duration(microseconds: 4000),
+          end: _start + const Duration(microseconds: 6000),
+        ),
+      ];
+      final effects = EffectFrame.track(layers, 1)!;
+      expect(
+        await effects.prepare(
+          work: work,
+          start: _start,
+          end: _end,
+          frameRate: 60,
+          checkCancelled: () {},
+        ),
+        isTrue,
+      );
+      final bytes = await File.fromUri(work.uri.resolve('effects.bin'))
+          .readAsBytes();
+      final data = ByteData.sublistView(bytes);
+      expect(data.getUint32(4, Endian.little), 1);
+      expect(data.getUint32(16, Endian.little), 0);
+      double uniform(int i) => data.getFloat32(20 + 4 * i, Endian.little);
+      expect(
+        uniform(0),
+        closeTo(-1, 1e-6),
+        reason: 'A lone spin sample needs visible rotation',
+      );
+      expect(
+        uniform(20),
+        1,
+        reason: 'The simultaneous flash starts at full intensity',
+      );
+      expect(uniform(16), 1);
+      expect(uniform(19), closeTo(.25, 1e-6));
+      expect(uniform(12), greaterThan(0));
+    },
+  );
+
+  test(
     'zoom keeps its focus and light pulses follow source time independently',
     () {
       final layers = [_zoom, _zoom.copyWith(effect: EffectKind.whiteFlash)];

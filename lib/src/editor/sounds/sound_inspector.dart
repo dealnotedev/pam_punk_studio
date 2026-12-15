@@ -245,7 +245,7 @@ class _SourceTrimState extends State<_SourceTrim> {
 
   void _move(double x, double width) {
     final drag = _drag;
-    if (drag == null || width <= 0) return;
+    if (drag == null || width <= 0 || !widget.controller.gestureActive) return;
     _edit(
       drag.before,
       drag.handle,
@@ -257,7 +257,10 @@ class _SourceTrimState extends State<_SourceTrim> {
     final drag = _drag;
     if (drag == null) return;
     _drag = null;
-    if (widget.controller.selected?.id != drag.before.id) return;
+    if (!widget.controller.gestureActive ||
+        widget.controller.selected?.id != drag.before.id) {
+      return;
+    }
     if (cancel) {
       widget.controller.cancelGesture();
     } else {

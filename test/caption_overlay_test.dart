@@ -111,6 +111,27 @@ void main() {
     expect(video.taps, 0);
   });
 
+  testWidgets('a cancelled or interrupted drag never commits a layer', (
+    tester,
+  ) async {
+    for (final teardown in [false, true]) {
+      final video = _Video();
+      await video.mount(tester);
+      final mouse = await tester.startGesture(
+        _center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(45, 20));
+      await tester.pump();
+      if (teardown) await tester.pumpWidget(const SizedBox());
+      await mouse.cancel();
+      await tester.pump();
+      expect(video.starts, 1);
+      expect(video.ends, 0);
+      expect(video.cancels, 1);
+    }
+  });
+
   testWidgets('a mouse drag uses the video rectangle and forms one edit', (
     tester,
   ) async {
@@ -173,6 +194,7 @@ class _Video {
   var taps = 0;
   var starts = 0;
   var ends = 0;
+  var cancels = 0;
 
   Future<void> mount(WidgetTester tester) => tester.pumpWidget(
     MaterialApp(
@@ -205,6 +227,7 @@ class _Video {
                   onDoubleTap: onDoubleTap,
                   onEditStart: () => starts++,
                   onEditEnd: () => ends++,
+                  onEditCancel: () => cancels++,
                 ),
               ],
             ),

@@ -14,7 +14,7 @@ Download `Release.zip` from the latest release, extract it to a writable folder 
 - **Mark a favorite.** Open a clip, give it a score from 1 to 10 and add tags like `comeback` or `duo`. Expand **Rated clips** to sort by rating, date or name across folders.
 - **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag from the suggestions. Each matching clip appears once, newest first. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one. In a narrow panel, change this setting beside the clip count and open the tag picker for **Clear all**.
 - **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
-- **Reconnect a moved clip.** In **Missing clips**, choose **Locate file** or **Find in…** to reconnect a recording with its saved rating and tags.
+- **Reconnect a moved clip.** In **Missing clips**, choose **Locate file** or **Find in…** to reconnect a recording with its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
 
 The theme button next to the window controls cycles through system, light and dark modes. Pam Punk Studio follows Windows by default and remembers your choice.
 
@@ -34,7 +34,7 @@ In either editor, hover over the four frame icons near the trim controls to see 
 
 To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. The controls over the preview let you center the frame, keep the new position with the checkmark or cancel with **×** or **Esc**.
 
-For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop while this clip is open.
+For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
 
 ### Edit video in the current window
 
@@ -113,7 +113,15 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 [Watch the six-second demo](docs/images/sound-demo.mp4) with Critical Hit, Big boom and Victory. The editor exported HEVC with stereo AAC. This browser copy uses H.264 and preserves the exported audio. See [audio, preset and export details](docs/sound-fx.md).
 
-Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen the same recording to continue. Renaming, moving or modifying the recording changes its identity. The editor keeps each version's layers separately. Imported artwork and sounds are stored locally in the `stickers` and `sounds` folders under `%LOCALAPPDATA%\Pam Punk Studio`. Reimport the exact same file to reconnect missing media without losing placement or timing.
+### Save and recover an edit
+
+Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen the same recording to continue, including files opened outside the gallery. Replacing a recording creates a separate edit when its size or modification time changes. Use **Missing clips** to reconnect a moved catalog entry. Imported artwork and audio live in the adjacent `stickers` and `sounds` folders. Reimport the exact same file to reconnect missing media.
+
+- If loading fails, open **Project recovery** above the timeline. Retry the read or locate the file in Explorer. For a damaged project, **Recover edits** creates a separate copy and lists skipped or shortened layers. If the JSON cannot be parsed and a previous backup exists, the editor offers that snapshot for review. **Start fresh** archives the damaged file first. Projects from newer versions stay protected.
+- **Export without layers** lets you confirm the current trim and crop and save a local MP4 with the original soundtrack. The export excludes time edits, added sounds and all visual layers. It leaves the project untouched and cannot post to TikTok.
+- If saving fails on close, retry, cancel closing or choose **Save copies and exit**. Each unsaved recording gets a separate `Pam-project-…` folder. To restore a copy, close the app, keep a backup of any existing file, then copy the JSON into the captions folder under its original filename.
+
+Version 6 stores a project ID, recording identity, trim, crop and layers. Versions 1–5 open at full length with the original framing. The first successful edit keeps the old file as `.json.legacy.bak`. To return to an older app version, close the app, move the v6 file to a safe location and copy that backup to its original `.json` name. Later v6 changes remain in the file you set aside. Subsequent saves keep the previous v6 snapshot in `.json.bak`.
 
 <details>
 <summary>Keyboard controls</summary>
@@ -125,9 +133,9 @@ Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen
 | Move between suggestions, select a tag or close the list | Up or Down, Enter or Esc |
 | Play or pause the selection | Space |
 | Toggle bold or italic while typing a text layer | Ctrl+B or Ctrl+I |
-| Undo a layer or group edit outside a text field | Ctrl+Z |
-| Redo a layer or group edit outside a text field | Ctrl+Y or Ctrl+Shift+Z |
-| Cancel a layer drag, close the active tool or finish editing | Esc |
+| Undo a trim, crop, layer or group edit outside a text field | Ctrl+Z |
+| Redo an edit outside a text field | Ctrl+Y or Ctrl+Shift+Z |
+| Cancel a drag, close the active tool or finish editing | Esc |
 | Move a focused group, layer or layer edge by one frame | Left or Right |
 | Focus a timeline handle | Tab |
 | Move the focused marker by one frame | Left or Right |

@@ -8,6 +8,34 @@ import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
+  test(
+    'restoring a saved range updates both endpoints and ignores stale clips',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+      final source = model.state.current.video!;
+      model.setStart(const Duration(seconds: 8));
+      model.restoreRange(
+        source,
+        const Duration(seconds: 1),
+        const Duration(seconds: 3),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.state.current.start, const Duration(seconds: 1));
+      expect(model.state.current.end, const Duration(seconds: 3));
+      expect(playback.position, const Duration(seconds: 1));
+      await model.loadClip('second.mp4');
+      model.restoreRange(
+        source,
+        const Duration(seconds: 2),
+        const Duration(seconds: 4),
+      );
+      expect(model.state.current.start, Duration.zero);
+      expect(model.state.current.end, const Duration(seconds: 10));
+    },
+  );
+
   test('a fatal video decoder error disables preview for this clip', () async {
     final playback = _FakePlayback();
     final model = _editor(playback);

@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
@@ -111,6 +112,41 @@ void main() {
     expect(timeline.seeks.last, filmstripPosition);
   });
 
+  testWidgets('Escape rolls back a trim drag until the pointer is released', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    await timeline.mount(tester);
+    final mouse = await tester.startGesture(
+      timeline.point(tester, _TimelineFixture.start),
+    );
+    await mouse.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await mouse.moveBy(const Offset(20, 0));
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(timeline.gestures, ['begin', 'cancel']);
+    expect(timeline.startChanges, hasLength(1));
+    expect(timeline.previews, isEmpty);
+  });
+
+  testWidgets('removing the track cancels the in-progress trim exactly once', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    await timeline.mount(tester);
+    final mouse = await tester.startGesture(
+      timeline.point(tester, _TimelineFixture.end),
+    );
+    await mouse.moveBy(const Offset(-20, 0));
+    await tester.pumpWidget(const SizedBox());
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(timeline.gestures, ['begin', 'cancel']);
+    expect(timeline.previews, isEmpty);
+  });
+
   testWidgets('a trim drag previews after idle and again on release', (
     tester,
   ) async {
@@ -145,6 +181,7 @@ void main() {
     await mouse.up();
     await tester.pump(const Duration(milliseconds: 200));
     expect(timeline.previews, ['start', 'start', 'start']);
+    expect(timeline.gestures, ['begin', 'end']);
     expect(timeline.seeks, isEmpty);
   });
 
@@ -219,6 +256,7 @@ class _TimelineFixture {
   final startChanges = <Duration>[];
   final endChanges = <Duration>[];
   final previews = <String>[];
+  final gestures = <String>[];
 
   Future<void> mount(
     WidgetTester tester, {
@@ -251,6 +289,9 @@ class _TimelineFixture {
                 thumbnails: const [],
                 enabled: enabled,
                 onStart: startChanges.add,
+                onTrimBegin: () => gestures.add('begin'),
+                onTrimEnd: () => gestures.add('end'),
+                onTrimCancel: () => gestures.add('cancel'),
                 onEnd: endChanges.add,
                 onSeek: seeks.add,
                 onStep: (_, _) {},

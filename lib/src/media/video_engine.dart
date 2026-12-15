@@ -20,10 +20,16 @@ final class VideoInfo {
     required this.path,
     required this.duration,
     required this.hasAudio,
+    this.videoDelay = Duration.zero,
     this.frameSize,
     this.averageFrameRate,
     this.sourceVideoBitRate,
     this.videoCodec,
+    this.pixelFormat,
+    this.colorTransfer,
+    this.colorPrimaries,
+    this.colorSpace,
+    this.colorRange,
     this.codedFrameSize,
     this.rotation = 0,
   });
@@ -32,13 +38,39 @@ final class VideoInfo {
   final Duration duration;
   final bool hasAudio;
 
+  /// Time between the recording start and the first video presentation.
+  final Duration videoDelay;
+
   /// The displayed frame size after rotation and pixel aspect correction.
   final ({int width, int height})? frameSize;
   final double? averageFrameRate;
   final int? sourceVideoBitRate;
 
+  /// Source grid shared by time edits and the live decoder. Keep high-rate
+  /// captures addressable even when the output has a lower frame rate.
+  double get samplingFrameRate => (averageFrameRate ?? 30.0).clamp(1.0, 240.0);
+
   /// The FFprobe codec name, such as `av1` or `h264`.
   final String? videoCodec;
+
+  /// Tags of the selected video stream, as reported by FFprobe.
+  final String? pixelFormat,
+      colorTransfer,
+      colorPrimaries,
+      colorSpace,
+      colorRange;
+
+  /// The compositor draws SDR artwork. PQ and HLG need tone mapping.
+  /// Wide-gamut SDR needs a gamut conversion even without an HDR transfer.
+  /// Pixel depth alone says nothing about either requirement.
+  bool get requiresColorConversion =>
+      colorTransfer == 'smpte2084' ||
+      colorTransfer == 'arib-std-b67' ||
+      colorPrimaries == 'bt2020' ||
+      colorPrimaries == 'smpte431' ||
+      colorPrimaries == 'smpte432' ||
+      colorSpace == 'bt2020nc' ||
+      colorSpace == 'bt2020c';
 
   /// The stored frame size before rotation and pixel aspect correction.
   final ({int width, int height})? codedFrameSize;
@@ -149,6 +181,7 @@ enum VideoFailure implements Exception {
   videoTrackMissing,
   durationUnknown,
   invalidTrimRange,
+  unsupportedColorComposition,
   outputAlreadyExists,
   segmentTooLong,
   emptyOutput,
@@ -528,8 +561,9 @@ final class VideoEngine {
         '-v',
         'error',
         '-show_entries',
-        'format=duration:stream=codec_type,codec_name,duration,width,height,'
-            'avg_frame_rate,r_frame_rate,sample_aspect_ratio,bit_rate:'
+        'format=duration,start_time:stream=codec_type,codec_name,duration,start_time,width,height,'
+            'avg_frame_rate,r_frame_rate,sample_aspect_ratio,bit_rate,'
+            'pix_fmt,color_transfer,color_primaries,color_space,color_range:'
             'stream_side_data=displaymatrix,rotation:'
             'stream_disposition=attached_pic,timed_thumbnails',
         '-of',
@@ -558,9 +592,16 @@ final class VideoEngine {
 
     final primaryVideo = videoStreams.first;
     final format = metadata['format'] as Map?;
-    final duration =
-        _parseDuration(primaryVideo['duration']) ??
-        _parseDuration(format?['duration']);
+    final delay = _videoDelay(
+      primaryVideo['start_time'],
+      format?['start_time'],
+    );
+    // A stream duration excludes its leading gap. The container duration
+    // already measures from the recording origin.
+    final videoLength = _parseDuration(primaryVideo['duration']);
+    final duration = videoLength == null
+        ? _parseDuration(format?['duration'])
+        : delay + videoLength;
     if (duration == null) {
       throw VideoFailure.durationUnknown;
     }
@@ -572,12 +613,18 @@ final class VideoEngine {
       path: input.path,
       duration: duration,
       hasAudio: streams.any((stream) => stream['codec_type'] == 'audio'),
+      videoDelay: delay,
       frameSize: _displayFrameSize(primaryVideo, rotation),
       averageFrameRate:
           _parseRatio(primaryVideo['avg_frame_rate'], '/') ??
           _parseRatio(primaryVideo['r_frame_rate'], '/'),
       sourceVideoBitRate: _parseBitRate(primaryVideo['bit_rate']),
       videoCodec: codec is String && codec.isNotEmpty ? codec : null,
+      pixelFormat: primaryVideo['pix_fmt'] as String?,
+      colorTransfer: primaryVideo['color_transfer'] as String?,
+      colorPrimaries: primaryVideo['color_primaries'] as String?,
+      colorSpace: primaryVideo['color_space'] as String?,
+      colorRange: primaryVideo['color_range'] as String?,
       codedFrameSize: width is int && width > 0 && height is int && height > 0
           ? (width: width, height: height)
           : null,
@@ -868,6 +915,12 @@ final class VideoEngine {
     if (start.isNegative || end <= start || end > video.duration) {
       throw VideoFailure.invalidTrimRange;
     }
+    final first = timing == null ? start : Duration.zero;
+    final last = timing?.duration ?? end;
+    if (video.requiresColorConversion &&
+        (overlays.isNotEmpty || effects?.overlaps(first, last) == true)) {
+      throw VideoFailure.unsupportedColorComposition;
+    }
     final outputType = await FileSystemEntity.type(
       output.path,
       followLinks: false,
@@ -890,8 +943,13 @@ final class VideoEngine {
     final work = await output.parent.createTemp('.pam-punk-studio-encode-');
     try {
       final clock = timing == null ? null : TimeFilters(timing);
-      final first = timing == null ? start : Duration.zero;
-      final last = timing?.duration ?? end;
+      final sourceFps = clock == null ? null : video.samplingFrameRate;
+      final timedVideo = clock?.video(
+        plan.frameRateArgument,
+        plan.frameRate,
+        sourceFps: sourceFps,
+        pixels: plan.width * plan.height,
+      );
       final filtered =
           await effects?.prepare(
             work: work,
@@ -929,10 +987,13 @@ final class VideoEngine {
                 additionalInputs: sound?.inputs ?? const [],
                 work: work,
                 baseFilter:
-                    _videoFilter(plan, video, gpu: false) +
-                    (clock == null
-                        ? ''
-                        : ',${clock.video(plan.frameRateArgument, plan.frameRate, pixels: plan.width * plan.height)}') +
+                    _videoFilter(
+                      plan,
+                      video,
+                      gpu: false,
+                      compositionFps: sourceFps ?? plan.frameRate,
+                    ) +
+                    (timedVideo == null ? '' : ',$timedVideo') +
                     (filtered ? ',format=rgb0,pamfx' : ''),
                 rate: plan.frameRateArgument,
                 frameRate: plan.frameRate,
@@ -1116,11 +1177,17 @@ final class VideoEngine {
         _FramePath.hardwareDecode => ['-hwaccel', hardware.decoder!.name],
         _FramePath.software => const <String>[],
       },
-      // Keep the keyframe pre-roll. The video filter aligns it to the frame
-      // grid and trims it, and atrim does the same for audio.
-      '-noaccurate_seek',
-      '-ss',
-      _timestamp(start),
+      // Seeking before the first picture, even to zero, can discard the
+      // leading audio packets. Shift both streams and trim from the start.
+      if (start > Duration.zero && start < video.videoDelay) ...[
+        '-itsoffset',
+        '-${_timestamp(start)}',
+      ] else if (start > Duration.zero) ...[
+        // Keep keyframe pre-roll and let the filters trim both streams.
+        '-noaccurate_seek',
+        '-ss',
+        _timestamp(start),
+      ],
       '-i',
       File(video.path).absolute.path,
       if (overlayArguments.isEmpty && sound != null && writesOutput)
@@ -1351,17 +1418,23 @@ final class VideoEngine {
     ExportPlan plan,
     VideoInfo video, {
     required bool gpu,
+    double? compositionFps,
   }) {
     // Recorder timestamps jitter around the frame grid. Shift the keyframe
-    // pre-roll so that the keyframe sits exactly on an output frame, so the
+    // pre-roll so that the keyframe sits exactly on a grid point, so the
     // frame rate filter keeps every source frame in its own slot. Without
     // this, the first frame repeats, and trims that start near half a frame
     // drop and repeat frames throughout. Then remove the pre-roll before
     // scaling.
-    final rate = plan.frameRateArgument;
+    final rate = compositionFps == null || compositionFps == plan.frameRate
+        ? plan.frameRateArgument
+        : '$compositionFps';
+    // Overlays, effects and time passes count from the trim, even when
+    // audio starts earlier. Hold the first picture across that gap.
+    final origin = compositionFps == null ? '' : ':start_time=0';
     final timing =
         'setpts=PTS-STARTPTS+round(STARTPTS*TB*($rate))/(($rate)*TB),'
-        'fps=$rate,trim=start=0';
+        'fps=$rate$origin,trim=start=0';
     if (plan.crop case final framing?) {
       // FFmpeg autorotates before the filter chain. Map both the rectangle
       // and its origin from display pixels to samples for anamorphic sources.
@@ -1511,6 +1584,13 @@ final class VideoEngine {
       }
       rethrow;
     }
+  }
+
+  static Duration _videoDelay(Object? firstVideo, Object? firstStream) {
+    final video = double.tryParse('$firstVideo');
+    final start = double.tryParse('$firstStream');
+    if (video == null || start == null) return Duration.zero;
+    return _parseDuration(video - start) ?? Duration.zero;
   }
 
   static Duration? _parseDuration(Object? value) {

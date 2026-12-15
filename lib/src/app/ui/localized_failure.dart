@@ -8,6 +8,8 @@ String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
   VideoFailure.videoTrackMissing => l10n.errorMissingVideoTrack,
   VideoFailure.durationUnknown => l10n.errorUnknownVideoDuration,
   VideoFailure.invalidTrimRange => l10n.errorInvalidTrimRange,
+  VideoFailure.unsupportedColorComposition =>
+    l10n.errorUnsupportedColorComposition,
   VideoFailure.outputAlreadyExists => l10n.errorOutputAlreadyExists,
   VideoFailure.segmentTooLong => l10n.errorSegmentTooLong,
   VideoFailure.emptyOutput => l10n.errorEmptyEncode,

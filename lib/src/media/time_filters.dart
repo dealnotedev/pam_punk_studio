@@ -9,57 +9,74 @@ final class TimeFilters {
   const TimeFilters(this.plan);
   final TimePlan plan;
 
-  String video(String rate, double fps, {required int pixels}) {
+  String video(
+    String rate,
+    double fps, {
+    required int pixels,
+    double? sourceFps,
+  }) {
     int frame(Duration d) => (d.inMicroseconds * fps / 1000000).round();
+    int source(Duration d) =>
+        (d.inMicroseconds * (sourceFps ?? fps) / 1000000).round();
     final total = math.max(1, frame(plan.duration));
-    final input = math.max(1, frame(plan.passes.last.to));
+    int end(TimePass pass) =>
+        pass.end == plan.duration ? total : frame(pass.end);
+    final input = math.max(1, source(plan.passes.last.to));
     final parts = <String>[];
     for (var i = 0; i < plan.passes.length; i++) {
       final pass = plan.passes[i];
-      final first = math.min(input - 1, frame(pass.from));
-      final last = math.max(first + 1, frame(pass.to));
+      final first = math.min(input - 1, source(pass.from));
+      final last = math.max(first + 1, source(pass.to));
+      final length = last - first;
+      var limit = i + 1;
+      var backwards = pass.reverse ? 1 : 0;
       // FFmpeg's reverse filter and the queued legs of a split retain
       // decoded frames. For long intervals keep one seekable copy on disk.
       // Use actual output dimensions after cropping and scaling.
-      if ((last - first) * pixels * 3 ~/ 2 > 256 * 1024 * 1024) {
-        var limit = i + 1;
-        var backwards = pass.reverse ? 1 : 0;
+      final large = length * pixels * 3 ~/ 2 > 256 * 1024 * 1024;
+      if (large) {
         while (limit < plan.passes.length) {
           final next = plan.passes[limit];
           if (next.from != pass.from || next.to != pass.to) break;
           if (next.reverse) backwards |= 1 << (limit - i);
           limit++;
         }
-        if (pass.reverse || limit > i + 1) {
-          final end = frame(plan.passes[limit - 1].end);
-          final count = end - frame(pass.start);
-          parts.add(
-            'trim=start_frame=$first:end_frame=$last,'
-            'pamloop=slot=$i:plays=${limit - i}:backwards=$backwards,'
-            'tpad=stop_mode=clone:stop=$count,trim=end_frame=$count,setpts=N',
-          );
-          i = limit - 1;
-          continue;
-        }
       }
-      final n = pass.end == plan.duration
-          ? total - frame(pass.start)
-          : frame(pass.end) - frame(pass.start);
+      final slot = i;
+      final plays = limit - slot;
+      i = limit - 1;
+      final n = end(plan.passes[i]) - frame(pass.start);
       if (n <= 0) continue;
-      final length = last - first;
       final filters = [
         'trim=start_frame=$first:end_frame=${pass.freeze ? first + 1 : last}',
-        if (pass.reverse) 'reverse',
+        if (large && (pass.reverse || plays > 1))
+          'pamloop=slot=$slot:plays=$plays:backwards=$backwards'
+        else if (pass.reverse)
+          'reverse',
+        if (sourceFps != null && sourceFps != fps) 'settb=expr=1/($rate)',
         'setpts=N',
       ];
-      if (!pass.freeze && (pass.ramp || n != length)) {
+      if (!pass.freeze && (pass.ramp || n != length * plays)) {
         // Place each sample at the first output frame that reaches it.
         // Duplicate timestamps discard intervening samples at high speeds.
         final a = pass.initial;
         final b = pass.finalRate;
-        final position = pass.ramp
-            ? 'N*$n*($a+$b)/($length*($a+sqrt($a*$a*(1-N/$length)+$b*$b*N/$length)))'
-            : 'N*$n/$length';
+        final String position;
+        if (plays > 1) {
+          // pamloop streams equal-length copies from one scratch file.
+          // Integrate the progress of each copy on its own output span.
+          // Three 817 ms passes at 30 fps need 25, 24 and 25 frames.
+          position = [
+            for (var j = slot; j < limit; j++)
+              'clip(N-${(j - slot) * length},0,$length)*'
+                  '${end(plan.passes[j]) - frame(plan.passes[j].start)}/$length',
+          ].join('+');
+        } else if (pass.ramp) {
+          position =
+              'N*$n*($a+$b)/($length*($a+sqrt($a*$a*(1-N/$length)+$b*$b*N/$length)))';
+        } else {
+          position = 'N*$n/$length';
+        }
         filters.addAll([
           'tpad=stop_mode=clone:stop=1',
           "setpts='ceil($position-0.000001)'",

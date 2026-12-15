@@ -5,7 +5,6 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/group_actions.dart';
-import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
@@ -15,9 +14,9 @@ class _Store extends CaptionStore {
   Future<ClipFileKey> identify(VideoInfo video) async =>
       (pathKey: video.path, sizeBytes: 1, modifiedAtUs: 0);
   @override
-  Future<List<Caption>> read(ClipFileKey key) async => const [];
+  Future<CaptionProject?> readProject(ClipFileKey key) async => null;
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
 }
 
 void main() {

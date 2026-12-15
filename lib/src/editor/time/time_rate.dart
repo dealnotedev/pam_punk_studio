@@ -72,7 +72,9 @@ class TimeRate extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 onChangeStart: (_) => controller.beginGesture(),
                 onChangeEnd: (_) => controller.endGesture(),
-                onChanged: (position) => onChanged(_speed(position)),
+                onChanged: (position) {
+                  if (controller.gestureActive) onChanged(_speed(position));
+                },
                 semanticFormatterCallback: (position) =>
                     _rate(_speed(position)),
               ),
@@ -199,6 +201,7 @@ class _RampGraphState extends State<RampGraph> {
   bool? _left;
 
   void _update(double y, double height) {
+    if (!widget.controller.gestureActive) return;
     final rate = _speed(1 - (y - _inset) / (height - 2 * _inset));
     final edit = widget.timing;
     widget.onChanged(

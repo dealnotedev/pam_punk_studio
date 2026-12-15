@@ -63,6 +63,8 @@ import 'preview_playback_controls.dart';
 import 'preview_quality_control.dart';
 import 'preview_speed_control.dart';
 import 'preview_viewport.dart';
+import 'project_dialogs.dart';
+import 'project_export.dart';
 import 'source_player.dart';
 import 'sounds/sound_drawer.dart';
 import 'sounds/sound_library.dart';
@@ -77,6 +79,7 @@ import 'text/caption_controller.dart';
 import 'text/caption_drawer.dart';
 import 'text/caption_export.dart';
 import 'text/caption_overlay.dart';
+import 'text/caption_store.dart';
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
@@ -161,14 +164,18 @@ class _ClipEditorState extends State<ClipEditor> {
   Future<void>? _openingAudio;
   List<Caption> _soundLayers = const [];
   Map<String, SoundSource> get _sources => _sounds?.sources ?? const {};
+  final _projectStore = CaptionStore();
+  ProjectLoadState _lastLoad = ProjectLoadState.closed;
   late final _captions =
       CaptionController(
+          store: _projectStore,
           onFailure: _captionFailure,
           loadStickers: _restoreStickers,
           loadSounds: _restoreSounds,
         )
         ..addListener(_followSelection)
-        ..addListener(_timingChanged);
+        ..addListener(_timingChanged)
+        ..addListener(_syncFraming);
   bool _importing = false;
   final _textFocus = FocusNode();
   bool _editing = false;
@@ -200,7 +207,8 @@ class _ClipEditorState extends State<ClipEditor> {
       _startingExport ||
       _busyMissingClipId != null ||
       _exiting;
-  bool get _canEdit => _viewModel.state.current.video != null && !_busy;
+  bool get _canEdit =>
+      _viewModel.state.current.video != null && !_busy && !_captions.loading;
   bool get _gpuUnavailable => _hardware != null && _hardware?.encoder == null;
   ExportSpeed get _effectiveExportSpeed =>
       _gpuUnavailable ? ExportSpeed.quality : _settings.exportSpeed.value;
@@ -221,12 +229,14 @@ class _ClipEditorState extends State<ClipEditor> {
         duration,
         _plannedEncoder,
         crop: _framing.applied,
-        addedSound: _soundLayers.any(
-          (layer) =>
-              audible(layer) &&
-              layer.start < _viewModel.state.current.end &&
-              layer.end > _viewModel.state.current.start,
-        ),
+        addedSound:
+            _captions.ready &&
+            _soundLayers.any(
+              (layer) =>
+                  audible(layer) &&
+                  layer.start < _viewModel.state.current.end &&
+                  layer.end > _viewModel.state.current.start,
+            ),
       );
 
   void _audioUnavailable() {
@@ -285,7 +295,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _draft = TikTokDraft();
         _draftSource = editorState.video;
         _monitor.open(_draftSource);
-        _framing.select(null);
+        _framing.restore(null);
         _exportOpen = false;
         _setEditing(false);
         _warnedAboutAudio = false;
@@ -293,32 +303,14 @@ class _ClipEditorState extends State<ClipEditor> {
         _stickers.retain(const {});
         unawaited(_captions.open(editorState.video));
       }
+      _syncFraming();
       _selectedClip.value = editorState.selectedPath;
       _catalog.select(editorState.video);
       setState(() {});
     });
     _lifecycle = AppLifecycleListener(
       onResume: _missingClips.refresh,
-      onExitRequested: () async {
-        _exiting = true;
-        _audio.stop();
-        await _player.stop();
-        await _exportSession?.cancel();
-        await _pendingRecycle?.then<void>(
-          (_) {},
-          onError: (Object _, StackTrace _) {},
-        );
-        await Future.wait([
-          _catalog.pendingWrite,
-          _catalogStore.pendingWrite,
-          _settings.pendingWrite,
-          _captions.flush(),
-          _stickers.pendingWrite,
-          if (_sounds != null) _sounds!.pendingWrite,
-          _fun.pendingWrite,
-        ]);
-        return AppExitResponse.exit;
-      },
+      onExitRequested: _requestExit,
     );
     unawaited(_loadCatalogRatings());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -329,6 +321,50 @@ class _ClipEditorState extends State<ClipEditor> {
         unawaited(_warmUpGallery());
       }
     });
+  }
+
+  Future<AppExitResponse> _requestExit() async {
+    if (_exiting || !mounted) return AppExitResponse.cancel;
+    _captions.cancelGesture();
+    setState(() => _exiting = true);
+    var closing = false;
+    try {
+      final l10n = context.l10n;
+      if (_exporting &&
+          !await confirmProjectAction(
+            context,
+            title: l10n.projectCancelJob,
+            message: l10n.projectCancelJobPrompt,
+            action: l10n.projectCloseAnyway,
+          )) {
+        return AppExitResponse.cancel;
+      }
+      if (!mounted || !await saveProjectsBeforeExit(context, _captions)) {
+        return AppExitResponse.cancel;
+      }
+      _audio.stop();
+      await _player.stop();
+      await _exportSession?.cancel();
+      await _pendingRecycle?.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace _) {},
+      );
+      await Future.wait([
+        _catalog.pendingWrite,
+        _catalogStore.pendingWrite,
+        _settings.pendingWrite,
+        _stickers.pendingWrite,
+        if (_sounds != null) _sounds!.pendingWrite,
+        _fun.pendingWrite,
+      ]);
+      closing = true;
+      return AppExitResponse.exit;
+    } finally {
+      if (!closing && mounted) {
+        setState(() => _exiting = false);
+        _syncFraming();
+      }
+    }
   }
 
   @override
@@ -533,10 +569,29 @@ class _ClipEditorState extends State<ClipEditor> {
         _notify(l10n.highlightsSearchMissingClipChanged);
         return;
       }
-      await _catalogStore.relink(clip, source);
+      await _captions.flush();
+      if (!mounted || _exiting || _captions.dirty) return;
+      await _projectStore.relink(clip.key, source.fileKey, () async {
+        if (await _projectStore.identify(source.video) != source.fileKey) {
+          throw FileSystemException(
+            'Recording changed during relink',
+            source.path,
+          );
+        }
+        await _catalogStore.relink(clip, source);
+      }, video: source.video);
+      if (!mounted || _exiting) return;
+      if (_captions.sourceKey == source.fileKey &&
+          _captions.loadState == ProjectLoadState.newProject) {
+        await _captions.open(_captions.source, reload: true);
+      }
       if (!mounted || _exiting) return;
       await _reloadSelectedCatalog({clip.key.pathKey, source.pathKey});
       if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRelinked);
+    } on ProjectConflictException {
+      if (mounted && !_exiting) _notify(l10n.projectRelinkConflict);
+    } on FormatException {
+      if (mounted && !_exiting) _notify(l10n.projectRelinkIncompatible);
     } on CatalogRelinkConflict {
       if (mounted && !_exiting) {
         _notify(l10n.highlightsMissingClipRelinkConflict);
@@ -941,19 +996,58 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  void _syncFraming() {
+    if (!mounted || _exiting) return;
+    if (_lastLoad != _captions.loadState) {
+      setState(() {
+        _lastLoad = _captions.loadState;
+        if (_lastLoad.failed && _profile == ExportProfile.tiktok) {
+          _profile = ExportProfile.discord;
+        }
+      });
+    }
+    final state = _viewModel.state.current;
+    final video = state.video;
+    if (!_captions.ready ||
+        state.loading ||
+        video == null ||
+        !identical(_captions.source, video)) {
+      return;
+    }
+    final frame = _captions.framing;
+    if (frame.start != state.start || frame.end != state.end) {
+      _returnToSource(seek: false);
+      _viewModel.restoreRange(video, frame.start, frame.end);
+    }
+    if (_framing.applied != frame.crop) _framing.restore(frame.crop);
+  }
+
+  void _recordFraming() {
+    final state = _viewModel.state.current;
+    if (!_captions.ready || !identical(_captions.source, state.video)) return;
+    _captions.setFraming(
+      start: state.start,
+      end: state.end,
+      crop: _framing.applied,
+    );
+  }
+
   void _trimStart(Duration position) {
     _returnToSource();
     _viewModel.setStart(position);
+    _recordFraming();
   }
 
   void _trimEnd(Duration position) {
     _returnToSource();
     _viewModel.setEnd(position);
+    _recordFraming();
   }
 
   void _resetTrim() {
     _returnToSource();
     _viewModel.resetRange();
+    _recordFraming();
   }
 
   void _addTime(TimeKind kind) {
@@ -1134,9 +1228,19 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!mounted || _exiting) return;
     _notify(
       error is CaptionReadFailure
-          ? context.l10n.captionReadFailed
+          ? projectProblem(context, _captions.loadState)
           : context.l10n.captionSaveFailed,
     );
+  }
+
+  Future<void> _recoverProject() async {
+    if (!_canEdit) return;
+    try {
+      await showProjectRecovery(context, _captions, _projectStore);
+    } catch (error) {
+      debugPrint('Project recovery failed: $error');
+      if (mounted && !_exiting) _notify(context.l10n.projectRecoveryFailed);
+    }
   }
 
   Duration get _position => _sourcePosition(_monitorPosition);
@@ -1164,6 +1268,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _exportOpen = false;
       _dismissTool();
     } else {
+      _recordFraming();
       setState(() {});
     }
   }
@@ -1472,67 +1577,131 @@ class _ClipEditorState extends State<ClipEditor> {
     _captions.select(null);
   }
 
-  Future<void> _export([TikTokSubmission? submission]) async {
+  ProjectFraming get _currentFrame {
+    final state = _viewModel.state.current;
+    return (start: state.start, end: state.end, crop: _framing.applied);
+  }
+
+  Future<void> _export({
+    TikTokSubmission? submission,
+    bool withoutLayers = false,
+  }) async {
     _returnToSource();
     final engine = _engine;
     final selection = _viewModel.state.current;
+    final video = selection.video;
     if (_busy ||
         !_exportOpen ||
-        selection.video == null ||
+        video == null ||
         (_profile == ExportProfile.tiktok) != (submission != null) ||
         engine == null) {
       return;
     }
     final profile = _profile;
-    if (!_checkStickers()) return;
-    if (_soundLayers.any(
-      (l) =>
-          audible(l) &&
-          l.start < selection.end &&
-          l.end > selection.start &&
-          !_sources.containsKey(l.soundId),
-    )) {
+    final snapshot = ProjectExport.capture(
+      _captions,
+      video,
+      _currentFrame,
+      withoutLayers: withoutLayers,
+      posting: submission != null,
+    );
+    if (snapshot == null) return;
+    if (!withoutLayers && !_checkStickers()) return;
+    if (!withoutLayers &&
+        _soundLayers.any(
+          (l) =>
+              audible(l) &&
+              l.start < selection.end &&
+              l.end > selection.start &&
+              !_sources.containsKey(l.soundId),
+        )) {
       _notify(context.l10n.soundMissing);
       return;
     }
-    final crop = _framing.applied;
-    if (_gpuDetectionPending) {
-      // GPU detection normally finishes during startup. Wait for it rather
-      // than encoding a fast export on the CPU. Choosing Quality ends the
-      // wait.
-      final wait = _gpuDetectionWait = Completer<void>();
-      setState(() => _startingExport = true);
-      final hardware = await Future.any<HardwareSupport?>([
-        engine.hardware,
-        wait.future.then((_) => null),
-      ]);
-      if (identical(_gpuDetectionWait, wait)) _gpuDetectionWait = null;
-      if (!mounted) return;
-      setState(() {
+    final (:start, :end, :crop) = snapshot.frame;
+    final clock = snapshot.clock;
+    final layers = clock.project(snapshot.layers);
+    final visualStart = clock.plan == null ? start : Duration.zero;
+    final visualEnd = clock.plan == null ? end : clock.duration;
+    final l10n = context.l10n;
+    final ExportPlan plan;
+    setState(() => _startingExport = true);
+    try {
+      if (withoutLayers) {
+        final size = video.frameSize;
+        var framing = l10n.cropOriginal;
+        if (crop != null && size != null) {
+          final rect = crop.sourceSize(size);
+          final origin = crop.origin(size);
+          framing =
+              '${crop.aspectRatioLabel} (${rect.width} × ${rect.height}, x=${origin.x}, y=${origin.y})';
+        }
+        if (!await confirmProjectAction(
+              context,
+              title: l10n.projectExportPlain,
+              message: l10n.projectExportDetails(
+                editableTimecode(start),
+                editableTimecode(end),
+                framing,
+              ),
+              action: l10n.projectExportPlain,
+            ) ||
+            !mounted ||
+            _exiting) {
+          return;
+        }
+      }
+      if (_gpuDetectionPending) {
+        final wait = _gpuDetectionWait = Completer<void>();
+        final hardware = await Future.any<HardwareSupport?>([
+          engine.hardware,
+          wait.future.then((_) => null),
+        ]);
+        if (identical(_gpuDetectionWait, wait)) _gpuDetectionWait = null;
+        if (!mounted || _exiting) return;
         _hardware ??= hardware;
-        _startingExport = false;
-      });
+      }
+      final candidate = _exportPlan(video, clock.duration);
+      if (candidate == null) return;
+      plan = candidate;
+      final adjustments = visualFrameAdjustments(
+        layers: layers,
+        start: visualStart,
+        end: visualEnd,
+        plan: plan,
+      );
+      if (adjustments.isNotEmpty) {
+        final approved = await confirmProjectAction(
+          context,
+          title: l10n.exportTitle,
+          message: [
+            l10n.projectFrameAdjustment,
+            if (adjustments.any((change) => change.conflict))
+              l10n.projectFrameConflict,
+            for (final change in adjustments)
+              '${editableTimecode(change.start)} – ${editableTimecode(change.end)}',
+          ].join('\n'),
+          action: l10n.exportTitle,
+        );
+        if (!approved || !mounted || _exiting) return;
+      }
+      final unchanged = await snapshot.verifySource(_projectStore);
+      if (!mounted || _exiting) return;
+      final state = _viewModel.state.current;
+      if (!unchanged ||
+          !snapshot.matches(_captions, state.video, _currentFrame)) {
+        _notify(l10n.projectSourceChanged);
+        return;
+      }
+      if (!_exportOpen ||
+          _profile != profile ||
+          (submission != null && state.previewError != null)) {
+        return;
+      }
+    } finally {
+      if (mounted) setState(() => _startingExport = false);
     }
-    final state = _viewModel.state.current;
-    final video = state.video;
-    if (_busy || video == null || _profile != profile || !_captions.ready) {
-      return;
-    }
-    // Never apply a post request to a different selection after GPU detection.
-    if (submission != null &&
-        (!identical(video, selection.video) ||
-            _framing.applied != crop ||
-            state.start != selection.start ||
-            state.end != selection.end ||
-            state.previewError != null)) {
-      return;
-    }
-    final start = state.start;
-    final end = state.end;
-    final clock = _selectionMap();
-    final layers = clock.project(_captions.layers);
-    final plan = _exportPlan(video, clock.duration);
-    if (plan == null) return;
+    if (_busy) return;
     final session = ExportSession.forClip(
       engine: engine,
       video: video,
@@ -1542,12 +1711,12 @@ class _ClipEditorState extends State<ClipEditor> {
       outputDirectory: VideoEngine.exportDirectory,
       timing: clock.plan,
       effects: EffectFrame.track(layers, plan.width / plan.height),
-      audio: soundTrack(layers, _sources),
+      audio: withoutLayers ? null : soundTrack(layers, _sources),
       overlays: captionOverlays(
         layers: layers,
         stickers: _stickers.sources,
-        start: clock.plan == null ? start : Duration.zero,
-        end: clock.plan == null ? end : clock.duration,
+        start: visualStart,
+        end: visualEnd,
         plan: plan,
       ),
       prepare: _viewModel.prepareForExport,
@@ -1604,6 +1773,10 @@ class _ClipEditorState extends State<ClipEditor> {
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent:
+            !_editing && !_framing.editing && _canEdit && _captions.ready
+            ? (_, event) => handleProjectHistory(_captions, event)
+            : null,
         child: Scaffold(
           body: DropTarget(
             enable: ModalRoute.isCurrentOf(context) ?? true,
@@ -2073,6 +2246,7 @@ class _ClipEditorState extends State<ClipEditor> {
               },
               onEditStart: _captions.beginGesture,
               onEditEnd: _captions.endGesture,
+              onEditCancel: _captions.cancelGesture,
               onDoubleTap: (id) {
                 final layer = _captions.selected;
                 if (layer != null && layer.id == id) _inspectLayer(layer);
@@ -2421,8 +2595,27 @@ class _ClipEditorState extends State<ClipEditor> {
       thumbnails: state.frames,
       onThumbnailCountChanged: _viewModel.setThumbnailCount,
       enabled: _canEdit,
-      onStart: _trimStart,
-      onEnd: _trimEnd,
+      onTrimBegin: _captions.beginGesture,
+      onTrimEnd: _captions.endGesture,
+      onTrimCancel: () {
+        if (!mounted || !identical(video, _captions.source)) return;
+        if (_captions.loadState.failed) {
+          // A temporary recovery selection has no writable project history.
+          _viewModel.restoreRange(video, state.start, state.end);
+        } else {
+          _captions.cancelGesture();
+        }
+      },
+      onStart: (value) {
+        if (_captions.gestureActive || _captions.loadState.failed) {
+          _trimStart(value);
+        }
+      },
+      onEnd: (value) {
+        if (_captions.gestureActive || _captions.loadState.failed) {
+          _trimEnd(value);
+        }
+      },
       onSeek: (position) {
         final clock = _player.editMap;
         if (clock != null && position >= clock.start && position < clock.end) {
@@ -2435,6 +2628,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onStep: (target, direction) {
         _returnToSource();
         _viewModel.stepTimelinePosition(target, direction);
+        _recordFraming();
       },
       onPreviewStart: () {
         final clock = _selectionMap();
@@ -2494,7 +2688,12 @@ class _ClipEditorState extends State<ClipEditor> {
         ListenableBuilder(
           listenable: _captions,
           builder: (context, _) => TimelineHeader(
-            onEdit: _canEdit ? _enterEditing : null,
+            recovery: _captions.loadState.failed,
+            onEdit: !_canEdit
+                ? null
+                : _captions.loadState.failed
+                ? _recoverProject
+                : _enterEditing,
             crop: _cropControls(video),
             loading: _captions.loading,
             layerCount: _captions.layers.length,
@@ -2554,46 +2753,63 @@ class _ClipEditorState extends State<ClipEditor> {
     final duration = _selectionMap().duration;
     final client = TikTokClient.shared;
     final plan = _exportPlan(video, duration);
+    final recovery = _captions.loadState.failed;
     return ExportDrawer(
       video: video,
       frames: state.frames,
       start: state.start,
       end: state.end,
       profile: _profile,
-      tikTokAvailable: client != null,
+      tikTokAvailable: client != null && !recovery,
       onProfileChanged: _canEdit
           ? (profile) => setState(() => _profile = profile)
           : null,
       onClose: _canEdit ? () => setState(() => _exportOpen = false) : null,
-      child: ExportPanel(
-        plan: plan,
-        speed: _effectiveExportSpeed,
-        encoderLabel: _gpuDetectionPending
-            ? context.l10n.exportEncoderPending
-            : null,
-        fastUnavailableReason: _fastUnavailableReason(context.l10n),
-        onSpeedChanged: _exporting ? null : _setExportSpeed,
-        onExport: _canEdit && _captions.ready ? _export : null,
-        starting: _startingExport,
-        postOptionsBuilder: _profile == ExportProfile.tiktok
-            ? (enabled) => AbsorbPointer(
-                absorbing: _startingExport || _exporting,
-                child: TikTokExportOptions(
-                  key: ValueKey(_postRevision),
-                  settings: _settings,
-                  client: client!,
-                  draft: _draft,
-                  duration: duration,
-                  onPost:
-                      enabled &&
-                          _canEdit &&
-                          _captions.ready &&
-                          state.previewError == null
-                      ? _export
-                      : null,
-                ),
-              )
-            : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (recovery)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(projectProblem(context, _captions.loadState)),
+            ),
+          ExportPanel(
+            withoutLayers: recovery,
+            plan: plan,
+            speed: _effectiveExportSpeed,
+            encoderLabel: _gpuDetectionPending
+                ? context.l10n.exportEncoderPending
+                : null,
+            fastUnavailableReason: _fastUnavailableReason(context.l10n),
+            onSpeedChanged: _exporting ? null : _setExportSpeed,
+            onExport:
+                _canEdit &&
+                    (_captions.ready || _captions.canExportWithoutLayers)
+                ? () => _export(withoutLayers: recovery)
+                : null,
+            starting: _startingExport,
+            postOptionsBuilder: !recovery && _profile == ExportProfile.tiktok
+                ? (enabled) => AbsorbPointer(
+                    absorbing: _startingExport || _exporting,
+                    child: TikTokExportOptions(
+                      key: ValueKey(_postRevision),
+                      settings: _settings,
+                      client: client!,
+                      draft: _draft,
+                      duration: duration,
+                      onPost:
+                          enabled &&
+                              _canEdit &&
+                              _captions.ready &&
+                              state.previewError == null
+                          ? (submission) => _export(submission: submission)
+                          : null,
+                    ),
+                  )
+                : null,
+          ),
+        ],
       ),
     );
   }

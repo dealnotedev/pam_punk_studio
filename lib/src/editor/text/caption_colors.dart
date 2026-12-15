@@ -45,9 +45,10 @@ class _CaptionColorsState extends State<CaptionColors> {
   ];
   var _target = _PaintTarget.fill;
   Caption get _layer => widget.layer;
-  Color get _color => switch (_target) {
+  Color? get _color => switch (_target) {
     _PaintTarget.fill => _layer.color,
     _PaintTarget.outline => _layer.strokeColor,
+    _PaintTarget.background when _layer.background.a == 0 => null,
     _PaintTarget.background => _layer.background.withValues(alpha: 1),
   };
 
@@ -197,15 +198,17 @@ class _CaptionColorsState extends State<CaptionColors> {
   }
 }
 
-String _hex(Color color) => (color.toARGB32() & 0xffffff)
-    .toRadixString(16)
-    .padLeft(6, '0')
-    .toUpperCase();
+String _hex(Color? color) => color == null
+    ? ''
+    : (color.toARGB32() & 0xffffff)
+          .toRadixString(16)
+          .padLeft(6, '0')
+          .toUpperCase();
 
 class _HexField extends StatefulWidget {
   const _HexField({super.key, required this.color, required this.onChanged});
 
-  final Color color;
+  final Color? color;
   final ValueChanged<Color> onChanged;
 
   @override
@@ -288,7 +291,7 @@ class _HexFieldState extends State<_HexField> {
                 child: const SizedBox.square(dimension: 12),
               ),
             ),
-            hintText: label,
+            hintText: widget.color == null ? context.l10n.captionNone : label,
           ),
         ),
       ),

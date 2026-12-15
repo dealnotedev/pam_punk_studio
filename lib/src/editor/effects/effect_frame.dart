@@ -15,9 +15,10 @@ abstract final class EffectFrame {
 
   static Float32List? sample(
     Iterable<Caption> layers,
-    Duration time,
-    double aspect,
-  ) {
+    Duration position,
+    double aspect, {
+    Map<EffectInterval, Duration>? representatives,
+  }) {
     Float32List? values;
     double zoom = 1, focusX = .5, focusY = .5, angle = 0, dx = 0, dy = 0;
     double weight = 0;
@@ -31,6 +32,12 @@ abstract final class EffectFrame {
 
     for (final layer in layers) {
       final kind = layer.effect;
+      // Spin is invisible at t=0. Leave other effects (such as a flash
+      // sharing the same interval) at their normal phase on a grid sample.
+      final alternate = representatives?[(start: layer.start, end: layer.end)];
+      final time = kind == EffectKind.spin || !layer.visibleAt(position)
+          ? alternate ?? position
+          : position;
       if (kind == null ||
           layer.bypassed ||
           layer.intensity <= 0 ||
@@ -132,6 +139,8 @@ abstract final class EffectFrame {
     return VideoEffects(
       intervals: [for (final l in effects) (start: l.start, end: l.end)],
       sample: (position) => sample(effects, position, aspect),
+      sampleTogether: (position, representatives) =>
+          sample(effects, position, aspect, representatives: representatives),
     );
   }
 }

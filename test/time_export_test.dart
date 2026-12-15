@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/effects/effect_frame.dart';
+import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
@@ -53,7 +55,7 @@ void main() {
 void _cases() {
   late Directory work;
   late VideoEngine engine;
-  late VideoInfo source, silent;
+  late VideoInfo source, silent, delayed;
   setUpAll(() async {
     work = await Directory.systemTemp.createTemp('time export ');
     await _generate(work);
@@ -64,6 +66,23 @@ void _cases() {
     );
     source = await engine.probe('${work.path}/source.mp4');
     silent = await engine.probe('${work.path}/silent.mp4');
+    final delayedPath = '${work.path}/delayed.mp4';
+    await _run(_generator, [
+      '-itsoffset',
+      '0.2',
+      '-i',
+      silent.path,
+      '-i',
+      source.path,
+      '-map',
+      '0:v',
+      '-map',
+      '1:a',
+      '-c',
+      'copy',
+      delayedPath,
+    ]);
+    delayed = await engine.probe(delayedPath);
     expect(source.hasAudio, isTrue);
     expect(silent.hasAudio, isFalse);
   });
@@ -250,6 +269,240 @@ void _cases() {
     mix: true,
   );
 
+  Future<void> verifyTiming(
+    VideoInfo input,
+    List<Caption> edits,
+    List<int> expected, {
+    required double fps,
+    int endMs = 1000,
+    bool checkDisk = false,
+  }) async {
+    final map = TimeMap(layers: edits, start: Duration.zero, end: _ms(endMs));
+    final output = '${input.path}-$endMs-export.mp4';
+    final plan = ExportPlan.forClip(
+      duration: map.duration,
+      frameSize: input.frameSize,
+      frameRate: input.averageFrameRate,
+      hasAudio: input.hasAudio,
+    )!;
+    expect(plan.frameRate, fps);
+    await engine
+        .encode(
+          video: input,
+          start: map.start,
+          end: map.end,
+          outputPath: output,
+          plan: plan,
+          timing: map.plan,
+        )
+        .result;
+    await _verifyStreams(
+      output,
+      expected.length,
+      audio: input.hasAudio,
+      fps: fps,
+    );
+    await _verifyFrames(output, expected, ramp: false);
+    if (checkDisk) {
+      final graph = TimeFilters(map.plan!).video(
+        plan.frameRateArgument,
+        fps,
+        sourceFps: input.averageFrameRate,
+        pixels: 3840 * 2160,
+      );
+      await _verifyGraph(work, graph, expected, input: input);
+    }
+  }
+
+  test('half speed preserves all 120 source frames at 60 fps', () async {
+    await verifyTiming(
+      await _numberedVideo(engine, work, '120'),
+      [
+        _edit(
+          const TimeEdit(kind: TimeKind.slowMotion, speed: .5),
+          from: 0,
+          to: 1000,
+        ),
+      ],
+      _range(0, 120),
+      fps: 60,
+    );
+  });
+
+  test('119.88 fps slowed to half speed keeps the exact NTSC rate', () async {
+    await verifyTiming(
+      await _numberedVideo(engine, work, '120000/1001'),
+      [
+        _edit(
+          const TimeEdit(kind: TimeKind.slowMotion, speed: .5),
+          from: 0,
+          to: 1001,
+        ),
+      ],
+      _range(0, 120),
+      fps: 60000 / 1001,
+      endMs: 1001,
+    );
+  });
+
+  for (final fps in [144, 240]) {
+    test(
+      '$fps fps boomerang keeps normal sections and reverse in order',
+      () async {
+        // Each block of five output frames covers 12 or 20 source frames.
+        final quarter = fps ~/ 4;
+        final offsets = fps == 144 ? [0, 2, 4, 7, 9] : [0, 4, 8, 12, 16];
+        final samples = [
+          for (var block = 0; block < 6; block++)
+            for (final offset in offsets) block * (fps ~/ 12) + offset,
+        ];
+        final forward = samples.map((i) => quarter + i);
+        await verifyTiming(
+          await _numberedVideo(engine, work, '$fps'),
+          [_edit(const TimeEdit(kind: TimeKind.boomerang), from: 250, to: 750)],
+          [
+            ...samples.take(15),
+            ...forward,
+            for (final i in samples) 3 * quarter - 1 - i,
+            ...forward,
+            for (final i in samples.take(15)) 3 * quarter + i,
+          ],
+          fps: 60,
+          checkDisk: true,
+        );
+      },
+    );
+  }
+
+  test('reverse respects video that starts after the audio', () async {
+    await verifyTiming(
+      delayed,
+      [_edit(const TimeEdit(kind: TimeKind.reverse), from: 0, to: 1000)],
+      [..._range(0, 24).reversed, ...List.filled(6, 0)],
+      fps: 30,
+    );
+  });
+
+  test('the full recording includes the last delayed picture', () async {
+    expect(delayed.duration, _ms(3200));
+    await verifyTiming(
+      delayed,
+      [_edit(const TimeEdit(kind: TimeKind.reverse), from: 0, to: 3200)],
+      [..._range(0, 90).reversed, ...List.filled(6, 0)],
+      fps: 30,
+      endMs: delayed.duration.inMilliseconds,
+    );
+  });
+
+  test(
+    'a brief effect before the first picture appears on the held frame',
+    () async {
+      final output = '${work.path}/delayed-effect.mp4';
+      final end = _ms(1000);
+      final plan = ExportPlan.forClip(
+        duration: end,
+        frameSize: delayed.frameSize,
+        frameRate: delayed.averageFrameRate,
+        hasAudio: delayed.hasAudio,
+      )!;
+      await engine
+          .encode(
+            video: delayed,
+            start: Duration.zero,
+            end: end,
+            outputPath: output,
+            plan: plan,
+            effects: EffectFrame.track([
+              Caption(
+                id: 1,
+                text: 'Negative',
+                effect: EffectKind.negative,
+                start: _ms(1),
+                end: _ms(6),
+              ),
+            ], plan.width / plan.height),
+          )
+          .result;
+      // The first six frames hold picture zero. Only the first is inverted.
+      await _verifyFrames(output, [
+        255,
+        ...List.filled(5, 0),
+        ..._range(0, 24),
+      ], ramp: false);
+      await _verifyStreams(output, 30, audio: true);
+    },
+  );
+
+  for (final (offset, length, held, count) in [
+    (0, 1000, 6, 30),
+    (100, 1000, 3, 30),
+    (0, 100, 3, 3),
+  ]) {
+    test(
+      'a ${length}ms plain export from ${offset}ms keeps the leading audio',
+      () async {
+        final output = '${work.path}/delayed-plain-$offset-$length.mp4';
+        final start = _ms(offset);
+        final duration = _ms(length);
+        await engine
+            .encode(
+              video: delayed,
+              start: start,
+              end: start + duration,
+              outputPath: output,
+              plan: ExportPlan.forClip(
+                duration: duration,
+                frameSize: delayed.frameSize,
+                frameRate: delayed.averageFrameRate,
+                hasAudio: delayed.hasAudio,
+              )!,
+            )
+            .result;
+        await _verifyStreams(output, count, audio: true);
+        await _verifyFrames(output, [
+          ...List.filled(held, 0),
+          ..._range(0, count - held),
+        ], ramp: false);
+        final pcm = await _run(_generator, [
+          '-i',
+          output,
+          '-map',
+          '0:a:0',
+          '-f',
+          's16le',
+          '-',
+        ]);
+        _checkTone(Int16List.sublistView(pcm), 0, 300, .16);
+      },
+    );
+  }
+
+  for (final kind in [TimeKind.replay, TimeKind.boomerang]) {
+    test(
+      '${kind.label} rounds every 817 ms pass on the absolute output grid',
+      () async {
+        final map = TimeMap(
+          layers: [_edit(TimeEdit(kind: kind, repeats: 3), from: 0, to: 817)],
+          start: Duration.zero,
+          end: _ms(817),
+        );
+        // 24.51 frames per pass. Boundaries are 0, 25, 49, 74.
+        final expected = [
+          ..._range(0, 25),
+          if (kind == TimeKind.replay)
+            ..._range(0, 24)
+          else
+            ..._range(1, 25).reversed,
+          ..._range(0, 25),
+        ];
+        for (final pixels in [320 * 180, 3840 * 2160]) {
+          final graph = TimeFilters(map.plan!).video('30', 30, pixels: pixels);
+          await _verifyGraph(work, graph, expected);
+        }
+      },
+    );
+  }
+
   test(
     'disk backed reverse and repeats preserve every pass and clean up',
     () async {
@@ -262,38 +515,48 @@ void _cases() {
       // Exercise the UHD routing decision with a small grayscale fixture.
       final graph = TimeFilters(map.plan!).video('30', 30, pixels: 3840 * 2160);
       expect('pamloop='.allMatches(graph), hasLength(3));
-      final file = '${work.path}/scratch-test.mp4';
-      final job = await Process.run(File(_encoder).absolute.path, [
-        '-hide_banner',
-        '-nostdin',
-        '-loglevel',
-        'error',
-        '-i',
-        'silent.mp4',
-        '-filter_complex',
-        '[0:v]fps=30,$graph[out]',
-        '-map',
-        '[out]',
-        '-c:v',
-        'libx265',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '16',
-        file,
-      ], workingDirectory: work.path);
-      expect(job.exitCode, 0, reason: job.stderr.toString());
-      expect(work.listSync().where((f) => f.path.endsWith('.yuv')), isEmpty);
-      await _verifyFrames(file, [
+      await _verifyGraph(work, graph, [
         ..._range(0, 24).reversed,
         ..._range(24, 48),
         ..._range(24, 48).reversed,
         ..._range(24, 48),
         ..._range(48, 72),
         ..._range(48, 90),
-      ], ramp: false);
+      ]);
     },
   );
+}
+
+Future<void> _verifyGraph(
+  Directory work,
+  String graph,
+  List<int> expected, {
+  VideoInfo? input,
+}) async {
+  final file = '${work.path}/scratch-test.mp4';
+  final job = await Process.run(File(_encoder).absolute.path, [
+    '-y',
+    '-hide_banner',
+    '-nostdin',
+    '-loglevel',
+    'error',
+    '-i',
+    input?.path ?? 'silent.mp4',
+    '-filter_complex',
+    '[0:v]fps=${input?.averageFrameRate ?? 30},$graph[out]',
+    '-map',
+    '[out]',
+    '-c:v',
+    'libx265',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '16',
+    file,
+  ], workingDirectory: work.path);
+  expect(job.exitCode, 0, reason: job.stderr.toString());
+  expect(work.listSync().where((f) => f.path.endsWith('.yuv')), isEmpty);
+  await _verifyFrames(file, expected, ramp: false);
 }
 
 Future<Uint8List> _run(String tool, List<String> arguments) async {
@@ -304,6 +567,27 @@ Future<Uint8List> _run(String tool, List<String> arguments) async {
   ], stdoutEncoding: null);
   expect(result.exitCode, 0, reason: result.stderr.toString());
   return result.stdout as Uint8List;
+}
+
+Future<VideoInfo> _numberedVideo(
+  VideoEngine engine,
+  Directory work,
+  String fps,
+) async {
+  final path = '${work.path}/${fps.replaceAll('/', '-')}.mp4';
+  await _run(_generator, [
+    '-f',
+    'lavfi',
+    '-i',
+    'nullsrc=size=320x180:rate=$fps:duration=1,'
+        "geq=lum='24+190*mod(floor(N/pow(2,floor(X/40))),2)':cb=128:cr=128",
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    path,
+  ]);
+  return engine.probe(path);
 }
 
 Future<void> _generate(Directory work) async {
@@ -348,6 +632,7 @@ Future<void> _verifyStreams(
   String output,
   int count, {
   required bool audio,
+  double fps = 30,
 }) async {
   final data = await _run(_probe(_generator), [
     '-show_entries',
@@ -366,7 +651,7 @@ Future<void> _verifyStreams(
   }
   for (final stream in streams) {
     expect(double.parse(stream['start_time']), closeTo(0, .001));
-    expect(double.parse(stream['duration']), closeTo(count / 30, .002));
+    expect(double.parse(stream['duration']), closeTo(count / fps, .002));
   }
   final frames = (probe['frames'] as List).where(
     (f) => f['media_type'] == 'video',
@@ -375,7 +660,7 @@ Future<void> _verifyStreams(
   for (final (i, frame) in frames.indexed) {
     expect(
       double.parse(frame['best_effort_timestamp_time']),
-      closeTo(i / 30, .00001),
+      closeTo(i / fps, .00001),
     );
   }
 }

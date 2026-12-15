@@ -18,6 +18,14 @@ class CropController extends ChangeNotifier {
   ValueListenable<VideoCrop?> get draft => _draft;
   bool get editing => _draft.value != null;
 
+  /// Restoring history must never toggle repositioning on a centered crop.
+  void restore(VideoCrop? crop) {
+    if (crop == _applied && !editing) return;
+    _draft.value = null;
+    _applied = crop;
+    notifyListeners();
+  }
+
   void select(VideoCrop? format) {
     if (format != null && format == applied?.positioned(.5, .5)) {
       if (editing) {

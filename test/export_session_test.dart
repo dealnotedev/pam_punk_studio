@@ -411,15 +411,16 @@ void main() {
     'x265 reads frames from the hardware decoder and fixes the frame start',
     () async {
       final invocations = <List<String>>[];
-      final session = _session(outputDirectory, (
-        _,
-        arguments, {
-        workingDirectory,
-      }) async {
-        invocations.add(arguments);
-        _writeOutput(arguments, workingDirectory!);
-        return _EncodeProcess()..finish();
-      }, hardware: _nvidia);
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          invocations.add(arguments);
+          _writeOutput(arguments, workingDirectory!);
+          return _EncodeProcess()..finish();
+        },
+        hardware: _nvidia,
+        start: const Duration(seconds: 1),
+      );
       addTearDown(session.dispose);
 
       await session.start();
@@ -1009,6 +1010,7 @@ ExportSession _session(
   EncodeProcessStarter startProcess, {
   Future<void> Function()? prepare,
   VideoInfo video = _video,
+  Duration start = Duration.zero,
   ExportPlan plan = _plan,
   HardwareSupport hardware = HardwareSupport.none,
 }) => ExportSession.forClip(
@@ -1019,7 +1021,7 @@ ExportSession _session(
     hardware: hardware,
   ),
   video: video,
-  start: Duration.zero,
+  start: start,
   end: _clipDuration,
   plan: plan,
   outputDirectory: outputDirectory,

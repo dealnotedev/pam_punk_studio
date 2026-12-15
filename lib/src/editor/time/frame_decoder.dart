@@ -22,9 +22,7 @@ final class PreviewFormat {
     final output = previewSize(size, longEdge);
     width = output.width;
     height = output.height;
-    // Keep individual frames addressable on high-refresh gameplay captures.
-    // The display ticker can still skip work between presentation deadlines.
-    fps = (video.averageFrameRate ?? 30).clamp(1.0, 240.0);
+    fps = video.samplingFrameRate;
   }
 
   final int cacheBytes;
@@ -342,8 +340,12 @@ final class _FrameCache {
       if (_cursor >= index || _eof || index - _cursor > format.fps * 1.5) {
         _seek(first);
       }
+      // When stepping forward, include the current frame in the sequential
+      // read so its successor can prove a VFR hold. A seek clears the cursor.
+      final stepping = !reverse && _cursor >= 0 && index == _cursor + 1;
+      final readFrom = stepping ? _cursor : first;
       while (_cursor < index && !_eof) {
-        _read(first);
+        _read(readFrom);
       }
       key = _cached(index) ?? _recover(index);
     }

@@ -27,6 +27,9 @@ class ClipTimeline extends StatefulWidget {
     required this.onStep,
     required this.onPreviewStart,
     required this.onPreviewEnd,
+    this.onTrimBegin,
+    this.onTrimEnd,
+    this.onTrimCancel,
     this.onThumbnailCountChanged,
     this.frameSize,
     this.frameRate,
@@ -45,6 +48,9 @@ class ClipTimeline extends StatefulWidget {
   final void Function(TimelineTarget target, int direction) onStep;
   final VoidCallback onPreviewStart;
   final VoidCallback onPreviewEnd;
+  final VoidCallback? onTrimBegin;
+  final VoidCallback? onTrimEnd;
+  final VoidCallback? onTrimCancel;
   final ValueChanged<int>? onThumbnailCountChanged;
   final ({int width, int height})? frameSize;
   final double? frameRate;
@@ -71,6 +77,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
   double _pointerDownX = 0;
   double _pointerOffset = 0;
   bool _draggingHandle = false;
+  VoidCallback? _cancelTrim;
+  final _handles = {
+    TimelineTarget.start: FocusNode(),
+    TimelineTarget.end: FocusNode(),
+  };
   Duration? _lastDragPosition;
   Timer? _previewTimer;
   var _target = TimelineTarget.playhead;
@@ -79,11 +90,15 @@ class _ClipTimelineState extends State<ClipTimeline> {
   @override
   void didUpdateWidget(ClipTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.enabled) _finishPointer(canceled: true);
+    if (!widget.enabled) _finishPointer(canceled: true, deferCancel: true);
   }
 
   @override
   void dispose() {
+    _finishPointer(canceled: true, deferCancel: true);
+    for (final handle in _handles.values) {
+      handle.dispose();
+    }
     _previewTimer?.cancel();
     _resizeTimer?.cancel();
     super.dispose();
@@ -147,6 +162,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
     if (!_draggingHandle && (x - _pointerDownX).abs() < _handleDragSlop) {
       return;
     }
+    if (!_draggingHandle) {
+      _handles[_target]?.requestFocus();
+      _cancelTrim = widget.onTrimCancel;
+      widget.onTrimBegin?.call();
+    }
     _draggingHandle = true;
     final bounds = _bounds(_target);
     final position = clampTimelinePosition(
@@ -174,13 +194,27 @@ class _ClipTimelineState extends State<ClipTimeline> {
     }
   }
 
-  void _finishPointer({required bool canceled}) {
+  void _finishPointer({required bool canceled, bool deferCancel = false}) {
     final dragged = _draggingHandle;
+    final cancel = _cancelTrim;
+    _cancelTrim = null;
     _previewTimer?.cancel();
     _previewTimer = null;
     _pointer = null;
     _draggingHandle = false;
     _lastDragPosition = null;
+    if (dragged) {
+      if (!canceled) {
+        widget.onTrimEnd?.call();
+      } else if (cancel != null) {
+        // The editor cannot notify listeners in the middle of a rebuild.
+        if (deferCancel) {
+          scheduleMicrotask(cancel);
+        } else {
+          cancel();
+        }
+      }
+    }
     if (canceled || !widget.enabled || _target == TimelineTarget.playhead) {
       return;
     }
@@ -223,6 +257,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
     return FocusTraversalOrder(
       order: NumericFocusOrder(order),
       child: Focus(
+        focusNode: _handles[target],
         includeSemantics: false,
         canRequestFocus: widget.enabled,
         onFocusChange: (focused) {
@@ -233,6 +268,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
           if (!widget.enabled ||
               (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
             return KeyEventResult.ignored;
+          }
+          if (_draggingHandle &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            _finishPointer(canceled: true);
+            return KeyEventResult.handled;
           }
           final direction = switch (event.logicalKey) {
             LogicalKeyboardKey.arrowLeft => -1,

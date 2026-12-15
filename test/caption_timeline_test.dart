@@ -902,10 +902,10 @@ class _Store extends CaptionStore {
       (pathKey: video.path, sizeBytes: 123, modifiedAtUs: 123);
 
   @override
-  Future<List<Caption>> read(ClipFileKey key) async => [];
+  Future<CaptionProject?> readProject(ClipFileKey key) async => null;
 
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {
-    writes.add(layers);
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {
+    writes.add(project.layers);
   }
 }

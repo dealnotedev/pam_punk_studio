@@ -35,6 +35,42 @@ enum EditorTool {
   };
 }
 
+/// Both editors share the project history. Text fields keep their own undo.
+KeyEventResult handleProjectHistory(
+  CaptionController controller,
+  KeyEvent event,
+) {
+  final keys = HardwareKeyboard.instance;
+  if (event is KeyUpEvent ||
+      !keys.isControlPressed ||
+      keys.isAltPressed ||
+      keys.isMetaPressed ||
+      primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+          null) {
+    return KeyEventResult.ignored;
+  }
+  // Honor Latin layouts that swap Y and Z. Other scripts use the same
+  // physical keys even when Windows reports a different alphabet.
+  final key = event.logicalKey;
+  final latin =
+      key.keyId >= LogicalKeyboardKey.keyA.keyId &&
+      key.keyId <= LogicalKeyboardKey.keyZ.keyId;
+  final z = latin
+      ? key == LogicalKeyboardKey.keyZ
+      : event.physicalKey == PhysicalKeyboardKey.keyZ;
+  final y = latin
+      ? key == LogicalKeyboardKey.keyY
+      : event.physicalKey == PhysicalKeyboardKey.keyY;
+  if (z && !keys.isShiftPressed) {
+    controller.undo();
+  } else if (z || (y && !keys.isShiftPressed)) {
+    controller.redo();
+  } else {
+    return KeyEventResult.ignored;
+  }
+  return KeyEventResult.handled;
+}
+
 /// The preview and the timeline keep their positions when a library opens.
 /// Only the floating tool changes when switching from insertion to inspection.
 class EditingWorkspace extends StatefulWidget {
@@ -135,52 +171,27 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     super.dispose();
   }
 
-  KeyEventResult _historyShortcut(FocusNode node, KeyEvent event) {
-    final keys = HardwareKeyboard.instance;
-    if (!widget.enabled ||
-        widget.onCancelCrop != null ||
-        event is KeyUpEvent ||
-        !keys.isControlPressed ||
-        keys.isAltPressed ||
-        keys.isMetaPressed ||
-        primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
-            null) {
-      return KeyEventResult.ignored;
-    }
-
-    // Honor Latin layouts that swap Y and Z. Other scripts use the same
-    // physical keys even when Windows reports a different alphabet.
-    final key = event.logicalKey;
-    final latin =
-        key.keyId >= LogicalKeyboardKey.keyA.keyId &&
-        key.keyId <= LogicalKeyboardKey.keyZ.keyId;
-    final z = latin
-        ? key == LogicalKeyboardKey.keyZ
-        : event.physicalKey == PhysicalKeyboardKey.keyZ;
-    final y = latin
-        ? key == LogicalKeyboardKey.keyY
-        : event.physicalKey == PhysicalKeyboardKey.keyY;
-    if (z && !keys.isShiftPressed) {
-      widget.controller.undo();
-    } else if (z || (y && !keys.isShiftPressed)) {
-      widget.controller.redo();
-    } else {
-      return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
-  }
-
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
       if (widget.enabled)
-        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
-            widget.onCancelCrop ??
-            (widget.tool == null ? widget.onDone : widget.onDismiss),
+        const SingleActivator(
+          LogicalKeyboardKey.escape,
+          includeRepeats: false,
+        ): () {
+          if (widget.controller.gestureActive) {
+            widget.controller.cancelGesture();
+          } else {
+            (widget.onCancelCrop ??
+                (widget.tool == null ? widget.onDone : widget.onDismiss))();
+          }
+        },
     },
     child: FocusScope(
       node: _scope,
-      onKeyEvent: _historyShortcut,
+      onKeyEvent: widget.enabled && widget.onCancelCrop == null
+          ? (_, event) => handleProjectHistory(widget.controller, event)
+          : null,
       child: Semantics(
         container: true,
         explicitChildNodes: true,

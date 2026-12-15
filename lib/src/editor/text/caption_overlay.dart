@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -24,6 +25,7 @@ class CaptionOverlay extends StatefulWidget {
     this.stickers = const {},
     this.onEditStart,
     this.onEditEnd,
+    this.onEditCancel,
     this.onDoubleTap,
   });
 
@@ -37,6 +39,7 @@ class CaptionOverlay extends StatefulWidget {
   final ValueChanged<Caption> onChanged;
   final VoidCallback? onEditStart;
   final VoidCallback? onEditEnd;
+  final VoidCallback? onEditCancel;
   final ValueChanged<int>? onDoubleTap;
 
   @override
@@ -50,7 +53,22 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
   _Drag? _drag;
 
   @override
+  void didUpdateWidget(CaptionOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.editing) _interrupt();
+  }
+
+  void _interrupt() {
+    if (_drag == null) return;
+    _drag = null;
+    // The owning editor may still be rebuilding or closing.
+    final cancel = widget.onEditCancel;
+    if (cancel != null) scheduleMicrotask(cancel);
+  }
+
+  @override
   void dispose() {
+    _interrupt();
     for (final art in _pictures.values) {
       art.dispose();
     }
@@ -73,10 +91,14 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
     }
   }
 
-  void _finish() {
+  void _finish({bool cancel = false}) {
     if (_drag == null) return;
     _drag = null;
-    widget.onEditEnd?.call();
+    if (cancel) {
+      widget.onEditCancel?.call();
+    } else {
+      widget.onEditEnd?.call();
+    }
   }
 
   @override
@@ -145,7 +167,7 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
                       onPanStart: (event) => _start(pose, _Action.move, event),
                       onPanUpdate: _update,
                       onPanEnd: (_) => _finish(),
-                      onPanCancel: _finish,
+                      onPanCancel: () => _finish(cancel: true),
                       child: CustomPaint(painter: _Layer(pose, active)),
                     ),
                   ),
@@ -162,7 +184,12 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
               }
             }
             return ClipRect(
-              child: Stack(fit: StackFit.expand, children: layers),
+              // A pan that already won the gesture arena can receive an end
+              // callback even when the operating system cancelled the pointer.
+              child: Listener(
+                onPointerCancel: (_) => _finish(cancel: true),
+                child: Stack(fit: StackFit.expand, children: layers),
+              ),
             );
           },
         ),
@@ -198,7 +225,7 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
             onPanStart: (event) => _start(pose, action, event),
             onPanUpdate: _update,
             onPanEnd: (_) => _finish(),
-            onPanCancel: _finish,
+            onPanCancel: () => _finish(cancel: true),
             child: Center(
               child: Container(
                 width: rotate ? 22 : 12,

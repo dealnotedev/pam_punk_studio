@@ -12,7 +12,6 @@ import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
-import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
@@ -25,10 +24,10 @@ class _MemoryStore extends CaptionStore {
       (pathKey: video.path, sizeBytes: 100, modifiedAtUs: 0);
 
   @override
-  Future<List<Caption>> read(ClipFileKey key) async => const [];
+  Future<CaptionProject?> readProject(ClipFileKey key) async => null;
 
   @override
-  Future<void> write(ClipFileKey key, List<Caption> layers) async {}
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
 }
 
 void main() {
@@ -112,6 +111,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    controller.beginGesture();
+    controller.setFraming(
+      start: const Duration(milliseconds: 100),
+      end: controller.duration,
+      crop: null,
+    );
+    expect(controller.gestureActive, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(controller.gestureActive, isFalse);
+    expect(controller.framing.start, Duration.zero);
+    expect(cropping, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(cropping, isFalse);

@@ -11,7 +11,9 @@ Choose **Edit video**, then **+ → Effects** above the filmstrip. Hover over a 
 
 Drag a strip or either edge for rough timing. Use the start and end fields or the focused handle's arrow keys for precision. The duration buttons set the interval to 0.25, 0.5, 1 or 2 seconds when the recording has room. Each effect has its own row, even when effects overlap. Click the pencil on a row to adjust its strength or reset its settings. Use the buttons above the filmstrip to duplicate or delete the selected effect. Punch Zoom, Smooth Zoom, Impact and Fisheye also have horizontal and vertical focus controls. White Flash and Black Flash fade once per interval.
 
-Effects change the picture without moving the audio or changing the clip length. Text and stickers stay readable over camera motion and color adjustments. The layer list, history and autosave are shared with Text and Stickers. Projects with effects use version 3.
+Effects change the picture without moving the audio or changing the clip length. Text and stickers stay readable over camera motion and color adjustments. The layer list, history and autosave are shared with Text and Stickers. Version 3 introduced effects. [Version 6](../README.md#save-and-recover-an-edit) also saves framing and trim.
+
+The compositor expects SDR artwork. Export stops before rendering visible text, stickers or effects on PQ, HLG and unsupported wide-gamut footage. The project remains editable. Use a BT.709 SDR source for these compositions. Bit depth alone does not trigger the check. Plain export remains available without automatic tone mapping.
 
 ## How preview and export stay aligned
 

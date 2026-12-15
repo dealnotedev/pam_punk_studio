@@ -65,7 +65,10 @@ class LayerSlider extends StatelessWidget {
             semanticFormatterCallback: format,
             onChangeStart: (_) => controller.beginGesture(),
             onChangeEnd: (_) => controller.endGesture(),
-            onChanged: (v) => onChanged(v.roundToDouble()),
+            onChanged: (v) {
+              // Escape can end the edit while the pointer is still down.
+              if (controller.gestureActive) onChanged(v.roundToDouble());
+            },
           ),
         ),
       ),
