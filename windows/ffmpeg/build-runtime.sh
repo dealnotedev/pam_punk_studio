@@ -87,4 +87,4 @@ cp -a -- stage/ffmpeg-runtime/. "$install_prefix/"
 gcc -std=c11 -O3 -Wall -Wextra -shared -s \
   -I"$install_prefix/include" -L"$install_prefix/lib" \
   -o "$install_prefix/bin/pam_preview.dll" "$recipe_dir/pam_preview.c" \
-  -lavformat -lavcodec -lswscale -lavutil
+  -lavformat -lavcodec -lswscale -lavutil -ld3d11 -ldxgi -ldxguid

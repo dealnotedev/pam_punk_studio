@@ -9,6 +9,8 @@
 #include "studio_update.h"
 #include "win32_window.h"
 
+class PreviewTextures;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -30,6 +32,7 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<StudioUpdate> studio_update_;
+  std::unique_ptr<PreviewTextures> preview_textures_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

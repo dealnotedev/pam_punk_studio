@@ -62,7 +62,7 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 ![The Speed Ramp graph, editable interval and output duration](docs/images/editor-time.png)
 
 1. Pause at the action and open **Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
-2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed during playback. The preview reads the recording directly and updates as you drag. **Selection** shows the original length and **Result** shows the length after editing.
+2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed during playback. The preview updates as you drag. It uses hardware decoding and scaling when supported, with automatic software fallback. **Selection** shows the original length and **Result** shows the length after editing.
 3. Use **Preview edit** to play the section. Close **Edited preview** to return to the source. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
 
 [Watch a ramp and freeze in one clip](docs/images/time-demo.mp4) · [Read about timing, audio and performance](docs/speed-and-time.md)

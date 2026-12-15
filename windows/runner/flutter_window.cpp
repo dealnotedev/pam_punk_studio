@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "image_clipboard.h"
+#include "preview_textures.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -29,6 +30,8 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   RegisterImageClipboard(flutter_controller_->engine()->messenger(),
                          GetHandle());
+  preview_textures_ =
+      std::make_unique<PreviewTextures>(flutter_controller_->engine());
   studio_update_ = std::make_unique<StudioUpdate>(
       flutter_controller_->engine()->messenger(), GetHandle());
 
@@ -45,6 +48,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  preview_textures_.reset();
   studio_update_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

@@ -6,14 +6,24 @@
  * are separate so that pre-roll and skipped frames cost no BGRA transfer.
  */
 
+#define COBJMACROS
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11_1.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/common.h>
 #include <libavutil/cpu.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/mem.h>
 #include <libswscale/swscale.h>
+
+#include "pam_surface.h"
 
 #define PAM_EXPORT __declspec(dllexport)
 
@@ -23,6 +33,7 @@ typedef struct PamDecoder {
     AVCodecContext *codec;
     AVPacket *packet;
     AVFrame *frame;
+    PamSurface *surface;
     AVFrame *scaled;
     struct SwsContext *scaler;
     int rotation;
@@ -37,6 +48,7 @@ PAM_EXPORT void pam_close(void *handle)
     PamDecoder *s = handle;
     if (!s)
         return;
+    pam_surface_free(s->surface);
     sws_free_context(&s->scaler);
     av_frame_free(&s->scaled);
     av_frame_free(&s->frame);
@@ -46,10 +58,76 @@ PAM_EXPORT void pam_close(void *handle)
     av_free(s);
 }
 
+/* Match Flutter's adapter by LUID. A shared texture cannot cross adapters.
+ * A zero LUID selects the first hardware adapter for decoder-only tests. */
+static int setup_device(PamDecoder *s, int64_t luid, int w, int h, int rotation)
+{
+    IDXGIFactory *factory = NULL;
+    IDXGIAdapter *adapter = NULL;
+    if (FAILED(CreateDXGIFactory(&IID_IDXGIFactory, (void **)&factory)))
+        return -1;
+    for (UINT i = 0; SUCCEEDED(IDXGIFactory_EnumAdapters(factory, i, &adapter)); i++) {
+        DXGI_ADAPTER_DESC desc;
+        if (SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &desc)) &&
+            (!luid || !memcmp(&desc.AdapterLuid, &luid, sizeof(luid))))
+            break;
+        IDXGIAdapter_Release(adapter);
+        adapter = NULL;
+    }
+    IDXGIFactory_Release(factory);
+    if (!adapter)
+        return -1;
+
+    AVBufferRef *ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+    if (!ref) {
+        IDXGIAdapter_Release(adapter);
+        return -1;
+    }
+    s->codec->hw_device_ctx = ref;
+    AVD3D11VADeviceContext *d3d = ((AVHWDeviceContext *)ref->data)->hwctx;
+    HRESULT hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL,
+        D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        NULL, 0, D3D11_SDK_VERSION, &d3d->device, NULL, NULL);
+    IDXGIAdapter_Release(adapter);
+    if (FAILED(hr) || av_hwdevice_ctx_init(ref) < 0)
+        return -1;
+    s->surface = pam_surface_create(d3d->device, w, h, rotation);
+    return s->surface ? 0 : -1;
+}
+
+/* Refuse implicit software negotiation here. The worker will retry the
+ * requested frame on a fresh CPU decoder if the driver rejects this profile. */
+static enum AVPixelFormat choose_d3d11(AVCodecContext *codec,
+                                       const enum AVPixelFormat *formats)
+{
+    (void)codec;
+    for (; *formats != AV_PIX_FMT_NONE; formats++)
+        if (*formats == AV_PIX_FMT_D3D11)
+            return *formats;
+    return AV_PIX_FMT_NONE;
+}
+
+static const AVCodec *hardware_decoder(enum AVCodecID id)
+{
+    /* In particular, ask for the native AV1 decoder instead of libdav1d. */
+    const AVCodec *codec = avcodec_find_decoder_by_name(avcodec_get_name(id));
+    if (!codec)
+        return NULL;
+    for (int i = 0; ; i++) {
+        const AVCodecHWConfig *config = avcodec_get_hw_config(codec, i);
+        if (!config)
+            return NULL;
+        if (config->pix_fmt == AV_PIX_FMT_D3D11 &&
+            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
+            return codec;
+    }
+}
+
 /* The caller computes the square-pixel display size including rotation.
  * Accept clockwise quarter turns. Scale before rotating so that even a
  * portrait preview of a UHD recording only rotates preview-sized pixels. */
-PAM_EXPORT void *pam_open(const char *path_utf8, int width, int height, int rotation)
+static PamDecoder *open_decoder(const char *path_utf8, int width, int height,
+                                int rotation, const int64_t *adapter)
 {
     PamDecoder *s;
     AVCodecParameters *params;
@@ -81,34 +159,46 @@ PAM_EXPORT void *pam_open(const char *path_utf8, int width, int height, int rota
     if (!s->stream || s->stream->time_base.num <= 0 || s->stream->time_base.den <= 0)
         goto fail;
     params = s->stream->codecpar;
-    decoder = avcodec_find_decoder(params->codec_id);
+    decoder = adapter ? hardware_decoder(params->codec_id)
+                      : avcodec_find_decoder(params->codec_id);
     if (!decoder)
         goto fail;
     s->codec = avcodec_alloc_context3(decoder);
     if (!s->codec || avcodec_parameters_to_context(s->codec, params) < 0)
         goto fail;
-    /* Cap decoder latency and retained source frames on high-core machines. */
-    s->codec->thread_count = av_clip(av_cpu_count(), 1, 6);
+    if (adapter) {
+        if (setup_device(s, *adapter, width, height, rotation) < 0)
+            goto fail;
+        /* Keep all immediate-context calls on the same worker. */
+        s->codec->thread_count = 1;
+        s->codec->get_format = choose_d3d11;
+    } else {
+        s->codec->thread_count = av_clip(av_cpu_count(), 1, 6);
+    }
     s->codec->pkt_timebase = s->stream->time_base;
     if (avcodec_open2(s->codec, decoder, NULL) < 0)
         goto fail;
 
     s->packet = av_packet_alloc();
     s->frame = av_frame_alloc();
-    s->scaled = av_frame_alloc();
-    s->scaler = sws_alloc_context();
-    if (!s->packet || !s->frame || !s->scaled || !s->scaler)
+    if (!s->packet || !s->frame)
         goto fail;
-    s->scaler->scaler = SWS_SCALE_BILINEAR;
-    s->scaler->threads = 2;
-    s->rotation = rotation;
-    s->scaled->width = transpose ? height : width;
-    s->scaled->height = transpose ? width : height;
-    s->scaled->format = AV_PIX_FMT_BGRA;
-    s->scaled->colorspace = AVCOL_SPC_RGB;
-    s->scaled->color_range = AVCOL_RANGE_JPEG;
-    if (av_frame_get_buffer(s->scaled, 32) < 0)
-        goto fail;
+    if (!adapter) {
+        s->scaled = av_frame_alloc();
+        s->scaler = sws_alloc_context();
+        if (!s->scaled || !s->scaler)
+            goto fail;
+        s->scaler->scaler = SWS_SCALE_BILINEAR;
+        s->scaler->threads = 2;
+        s->rotation = rotation;
+        s->scaled->width = transpose ? height : width;
+        s->scaled->height = transpose ? width : height;
+        s->scaled->format = AV_PIX_FMT_BGRA;
+        s->scaled->colorspace = AVCOL_SPC_RGB;
+        s->scaled->color_range = AVCOL_RANGE_JPEG;
+        if (av_frame_get_buffer(s->scaled, 32) < 0)
+            goto fail;
+    }
 
     if (s->input->start_time != AV_NOPTS_VALUE)
         s->origin = s->input->start_time;
@@ -121,6 +211,36 @@ PAM_EXPORT void *pam_open(const char *path_utf8, int width, int height, int rota
 fail:
     pam_close(s);
     return NULL;
+}
+
+PAM_EXPORT void *pam_open(const char *path, int w, int h, int rotation)
+{
+    return open_decoder(path, w, h, rotation, NULL);
+}
+
+PAM_EXPORT void *pam_open_gpu(const char *path, int w, int h, int rotation, int64_t luid)
+{
+    return open_decoder(path, w, h, rotation, &luid);
+}
+
+PAM_EXPORT uintptr_t pam_handle(PamDecoder *s)
+{
+    return s ? pam_surface_handle(s->surface) : 0;
+}
+
+PAM_EXPORT int pam_store(PamDecoder *s, int slot)
+{
+    return s ? pam_surface_scale(s->surface, s->frame, slot) : -1;
+}
+
+PAM_EXPORT int pam_present(PamDecoder *s, int slot)
+{
+    return s ? pam_surface_present(s->surface, slot) : -1;
+}
+
+PAM_EXPORT int pam_read(PamDecoder *s, int slot, uint8_t *out)
+{
+    return s ? pam_surface_read(s->surface, slot, out) : -1;
 }
 
 /* Seek to a keyframe at or before target_us. The worker can walk the
@@ -148,7 +268,7 @@ PAM_EXPORT int pam_seek(void *handle, int64_t target_us)
 
 /* A NULL packet at end of input drains delayed frames, including the
  * final B-frames needed at the beginning of a reverse pass. */
-static int send_next_packet(PamDecoder *s)
+static int send_next_packet(PamDecoder *s, int64_t first_us)
 {
     int ret;
     for (;;) {
@@ -163,13 +283,27 @@ static int send_next_packet(PamDecoder *s)
             break;
         av_packet_unref(s->packet);
     }
+    /* Non-reference B pictures in the seek pre-roll have no effect on
+     * the requested image. Use presentation time, since a packet can be
+     * decoded before an earlier picture. Keep a full frame of margin. */
+    if (s->surface) {
+        s->codec->skip_frame = AVDISCARD_DEFAULT;
+        if (first_us > s->frame_us && s->packet->pts != AV_NOPTS_VALUE &&
+            (s->codec->codec_id == AV_CODEC_ID_H264 ||
+             s->codec->codec_id == AV_CODEC_ID_HEVC)) {
+            const int64_t pts = av_rescale_q(s->packet->pts, s->stream->time_base,
+                                             AV_TIME_BASE_Q);
+            if (av_sat_sub64(pts, s->origin) < first_us - s->frame_us)
+                s->codec->skip_frame = AVDISCARD_NONREF;
+        }
+    }
     ret = avcodec_send_packet(s->codec, s->packet);
     av_packet_unref(s->packet);
     return ret;
 }
 
 /* Return a timestamp relative to the media origin, -1 at EOF, -2 on error. */
-PAM_EXPORT int64_t pam_next(void *handle)
+PAM_EXPORT int64_t pam_next(void *handle, int64_t first_us)
 {
     PamDecoder *s = handle;
     AVFrame *frame;
@@ -184,7 +318,7 @@ PAM_EXPORT int64_t pam_next(void *handle)
             break;
         if (ret == AVERROR_EOF)
             return -1;
-        if (ret != AVERROR(EAGAIN) || s->draining || send_next_packet(s) < 0)
+        if (ret != AVERROR(EAGAIN) || s->draining || send_next_packet(s, first_us) < 0)
             return -2;
     }
     pts = frame->best_effort_timestamp;
@@ -208,7 +342,7 @@ PAM_EXPORT int pam_pixels(void *handle, uint8_t *out_bgra)
     AVFrame *frame;
     uint32_t *pixels = (uint32_t *)out_bgra;
     int w, h, base, row_step, step, ret;
-    if (!s || !out_bgra || !s->frame->data[0])
+    if (!s || !s->scaled || !out_bgra || !s->frame->data[0])
         return AVERROR(EINVAL);
     frame = s->scaled;
     frame->flags = s->frame->flags & AV_FRAME_FLAG_INTERLACED;

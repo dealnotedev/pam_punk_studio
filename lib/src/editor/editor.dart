@@ -2263,14 +2263,21 @@ class _ClipEditorState extends State<ClipEditor> {
                     Video(controller: _controller, controls: NoVideoControls),
                     if (_timed.active)
                       ValueListenableBuilder(
-                        valueListenable: _timed.image,
-                        builder: (context, frame, _) => frame == null
-                            ? const SizedBox.shrink()
-                            : RawImage(
-                                image: frame,
-                                fit: BoxFit.fill,
+                        valueListenable: _timed.texture,
+                        builder: (context, id, child) => id == null
+                            ? child!
+                            : Texture(
+                                textureId: id,
                                 filterQuality: FilterQuality.low,
                               ),
+                        child: ValueListenableBuilder(
+                          valueListenable: _timed.image,
+                          builder: (context, frame, _) => RawImage(
+                            image: frame,
+                            fit: BoxFit.fill,
+                            filterQuality: FilterQuality.low,
+                          ),
+                        ),
                       ),
                   ],
                 ),

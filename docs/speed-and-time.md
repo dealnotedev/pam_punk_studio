@@ -44,28 +44,55 @@ The [demo](images/time-demo.mp4) starts with a six-second 360 × 640 recording a
 - Export reads the original source directly. Crop and scale precede the timing graph, then source effects and foreground overlays run on the edited clock. Software two-pass encoding, size retries and hardware fallback share the same graph. Projects without active time edits retain their normal path.
 - A reverse or repeated interval exceeding 256 MiB of decoded YUV420 frames uses [pamloop](../windows/ffmpeg/vf_pamloop.c). The filter stores one copy per interval in the private job directory. Windows deletes the file on close, including process termination. Allow approximately 1.5 × width × height × source frames in scratch bytes. At 3840 × 2160 and 60 fps, one second needs about 712 MiB of free space.
 
+## Hardware preview on Windows
+
+All eight modes, including time edits in Fun Presets, share the same video path. The [Windows runner](../windows/runner/preview_textures.cpp) identifies Flutter's graphics adapter. The [decoder](../windows/ffmpeg/pam_preview.c) opens a D3D11VA device on that adapter and requests hardware frames from FFmpeg. During a seek it can skip non-reference H.264 and HEVC pictures that occur before the requested interval. Reverse starts with a short window of preceding frames and fills earlier windows during playback.
+
+The [D3D11 video processor](../windows/ffmpeg/pam_surface.h) crops out padding, scales, rotates and converts NV12 or P010 frames to preview-sized BGRA textures. The worker keeps these textures in its bounded cache and copies each requested image to one persistent shared DXGI texture on the GPU. Flutter displays it under the existing effect and foreground layers. Ordinary playback sends no pixel buffers through Dart. **Copy frame** reads a preview-sized image back when requested. The cache limit covers image data. Decoder surfaces, driver allocations and the shared display texture use additional memory.
+
+The hardware path supports SDR with BT.601 or BT.709 color matrices, subject to the driver's codec and video processor capabilities. Missing adapters, unsupported profiles, PQ or HLG transfers, unsupported matrices, decoder errors and texture registration or presentation failures select software playback for the clip. The worker retries the requested position and releases the abandoned cache. Audio mixing stays on the CPU. The **Fast** and **Quality** export settings remain independent of preview acceleration.
+
 ## Performance on Windows
 
 The December 15, 2026 runs used an i7-13700K, RTX 4080 and bundled FFmpeg 9.1 on Windows.
 
 ### Live preview
 
-The Windows editor opened a nine-second synthetic H.264 recording at 1920 × 1080 and 60 fps with stereo AAC. The first run allowed 420 ms for background reading at 1.950 s before inserting each default edit. The second run jumped to different positions and inserted each edit immediately. The editor has no fixed delay or preview encoding step.
+We compared the software player in `bbc6029` with D3D11VA in the Windows release runner. Each build opened the same nine-second H.264 sources at 60 fps, with three independent processes per build and resolution. The inputs used 8-bit 4:2:0 BT.709, a keyframe every second, B-frames and stereo AAC. Each process opened a fresh decoder, then played all eight default edits in the same order at different positions. The preview was 960 × 540 for both inputs. Audio monitoring was muted. The test includes the player and Flutter rendering, with no gallery or foreground effects.
 
-The table gives individual measurements through the end of the first Flutter frame containing a new 960 × 540 image. The first column starts at edit insertion. The second includes the seek. The source was open in both runs.
+Values read **previous software player → hardware player**. Each entry is the median of three runs. First-frame timing ends at the end of the Flutter frame containing the first image. The cold column includes opening the decoder and registering the texture. Switching is the median across the eight edits after opening. The full editor starts reading nearby frames as soon as the panel opens, which can hide some of the cold cost.
 
-| Mode | After background reading | Immediate seek and edit |
-| --- | ---: | ---: |
-| Slow Motion | 20 ms | 43 ms |
-| Speed Up | 23 ms | 35 ms |
-| Speed Ramp | 22 ms | 29 ms |
-| Freeze Frame | 24 ms | 26 ms |
-| Reverse | 7 ms | 59 ms |
-| Replay | 24 ms | 28 ms |
-| Boomerang | 22 ms | 19 ms |
-| Stutter | 21 ms | 48 ms |
+| Input | Cold first frame (ms) | Switching (ms) | CPU seconds per second | CPU reduction | Sampled working set (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p60 | 43.6 → 63.5 | 30.6 → 10.6 | 0.464 → 0.128 | 72.4% | 369 → 222 |
+| 4K60 | 52.5 → 84.6 | 76.8 → 19.3 | 1.075 → 0.208 | 80.6% | 533 → 385 |
 
-A separate 6.3-second reverse edit started outside the cached range in the first run. The first image arrived in 63 ms. The editor supplied 267 further images in 4.508 s (59.2 updates/s), with a maximum gap of 36 ms. The second run supplied 270 images in 4.518 s (59.8 updates/s), with a maximum gap of 33 ms. This measures image updates in Flutter. Display latency and audio device latency were outside the measurement. Long gaps between keyframes, high resolutions and slow storage can increase seek times.
+CPU time covers the runner process, including the decoder and Flutter threads, from the first image to the end of each playback window. A value of 1.0 corresponds to one logical core fully occupied. The aggregate weights each mode by elapsed playback time, excluding the cold run. Memory is the largest process working set sampled at the ends of the windows. It excludes dedicated video memory, where the accelerated player now stores its frame cache.
+
+| Input | Mode | First Flutter frame (ms) | New images/s | Longest gap (ms) | CPU seconds per second |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1080p60 | Speed Up | 23.9 → 10.0 | 59.7 → 59.7 | 23.3 → 22.1 | 0.55 → 0.13 |
+| 1080p60 | Slow Motion | 41.1 → 23.9 | 29.3 → 29.3 | 41.5 → 36.3 | 0.21 → 0.09 |
+| 1080p60 | Reverse | 68.0 → 9.7 | 59.7 → 59.7 | 23.1 → 28.9 | 0.63 → 0.12 |
+| 1080p60 | Speed Ramp | 29.2 → 10.1 | 54.2 → 54.5 | 41.3 → 38.5 | 0.40 → 0.16 |
+| 1080p60 | Replay | 24.6 → 10.0 | 59.5 → 60.0 | 22.6 → 22.3 | 0.36 → 0.09 |
+| 1080p60 | Boomerang | 29.0 → 9.0 | 58.4 → 58.8 | 50.5 → 42.8 | 0.56 → 0.14 |
+| 1080p60 | Stutter | 34.5 → 12.6 | 54.6 → 54.6 | 34.7 → 35.0 | 0.22 → 0.11 |
+| 1080p60 | Freeze Frame | 20.1 → 9.5 | 0.0 → 0.0 | — | 0.02 → 0.13 |
+| 4K60 | Speed Up | 64.6 → 19.1 | 59.7 → 59.7 | 23.1 → 22.6 | 1.42 → 0.15 |
+| 4K60 | Slow Motion | 125.2 → 97.1 | 29.3 → 29.3 | 38.5 → 36.1 | 0.51 → 0.10 |
+| 4K60 | Reverse | 195.5 → 22.5 | 59.7 → 59.7 | 29.5 → 34.7 | 1.71 → 0.46 |
+| 4K60 | Speed Ramp | 81.1 → 24.5 | 53.8 → 54.2 | 58.6 → 37.0 | 0.92 → 0.14 |
+| 4K60 | Replay | 65.6 → 15.0 | 59.5 → 59.6 | 23.7 → 22.4 | 0.59 → 0.10 |
+| 4K60 | Boomerang | 70.9 → 12.1 | 58.8 → 59.2 | 35.0 → 46.7 | 0.96 → 0.24 |
+| 4K60 | Stutter | 107.0 → 50.0 | 56.9 → 54.7 | 34.4 → 33.5 | 0.37 → 0.11 |
+| 4K60 | Freeze Frame | 6.1 → 9.7 | 0.0 → 0.0 | — | 0.09 → 0.06 |
+
+Speed Up at 2× and Reverse each ran for 3.5 seconds. At half speed the player holds each source image for two output frames. Freeze Frame sends one image and holds it, so there are no subsequent image updates. The 420 ms Stutter window is particularly sensitive to one frame landing outside the sample. A texture update counts a new image sent to Flutter. These timings do not measure physical display latency.
+
+The CPU savings were largest during continuous 4K playback. Opening a fresh GPU device took longer at both resolutions. Some maximum gaps also increased, including 4K Boomerang. The figures describe this machine and these clips. File structure, drivers and memory pressure affect seeks and playback.
+
+The [benchmark target](../tool/preview_benchmark.dart) includes the exact fixture generation and launch commands. Set `PAM_PREVIEW_CPU=1` to exercise the current software fallback. The recorded baseline used the original player from `bbc6029` with the same cases and a listener on its image notifier. The GPU runs verified that every new image used a texture. Separate captures of the Flutter output and **Copy frame** on the same hold differed by a mean of 1.03 and 1.16 RGB levels out of 255 for the two resolutions after matching the window dimensions.
 
 ### Export
 
@@ -84,5 +111,7 @@ flutter build windows --release --no-pub
 flutter test --no-pub --dart-define=PAM_TEST_TIME_EXPORT=true test/frame_decoder_test.dart test/live_audio_test.dart test/playback_clock_test.dart test/time_export_test.dart test/time_map_test.dart
 flutter test --no-pub --dart-define=PAM_BENCH_TIME=true --dart-define=PAM_BENCH_TIKTOK=true -r expanded test/time_benchmark_test.dart
 ```
+
+For the opt-in hardware suite, add `--dart-define=PAM_TEST_GPU_PREVIEW=true` alongside `PAM_TEST_TIME_EXPORT`. These tests require a D3D11 adapter with H.264, HEVC Main 10 and AV1 support. Fixture generation uses libx264, libx265 and libaom-av1. The tests verify device frames, rotation, seeks, cache eviction and software recovery. Run `flutter test --no-pub test/preview_texture_test.dart` for the adapter-independent texture lifecycle tests.
 
 Omit `PAM_BENCH_TIKTOK` to measure the Discord budget. Set `SOUND_TEST_GENERATOR` to the full FFmpeg executable and `SOUND_TEST_FFMPEG` to the bundled executable when using alternate paths.

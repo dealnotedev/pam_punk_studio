@@ -11,6 +11,7 @@ import '../text/caption.dart';
 import 'frame_decoder.dart';
 import 'live_audio.dart';
 import 'playback_clock.dart';
+import 'preview_texture.dart';
 import 'time_map.dart';
 
 /// The display clock is independent of decode throughput. The worker reads
@@ -21,6 +22,7 @@ final class TimePreview {
     required this.onChanged,
     required this.onError,
     required VoidCallback onAudioError,
+    this.useHardware = true,
   }) : _audio = LiveAudio(onUnavailable: onAudioError);
 
   final VoidCallback onChanged, onError;
@@ -28,6 +30,15 @@ final class TimePreview {
   final _positions = StreamController<Duration>.broadcast();
   final _playing = StreamController<bool>.broadcast();
   final image = ValueNotifier<ui.Image?>(null);
+  final bool useHardware;
+  final texture = ValueNotifier<int?>(null);
+  final revision = ValueNotifier<int>(0);
+  String get backend => texture.value != null
+      ? 'd3d11va'
+      : image.value != null
+      ? 'software'
+      : 'pending';
+  PreviewTexture? _surface;
   final _watch = Stopwatch();
   late final _ticker = Ticker(_tick);
   VideoInfo? _video;
@@ -64,7 +75,11 @@ final class TimePreview {
       unawaited(clear());
       _video = video;
     }
-    final decoder = _decoder ??= FrameDecoder(video: video, ffmpeg: ffmpeg);
+    final decoder = _decoder ??= FrameDecoder(
+      video: video,
+      ffmpeg: ffmpeg,
+      adapter: useHardware ? PreviewTexture.adapter() : null,
+    );
     if (warm && !active) decoder.warm(position);
     _audio.prepare(video: video, ffmpeg: ffmpeg, sourcePosition: position);
   }
@@ -225,34 +240,75 @@ final class TimePreview {
     unawaited(_draw(_decoder!, target, _revision));
   }
 
+  Future<ui.Image> _image(FrameDecoder decoder, Uint8List bytes) {
+    final ready = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      bytes,
+      decoder.format.width,
+      decoder.format.height,
+      ui.PixelFormat.bgra8888,
+      ready.complete,
+    );
+    return ready.future;
+  }
+
   Future<void> _draw(
     FrameDecoder decoder,
     ({int index, bool reverse}) target,
-    int revision,
+    int generation,
   ) async {
+    bool stale() => _disposed || generation != _revision;
     try {
-      final bytes = await decoder.frame(target.index, reverse: target.reverse);
-      if (_disposed || revision != _revision) return;
-      final ready = Completer<ui.Image>();
-      ui.decodeImageFromPixels(
-        bytes.materialize().asUint8List(),
-        decoder.format.width,
-        decoder.format.height,
-        ui.PixelFormat.bgra8888,
-        ready.complete,
+      var frame = await decoder.render(target.index, reverse: target.reverse);
+      if (stale()) {
+        // Presentation can already have changed the shared image.
+        if (frame.surface != 0) _displayed = -1;
+        return;
+      }
+      if (frame.surface != 0) {
+        final surface = _surface ??= PreviewTexture();
+        final id = await surface.present(frame.surface, decoder.format);
+        if (stale()) {
+          _displayed = -1;
+          return;
+        }
+        if (id != null) {
+          _displayed = target.index;
+          texture.value = id;
+          revision.value++;
+          _presented();
+          return;
+        }
+        // The engine may be running on a software renderer or have lost
+        // its graphics device. Retry this exact frame on the CPU.
+        frame = await decoder.render(
+          target.index,
+          reverse: target.reverse,
+          software: true,
+        );
+        if (stale()) return;
+      }
+      final next = await _image(
+        decoder,
+        frame.pixels!.materialize().asUint8List(),
       );
-      final frame = await ready.future;
-      if (_disposed || revision != _revision) {
-        frame.dispose();
+      if (stale()) {
+        next.dispose();
         return;
       }
       final old = image.value;
       _displayed = target.index;
-      image.value = frame;
+      image.value = next;
+      texture.value = null;
       old?.dispose();
+      if (_surface != null) {
+        unawaited(_surface!.close());
+        _surface = null;
+      }
+      revision.value++;
       _presented();
     } catch (error) {
-      if (!_disposed && revision == _revision) {
+      if (!stale()) {
         debugPrint('Live video decode failed: $error');
         unawaited(clear());
         onChanged();
@@ -271,8 +327,24 @@ final class TimePreview {
   }
 
   Future<Uint8List?> screenshot() async {
-    final frame = image.value?.clone();
-    if (frame == null) return null;
+    var frame = image.value?.clone();
+    if (frame == null) {
+      final decoder = _decoder;
+      if (_drawing ||
+          decoder == null ||
+          texture.value == null ||
+          _displayed < 0) {
+        return null;
+      }
+      _drawing = true;
+      try {
+        final data = await decoder.frame(_displayed, reverse: false);
+        frame = await _image(decoder, data.materialize().asUint8List());
+      } finally {
+        _drawing = false;
+        if (active && (_first || _target?.index != _displayed)) _request();
+      }
+    }
     try {
       final bytes = await frame.toByteData(format: ui.ImageByteFormat.png);
       return bytes?.buffer.asUint8List();
@@ -290,6 +362,7 @@ final class TimePreview {
     _displayed = -1;
     final old = image.value;
     image.value = null;
+    texture.value = null;
     old?.dispose();
   }
 
@@ -298,7 +371,13 @@ final class TimePreview {
     _video = null;
     final decoder = _decoder;
     _decoder = null;
-    await Future.wait([if (decoder != null) decoder.close(), _audio.clear()]);
+    final surface = _surface;
+    _surface = null;
+    await Future.wait([
+      if (decoder != null) decoder.close(),
+      if (surface != null) surface.close(),
+      _audio.clear(),
+    ]);
   }
 
   Future<void> dispose() async {
@@ -306,6 +385,8 @@ final class TimePreview {
     await clear();
     _ticker.dispose();
     image.dispose();
+    texture.dispose();
+    revision.dispose();
     await _audio.dispose();
     await _positions.close();
     await _playing.close();

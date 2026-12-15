@@ -69,7 +69,7 @@ for name in "${pending[@]}"; do
 done
 cp -- "$ffmpeg_source/"COPYING.* "$ffmpeg_source/LICENSE.md" "$runtime_dir/licenses/ffmpeg/"
 mkdir -p -- "$runtime_dir/licenses/ffmpeg/pamfx"
-cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,pam_preview.c,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
+cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,pam_preview.c,pam_surface.h,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
     "$runtime_dir/licenses/ffmpeg/pamfx/"
 
 {

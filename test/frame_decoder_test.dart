@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/frame_decoder.dart';
@@ -22,6 +23,7 @@ const _ffmpeg = String.fromEnvironment(
   defaultValue: 'build/windows/x64/ffmpeg-runtime/runtime/bin/ffmpeg.exe',
 );
 const _count = 240;
+const _gpu = bool.fromEnvironment('PAM_TEST_GPU_PREVIEW');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -84,10 +86,167 @@ void _cases() {
   });
   tearDownAll(() => work.delete(recursive: true));
 
-  FrameDecoder open(VideoInfo video) {
-    final decoder = FrameDecoder(video: video, ffmpeg: _ffmpeg);
+  FrameDecoder open(VideoInfo video, {int? adapter}) {
+    final decoder = FrameDecoder(
+      video: video,
+      ffmpeg: _ffmpeg,
+      adapter: Future.value(adapter),
+    );
     addTearDown(decoder.close);
     return decoder;
+  }
+
+  test(
+    'an unavailable adapter selects software and preserves the seek',
+    () async {
+      final decoder = open(source, adapter: -1);
+      final result = await decoder.render(137, reverse: true);
+      expect(result.surface, 0);
+      expect(result.pixels, isNotNull);
+      await _verifyFrame(decoder, 137);
+    },
+  );
+
+  if (_gpu) {
+    for (final (codec, options) in [
+      (
+        'hevc',
+        [
+          '-c:v',
+          'libx265',
+          '-pix_fmt',
+          'yuv420p10le',
+          '-preset',
+          'ultrafast',
+          '-x265-params',
+          'pools=2:log-level=error',
+        ],
+      ),
+      ('av1', ['-c:v', 'libaom-av1', '-cpu-used', '8', '-threads', '2']),
+    ]) {
+      test(
+        'D3D11 scales $codec on the device and preserves frame numbers',
+        () async {
+          final file = '${work.path}/$codec.mp4';
+          await _generate([
+            '-i',
+            source.path,
+            '-vf',
+            'scale=1280:768',
+            '-frames:v',
+            '18',
+            ...options,
+            file,
+          ]);
+          final decoder = open(await engine.probe(file), adapter: 0);
+          expect(decoder.format.width, 960);
+          for (final i in [0, 1, 15, 12, 17, 3]) {
+            final result = await decoder.render(i, reverse: i == 12);
+            expect(result.surface, isNonZero);
+            expect(result.pixels, isNull);
+            await _verifyFrame(decoder, i);
+          }
+        },
+      );
+    }
+
+    test(
+      'D3D11 keeps a single shared handle through seeks and cache eviction',
+      () async {
+        final decoder = open(source, adapter: 0);
+        final initial = await decoder.render(239, reverse: true);
+        expect(initial.surface, isNonZero);
+        expect(initial.pixels, isNull);
+        for (var i = 239; i >= 0; i--) {
+          final presented = await decoder.render(i, reverse: true);
+          expect(presented.surface, initial.surface);
+          expect(presented.pixels, isNull);
+          await _verifyFrame(decoder, i, reverse: true);
+        }
+        for (final i in [143, 229, 12, 78, 50, 200, 199, 159, 56]) {
+          await _verifyFrame(decoder, i);
+        }
+        final cpu = await decoder.render(213, reverse: false, software: true);
+        expect(cpu.surface, 0);
+        await _verifyFrame(decoder, 213);
+        expect((await decoder.render(55, reverse: false)).surface, 0);
+      },
+    );
+
+    test(
+      'presentation failure continues playback at the same source frame',
+      () async {
+        const channel = MethodChannel('pam_punk_studio/preview');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          return switch (call.method) {
+            'adapter' => 0,
+            'register' => 5,
+            'present' => false,
+            'unregister' => null,
+            _ => throw StateError(call.method),
+          };
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final preview = TimePreview(
+          onChanged: () {},
+          onError: () => fail('Playback did not recover'),
+          onAudioError: () => fail('Unexpected audio'),
+        );
+        addTearDown(preview.dispose);
+        final first = Completer<void>();
+        preview.revision.addListener(() => first.complete());
+        const start = Duration(seconds: 1);
+        const end = Duration(seconds: 3);
+        final layers = [
+          Caption(
+            id: 3,
+            text: 'Reverse',
+            start: start,
+            end: end,
+            timing: TimeEdit.defaults(TimeKind.reverse),
+          ),
+        ];
+        preview.show(
+          video: source,
+          ffmpeg: _ffmpeg,
+          map: TimeMap(layers: layers, start: start, end: end),
+          layers: layers,
+          sources: const {},
+          position: Duration.zero,
+          rate: 1,
+          volume: 0,
+        );
+        preview.toggle();
+        await first.future.timeout(const Duration(seconds: 5));
+        expect(preview.backend, 'software');
+        expect(calls, ['adapter', 'register', 'present', 'unregister']);
+        final pixels = (await preview.image.value!.toByteData())!;
+        expect(_stripeNumber(pixels), 89);
+      },
+    );
+
+    test(
+      'unsupported color metadata causes a software retry during decode',
+      () async {
+        final file = '${work.path}/wide.mp4';
+        await _generate([
+          '-i',
+          source.path,
+          '-c:v',
+          'copy',
+          '-bsf:v',
+          'h264_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9',
+          file,
+        ]);
+        final decoder = open(await engine.probe(file), adapter: 0);
+        expect((await decoder.render(113, reverse: false)).surface, 0);
+        await _verifyFrame(decoder, 113);
+      },
+    );
   }
 
   test(
@@ -172,13 +331,7 @@ void _cases() {
       final bytes = (await frame.toByteData(
         format: ui.ImageByteFormat.rawRgba,
       ))!;
-      var number = 0;
-      for (var bit = 0; bit < 8; bit++) {
-        if (bytes.getUint8(4 * (48 * 160 + 10 + 20 * bit) + 1) > 128) {
-          number |= 1 << bit;
-        }
-      }
-      expect(number, expected);
+      expect(_stripeNumber(bytes), expected);
     }
 
     preview.prepare(video: source, ffmpeg: _ffmpeg, position: start);
@@ -229,16 +382,19 @@ void _cases() {
         '30',
         file,
       ]);
-      final decoder = open(await engine.probe(file));
-      await _verifyFrame(decoder, 1);
-      // Scrub across an intentional half-second hold after a distant read.
-      for (final ms in [1550, 1640, 1720, 1510, 1420]) {
-        await _verifyFrame(
-          decoder,
-          decoder.format.index(Duration(milliseconds: ms)),
-          expected: 39,
-          reverse: ms < 1550,
-        );
+      final video = await engine.probe(file);
+      for (final adapter in <int?>[null, if (_gpu) 0]) {
+        final decoder = open(video, adapter: adapter);
+        await _verifyFrame(decoder, 1);
+        // Scrub across an intentional half-second hold after a distant read.
+        for (final ms in [1550, 1640, 1720, 1510, 1420]) {
+          await _verifyFrame(
+            decoder,
+            decoder.format.index(Duration(milliseconds: ms)),
+            expected: 39,
+            reverse: ms < 1550,
+          );
+        }
       }
     },
   );
@@ -263,6 +419,14 @@ void _cases() {
         expect(decoder.format.width, rotation == 180 ? 160 : 96);
         expect(decoder.format.height, rotation == 180 ? 96 : 160);
         await _verifyFrame(decoder, 137, rotation: rotation);
+        if (_gpu) {
+          final accelerated = open(video, adapter: 0);
+          expect(
+            (await accelerated.render(137, reverse: false)).surface,
+            isNonZero,
+          );
+          await _verifyFrame(accelerated, 137, rotation: rotation);
+        }
       },
     );
   }
@@ -297,6 +461,16 @@ void _cases() {
   );
 }
 
+int _stripeNumber(ByteData bytes) {
+  var number = 0;
+  for (var bit = 0; bit < 8; bit++) {
+    if (bytes.getUint8(4 * (48 * 160 + 10 + 20 * bit) + 1) > 128) {
+      number |= 1 << bit;
+    }
+  }
+  return number;
+}
+
 Future<void> _verifyFrame(
   FrameDecoder decoder,
   int index, {
@@ -315,7 +489,8 @@ Future<void> _verifyFrame(
       270 => (95 - y, x),
       _ => (x, y),
     };
-    final offset = 4 * (row * width + col);
+    final scale = width ~/ (rotation == 90 || rotation == 270 ? 96 : 160);
+    final offset = 4 * (row * width + col) * scale;
     return Uint8List.sublistView(pixels, offset, offset + 4);
   }
 

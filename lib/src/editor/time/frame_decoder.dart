@@ -30,8 +30,18 @@ final class PreviewFormat {
 }
 
 typedef _Open = Pointer<Void> Function(Pointer<Utf8>, Int32, Int32, Int32);
+typedef _OpenGpu = Pointer<Void> Function(
+  Pointer<Utf8>,
+  Int32,
+  Int32,
+  Int32,
+  Int64,
+);
+typedef _Handle = UintPtr Function(Pointer<Void>);
+typedef _Slot = Int32 Function(Pointer<Void>, Int32);
+typedef _Read = Int32 Function(Pointer<Void>, Int32, Pointer<Uint8>);
 typedef _Seek = Int32 Function(Pointer<Void>, Int64);
-typedef _Next = Int64 Function(Pointer<Void>);
+typedef _Next = Int64 Function(Pointer<Void>, Int64);
 typedef _Pixels = Int32 Function(Pointer<Void>, Pointer<Uint8>);
 typedef _Close = Void Function(Pointer<Void>);
 
@@ -53,34 +63,58 @@ DynamicLibrary _load(String path) => using((arena) {
 });
 
 final class _Decoder {
-  _Decoder(String dll, VideoInfo video, PreviewFormat format)
-    : _lib = _load(dll) {
-    final open = _lib
-        .lookupFunction<
-          _Open,
-          Pointer<Void> Function(Pointer<Utf8>, int, int, int)
-        >('pam_open');
-    _handle = using(
-      (arena) => open(
-        video.path.toNativeUtf8(allocator: arena),
-        format.width,
-        format.height,
-        (360 - video.rotation) % 360,
-      ),
-    );
-    if (_handle == nullptr) {
+  _Decoder(_Config config, int? adapter)
+    : _lib = _load(config.dll),
+      _bytes = config.format.bytes {
+    try {
+      _handle = using((arena) {
+        final path = config.video.path.toNativeUtf8(allocator: arena);
+        final w = config.format.width, h = config.format.height;
+        final rotation = (360 - config.video.rotation) % 360;
+        if (adapter != null) {
+          final open = _lib
+              .lookupFunction<
+                _OpenGpu,
+                Pointer<Void> Function(Pointer<Utf8>, int, int, int, int)
+              >('pam_open_gpu');
+          return open(path, w, h, rotation, adapter);
+        }
+        final open = _lib
+            .lookupFunction<
+              _Open,
+              Pointer<Void> Function(Pointer<Utf8>, int, int, int)
+            >('pam_open');
+        return open(path, w, h, rotation);
+      });
+      if (_handle == nullptr) {
+        throw StateError('Could not open preview decoder');
+      }
+    } catch (_) {
       _lib.close();
-      throw StateError('Could not open the recording for timed preview');
+      rethrow;
     }
   }
 
   final DynamicLibrary _lib;
+  final int _bytes;
+  final _buffers = <Pointer<Uint8>>[];
+  late final surface = _lib
+      .lookupFunction<_Handle, int Function(Pointer<Void>)>(
+        'pam_handle',
+      )(_handle);
+  late final _store = _lib
+      .lookupFunction<_Slot, int Function(Pointer<Void>, int)>('pam_store');
+  late final _present = _lib
+      .lookupFunction<_Slot, int Function(Pointer<Void>, int)>('pam_present');
+  late final _read = _lib
+      .lookupFunction<_Read, int Function(Pointer<Void>, int, Pointer<Uint8>)>(
+        'pam_read',
+      );
   late final Pointer<Void> _handle;
   late final _seek = _lib
       .lookupFunction<_Seek, int Function(Pointer<Void>, int)>('pam_seek');
-  late final _next = _lib.lookupFunction<_Next, int Function(Pointer<Void>)>(
-    'pam_next',
-  );
+  late final _next = _lib
+      .lookupFunction<_Next, int Function(Pointer<Void>, int)>('pam_next');
   late final _pixels = _lib
       .lookupFunction<_Pixels, int Function(Pointer<Void>, Pointer<Uint8>)>(
         'pam_pixels',
@@ -93,32 +127,57 @@ final class _Decoder {
     if (_seek(_handle, us) < 0) throw StateError('Preview seek failed');
   }
 
-  int next() {
-    final pts = _next(_handle);
+  int next(int firstUs) {
+    final pts = _next(_handle, firstUs);
     if (pts < -1) throw StateError('Preview decode failed');
     return pts;
   }
 
-  void copyTo(Pointer<Uint8> out) {
-    if (_pixels(_handle, out) != 0) {
+  void store(int slot) {
+    if (surface != 0) {
+      if (_store(_handle, slot) != 0) throw StateError('GPU scaling failed');
+      return;
+    }
+    if (slot == _buffers.length) _buffers.add(malloc<Uint8>(_bytes));
+    if (_pixels(_handle, _buffers[slot]) != 0) {
       throw StateError('Preview conversion failed');
     }
   }
 
+  DecodedFrame output(int slot, {required bool copy}) {
+    if (surface != 0 && !copy) {
+      if (_present(_handle, slot) != 0) {
+        throw StateError('GPU presentation failed');
+      }
+      return (surface: surface, pixels: null);
+    }
+    final pixels = using((arena) {
+      final buffer = surface == 0 ? _buffers[slot] : arena<Uint8>(_bytes);
+      if (surface != 0 && _read(_handle, slot, buffer) != 0) {
+        throw StateError('Could not copy GPU frame');
+      }
+      return TransferableTypedData.fromList([buffer.asTypedList(_bytes)]);
+    });
+    return (surface: surface, pixels: pixels);
+  }
+
   void dispose() {
+    for (final buffer in _buffers) {
+      malloc.free(buffer);
+    }
     _close(_handle);
     _lib.close();
   }
 }
 
 /// Source frames are independent of the edit and of the output clock. Only
-/// the requested pixels cross the isolate boundary. A reverse read fills the
+/// a surface handle crosses the isolate boundary on GPU. Reverse fills the
 /// preceding window in normal decode order while the current one plays.
 final class _FrameCache {
   _FrameCache(this.decoder, this.format);
   final _Decoder decoder;
   final PreviewFormat format;
-  final _cache = SplayTreeMap<int, Pointer<Uint8>>();
+  final _cache = SplayTreeMap<int, int>();
   // A cached image covers a missing timestamp only if we decoded its
   // successor in sequence. Nearby cached frames may come from other seeks.
   final _holdUntil = <int, int>{};
@@ -147,39 +206,44 @@ final class _FrameCache {
   }
 
   void _read(int first) {
-    final pts = decoder.next();
+    final pts = decoder.next(format.micros(first));
     if (pts == -1) {
       _eof = true;
       if (_cache.containsKey(_cursor)) _holdUntil[_cursor] = 0x7fffffffffffffff;
       return;
     }
     final next = (pts * format.fps / 1000000).round();
-    if (next > _cursor + 1 && _cache.containsKey(_cursor)) {
+    if (_cursor >= first && next > _cursor + 1 && _cache.containsKey(_cursor)) {
       _holdUntil[_cursor] = next;
     }
     _cursor = next;
     if (_cursor < first || _cache.containsKey(_cursor)) return;
-    final Pointer<Uint8> pixels;
+    final int slot;
     if (_cache.length >= format.capacity) {
       final lo = _cache.firstKey()!, hi = _cache.lastKey()!;
       final victim = _focus - lo > hi - _focus ? lo : hi;
       _holdUntil.remove(victim);
-      pixels = _cache.remove(victim)!;
+      slot = _cache.remove(victim)!;
     } else {
-      pixels = malloc<Uint8>(format.bytes);
+      slot = _cache.length;
     }
-    _cache[_cursor] = pixels;
-    decoder.copyTo(pixels);
+    decoder.store(slot);
+    _cache[_cursor] = slot;
   }
 
-  TransferableTypedData frame(int index, bool reverse) {
+  DecodedFrame frame(int index, bool reverse, {required bool copy}) {
     _focus = reverse ? math.max(0, index - _window) : index;
     if (index < _from || index > _until) _next = _until;
     var key = _cached(index);
     if (key == null) {
       // Large jumps start at a keyframe. Fast playback walks smaller gaps
       // without spending time on scaling frames that will never be shown.
-      final first = reverse ? math.max(0, index - _window) : index;
+      // A short initial runway lets reverse start at a closer keyframe.
+      // Prefetch the rest of the preceding window during playback.
+      final lead = decoder.surface == 0
+          ? _window
+          : math.min(_window, (format.fps * .24).ceil());
+      final first = reverse ? math.max(0, index - lead) : index;
       _positioned = false;
       if (_cursor >= index || _eof || index - _cursor > format.fps * 1.5) {
         _seek(first);
@@ -199,9 +263,7 @@ final class _FrameCache {
       }
     }
     if (key == null) throw StateError('Empty video stream');
-    final bytes = TransferableTypedData.fromList([
-      _cache[key]!.asTypedList(format.bytes),
-    ]);
+    final output = decoder.output(_cache[key]!, copy: copy);
     if (reverse) {
       final goal = math.max(0, index - _window);
       if (_cached(goal) == null &&
@@ -209,7 +271,7 @@ final class _FrameCache {
         preload(math.max(0, goal - _window + 2), index);
       }
     }
-    return bytes;
+    return output;
   }
 
   void warm(int index) {
@@ -258,43 +320,72 @@ final class _FrameCache {
 
   void dispose() {
     _closed = true;
-    for (final buffer in _cache.values) {
-      malloc.free(buffer);
-    }
     _cache.clear();
     decoder.dispose();
   }
 }
 
+/// A normal accelerated frame carries only the shared handle. Pixel data
+/// is transferred for software playback and for explicit copies.
+typedef DecodedFrame = ({int surface, TransferableTypedData? pixels});
 typedef _Config = ({
   SendPort reply,
   String dll,
   VideoInfo video,
   PreviewFormat format,
+  int? adapter,
 });
-typedef _Request = ({int frame, bool reverse});
+typedef _Request = ({int frame, bool reverse, bool copy, bool software});
 
 void _worker(_Config config) {
   final port = ReceivePort();
   _FrameCache? cache;
+  var adapter = config.adapter;
+  _Request? pending;
+
   void close() {
     port.close();
     cache?.dispose();
     cache = null;
   }
 
+  void open() {
+    cache = _FrameCache(_Decoder(config, adapter), config.format);
+  }
+
+  void software() {
+    adapter = null;
+    cache?.dispose();
+    cache = null;
+    open();
+  }
+
+  void render(_Request request) {
+    if (request.software && adapter != null) software();
+    final frame = cache!.frame(
+      request.frame,
+      request.reverse,
+      copy: request.copy,
+    );
+    config.reply.send(frame);
+    pending = null;
+  }
+
   runZonedGuarded(
     () {
-      cache = _FrameCache(
-        _Decoder(config.dll, config.video, config.format),
-        config.format,
-      );
+      try {
+        open();
+      } catch (_) {
+        if (adapter == null) rethrow;
+        software();
+      }
       port.listen((message) {
         switch (message) {
           case int first:
             cache!.warm(first);
           case _Request request:
-            config.reply.send(cache!.frame(request.frame, request.reverse));
+            pending = request;
+            render(request);
           case null:
             close();
         }
@@ -302,6 +393,18 @@ void _worker(_Config config) {
       config.reply.send(port.sendPort);
     },
     (error, stack) {
+      // Driver failures can occur during background reads as well as on
+      // demand. Discard every device slot and retry the pending request once.
+      if (adapter != null) {
+        try {
+          software();
+          if (pending != null) render(pending!);
+          return;
+        } catch (retry, trace) {
+          error = retry;
+          stack = trace;
+        }
+      }
       close();
       config.reply.send('$error\n$stack');
     },
@@ -311,33 +414,53 @@ void _worker(_Config config) {
 /// One worker owns the native decoder and its memory for a single recording.
 /// The caller waits for a reply before requesting another displayed frame.
 final class FrameDecoder {
-  FrameDecoder({required VideoInfo video, required String ffmpeg})
-    : format = PreviewFormat(video) {
+  FrameDecoder({
+    required VideoInfo video,
+    required String ffmpeg,
+    Future<int?>? adapter,
+  }) : format = PreviewFormat(video) {
     final library = File(ffmpeg).absolute.parent.uri
         .resolve('pam_preview.dll')
         .toFilePath();
     _port.listen(_receive);
-    Isolate.spawn(
+    _start(library, video, adapter).onError((Object error, StackTrace _) {
+      _receive(error.toString());
+      _receive(null);
+    });
+  }
+
+  Future<void> _start(
+    String library,
+    VideoInfo video,
+    Future<int?>? adapter,
+  ) async {
+    final luid = await adapter;
+    if (_closing) {
+      _receive(null);
+      return;
+    }
+    await Isolate.spawn(
       _worker,
-      (reply: _port.sendPort, dll: library, video: video, format: format),
+      (
+        reply: _port.sendPort,
+        dll: library,
+        video: video,
+        format: format,
+        adapter: luid,
+      ),
       onExit: _port.sendPort,
       onError: _port.sendPort,
       debugName: 'Speed & Time decoder',
-    ).then<void>(
-      (_) {},
-      onError: (Object error) {
-        _receive(error.toString());
-        _receive(null);
-      },
     );
   }
+
   final PreviewFormat format;
   final _port = ReceivePort();
   final _closed = Completer<void>();
   SendPort? _send;
   int? _warm;
   _Request? _request;
-  Completer<TransferableTypedData>? _result;
+  Completer<DecodedFrame>? _result;
   Object? _error;
   bool _closing = false;
 
@@ -350,7 +473,7 @@ final class FrameDecoder {
       }
       if (_warm != null) message.send(_warm);
       if (_request != null) message.send(_request);
-    } else if (message is TransferableTypedData) {
+    } else if (message is DecodedFrame) {
       _request = null;
       _result?.complete(message);
       _result = null;
@@ -371,13 +494,23 @@ final class FrameDecoder {
     _send?.send(_warm);
   }
 
-  Future<TransferableTypedData> frame(int frame, {required bool reverse}) {
+  Future<TransferableTypedData> frame(
+    int frame, {
+    required bool reverse,
+  }) async => (await render(frame, reverse: reverse, copy: true)).pixels!;
+
+  Future<DecodedFrame> render(
+    int frame, {
+    required bool reverse,
+    bool copy = false,
+    bool software = false,
+  }) {
     if (_closing || _error != null) {
       return Future.error(_error ?? StateError('Decoder closing'));
     }
     if (_result != null) throw StateError('Concurrent frame request');
-    final result = _result = Completer<TransferableTypedData>();
-    _request = (frame: frame, reverse: reverse);
+    final result = _result = Completer<DecodedFrame>();
+    _request = (frame: frame, reverse: reverse, copy: copy, software: software);
     _send?.send(_request);
     return result.future;
   }
