@@ -182,8 +182,8 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                     ),
                     child: Padding(
                       padding: const EdgeInsetsDirectional.only(end: 16),
-                      child: Tooltip(
-                        message: editor.filename,
+                      // Pass drags over the filename to the title bar below.
+                      child: IgnorePointer(
                         child: Text(
                           editor.filename,
                           overflow: TextOverflow.ellipsis,

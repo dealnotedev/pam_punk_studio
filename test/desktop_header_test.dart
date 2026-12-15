@@ -264,7 +264,21 @@ void main() {
     await hover(target);
     expect(await frame(), idle);
 
-    for (final start in [target, title]) {
+    const filename = 'A recording with a long name that gets truncated.mp4';
+    var done = false;
+    final header = tester.element(find.byType(DesktopHeader));
+    DesktopFrame.editorOf(header)!((
+      filename: filename,
+      onDone: () => done = true,
+    ));
+    await tester.pumpAndSettle();
+    final clipTitle = tester.getCenter(find.text(filename));
+    await hover(clipTitle);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip(filename), findsNothing);
+    expect(find.bySemanticsLabel(filename), findsOneWidget);
+
+    for (final start in [target, title, clipTitle]) {
       dragged = false;
       await mouse.down(start);
       await mouse.moveBy(const Offset(0, 50));
@@ -273,6 +287,10 @@ void main() {
       expect(dragged, isTrue);
     }
     await mouse.removePointer();
+    expect(done, isFalse);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(done, isTrue);
   });
 
   testWidgets('the trailing export folder action works above a dialog', (
