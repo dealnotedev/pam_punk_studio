@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 
 const _duration = Duration(seconds: 16);
+const _denseDuration = Duration(seconds: 8);
 const _centers = [
   Duration(seconds: 1),
   Duration(seconds: 3),
@@ -18,20 +19,19 @@ const _centers = [
 
 void main() {
   test(
-    'samples slot centers in order and publishes frames as they arrive',
+    'samples eight slot centers in order and publishes each available frame',
     () async {
       final frames = List.generate(
-        timelineThumbnailCount,
+        _centers.length,
         (slot) => Uint8List.fromList([slot + 1]),
       );
       final missingReadStarted = Completer<void>();
       final missingRead = Completer<Uint8List?>();
       final seeks = <Duration>[];
       final snapshots = <List<Uint8List?>>[];
-      final loading = loadTimelineThumbnails(
-        _duration,
+      final loading = TimelineThumbnails(_duration).load(
+        count: 8,
         cancellation: ThumbnailCancellation(),
-        previousFrames: const [],
         readFrame: (position) async {
           final slot = seeks.length;
           seeks.add(position);
@@ -47,7 +47,7 @@ void main() {
       await missingReadStarted.future;
       expect(seeks, _centers.take(2));
       final firstSnapshot = snapshots.last;
-      expect(firstSnapshot, hasLength(timelineThumbnailCount));
+      expect(firstSnapshot, hasLength(8));
       expect(firstSnapshot.first, same(frames.first));
       expect(firstSnapshot.skip(1), everyElement(isNull));
       expect(() => firstSnapshot[0] = null, throwsUnsupportedError);
@@ -61,23 +61,177 @@ void main() {
     },
   );
 
+  test('the first eight reads span a wide track before filling gaps', () async {
+    final thumbnails = TimelineThumbnails(const Duration(seconds: 48));
+    final reads = <int>[];
+    late List<Uint8List?> frames;
+    await thumbnails.load(
+      count: 24,
+      cancellation: ThumbnailCancellation(),
+      readBatch: (positions) async* {
+        for (final time in positions) {
+          reads.add(time.inSeconds);
+          yield Uint8List.fromList([time.inSeconds]);
+        }
+      },
+      readFrame: (_) async => fail('A complete batch needs no single reads'),
+      onFrames: (snapshot) => frames = snapshot,
+    );
+
+    expect(reads.take(8), [1, 7, 13, 19, 25, 31, 37, 43]);
+    expect(reads, hasLength(24));
+    expect(frames.map((frame) => frame!.single), [
+      for (var second = 1; second < 48; second += 2) second,
+    ]);
+  });
+
+  for (final throws in [false, true]) {
+    final reason = throws ? 'an error' : 'early EOF';
+    test('batch frames appear before $reason and only gaps retry', () async {
+      final centers = [for (final time in _centers) time ~/ 2];
+      final frames = List.generate(8, (i) => Uint8List.fromList([i]));
+      final batches = <List<Duration>>[];
+      final seeks = <Duration>[];
+      final snapshots = <List<Uint8List?>>[];
+      final paused = Completer<void>();
+      final resume = Completer<void>();
+      final loading = TimelineThumbnails(_denseDuration).load(
+        count: 8,
+        cancellation: ThumbnailCancellation(),
+        readBatch: (positions) async* {
+          batches.add(positions);
+          yield frames[0];
+          paused.complete();
+          await resume.future;
+          yield frames[1];
+          if (throws) throw StateError('Batch interrupted');
+        },
+        readFrame: (time) async {
+          seeks.add(time);
+          return frames[centers.indexOf(time)];
+        },
+        onFrames: snapshots.add,
+      );
+
+      await paused.future;
+      expect(batches, [centers]);
+      expect(seeks, isEmpty);
+      final partial = snapshots.last;
+      expect(partial.first, same(frames.first));
+      expect(partial.skip(1), everyElement(isNull));
+      expect(() => partial[0] = null, throwsUnsupportedError);
+
+      resume.complete();
+      await loading;
+      expect(seeks, centers.skip(2));
+      expect(snapshots.last, frames);
+      expect(partial.skip(1), everyElement(isNull));
+    });
+  }
+
+  test('resizing batches only missing slots in chronological order', () async {
+    final thumbnails = TimelineThumbnails(_denseDuration);
+    final batches = <List<Duration>>[];
+    late List<Uint8List?> frames;
+    Future<void> load(int count) => thumbnails.load(
+      count: count,
+      cancellation: ThumbnailCancellation(),
+      readBatch: (positions) async* {
+        batches.add(positions);
+        for (final time in positions) {
+          yield Uint8List.fromList([time.inMilliseconds ~/ 250]);
+        }
+      },
+      readFrame: (_) async => fail('A complete batch needs no single reads'),
+      onFrames: (snapshot) => frames = snapshot,
+    );
+
+    await load(8);
+    final original = frames;
+    await load(16);
+    final expanded = frames;
+    expect(expanded.take(4).map((frame) => frame!.single), [1, 2, 5, 6]);
+    await load(8);
+    expect(frames, original);
+    await load(16);
+    expect(frames, expanded);
+    expect(batches, [
+      for (final offset in [500, 250])
+        [
+          for (var i = 0; i < 8; i++)
+            Duration(seconds: i, milliseconds: offset),
+        ],
+    ]);
+  });
+
+  test(
+    'cancelling a batch ignores late frames and waits for cleanup',
+    () async {
+      final cancellation = ThumbnailCancellation();
+      final waiting = Completer<void>();
+      final cleaning = Completer<void>();
+      final release = Completer<void>();
+      final first = Uint8List.fromList([1]);
+      final snapshots = <List<Uint8List?>>[];
+      var completed = false;
+      final loading = TimelineThumbnails(_denseDuration)
+          .load(
+            count: 8,
+            cancellation: cancellation,
+            readBatch: (_) async* {
+              try {
+                yield first;
+                waiting.complete();
+                await cancellation.whenCancelled;
+                yield Uint8List.fromList([2]);
+              } finally {
+                cleaning.complete();
+                await release.future;
+              }
+            },
+            readFrame: (_) async => fail('Cancelled batches must not retry'),
+            onFrames: snapshots.add,
+          )
+          .whenComplete(() => completed = true);
+
+      await waiting.future;
+      final published = snapshots.length;
+      cancellation.cancel();
+      await cleaning.future;
+      await pumpEventQueue();
+      expect(completed, isFalse);
+      release.complete();
+      await loading;
+      expect(snapshots, hasLength(published));
+      expect(snapshots.last.first, same(first));
+      expect(snapshots.last.skip(1), everyElement(isNull));
+    },
+  );
+
   test(
     'keeps loaded slots and seeks only to missing frames on restart',
     () async {
       final second = Uint8List.fromList([2]);
       final sixth = Uint8List.fromList([6]);
       final newFrame = Uint8List.fromList([9]);
-      final previousFrames =
-          List<Uint8List?>.filled(timelineThumbnailCount, null)
-            ..[1] = second
-            ..[5] = sixth;
+      final thumbnails = TimelineThumbnails(_duration);
+      late List<Uint8List?> previousFrames;
+      await thumbnails.load(
+        count: 8,
+        cancellation: ThumbnailCancellation(),
+        readFrame: (position) async => switch (position.inSeconds) {
+          3 => second,
+          11 => sixth,
+          _ => null,
+        },
+        onFrames: (frames) => previousFrames = frames,
+      );
       final seeks = <Duration>[];
       final snapshots = <List<Uint8List?>>[];
 
-      await loadTimelineThumbnails(
-        _duration,
+      await thumbnails.load(
+        count: 8,
         cancellation: ThumbnailCancellation(),
-        previousFrames: previousFrames,
         readFrame: (position) async {
           seeks.add(position);
           return newFrame;
@@ -109,6 +263,46 @@ void main() {
     },
   );
 
+  test('resizing reuses frames in their original time intervals', () async {
+    final thumbnails = TimelineThumbnails(_duration);
+    final seeks = <Duration>[];
+    late List<Uint8List?> frames;
+    Future<void> load(int count) => thumbnails.load(
+      count: count,
+      cancellation: ThumbnailCancellation(),
+      readFrame: (time) async {
+        seeks.add(time);
+        return Uint8List.fromList([time.inMilliseconds ~/ 100]);
+      },
+      onFrames: (snapshot) => frames = snapshot,
+    );
+
+    await load(16);
+    expect(seeks.first, const Duration(milliseconds: 500));
+    expect(seeks.last, const Duration(milliseconds: 15500));
+    final original = frames;
+    await load(24);
+    expect(seeks, hasLength(24));
+    expect(frames, hasLength(24));
+    expect(frames.take(3).map((frame) => frame!.single), [5, 10, 15]);
+    expect(frames.last, same(original.last));
+
+    await load(8);
+    expect(frames.map((frame) => frame!.single), [
+      10,
+      30,
+      50,
+      70,
+      90,
+      110,
+      130,
+      150,
+    ]);
+    await load(16);
+    expect(frames, original);
+    expect(seeks, hasLength(24));
+  });
+
   test(
     'cancelling during a read skips the late frame and remaining seeks',
     () async {
@@ -118,10 +312,9 @@ void main() {
       final frame = Uint8List.fromList([1]);
       final seeks = <Duration>[];
       final snapshots = <List<Uint8List?>>[];
-      final loading = loadTimelineThumbnails(
-        _duration,
+      final loading = TimelineThumbnails(_duration).load(
+        count: 8,
         cancellation: cancellation,
-        previousFrames: const [],
         readFrame: (position) async {
           seeks.add(position);
           if (position == _centers[1]) {

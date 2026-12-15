@@ -593,7 +593,10 @@ final class VideoEngine {
   }) => _readJpeg(
     File(path).absolute.path,
     position: position,
-    filter: _fitAndPad(160, 90),
+    // Keep the displayed aspect ratio without baking bars into narrow tiles.
+    filter:
+        'scale=160:160:force_original_aspect_ratio=decrease:'
+        'reset_sar=1:flags=lanczos',
     codec: codec,
     cancellation: cancellation,
   );

@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
-import '../media/timeline_thumbnails.dart';
 import 'timeline_position.dart';
 
 class ClipTimeline extends StatefulWidget {
@@ -28,6 +27,8 @@ class ClipTimeline extends StatefulWidget {
     required this.onStep,
     required this.onPreviewStart,
     required this.onPreviewEnd,
+    this.onThumbnailCountChanged,
+    this.frameSize,
     this.frameRate,
     this.minimumRange = Duration.zero,
   });
@@ -44,6 +45,8 @@ class ClipTimeline extends StatefulWidget {
   final void Function(TimelineTarget target, int direction) onStep;
   final VoidCallback onPreviewStart;
   final VoidCallback onPreviewEnd;
+  final ValueChanged<int>? onThumbnailCountChanged;
+  final ({int width, int height})? frameSize;
   final double? frameRate;
   final Duration minimumRange;
 
@@ -56,9 +59,14 @@ class _ClipTimelineState extends State<ClipTimeline> {
   static const double _handleWidth = 14;
   static const double _trackTop = 12;
   static const double _trackBottom = 3;
+  static const _filmstripHeight = 51.0;
+  static const _maxTileWidth = 64.0;
   static const double _handleDragSlop = 3;
   static const _previewDelay = Duration(milliseconds: 200);
+  static const _resizeDelay = Duration(milliseconds: 200);
   final _focusOrder = OrderedTraversalPolicy();
+  int? _thumbnailCount;
+  Timer? _resizeTimer;
   int? _pointer;
   double _pointerDownX = 0;
   double _pointerOffset = 0;
@@ -77,7 +85,47 @@ class _ClipTimelineState extends State<ClipTimeline> {
   @override
   void dispose() {
     _previewTimer?.cancel();
+    _resizeTimer?.cancel();
     super.dispose();
+  }
+
+  int _thumbnailCountFor(double trackWidth) {
+    final size = widget.frameSize;
+    final tileWidth = size == null || size.width <= 0 || size.height <= 0
+        ? _maxTileWidth
+        : (_filmstripHeight * size.width / size.height).clamp(
+            28.0,
+            _maxTileWidth,
+          );
+    // Keep the 32-tile budget for widescreen clips while allowing denser strips.
+    final width = trackWidth.clamp(0.0, 32 * _maxTileWidth);
+    final count = (width / tileWidth).round().clamp(8, 64);
+    final fps = widget.frameRate;
+    if (fps == null || !fps.isFinite || fps <= 0) return count;
+    final frames =
+        widget.duration.inMicroseconds * fps / Duration.microsecondsPerSecond;
+    return frames.round().clamp(1, count);
+  }
+
+  void _requestThumbnails(int count) {
+    if (widget.onThumbnailCountChanged == null || count == _thumbnailCount) {
+      return;
+    }
+    final firstLayout = _thumbnailCount == null;
+    _thumbnailCount = count;
+    void request() {
+      if (mounted && _thumbnailCount == count) {
+        widget.onThumbnailCountChanged?.call(count);
+      }
+    }
+
+    // Opening the export drawer animates the track through several widths.
+    _resizeTimer?.cancel();
+    if (firstLayout) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => request());
+    } else {
+      _resizeTimer = Timer(_resizeDelay, request);
+    }
   }
 
   double _fraction(Duration value) {
@@ -234,6 +282,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
           1.0,
           double.infinity,
         );
+        final thumbnailCount = _thumbnailCountFor(trackWidth);
+        _requestThumbnails(thumbnailCount);
         final left = _edge + _fraction(widget.start) * trackWidth;
         final right = _edge + _fraction(widget.end) * trackWidth;
         final playhead = _edge + _fraction(widget.position) * trackWidth;
@@ -294,7 +344,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 if (_pointer == event.pointer) _finishPointer(canceled: true);
               },
               child: SizedBox(
-                height: 66,
+                height: _trackTop + _filmstripHeight + _trackBottom,
                 child: FocusTraversalGroup(
                   policy: _focusOrder,
                   child: Stack(
@@ -310,7 +360,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
                           ),
                         ),
                       ),
-                      _filmstrip(left, right, theme, accent),
+                      _filmstrip(left, right, theme, accent, thumbnailCount),
                       if (widget.duration > Duration.zero) ...[
                         _handle(
                           TimelineTarget.start,
@@ -339,7 +389,13 @@ class _ClipTimelineState extends State<ClipTimeline> {
     );
   }
 
-  Widget _filmstrip(double left, double right, ThemeData theme, Color accent) {
+  Widget _filmstrip(
+    double left,
+    double right,
+    ThemeData theme,
+    Color accent,
+    int thumbnailCount,
+  ) {
     return Positioned.fill(
       left: _edge,
       right: _edge,
@@ -359,7 +415,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: List.generate(
                 widget.thumbnails.isEmpty
-                    ? timelineThumbnailCount
+                    ? thumbnailCount
                     : widget.thumbnails.length,
                 (index) => _frame(index, theme),
               ),

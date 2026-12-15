@@ -154,6 +154,22 @@ void main() {
     expect(stderr.hasListener, isFalse);
   });
 
+  test(
+    'timeline JPEGs keep the display aspect ratio without padding',
+    () async {
+      late String filter;
+      final engine = _engine((arguments) {
+        filter = arguments[arguments.indexOf('-vf') + 1];
+        return _Process(stdout: const [0xFF, 0xD8, 0xFF, 0xD9]);
+      });
+
+      await engine.thumbnail('clip.mp4');
+      expect(filter, contains('force_original_aspect_ratio=decrease'));
+      expect(filter, contains('reset_sar=1'));
+      expect(filter, isNot(contains('pad=')));
+    },
+  );
+
   test('frames of AV1 sources are read on the GPU first', () async {
     final invocations = <List<String>>[];
     final engine = VideoEngine.withTools(

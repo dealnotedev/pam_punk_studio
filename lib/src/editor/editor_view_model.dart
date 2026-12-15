@@ -65,7 +65,8 @@ final class EditorViewModel {
   EditorViewModel({
     required this._playback,
     required this._probe,
-    required this._loadThumbnails,
+    required this._readThumbnail,
+    this._readThumbnailBatch,
     this._isBlocked,
   }) {
     _positions = _playback.positions.listen(_stopAtOutPoint);
@@ -77,13 +78,18 @@ final class EditorViewModel {
 
   final EditorPlayback _playback;
   final Future<VideoInfo> Function(String path) _probe;
-  final Future<void> Function(
-    VideoInfo video, {
-    required ThumbnailCancellation cancellation,
-    required List<Uint8List?> previousFrames,
-    required void Function(List<Uint8List?>) onFrames,
-  })
-  _loadThumbnails;
+  final Future<Uint8List?> Function(
+    VideoInfo video,
+    Duration position,
+    ThumbnailCancellation cancellation,
+  )
+  _readThumbnail;
+  final Stream<Uint8List> Function(
+    VideoInfo video,
+    List<Duration> positions,
+    ThumbnailCancellation cancellation,
+  )?
+  _readThumbnailBatch;
   final bool Function()? _isBlocked;
   final _state = ObservableValue(current: const EditorState());
   late final StreamSubscription<Duration> _positions;
@@ -94,6 +100,8 @@ final class EditorViewModel {
   String? _selectedPath;
   Object? _error;
   Object? _previewError;
+  TimelineThumbnails? _thumbnails;
+  int _thumbnailCount = 0;
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
@@ -144,7 +152,6 @@ final class EditorViewModel {
       if (_disposed) return;
       _replaceClip(video);
       _publish();
-      _startFrameLoad(video);
       try {
         await _playback.openVideo(video);
       } catch (error) {
@@ -164,6 +171,9 @@ final class EditorViewModel {
     if (_disposed) return;
     _loading = false;
     _openingPath = null;
+    if (_video != null && _thumbnailCount != _frames.length) {
+      _startFrameLoad(_video!);
+    }
     _publish();
   }
 
@@ -269,6 +279,8 @@ final class EditorViewModel {
     _selectedPath = video?.path;
     _error = null;
     _previewError = null;
+    _thumbnails = video == null ? null : TimelineThumbnails(video.duration);
+    _thumbnailCount = 0;
     _frames = const [];
     _start = Duration.zero;
     _end = video?.duration ?? Duration.zero;
@@ -277,7 +289,15 @@ final class EditorViewModel {
     _previewEnd = null;
   }
 
+  void setThumbnailCount(int count) {
+    final video = _video;
+    if (_disposed || video == null || count == _thumbnailCount) return;
+    _thumbnailCount = count;
+    if (!_loading) _startFrameLoad(video);
+  }
+
   void _startFrameLoad(VideoInfo video) {
+    _cancelFrameLoad();
     final cancellation = _frameCancellation = ThumbnailCancellation();
     final load = _loadFrames(video, cancellation);
     _frameLoads[load] = _sourceKey(video.path);
@@ -303,13 +323,17 @@ final class EditorViewModel {
     ThumbnailCancellation cancellation,
   ) async {
     try {
-      await _loadThumbnails(
-        video,
+      await _thumbnails!.load(
+        count: _thumbnailCount,
         cancellation: cancellation,
-        previousFrames: _frames,
+        readBatch: _readThumbnailBatch == null
+            ? null
+            : (positions) =>
+                  _readThumbnailBatch(video, positions, cancellation),
+        readFrame: (position) => _readThumbnail(video, position, cancellation),
         onFrames: (frames) {
           if (cancellation.isCancelled) return;
-          _frames = List.unmodifiable(frames);
+          _frames = frames;
           _publish();
         },
       );

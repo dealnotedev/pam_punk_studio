@@ -5,6 +5,82 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 
 void main() {
+  testWidgets('thumbnail density follows the settled width of the track', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(3200, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final timeline = _TimelineFixture();
+    final counts = <int>[];
+    Future<void> resize(double width) => timeline.mount(
+      tester,
+      width: width + 2 * ClipTimeline.trackInset,
+      onThumbnailCountChanged: counts.add,
+    );
+
+    await resize(1024);
+    expect(counts, [16]);
+    await resize(1280);
+    await tester.pump(const Duration(milliseconds: 100));
+    await resize(1536);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(counts, [16]);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(counts, [16, 24]);
+
+    await resize(1540);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(counts, [16, 24]);
+    await resize(3000);
+    await tester.pump(const Duration(milliseconds: 300));
+    await resize(400);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(counts, [16, 24, 32, 8]);
+    await tester.tapAt(timeline.point(tester, const Duration(seconds: 6)));
+    expect(timeline.seeks.single, const Duration(seconds: 6));
+  });
+
+  testWidgets('portrait and square videos fit more tiles on the same track', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(3200, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final timeline = _TimelineFixture();
+    final counts = <int>[];
+    Future<void> show(int width, int height, {double track = 1024}) async {
+      await timeline.mount(
+        tester,
+        width: track + 2 * ClipTimeline.trackInset,
+        frameSize: (width: width, height: height),
+        onThumbnailCountChanged: counts.add,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+
+    await show(1920, 1080);
+    await show(1080, 1080);
+    await show(720, 960);
+    await show(1080, 1920);
+    expect(counts, [16, 20, 27, 36]);
+    await tester.tapAt(timeline.point(tester, const Duration(seconds: 6)));
+    expect(timeline.seeks.single, const Duration(seconds: 6));
+    await show(1080, 1920, track: 1536);
+    await show(1080, 1920, track: 3000);
+    expect(counts.skip(4), [54, 64]);
+  });
+
+  testWidgets('low frame rates limit the tile count to available frames', (
+    tester,
+  ) async {
+    final counts = <int>[];
+    await _TimelineFixture().mount(
+      tester,
+      frameRate: 0.5,
+      onThumbnailCountChanged: counts.add,
+    );
+    expect(counts, [6]);
+  });
+
   testWidgets('clicking a trim handle only seeks to its marker', (
     tester,
   ) async {
@@ -147,6 +223,10 @@ class _TimelineFixture {
   Future<void> mount(
     WidgetTester tester, {
     bool enabled = true,
+    double width = 400,
+    ({int width, int height})? frameSize,
+    double? frameRate,
+    ValueChanged<int>? onThumbnailCountChanged,
     Duration minimumRange = Duration.zero,
   }) {
     return tester.pumpWidget(
@@ -159,9 +239,12 @@ class _TimelineFixture {
         home: Scaffold(
           body: Center(
             child: SizedBox(
-              width: 400,
+              width: width,
               child: ClipTimeline(
                 duration: duration,
+                frameSize: frameSize,
+                frameRate: frameRate,
+                onThumbnailCountChanged: onThumbnailCountChanged,
                 start: start,
                 end: end,
                 position: Duration.zero,

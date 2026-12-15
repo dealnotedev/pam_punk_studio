@@ -12,6 +12,7 @@ import '../text/caption.dart';
 import 'frame_decoder.dart';
 import 'live_audio.dart';
 import 'playback_clock.dart';
+import 'preview_image.dart';
 import 'preview_texture.dart';
 import 'time_map.dart';
 
@@ -353,18 +354,6 @@ final class TimePreview {
     _pendingDraw = _draw(_decoder!, target, _revision);
   }
 
-  Future<ui.Image> _image(PreviewFormat format, Uint8List bytes) {
-    final ready = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      bytes,
-      format.width,
-      format.height,
-      ui.PixelFormat.bgra8888,
-      ready.complete,
-    );
-    return ready.future;
-  }
-
   Future<void> _draw(
     FrameDecoder decoder,
     ({int index, bool reverse}) target,
@@ -408,10 +397,7 @@ final class TimePreview {
         );
         if (stale()) return;
       }
-      final next = await _image(
-        decoder.format,
-        frame.pixels!.materialize().asUint8List(),
-      );
+      final next = await previewImage(decoder.format, frame.pixels!);
       if (stale()) {
         next.dispose();
         return;
@@ -469,18 +455,13 @@ final class TimePreview {
         final format = decoder.format;
         final data = await decoder.frame(_displayed, reverse: false);
         if (_disposed || generation != _revision) return null;
-        frame = await _image(format, data.materialize().asUint8List());
+        frame = await previewImage(format, data);
       } finally {
         _drawing = false;
         if (active && (_first || _target?.index != _displayed)) _request();
       }
     }
-    try {
-      final bytes = await frame.toByteData(format: ui.ImageByteFormat.png);
-      return bytes?.buffer.asUint8List();
-    } finally {
-      frame.dispose();
-    }
+    return encodePreviewPng(frame);
   }
 
   void hide() {

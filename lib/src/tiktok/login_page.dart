@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-import '../media/timeline_thumbnails.dart';
+const _frameCount = 8;
 
 /// The browser gets a single response before the loopback listener closes.
 enum LoginPage {
@@ -61,7 +61,7 @@ enum LoginPage {
     <div class="timeline" aria-hidden="true">
       <div class="times"><span>00:00</span><span>00:15</span><span>00:30</span></div>
       <div class="track">
-        <div class="frames">${'<i></i>' * timelineThumbnailCount}</div>
+        <div class="frames">${'<i></i>' * _frameCount}</div>
         <div class="trim"></div>
         <div class="playhead"></div>
       </div>
@@ -76,7 +76,7 @@ enum LoginPage {
 }
 
 final _frameOffsets = List.generate(
-  timelineThumbnailCount,
+  _frameCount,
   (i) => '.frames i:nth-child(${i + 1}) { --n: $i }',
 ).join('\n');
 

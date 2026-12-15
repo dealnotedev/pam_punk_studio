@@ -36,7 +36,6 @@ import '../gallery/highlights_gallery_controller.dart';
 import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
 import '../gallery/missing_clips_controller.dart';
-import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_image_clipboard.dart';
 import '../platform/windows/windows_recycle_bin.dart';
@@ -81,6 +80,7 @@ import 'text/caption_overlay.dart';
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
+import 'timeline_frame_reader.dart';
 import 'timeline_header.dart';
 import 'timeline_position.dart';
 import 'timeline_timecodes.dart';
@@ -260,27 +260,19 @@ class _ClipEditorState extends State<ClipEditor> {
         if (!mounted) throw StateError('The editor is closed.');
         return engine.probe(path);
       },
-      loadThumbnails:
-          (
-            video, {
-            required cancellation,
-            required previousFrames,
-            required onFrames,
-          }) async {
-            final engine = await _loadEngine();
-            await loadTimelineThumbnails(
-              video.duration,
-              cancellation: cancellation,
-              previousFrames: previousFrames,
-              readFrame: (position) => engine.thumbnail(
-                video.path,
-                position: position,
-                codec: video.videoCodec,
-                cancellation: cancellation,
-              ),
-              onFrames: onFrames,
-            );
-          },
+      readThumbnailBatch: (video, positions, cancellation) =>
+          readTimelineFrames(
+            video,
+            positions,
+            cancellation,
+            ffmpeg: _engine!.ffmpegPath,
+          ),
+      readThumbnail: (video, position, cancellation) => _engine!.thumbnail(
+        video.path,
+        position: position,
+        codec: video.videoCodec,
+        cancellation: cancellation,
+      ),
       isBlocked: () => _exporting || _exiting,
     );
     _editorUpdates = _viewModel.state.changes.listen((_) {
@@ -2426,14 +2418,16 @@ class _ClipEditorState extends State<ClipEditor> {
   ClipTimeline _filmstrip(VideoInfo video, Duration position) {
     final state = _viewModel.state.current;
     return ClipTimeline(
-      key: ValueKey(video.path),
+      key: ObjectKey(video),
       duration: video.duration,
+      frameSize: video.frameSize,
       frameRate: video.averageFrameRate,
       minimumRange: state.minimumClip,
       start: state.start,
       end: state.end,
       position: position,
       thumbnails: state.frames,
+      onThumbnailCountChanged: _viewModel.setThumbnailCount,
       enabled: _canEdit,
       onStart: _trimStart,
       onEnd: _trimEnd,

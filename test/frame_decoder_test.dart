@@ -11,6 +11,8 @@ import 'package:pam_punk_studio/src/editor/time/frame_decoder.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/time/time_preview.dart';
+import 'package:pam_punk_studio/src/editor/timeline_frame_reader.dart';
+import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 // Use the full FFmpeg only to author the fixture. Read it through the same
@@ -121,6 +123,44 @@ void _cases() {
       codec.dispose();
     }
   }
+
+  test('timeline PNGs keep frame order and orientation across seeks', () async {
+    final copy = await File(source.path).copy('${work.path}/timeline.mp4');
+    final video = await engine.probe(copy.path);
+    final frames = readTimelineFrames(
+      video,
+      const [
+        Duration(milliseconds: 250),
+        Duration(milliseconds: 750),
+        Duration(milliseconds: 4250),
+        Duration(milliseconds: 6250),
+        Duration(milliseconds: 1250),
+      ],
+      ThumbnailCancellation(),
+      ffmpeg: _ffmpeg,
+    );
+    final numbers = <int>[];
+    await for (final png in frames) {
+      expect(ByteData.sublistView(png).getUint32(0), 0x89504E47);
+      final codec = await ui.instantiateImageCodec(png);
+      final image = (await codec.getNextFrame()).image;
+      try {
+        expect((image.width, image.height), (160, 96));
+        final pixels = (await image.toByteData())!;
+        numbers.add(_stripeNumber(pixels));
+        final corner = 4 * (8 * image.width + 8);
+        expect(pixels.getUint8(corner), greaterThan(200));
+        expect(pixels.getUint8(corner + 1), lessThan(40));
+        expect(pixels.getUint8(corner + 2), lessThan(40));
+        expect(pixels.getUint8(corner + 3), 255);
+      } finally {
+        image.dispose();
+        codec.dispose();
+      }
+    }
+    expect(numbers, [7, 22, 127, 187, 37]);
+    await copy.delete();
+  });
 
   test(
     'source, time edit and paused source share the right frame and layers',

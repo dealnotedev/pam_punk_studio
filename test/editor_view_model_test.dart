@@ -368,42 +368,73 @@ void main() {
   test(
     'timeline thumbnails publish immutable snapshots as slots fill',
     () async {
-      final thumbnails = _ThumbnailLoader();
-      final model = _editor(_FakePlayback(), loadThumbnails: thumbnails.load);
+      final thumbnails = _ThumbnailReader();
+      final model = _editor(_FakePlayback(), thumbnails: thumbnails);
       await model.loadClip('clip.mp4');
+      expect(thumbnails.reads, isEmpty);
+      model.setThumbnailCount(8);
 
-      final load = thumbnails.loads.single;
       final first = Uint8List.fromList([1]);
-      final last = Uint8List.fromList([2]);
-      final slots = List<Uint8List?>.filled(8, null)..first = first;
-      load.publish(slots);
+      final third = Uint8List.fromList([3]);
+      await thumbnails.reads.single.complete(first);
       final partial = model.state.current.frames;
 
       expect(partial, [first, null, null, null, null, null, null, null]);
       expect(() => partial[0] = null, throwsUnsupportedError);
-      slots.last = last;
-      expect(partial.last, isNull);
+      await thumbnails.reads.last.complete(null);
+      await thumbnails.reads.last.complete(third);
+      expect(model.state.current.frames.take(3), [first, null, third]);
+      expect(partial.skip(1), everyElement(isNull));
+    },
+  );
 
-      load.publish(slots);
-      expect(model.state.current.frames.last, same(last));
-      expect(partial.last, isNull);
-      load.finish();
+  test(
+    'resizing reuses cached thumbnails and ignores obsolete reads',
+    () async {
+      final thumbnails = _ThumbnailReader();
+      final model = _editor(_FakePlayback(), thumbnails: thumbnails);
+      await model.loadClip('clip.mp4');
+      model.setThumbnailCount(8);
+      final first = Uint8List.fromList([1]);
+      await thumbnails.reads.single.complete(first);
+      final pending = thumbnails.reads.last;
+
+      model.setThumbnailCount(8);
+      expect(thumbnails.reads, hasLength(2));
+      expect(pending.cancellation.isCancelled, isFalse);
+
+      model.setThumbnailCount(16);
+      expect(pending.cancellation.isCancelled, isTrue);
+      final stale = Uint8List.fromList([2]);
+      await pending.complete(stale);
+      expect(model.state.current.frames.whereType<Uint8List>(), [first]);
+      expect(thumbnails.reads, hasLength(3));
+      final next = thumbnails.reads.last;
+      expect(next.cancellation.isCancelled, isFalse);
+      expect(next.position, isNot(thumbnails.reads.first.position));
+      final current = Uint8List.fromList([3]);
+      await next.complete(current);
+      final frames = model.state.current.frames;
+      expect(frames, hasLength(16));
+      expect(frames.take(2), [current, first]);
+      expect(frames, isNot(contains(stale)));
     },
   );
 
   test(
     'switching clips cancels thumbnails before the new probe finishes',
     () async {
-      final thumbnails = _ThumbnailLoader();
+      final thumbnails = _ThumbnailReader();
       final probe = Completer<VideoInfo>();
       final model = _editor(
         _FakePlayback(),
         probe: (path) =>
             path == 'first.mp4' ? Future.value(_video(path)) : probe.future,
-        loadThumbnails: thumbnails.load,
+        thumbnails: thumbnails,
       );
       await model.loadClip('first.mp4');
-      final first = thumbnails.loads.single;
+      model.setThumbnailCount(8);
+      final first = thumbnails.reads.single;
       expect(first.cancellation.isCancelled, isFalse);
 
       final opening = model.loadClip('second.mp4');
@@ -411,62 +442,108 @@ void main() {
       await first.cancellation.whenCancelled;
       expect(probe.isCompleted, isFalse);
       final stale = Uint8List.fromList([1]);
-      first.publish(List<Uint8List?>.filled(8, null)..first = stale);
+      await first.complete(stale);
       expect(model.state.current.frames, isNot(contains(stale)));
-      first.finish();
 
       probe.complete(_video('second.mp4'));
       await opening;
-      final second = thumbnails.loads.last;
+      expect(thumbnails.reads, hasLength(1));
+      model.setThumbnailCount(8);
+      final second = thumbnails.reads.last;
       final current = Uint8List.fromList([2]);
-      second.publish(List<Uint8List?>.filled(8, null)..first = current);
+      await second.complete(current);
       expect(second.path, 'second.mp4');
       expect(second.cancellation.isCancelled, isFalse);
       expect(model.state.current.video?.path, 'second.mp4');
       expect(model.state.current.frames.first, same(current));
-      second.finish();
     },
   );
 
   test('a failed switch resumes thumbnails with the existing slots', () async {
-    final thumbnails = _ThumbnailLoader();
+    final thumbnails = _ThumbnailReader();
     final failure = StateError('Clip cannot be opened');
     final model = _editor(
       _FakePlayback(),
       probe: (path) async => path == 'clip.mp4' ? _video(path) : throw failure,
-      loadThumbnails: thumbnails.load,
+      thumbnails: thumbnails,
     );
     await model.loadClip('clip.mp4');
-    final first = thumbnails.loads.single;
+    model.setThumbnailCount(8);
     final frame = Uint8List.fromList([1]);
-    final slots = List<Uint8List?>.filled(8, null)..first = frame;
-    first.publish(slots);
+    await thumbnails.reads.single.complete(frame);
+    final pending = thumbnails.reads.last;
 
     final opening = model.loadClip('unavailable.mp4');
-    expect(first.cancellation.isCancelled, isTrue);
-    first.finish();
+    expect(pending.cancellation.isCancelled, isTrue);
+    await pending.complete(null);
     await opening;
-    await pumpEventQueue();
 
     expect(model.state.current.error, same(failure));
     expect(model.state.current.video?.path, 'clip.mp4');
-    expect(model.state.current.frames, slots);
-    expect(thumbnails.loads, hasLength(2));
-    final resumed = thumbnails.loads.last;
+    expect(model.state.current.frames.first, same(frame));
+    expect(thumbnails.reads, hasLength(3));
+    final resumed = thumbnails.reads.last;
     expect(resumed.path, 'clip.mp4');
     expect(resumed.cancellation.isCancelled, isFalse);
-    expect(resumed.previousFrames, slots);
-    resumed.finish();
+    expect(resumed.position, pending.position);
+    final second = Uint8List.fromList([2]);
+    await resumed.complete(second);
+    expect(model.state.current.frames.take(2), [frame, second]);
   });
+
+  test(
+    'recycling waits for a cancelled thumbnail batch to close its decoder',
+    () async {
+      final playback = _FakePlayback();
+      final opened = Completer<void>();
+      final closing = Completer<void>();
+      final release = Completer<void>();
+      final fallback = <Duration>[];
+      final model = EditorViewModel(
+        playback: playback,
+        probe: (path) async => _video(path),
+        readThumbnailBatch: (video, positions, cancellation) async* {
+          yield Uint8List.fromList([1]);
+          opened.complete();
+          await cancellation.whenCancelled;
+          closing.complete();
+          await release.future;
+        },
+        readThumbnail: (_, position, _) async {
+          fallback.add(position);
+          return null;
+        },
+      );
+      addTearDown(() async {
+        model.dispose();
+        await playback.close();
+      });
+      await model.loadClip('clip.mp4');
+      model.setThumbnailCount(16);
+      await opened.future;
+      expect(model.state.current.frames.first, [1]);
+
+      var moved = false;
+      final move = model.recycleClip('clip.mp4', () async => moved = true);
+      await closing.future;
+      await pumpEventQueue();
+      expect(moved, isFalse);
+      release.complete();
+      expect(await move, isTrue);
+      expect(moved, isTrue);
+      expect(fallback, isEmpty);
+    },
+  );
 
   test(
     'recycling the open clip waits for its playback and thumbnails',
     () async {
-      final thumbnails = _ThumbnailLoader();
+      final thumbnails = _ThumbnailReader();
       final playback = _FakePlayback();
-      final model = _editor(playback, loadThumbnails: thumbnails.load);
+      final model = _editor(playback, thumbnails: thumbnails);
       await model.loadClip('clip.mp4');
-      final frames = thumbnails.loads.single;
+      model.setThumbnailCount(8);
+      final pending = thumbnails.reads.single;
 
       var moved = false;
       final recycle = model.recycleClip('clip.mp4', () async {
@@ -474,7 +551,7 @@ void main() {
         moved = true;
       });
       await pumpEventQueue();
-      expect(frames.cancellation.isCancelled, isTrue);
+      expect(pending.cancellation.isCancelled, isTrue);
       expect(moved, isFalse);
       expect(model.state.current.loading, isTrue);
       expect(model.state.current.video?.path, 'clip.mp4');
@@ -483,7 +560,7 @@ void main() {
         isFalse,
       );
 
-      frames.finish();
+      await pending.complete(null);
       expect(await recycle, isTrue);
       expect(moved, isTrue);
       expect(model.state.current.video, isNull);
@@ -589,13 +666,13 @@ void main() {
 
   test('a failed recycle restores playback and resumes thumbnails', () async {
     final playback = _FakePlayback();
-    final thumbnails = _ThumbnailLoader();
-    final model = _editor(playback, loadThumbnails: thumbnails.load);
+    final thumbnails = _ThumbnailReader();
+    final model = _editor(playback, thumbnails: thumbnails);
     await model.loadClip('clip.mp4');
-    final frames = thumbnails.loads.single;
+    model.setThumbnailCount(8);
     final frame = Uint8List.fromList([1]);
-    final slots = List<Uint8List?>.filled(8, null)..first = frame;
-    frames.publish(slots);
+    await thumbnails.reads.single.complete(frame);
+    final pending = thumbnails.reads.last;
     const start = Duration(seconds: 2);
     const end = Duration(seconds: 8);
     const position = Duration(seconds: 4);
@@ -614,20 +691,21 @@ void main() {
       throwsA(same(failure)),
     );
     await pumpEventQueue();
-    expect(frames.cancellation.isCancelled, isTrue);
-    frames.finish();
+    expect(pending.cancellation.isCancelled, isTrue);
+    await pending.complete(null);
     await recycle;
 
     expect(model.state.current.video?.path, 'clip.mp4');
     expect(model.state.current.start, start);
     expect(model.state.current.end, end);
-    expect(model.state.current.frames, slots);
+    expect(model.state.current.frames.first, same(frame));
     expect(model.state.current.loading, isFalse);
     expect(playback.position, position);
     expect(playback.isPlaying, isFalse);
     expect(playback.openedPaths, ['clip.mp4', 'clip.mp4']);
-    expect(thumbnails.loads, hasLength(2));
-    expect(thumbnails.loads.last.previousFrames, slots);
+    expect(thumbnails.reads, hasLength(3));
+    expect(thumbnails.reads.last.position, pending.position);
+    expect(thumbnails.reads.last.cancellation.isCancelled, isFalse);
   });
 
   test('recycling another clip leaves the selected preview playing', () async {
@@ -656,25 +734,12 @@ EditorViewModel _editor(
   _FakePlayback playback, {
   Duration duration = const Duration(seconds: 10),
   Future<VideoInfo> Function(String path)? probe,
-  Future<void> Function(
-    VideoInfo video, {
-    required ThumbnailCancellation cancellation,
-    required List<Uint8List?> previousFrames,
-    required void Function(List<Uint8List?>) onFrames,
-  })?
-  loadThumbnails,
+  _ThumbnailReader? thumbnails,
 }) {
   final model = EditorViewModel(
     playback: playback,
     probe: probe ?? (path) async => _video(path, duration: duration),
-    loadThumbnails:
-        loadThumbnails ??
-        (
-          _, {
-          required cancellation,
-          required previousFrames,
-          required onFrames,
-        }) async {},
+    readThumbnail: thumbnails?.read ?? (_, _, _) async => null,
   );
   addTearDown(() async {
     model.dispose();
@@ -688,50 +753,39 @@ VideoInfo _video(
   Duration duration = const Duration(seconds: 10),
 }) => VideoInfo(path: path, duration: duration, hasAudio: false);
 
-final class _ThumbnailLoader {
-  _ThumbnailLoader() {
+final class _ThumbnailReader {
+  _ThumbnailReader() {
     addTearDown(() {
-      for (final load in loads) {
-        load.finish();
+      for (final read in reads) {
+        if (!read.result.isCompleted) read.result.complete(null);
       }
     });
   }
 
-  final loads = <_ThumbnailLoad>[];
+  final reads = <_ThumbnailRead>[];
 
-  Future<void> load(
-    VideoInfo video, {
-    required ThumbnailCancellation cancellation,
-    required List<Uint8List?> previousFrames,
-    required void Function(List<Uint8List?>) onFrames,
-  }) {
-    final load = _ThumbnailLoad(
-      video.path,
-      cancellation,
-      previousFrames,
-      onFrames,
-    );
-    loads.add(load);
-    return load.finished.future;
+  Future<Uint8List?> read(
+    VideoInfo video,
+    Duration position,
+    ThumbnailCancellation cancellation,
+  ) {
+    final read = _ThumbnailRead(video.path, position, cancellation);
+    reads.add(read);
+    return read.result.future;
   }
 }
 
-final class _ThumbnailLoad {
-  _ThumbnailLoad(
-    this.path,
-    this.cancellation,
-    this.previousFrames,
-    this.publish,
-  );
+final class _ThumbnailRead {
+  _ThumbnailRead(this.path, this.position, this.cancellation);
 
   final String path;
+  final Duration position;
   final ThumbnailCancellation cancellation;
-  final List<Uint8List?> previousFrames;
-  final void Function(List<Uint8List?>) publish;
-  final finished = Completer<void>();
+  final result = Completer<Uint8List?>();
 
-  void finish() {
-    if (!finished.isCompleted) finished.complete();
+  Future<void> complete(Uint8List? frame) {
+    result.complete(frame);
+    return pumpEventQueue();
   }
 }
 
