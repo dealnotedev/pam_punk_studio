@@ -15,7 +15,6 @@ import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 const _duration = Duration(seconds: 10);
-const _width = 518.0;
 
 void main() {
   late CaptionController controller;
@@ -26,8 +25,8 @@ void main() {
     WidgetTester tester, {
     bool fields = false,
     bool enabled = true,
-    double width = _width,
-    double? expandedHeight,
+    double width = 702,
+    double height = 180,
     ValueChanged<Caption>? onSelect,
     ValueChanged<Caption>? onInspect,
     ValueChanged<int>? onCheck,
@@ -59,7 +58,7 @@ void main() {
           body: Center(
             child: SizedBox(
               width: width,
-              height: expandedHeight,
+              height: fields ? null : height,
               child: fields
                   ? ListenableBuilder(
                       listenable: controller,
@@ -77,7 +76,6 @@ void main() {
                       enabled: enabled,
                       onSeek: seeks.add,
                       onSelect: onSelect,
-                      expanded: expandedHeight != null,
                       onInspect: onInspect,
                       onCheck: onCheck,
                       soundPeaks: soundPeaks,
@@ -89,16 +87,16 @@ void main() {
     );
   }
 
-  Offset at(WidgetTester tester, double seconds) {
+  Offset at(WidgetTester tester, double seconds, {String row = 'Hello'}) {
     final box = tester.getRect(find.byType(CaptionTimeline));
-    return box.centerLeft +
-        Offset(
-          ClipTimeline.trackInset +
-              seconds *
-                  (box.width - ClipTimeline.trackInset * 2) /
-                  _duration.inSeconds,
-          0,
-        );
+    const gutter = CaptionTimeline.labelWidth;
+    const inset = ClipTimeline.trackInset;
+    final width = box.width - gutter - 2 * inset;
+    final y = tester.getCenter(find.byTooltip('Select layer · $row')).dy;
+    return Offset(
+      box.left + gutter + inset + seconds * width / _duration.inSeconds,
+      y,
+    );
   }
 
   void effect(EffectKind kind, {int from = 2, int to = 6}) {
@@ -135,7 +133,7 @@ void main() {
       final inspected = <Caption>[];
       await show(
         tester,
-        expandedHeight: 72,
+        height: 72,
         onCheck: checked.add,
         onInspect: inspected.add,
       );
@@ -181,7 +179,7 @@ void main() {
   testWidgets(
     'empty track space scrubs on the filmstrip scale without selecting or moving a layer',
     (tester) async {
-      await show(tester, expandedHeight: 72, width: 702);
+      await show(tester, height: 72);
       sound();
       final selected = controller.selected!;
       final before = controller.layers;
@@ -208,7 +206,7 @@ void main() {
   testWidgets(
     'a direct drag on another layer selects and edits only that row',
     (tester) async {
-      await show(tester, expandedHeight: 72, width: 702);
+      await show(tester, height: 72);
       final title = controller.selected!;
       effect(EffectKind.fisheye);
       final effectLayer = controller.selected!;
@@ -248,7 +246,7 @@ void main() {
   testWidgets(
     'a collapsed group moves as one interval and undo restores all offsets',
     (tester) async {
-      await show(tester, expandedHeight: 144, width: 702);
+      await show(tester, height: 144);
       final title = controller.selected!;
       controller.addPreset('Greeting', [
         title.copyWith(text: 'Hello again', end: const Duration(seconds: 3)),
@@ -288,7 +286,7 @@ void main() {
   testWidgets(
     'nonadjacent group members show the foreground order across reordering and undo',
     (tester) async {
-      await show(tester, expandedHeight: 180, width: 702);
+      await show(tester);
       final first = controller.selected!;
       sound();
       for (final title in ['Middle', 'Top']) {
@@ -315,7 +313,7 @@ void main() {
   testWidgets(
     'undo during a group drag survives pointer release and remains redoable',
     (tester) async {
-      await show(tester, expandedHeight: 144, width: 702);
+      await show(tester, height: 144);
       final title = controller.selected!;
       controller.addPreset('Intro', [
         title.copyWith(text: 'First', end: const Duration(seconds: 3)),
@@ -349,8 +347,7 @@ void main() {
     (tester) async {
       await show(
         tester,
-        expandedHeight: 72,
-        width: 702,
+        height: 72,
         soundPeaks: (_) => const [.2, 1, .3, .2, .8],
       );
       sound();
@@ -379,7 +376,7 @@ void main() {
   testWidgets('a one-frame layer near the last pixel needs only one seek', (
     tester,
   ) async {
-    await show(tester, expandedHeight: 72, width: 702);
+    await show(tester, height: 72);
     final title = controller.selected!;
     const start = Duration(microseconds: 9966667);
     controller.add(start: start, end: _duration, text: 'Flash');
@@ -403,12 +400,20 @@ void main() {
     addTiming(3, 5, kind: TimeKind.speedRamp);
     final edit = controller.selected!;
     await tester.pump();
-    expect(find.bySemanticsLabel('Time edit start'), findsOneWidget);
-    expect(find.bySemanticsLabel('Time edit end'), findsOneWidget);
-    expect(find.bySemanticsLabel('Move time edit'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Time edit start · Speed Ramp'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Time edit end · Speed Ramp'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Move time edit · Speed Ramp'),
+      findsOneWidget,
+    );
     Future<void> drag(double from, double to) async {
-      final gesture = await tester.startGesture(at(tester, from));
-      await gesture.moveTo(at(tester, to));
+      final gesture = await tester.startGesture(
+        at(tester, from, row: 'Speed Ramp'),
+      );
+      await gesture.moveTo(at(tester, to, row: 'Speed Ramp'));
       await gesture.up();
       await tester.pump();
     }
@@ -464,10 +469,10 @@ void main() {
   });
 
   testWidgets(
-    'time markers are selectable independently from coincident effects and audio',
+    'coincident time edits, effects and audio remain independently selectable',
     (tester) async {
       final chosen = <Caption>[];
-      await show(tester, width: 190.6, onSelect: chosen.add);
+      await show(tester, width: 374.6, onSelect: chosen.add);
       sound();
       effect(EffectKind.punchZoom);
       addTiming(2, 6, kind: TimeKind.slowMotion);
@@ -475,27 +480,19 @@ void main() {
       controller.update(time);
       controller.select(null);
       await tester.pump();
-      final marker = find.bySemanticsLabel(
-        'Slow Motion · 00:02.000 – 00:06.000',
+      final timing = find.bySemanticsLabel('Move time edit · Slow Motion');
+      final effectBar = find.bySemanticsLabel(
+        'Move effect interval · Punch Zoom',
       );
-      expect(marker, findsOneWidget);
-      await tester.tap(marker);
+      final soundBar = find.bySemanticsLabel('Move sound interval · Pop');
+      await tester.tap(timing);
+      await tester.tap(effectBar);
+      await tester.tap(soundBar);
       await tester.pump();
-      expect(chosen, [time]);
+      expect(chosen.first, time);
+      expect(chosen[1].effect, EffectKind.punchZoom);
+      expect(chosen[2].soundId, 'pop');
       expect(seeks, isEmpty);
-      controller.select(time.id);
-      await tester.pump();
-      expect(
-        tester.getCenter(find.bySemanticsLabel('Move time edit')).dy,
-        lessThan(
-          tester
-              .getCenter(
-                find.bySemanticsLabel('Punch Zoom · 00:02.000 – 00:06.000'),
-              )
-              .dy,
-        ),
-      );
-      expect(tester.takeException(), isNull);
       await controller.flush();
     },
   );
@@ -511,12 +508,15 @@ void main() {
         find.byKey(ValueKey(('sound-waveform', layer.id))),
         findsOneWidget,
       );
-      expect(find.bySemanticsLabel('Sound start'), findsOneWidget);
-      expect(find.bySemanticsLabel('Sound end'), findsOneWidget);
-      expect(find.bySemanticsLabel('Move sound interval'), findsOneWidget);
+      expect(find.bySemanticsLabel('Sound start · Pop'), findsOneWidget);
+      expect(find.bySemanticsLabel('Sound end · Pop'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Move sound interval · Pop'),
+        findsOneWidget,
+      );
       Future<void> drag(double a, double b) async {
-        final drag = await tester.startGesture(at(tester, a));
-        await drag.moveTo(at(tester, b));
+        final drag = await tester.startGesture(at(tester, a, row: 'Pop'));
+        await drag.moveTo(at(tester, b, row: 'Pop'));
         await drag.up();
         await tester.pump();
       }
@@ -588,42 +588,36 @@ void main() {
     },
   );
 
-  testWidgets(
-    'audio markers stay tappable underneath effects and the current layer',
-    (tester) async {
-      await show(tester, width: 190.6, soundPeaks: (_) => const [.2, .7, .4]);
-      final text = controller.selected!;
-      effect(EffectKind.punchZoom);
-      sound();
-      final pop = controller.selected!;
-      controller.select(text.id);
-      await tester.pump();
-      expect(tester.getSize(find.byType(CaptionTimeline)).height, 70);
-      expect(
-        find.bySemanticsLabel('Pop · 00:02.000 – 00:06.000'),
-        findsOneWidget,
-      );
-      final wave = find.byKey(ValueKey(('sound-waveform', pop.id)));
-      expect(wave, findsOneWidget);
-      await tester.tap(wave);
-      await tester.pump();
-      expect(controller.selected, pop);
-      expect(seeks.single, pop.start);
-      sound(id: 'bell');
-      controller.select(null);
-      await tester.pump();
-      await tester.tapAt(at(tester, 4) + const Offset(0, 10));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('1. Pop'), findsOneWidget);
-      await tester.tap(find.textContaining('2. Bell'));
-      await tester.pumpAndSettle();
-      expect(controller.selected!.soundId, 'bell');
-      expect(tester.takeException(), isNull);
-      await controller.flush();
-    },
-  );
+  testWidgets('overlapping audio cues have separate selectable waveforms', (
+    tester,
+  ) async {
+    await show(tester, width: 374.6, soundPeaks: (_) => const [.2, .7, .4]);
+    final text = controller.selected!;
+    effect(EffectKind.punchZoom);
+    sound();
+    final pop = controller.selected!;
+    controller.select(text.id);
+    await tester.pump();
+    final wave = find.byKey(ValueKey(('sound-waveform', pop.id)));
+    expect(wave, findsOneWidget);
+    await tester.tap(wave);
+    await tester.pump();
+    expect(controller.selected, pop);
+    expect(seeks.single, pop.start);
+    sound(id: 'bell');
+    final bell = controller.selected!;
+    controller.select(null);
+    await tester.pump();
+    final bellWave = find.byKey(ValueKey(('sound-waveform', bell.id)));
+    expect(tester.getCenter(bellWave).dy, isNot(tester.getCenter(wave).dy));
+    await tester.tap(bellWave);
+    await tester.pump();
+    expect(controller.selected, bell);
+    expect(seeks.last, bell.start);
+    await controller.flush();
+  });
 
-  testWidgets('effect markers select a layer even after closing the drawer', (
+  testWidgets('selecting an effect bar activates its timing controls', (
     tester,
   ) async {
     await show(tester);
@@ -631,16 +625,18 @@ void main() {
     final layer = controller.selected!;
     controller.select(null);
     await tester.pump();
-    expect(tester.getSize(find.byType(CaptionTimeline)).height, 20);
-    await tester.tapAt(at(tester, 3));
+    await tester.tapAt(at(tester, 3, row: 'Fisheye'));
     await tester.pump();
     expect(controller.selected, layer);
     expect(seeks.single, layer.start);
-    expect(find.bySemanticsLabel('Effect start'), findsOneWidget);
-    expect(find.bySemanticsLabel('Move effect interval'), findsOneWidget);
-    expect(find.bySemanticsLabel('Effect end'), findsOneWidget);
-    final drag = await tester.startGesture(at(tester, 6));
-    await drag.moveTo(at(tester, 7));
+    expect(find.bySemanticsLabel('Effect start · Fisheye'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Move effect interval · Fisheye'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Effect end · Fisheye'), findsOneWidget);
+    final drag = await tester.startGesture(at(tester, 6, row: 'Fisheye'));
+    await drag.moveTo(at(tester, 7, row: 'Fisheye'));
     await drag.up();
     await tester.pump();
     expect(controller.selected!.end, const Duration(seconds: 7));
@@ -650,40 +646,14 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('coincident effects are each selectable in the marker menu', (
-    tester,
-  ) async {
-    final picked = <Caption>[];
-    await show(tester, onSelect: picked.add);
-    effect(EffectKind.punchZoom);
-    effect(EffectKind.shake, from: 3, to: 4);
-    final shake = controller.selected!;
-    effect(EffectKind.comicBook, from: 7, to: 9);
-    final comic = controller.selected!;
-    controller.select(null);
-    await tester.pumpAndSettle();
-    await tester.tapAt(at(tester, 8));
-    await tester.pumpAndSettle();
-    expect(picked.single, comic);
-    await tester.tapAt(at(tester, 3));
-    await tester.pumpAndSettle();
-    final item = find.textContaining('2. Shake');
-    expect(item, findsOneWidget);
-    await tester.tap(item);
-    await tester.pumpAndSettle();
-    expect(picked, [comic, shake]);
-    expect(seeks, isEmpty);
-    await controller.flush();
-  });
-
-  testWidgets('disabled effect markers cannot change the active selection', (
+  testWidgets('disabled effect bars cannot change the active selection', (
     tester,
   ) async {
     await show(tester, enabled: false);
     effect(EffectKind.negative);
     controller.select(null);
     await tester.pump();
-    await tester.tapAt(at(tester, 4));
+    await tester.tapAt(at(tester, 4, row: 'Negative'));
     await tester.pump();
     expect(controller.selected, isNull);
     expect(seeks, isEmpty);
@@ -693,17 +663,17 @@ void main() {
   testWidgets('a one-frame flash stays reachable near the last pixel', (
     tester,
   ) async {
-    await show(tester, width: 190.6);
+    await show(tester, width: 374.6);
     const start = Duration(microseconds: 9966667);
     controller.add(start: start, end: _duration, effect: EffectKind.whiteFlash);
     final flash = controller.selected!;
     controller.select(null);
     await tester.pump();
     expect(
-      find.bySemanticsLabel('White Flash · 00:09.966 – 00:10.000'),
+      find.bySemanticsLabel('Move effect interval · White Flash'),
       findsOneWidget,
     );
-    await tester.tapAt(at(tester, 9.99));
+    await tester.tapAt(at(tester, 9.99, row: 'White Flash'));
     await tester.pump();
     expect(controller.selected, flash);
     expect(seeks.single, start);
@@ -799,13 +769,16 @@ void main() {
     },
   );
 
-  testWidgets('arrow keys nudge the focused marker, then autosave once', (
+  testWidgets('arrow keys nudge the focused handle, then autosave once', (
     tester,
   ) async {
     await show(tester);
-    expect(find.bySemanticsLabel('Text start'), findsOneWidget);
-    expect(find.bySemanticsLabel('Text end'), findsOneWidget);
-    expect(find.bySemanticsLabel('Move text interval'), findsOneWidget);
+    expect(find.bySemanticsLabel('Text start · Hello'), findsOneWidget);
+    expect(find.bySemanticsLabel('Text end · Hello'), findsOneWidget);
+    expect(find.bySemanticsLabel('Move text interval · Hello'), findsOneWidget);
+    // Tab through the layer selector to the start handle.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -823,7 +796,7 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('disabled and unselected layers cannot be dragged', (
+  testWidgets('disabled layers stay visible and cannot be dragged', (
     tester,
   ) async {
     await show(tester, enabled: false);
@@ -832,14 +805,17 @@ void main() {
     expect(controller.selected!.start, const Duration(seconds: 2));
     controller.select(null);
     await tester.pump();
-    expect(tester.getSize(find.byType(CaptionTimeline)).height, 0);
+    expect(find.text('Hello'), findsOneWidget);
+    await tester.dragFrom(at(tester, 3), const Offset(50, 0));
+    expect(controller.selected, isNull);
+    expect(seeks, isEmpty);
     await controller.flush();
   });
 
   testWidgets(
     'a subpixel interval stays movable at a fractional window width',
     (tester) async {
-      await show(tester, width: 190.6);
+      await show(tester, width: 374.6);
       const tiny = Duration(milliseconds: 34);
       final layer = controller.selected!;
       controller.update(layer.copyWith(end: layer.start + tiny));

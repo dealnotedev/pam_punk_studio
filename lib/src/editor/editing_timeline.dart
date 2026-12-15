@@ -123,7 +123,6 @@ class _EditingTimelineState extends State<EditingTimeline> {
                         ),
                       )
                     : CaptionTimeline(
-                        expanded: true,
                         controller: _controller,
                         duration: _clip.duration,
                         position: _clip.position,

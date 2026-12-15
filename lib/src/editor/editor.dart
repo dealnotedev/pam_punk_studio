@@ -76,7 +76,6 @@ import 'text/caption_controller.dart';
 import 'text/caption_drawer.dart';
 import 'text/caption_export.dart';
 import 'text/caption_overlay.dart';
-import 'text/caption_timeline.dart';
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
@@ -2095,7 +2094,7 @@ class _ClipEditorState extends State<ClipEditor> {
               position: _textPosition(snapshot.data ?? Duration.zero),
               canvasSize: size,
               selectedId: _captions.selected?.id,
-              editing: _canEdit && !playing && !_exportOpen && !_player.edited,
+              editing: _editing && _canEdit && !playing && !_player.edited,
               onSelect: _captions.select,
               onChanged: (layer) {
                 // Undo can end the gesture before the pointer is released.
@@ -2494,6 +2493,7 @@ class _ClipEditorState extends State<ClipEditor> {
           builder: (context, _) => TimelineHeader(
             onEdit: _canEdit ? _enterEditing : null,
             loading: _captions.loading,
+            layerCount: _captions.layers.length,
             trimControls: _trimControls(position),
             position: state.previewError == null
                 ? null
@@ -2537,16 +2537,6 @@ class _ClipEditorState extends State<ClipEditor> {
           ),
         ),
         _filmstrip(video, position),
-        CaptionTimeline(
-          controller: _captions,
-          soundPeaks: _peaks,
-          onSelect: _inspectLayer,
-          duration: video.duration,
-          position: position,
-          frameRate: video.averageFrameRate,
-          enabled: _canEdit,
-          onSeek: _seekLayer,
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(9, 12, 9, 0),
           child: _timecodes(video, position),

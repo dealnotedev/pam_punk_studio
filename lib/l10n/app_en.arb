@@ -1,6 +1,7 @@
 {
   "@@locale": "en",
   "editVideo": "Edit video",
+  "editLayersHint": "Open the video editor to see and edit all layers",
   "editDone": "Done",
   "editExit": "Finish editing (Esc)",
   "editAdd": "Add layer",
@@ -67,7 +68,6 @@
   "funNoLayers": "Add layers to the timeline to make your own preset.",
   "funSelectAll": "Select all",
   "funSelectNone": "Clear selection",
-  "soundTimingChoose": "Select a sound",
   "soundMissing": "A sound is missing. Import the same file again to restore it.",
   "soundLibraryFailed": "Could not open the sound library.",
   "soundImportFailed": "Could not read this MP3 or WAV file.",

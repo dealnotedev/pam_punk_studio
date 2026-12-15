@@ -9,7 +9,7 @@ Choose **Effects** in the editor. Hover over a tile to see its motion on a minia
 | Light | White Flash, Black Flash, Neon Glow, Black & White, Negative, Dramatic Red |
 | Fun | Fisheye, Spin, Screen Flip, Comic Book, Earthquake |
 
-Drag a strip or either edge for rough timing. Use the start and end fields or the focused handle's arrow keys for precision. The duration buttons set the interval to 0.25, 0.5, 1 or 2 seconds when the recording has room. Overlapping markers open a menu. Select an effect to duplicate, delete, adjust its strength or reset its settings. Punch Zoom, Smooth Zoom, Impact and Fisheye also have horizontal and vertical focus controls. White Flash and Black Flash fade once per interval.
+Drag a strip or either edge for rough timing. Use the start and end fields or the focused handle's arrow keys for precision. The duration buttons set the interval to 0.25, 0.5, 1 or 2 seconds when the recording has room. Each effect has its own row, even when effects overlap. Click the pencil on a row to duplicate or delete the effect, adjust its strength or reset its settings. Punch Zoom, Smooth Zoom, Impact and Fisheye also have horizontal and vertical focus controls. White Flash and Black Flash fade once per interval.
 
 Effects change the picture without moving the audio or changing the clip length. Text and stickers stay readable over camera motion and color adjustments. The layer list, history and autosave are shared with Text and Stickers. Projects with effects use version 3.
 

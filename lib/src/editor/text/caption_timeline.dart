@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../app/ui/menu.dart';
 import '../../app/ui/punk_toggle.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
@@ -169,9 +168,9 @@ class CaptionTimes extends StatelessWidget {
 
 enum _Part { start, span, end, group }
 
-/// A timing strip or a scrollable layer stack sharing the filmstrip's scale.
+/// A scrollable layer stack sharing the filmstrip's source-time scale.
 class CaptionTimeline extends StatefulWidget {
-  /// In expanded mode the filmstrip must start at the same horizontal offset.
+  /// The filmstrip must start at the same horizontal offset as the layer bars.
   static const labelWidth = 184.0;
   static const rowHeight = 36.0;
 
@@ -185,7 +184,6 @@ class CaptionTimeline extends StatefulWidget {
     required this.onSeek,
     this.onSelect,
     this.soundPeaks,
-    this.expanded = false,
     this.checked = const {},
     this.onCheck,
     this.onInspect,
@@ -199,7 +197,6 @@ class CaptionTimeline extends StatefulWidget {
   final ValueChanged<Duration> onSeek;
   final ValueChanged<Caption>? onSelect;
   final List<double>? Function(String soundId)? soundPeaks;
-  final bool expanded;
   final Set<int> checked;
   final ValueChanged<int>? onCheck;
   final ValueChanged<Caption>? onInspect;
@@ -305,63 +302,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     listenable: widget.controller,
     builder: (context, _) {
       if (widget.duration <= Duration.zero) return const SizedBox.shrink();
-      if (widget.expanded) {
-        return _LayerTracks(
-          timeline: widget,
-          onSelect: _selectMarker,
-          track: _track,
-        );
-      }
-      final layer = widget.controller.selected;
-      final times = widget.controller.layers
-          .where((item) => item.isTime && item.id != layer?.id)
-          .toList();
-      final effects = widget.controller.layers
-          .where((item) => item.isEffect && item.id != layer?.id)
-          .toList();
-      final sounds = widget.controller.layers
-          .where((item) => item.isSound && item.id != layer?.id)
-          .toList();
-      if (layer == null && times.isEmpty && effects.isEmpty && sounds.isEmpty) {
-        return const SizedBox.shrink();
-      }
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          const inset = ClipTimeline.trackInset;
-          final width = math.max(1.0, constraints.maxWidth - 2 * inset);
-          double x(Duration t) =>
-              inset +
-              width *
-                  (t.inMicroseconds / widget.duration.inMicroseconds).clamp(
-                    0.0,
-                    1.0,
-                  );
-          return Stack(
-            children: [
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (times.isNotEmpty) _markers(times, x, width),
-                  if (layer != null && layer.isTime)
-                    _track(_TrackRow(layer), x, width),
-                  if (effects.isNotEmpty) _markers(effects, x, width),
-                  if (layer != null && !layer.isTime)
-                    _track(_TrackRow(layer), x, width),
-                  if (sounds.isNotEmpty) _markers(sounds, x, width),
-                ],
-              ),
-              Positioned(
-                left: x(widget.position) - 1,
-                width: 2,
-                top: 0,
-                bottom: 0,
-                child: IgnorePointer(
-                  child: ColoredBox(color: Theme.of(context).textColorPrimary),
-                ),
-              ),
-            ],
-          );
-        },
+      return _LayerTracks(
+        timeline: widget,
+        onSelect: _selectLayer,
+        track: _track,
       );
     },
   );
@@ -429,7 +373,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         border: Border.all(color: theme.border),
       ),
     );
-    if (!widget.expanded || !widget.enabled) return background;
+    if (!widget.enabled) return background;
     void seek(Offset point) {
       if (!mounted || !widget.enabled || _drag != null) return;
       widget.onSeek(widget.duration * (point.dx / width).clamp(0.0, 1.0));
@@ -450,7 +394,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     );
   }
 
-  void _selectMarker(Caption layer) {
+  void _selectLayer(Caption layer) {
     if (!widget.enabled || _drag != null) return;
     if (widget.onSelect case final select?) {
       select(layer);
@@ -462,139 +406,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
 
   bool _activate(_TrackRow row) {
     if (widget.controller.selected?.id == row.layer.id) return true;
-    (row.selectGroup ?? _selectMarker)(row.layer);
+    (row.selectGroup ?? _selectLayer)(row.layer);
     return widget.controller.selected?.id == row.layer.id;
   }
-
-  // Group overlapping targets in a menu so even coincident flashes can be
-  // reached. Expand tiny hit areas without changing their source timestamps.
-  Widget _markers(
-    List<Caption> intervals,
-    double Function(Duration) x,
-    double width,
-  ) {
-    const inset = ClipTimeline.trackInset;
-    intervals.sort((a, b) {
-      final order = a.start.compareTo(b.start);
-      return order == 0 ? a.id.compareTo(b.id) : order;
-    });
-    final markers = <Widget>[];
-    final group = <Caption>[];
-    var left = inset;
-    var right = inset;
-    void finish() {
-      if (group.isEmpty) return;
-      markers.add(
-        Positioned(
-          left: left,
-          width: right - left,
-          top: 1,
-          bottom: 1,
-          child: _marker(List.of(group), right - left),
-        ),
-      );
-      group.clear();
-    }
-
-    for (final interval in intervals) {
-      final start = x(interval.start);
-      final end = x(interval.end);
-      final size = math.min(width, math.max(16.0, end - start));
-      final edge = ((start + end - size) / 2).clamp(
-        inset,
-        inset + (width - size),
-      );
-      if (edge >= right) finish();
-      left = group.isEmpty ? edge : math.min(left, edge);
-      group.add(interval);
-      right = math.max(right, edge + size);
-    }
-    finish();
-    return SizedBox(height: 20, child: Stack(children: markers));
-  }
-
-  Widget _marker(List<Caption> group, double width) {
-    final theme = Theme.of(context);
-    final first = group.first;
-    final muted = group.every((l) => l.bypassed || l.muted);
-    final color = !widget.enabled || muted
-        ? theme.textColorDisabled
-        : first.isTime
-        ? theme.colorScheme.secondary
-        : first.isSound
-        ? theme.accentColor
-        : theme.positiveColor;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(4),
-      side: BorderSide(color: color),
-    );
-    final fill = color.withValues(alpha: .15);
-    final name = _name(first);
-    final text = group.length == 1 ? name : '${group.length} · $name';
-    final body = Center(
-      child: width < 24 && group.length == 1
-          ? first.isTime && width >= 14
-                ? PunkIcon(PunkGlyph.speedTime, size: 12, color: color)
-                : null
-          : ExcludeSemantics(
-              child: Text(
-                width < 40 && group.length > 1 ? '${group.length}' : text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  height: 1.1,
-                  fontWeight: FontWeight.w700,
-                  decoration: muted ? TextDecoration.lineThrough : null,
-                ),
-              ),
-            ),
-    );
-    String describe(Caption layer) =>
-        '${_name(layer)} · ${timecode(layer.start)} – ${timecode(layer.end)}';
-    if (group.length == 1) {
-      return Semantics(
-        label: describe(first),
-        enabled: widget.enabled,
-        button: true,
-        child: Tooltip(
-          message: describe(first),
-          excludeFromSemantics: true,
-          child: Material(
-            shape: shape,
-            color: fill,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: widget.enabled ? () => _selectMarker(first) : null,
-              child: _withWaveform(first, color, body),
-            ),
-          ),
-        ),
-      );
-    }
-    final choose = first.isTime
-        ? context.l10n.timeTimingChoose
-        : first.isSound
-        ? context.l10n.soundTimingChoose
-        : context.l10n.effectChoose;
-    return PunkMenu<Caption>(
-      tooltip: '$choose · ${group.length}',
-      triggerShape: shape,
-      triggerColor: fill,
-      triggerBuilder: (_, _, _, _) => body,
-      onSelected: widget.enabled ? _selectMarker : null,
-      items: [
-        for (final (index, layer) in group.indexed)
-          PunkMenuItem(value: layer, label: '${index + 1}. ${describe(layer)}'),
-      ],
-    );
-  }
-
-  String _name(Caption layer) =>
-      layer.timing?.kind.label ??
-      layer.effect?.label ??
-      layer.text.replaceAll('\n', ' ');
 
   Widget _control(
     _TrackRow row,
@@ -609,8 +423,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final labels = _labels(context, layer);
     final enabled = widget.enabled;
     final span = part == _Part.span || part == _Part.group;
-    String describe(String action) =>
-        widget.expanded ? '$action · ${layerName(context, layer)}' : action;
+    String describe(String action) => '$action · ${layerName(context, layer)}';
     final label = switch (part) {
       _Part.start => describe(labels.start),
       _Part.end => describe(labels.end),
@@ -727,8 +540,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                         _touch != null) {
                       return;
                     }
-                    if (widget.expanded &&
-                        event.kind == PointerDeviceKind.touch) {
+                    if (event.kind == PointerDeviceKind.touch) {
                       _touch = event;
                     } else {
                       begin(event);
@@ -799,15 +611,13 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final duration = row.duration;
     final showMillis =
         duration.inMicroseconds % Duration.microsecondsPerSecond != 0;
-    final minWidth = widget.expanded ? (showMillis ? 70 : 42) : 22;
+    final minWidth = showMillis ? 70 : 42;
     final label = Center(
       child: width <= minWidth
           ? null
           : ExcludeSemantics(
               child: Text(
-                widget.expanded
-                    ? timecode(duration, showMilliseconds: showMillis)
-                    : _name(layer),
+                timecode(duration, showMilliseconds: showMillis),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
