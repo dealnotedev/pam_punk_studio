@@ -1839,7 +1839,7 @@ class _ClipEditorState extends State<ClipEditor> {
           child: ClipRect(
             child: ColoredBox(
               color: state.previewError == null
-                  ? const Color(0xFF0D0D23)
+                  ? PreviewViewport.backgroundColor
                   : theme.inputBackground,
               child: Padding(padding: _previewInset, child: _preview(video)),
             ),
@@ -2170,7 +2170,6 @@ class _ClipEditorState extends State<ClipEditor> {
           sourceSize: size,
           crop: applied,
           filter: adjusting ? null : filter,
-          frameColor: adjusting ? null : Theme.of(context).buttonColorPrimary,
           child: _player.buildVideo(),
         );
         if (adjusting) {

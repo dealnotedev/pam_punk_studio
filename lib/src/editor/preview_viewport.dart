@@ -6,6 +6,8 @@ import '../export/encoding_plan.dart';
 
 /// Fits the selected crop into the player without resizing its controls.
 class PreviewViewport extends StatelessWidget {
+  static const backgroundColor = Color(0xFF040406);
+
   const PreviewViewport({
     super.key,
     required this.available,
@@ -13,7 +15,6 @@ class PreviewViewport extends StatelessWidget {
     required this.crop,
     required this.child,
     this.filter,
-    this.frameColor,
   });
 
   final Size available;
@@ -22,9 +23,6 @@ class PreviewViewport extends StatelessWidget {
   final Widget child;
   final Widget Function(Widget)? filter;
 
-  /// The surrounding player leaves space for this outline outside the video.
-  final Color? frameColor;
-
   @override
   Widget build(BuildContext context) {
     var viewport = available;
@@ -32,8 +30,7 @@ class PreviewViewport extends StatelessWidget {
     var alignment = Alignment.center;
     final source = sourceSize;
     final mode = crop;
-    if (source != null &&
-        (mode != null || filter != null || frameColor != null)) {
+    if (source != null && (mode != null || filter != null)) {
       final region = mode?.sourceSize(source) ?? source;
       if (region.width > 0 && region.height > 0) {
         final scale = math.min(
@@ -65,27 +62,10 @@ class PreviewViewport extends StatelessWidget {
         child: child,
       ),
     );
-    final color = frameColor;
     return Center(
       child: SizedBox.fromSize(
         size: viewport,
-        child: Stack(
-          fit: StackFit.expand,
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: [
-            filter?.call(clipped) ?? clipped,
-            if (color != null && source != null && !viewport.isEmpty)
-              Positioned.fromRect(
-                rect: (Offset.zero & viewport).inflate(3),
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(border: Border.all(color: color)),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        child: filter?.call(clipped) ?? clipped,
       ),
     );
   }
