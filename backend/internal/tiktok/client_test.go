@@ -156,6 +156,28 @@ func TestPrivatePublish(t *testing.T) {
 	}
 }
 
+func TestDraftSendsOnlySourceToInbox(t *testing.T) {
+	const signedURL = "https://open-upload.tiktokapis.com/video/?id=abc"
+	c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/post/publish/inbox/video/init/" || r.Header.Get("Authorization") != "Bearer access" {
+			t.Error("expected an authorized inbox upload")
+		}
+		var got map[string]any
+		want := map[string]any{"source_info": map[string]any{
+			"source": "FILE_UPLOAD", "video_size": float64(64_000_001),
+			"chunk_size": float64(8 << 20), "total_chunk_count": float64(7),
+		}}
+		if json.NewDecoder(r.Body).Decode(&got) != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("unexpected draft payload: %v", got)
+		}
+		fmt.Fprintf(w, `{"data":{"publish_id":"v_inbox_file~01","upload_url":%q},"error":{"code":"ok"}}`, signedURL)
+	})
+	upload, err := c.InitDraft(t.Context(), "access", 64_000_001)
+	if err != nil || upload.UploadURL != signedURL || upload.PublishID != "v_inbox_file~01" {
+		t.Fatal("invalid inbox upload response", err)
+	}
+}
+
 func TestPublicPaidPartnership(t *testing.T) {
 	c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -275,6 +297,7 @@ func TestPostingEnvelope(t *testing.T) {
 		{200, `{"data":{}}`, "invalid_upstream_response"},
 		{200, strings.Repeat("x", 257<<10), "invalid_upstream_response"},
 		{401, `{"error":{"code":"scope_not_authorized"}}`, "scope_not_authorized"},
+		{403, `{"error":{"code":"spam_risk_too_many_pending_share","message":"secret"}}`, "spam_risk_too_many_pending_share"},
 		{429, "rate limit details", "rate_limit_exceeded"},
 		{503, "internal details", "upstream_unavailable"},
 	} {
@@ -290,7 +313,9 @@ func TestPostingEnvelope(t *testing.T) {
 func TestStatusNeverReportsUnrecognizedOutcomeAsSuccess(t *testing.T) {
 	for _, tc := range []struct{ status, reason, want string }{
 		{"PROCESSING_UPLOAD", "private info", ""}, {"FAILED", "auth_removed", "auth_removed"},
-		{"FAILED", "secret", "unknown"}, {"SEND_TO_USER_INBOX", "", "invalid_upstream_response"},
+		{"FAILED", "spam_risk_too_many_pending_share", "spam_risk_too_many_pending_share"},
+		{"FAILED", "secret", "unknown"}, {"SEND_TO_USER_INBOX", "private info", ""},
+		{"UNKNOWN", "", "invalid_upstream_response"},
 	} {
 		c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"error":{"code":"ok"},"data":{"status":%q,"fail_reason":%q}}`, tc.status, tc.reason)

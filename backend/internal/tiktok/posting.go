@@ -104,7 +104,7 @@ func (post Post) ValidForUpload(size int64) bool {
 	}
 }
 
-// UploadChunkSize is shared by video/init and the desktop response.
+// UploadChunkSize is shared by both upload paths and the desktop response.
 // Larger files use 8 MiB chunks with the remainder in the last PUT.
 func UploadChunkSize(size int64) int64 {
 	if size <= 16<<20 {
@@ -117,17 +117,32 @@ func (c *Client) Init(ctx context.Context, accessToken string, post Post, size i
 	if !post.ValidForUpload(size) {
 		return Upload{}, &Error{Code: "invalid_param"}
 	}
+	return c.initVideo(ctx, accessToken, size, &post)
+}
+
+func (c *Client) InitDraft(ctx context.Context, accessToken string, size int64) (Upload, error) {
+	if size <= 0 || size > MaxVideoSize {
+		return Upload{}, &Error{Code: "invalid_param"}
+	}
+	return c.initVideo(ctx, accessToken, size, nil)
+}
+
+func (c *Client) initVideo(ctx context.Context, accessToken string, size int64, post *Post) (Upload, error) {
 	chunkSize := UploadChunkSize(size)
 	request := map[string]any{
-		"post_info": post,
 		"source_info": map[string]any{
 			"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunkSize,
 			// TikTok merges the remainder into the final chunk.
 			"total_chunk_count": size / chunkSize,
 		},
 	}
+	path := "inbox/video/init/"
+	if post != nil {
+		path = "video/init/"
+		request["post_info"] = post
+	}
 	var upload Upload
-	if err := c.publish(ctx, "video/init/", accessToken, request, &upload); err != nil {
+	if err := c.publish(ctx, path, accessToken, request, &upload); err != nil {
 		return Upload{}, err
 	}
 	if upload.PublishID == "" || !validUploadURL(upload.UploadURL) {
@@ -165,13 +180,14 @@ func (c *Client) Status(ctx context.Context, accessToken, publishID string) (Res
 		result.UploadedBytes = n
 	}
 	switch result.Status {
-	case "PROCESSING_UPLOAD", "PUBLISH_COMPLETE":
+	case "PROCESSING_UPLOAD", "SEND_TO_USER_INBOX", "PUBLISH_COMPLETE":
 		result.FailReason = ""
 	case "FAILED":
 		switch result.FailReason {
 		case "file_format_check_failed", "duration_check_failed", "frame_rate_check_failed",
 			"picture_size_check_failed", "internal", "publish_cancelled", "auth_removed",
-			"spam_risk_too_many_posts", "spam_risk_user_banned_from_posting", "spam_risk_text", "spam_risk":
+			"spam_risk_too_many_posts", "spam_risk_too_many_pending_share", "spam_risk_user_banned_from_posting",
+			"spam_risk_text", "spam_risk":
 		default:
 			result.FailReason = "unknown"
 		}

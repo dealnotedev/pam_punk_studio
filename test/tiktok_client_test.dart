@@ -55,6 +55,14 @@ void main() {
       expect(sink.uploaded, [1, 2, 3, 4, 5]);
       expect(sink.uploadAuth, isNull);
       expect(await client.pending(), TikTokStatus.published);
+      await HttpOverrides.runWithHttpOverrides(() async {
+        expect(
+          await sink.publish(client, draft: true, creator: null),
+          TikTokStatus.processing,
+        );
+      }, _LocalNetwork(sink.origin));
+      expect(await client.pending(), TikTokStatus.delivered);
+      expect(client.hasPending, isFalse);
       // Use the server's plan and merge the remainder into the final PUT.
       const size = 64_000_001;
       const chunk = 8 << 20;
@@ -66,7 +74,7 @@ void main() {
           TikTokStatus.processing,
         );
       }, _LocalNetwork(sink.origin));
-      expect(sink.parts.skip(1), [
+      expect(sink.parts.skip(2), [
         ('bytes 0-8388607/64000001', chunk, 10, 11),
         ('bytes 8388608-16777215/64000001', chunk, 12, 0),
         for (var i = 2; i < 6; i++)
@@ -135,7 +143,7 @@ void main() {
       _expectCallbackPage(pages.last, 'Sign-in approved');
       expect(pages.last.html, isNot(contains('one/time+')));
       expect(pages.last.html, isNot(contains(login['state']!)));
-      expect(login['scope'], 'user.info.basic,video.publish');
+      expect(login['scope'], 'user.info.basic,video.publish,video.upload');
       expect(login['code_challenge_method'], 'S256');
       final redirect = Uri.parse(login['redirect_uri']!);
       expect(redirect.host, '127.0.0.1');
@@ -360,6 +368,112 @@ void main() {
       api.status = 'PUBLISH_COMPLETE';
       expect(await client.pending(), TikTokStatus.published);
       expect(await client.pending(), isNull);
+    },
+  );
+
+  test(
+    'a public profile can compose but cannot post before the audit',
+    () async {
+      final api = await _Api.start();
+      api.levels = _publicLevels;
+      final client = api.client();
+      await client.connect();
+      final creator = await client.creator();
+      expect(creator.allowsAudience('SELF_ONLY'), isTrue);
+      await expectLater(
+        api.publish(client, creator: creator),
+        _fails('invalid_request'),
+      );
+      expect(api.posts, isEmpty);
+      expect(client.hasPending, isFalse);
+    },
+  );
+
+  test('an inbox draft sends only video and completes on delivery', () async {
+    final api = await _Api.start();
+    final client = api.client();
+    await client.connect();
+    expect(client.accountId, api.account);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final upload = api.publish(client, draft: true, creator: null);
+      expect(client.pendingDraft, isTrue);
+      expect(await upload, TikTokStatus.processing);
+    }, _LocalNetwork(api.origin));
+    expect(api.posts, isEmpty);
+    expect(api.drafts.single, {
+      'attempt_id': isNotEmpty,
+      'video_size': 5,
+      'duration_ms': 3100,
+      'consent': true,
+    });
+    expect(api.uploaded, [1, 2, 3, 4, 5]);
+    expect(client.pendingDraft, isTrue);
+    await expectLater(api.publish(client), _fails('pending_post'));
+    api.status = 'SEND_TO_USER_INBOX';
+    expect(await client.pending(), TikTokStatus.delivered);
+    expect(client.pendingDraft, isFalse);
+    expect(client.hasPending, isFalse);
+    expect(await client.pending(), isNull);
+    expect(api.statusChecks, 1);
+    await client.disconnect();
+    expect(client.accountId, isNull);
+  });
+
+  test(
+    'a lost PUT reply can be confirmed by draft delivery without replay',
+    () async {
+      final api = await _Api.start();
+      api.levels = _publicLevels;
+      final client = api.client();
+      await client.connect();
+      final creator = await client.creator();
+      api.losePutResponse = true;
+      api.status = 'SEND_TO_USER_INBOX';
+      final report = api.report = Completer<Map<String, dynamic>>();
+      final progress = <double>[];
+      await HttpOverrides.runWithHttpOverrides(() async {
+        expect(
+          await api.publish(
+            client,
+            creator: creator,
+            draft: true,
+            onProgress: progress.add,
+          ),
+          TikTokStatus.delivered,
+        );
+      }, _LocalNetwork(api.origin));
+      expect(api.parts, hasLength(1));
+      expect(api.posts, isEmpty);
+      expect(progress.last, 1);
+      expect(client.hasPending, isFalse);
+      final result = await report.future.timeout(const Duration(seconds: 3));
+      expect(result['event'], 'completed');
+      expect(result['confirmed_bytes'], 5);
+    },
+  );
+
+  test(
+    'drafts use the ten-minute upload limit independently of Direct Post',
+    () async {
+      final api = await _Api.start();
+      final client = api.client();
+      await client.connect();
+      await expectLater(
+        api.publish(client, creator: null),
+        _fails('invalid_request'),
+      );
+      await HttpOverrides.runWithHttpOverrides(() async {
+        await expectLater(
+          api.publish(client, draft: true, durationMs: 600001),
+          _fails('invalid_media'),
+        );
+        expect(
+          await api.publish(client, draft: true, durationMs: 600000),
+          TikTokStatus.processing,
+        );
+      }, _LocalNetwork(api.origin));
+      expect(api.drafts.single['duration_ms'], 600000);
+      expect(api.posts, isEmpty);
     },
   );
 
@@ -852,6 +966,9 @@ void main() {
   for (final code in [
     'rate_limit_exceeded',
     'spam_risk_too_many_posts',
+    'spam_risk_too_many_pending_share',
+    'upload_scope_required',
+    'publish_scope_required',
     'spam_risk_user_banned_from_posting',
     'reached_active_user_cap',
   ]) {
@@ -860,7 +977,14 @@ void main() {
       final client = api.client();
       await client.connect();
       api.initError = (502, 'upstream_unavailable');
-      await expectLater(api.publish(client), _fails('upstream_unavailable'));
+      final draft =
+          code == 'spam_risk_too_many_pending_share' ||
+          code == 'upload_scope_required';
+      await expectLater(
+        api.publish(client, draft: draft),
+        _fails('upstream_unavailable'),
+      );
+      expect(client.pendingDraft, draft);
       api.status = 'FAILED';
       api.reason = code;
       await expectLater(
@@ -872,7 +996,7 @@ void main() {
         ),
       );
       expect(await client.pending(), isNull);
-      expect(api.posts, hasLength(1));
+      expect(draft ? api.drafts : api.posts, hasLength(1));
     });
   }
 
@@ -940,6 +1064,7 @@ void main() {
       await api.file.writeAsBytes([0]);
       await expectLater(api.publish(client), _fails('file_changed'));
       expect(api.posts, isEmpty);
+      expect(client.hasPending, isFalse);
     },
   );
 
@@ -1085,6 +1210,8 @@ class _Api {
   List<String> levels = _privateCreator.privacyLevels;
   final exchanges = <Map<String, dynamic>>[];
   final posts = <Map<String, dynamic>>[];
+  final drafts = <Map<String, dynamic>>[];
+  String? _attemptId;
   final uploadUrl =
       'https://open-upload.tiktokapis.com/video/?upload_id=1&upload_token=mock';
   final uploaded = <int>[];
@@ -1169,7 +1296,9 @@ class _Api {
 
   Future<TikTokStatus> publish(
     TikTokClient client, {
-    TikTokCreator creator = _privateCreator,
+    TikTokCreator? creator = _privateCreator,
+    bool draft = false,
+    int durationMs = 3100,
     String privacy = 'SELF_ONLY',
     bool branded = false,
     int size = 5,
@@ -1179,16 +1308,18 @@ class _Api {
     creator: creator,
     path: file.path,
     size: size,
-    durationMs: 3100,
+    durationMs: durationMs,
     modified: modifiedAt ?? modified,
     onProgress: onProgress,
-    post: TikTokPost(
-      caption: 'A clip',
-      privacy: privacy,
-      comments: true,
-      ownBrand: true,
-      branded: branded,
-    ),
+    post: draft
+        ? const TikTokInboxDraft()
+        : TikTokPost(
+            caption: 'A clip',
+            privacy: privacy,
+            comments: true,
+            ownBrand: true,
+            branded: branded,
+          ),
   );
 
   Future<void> _handle(HttpRequest request) async {
@@ -1252,8 +1383,10 @@ class _Api {
         'stitch_disabled': _privateCreator.stitchDisabled,
         'max_video_post_duration_sec': _privateCreator.maxDurationSeconds,
       });
-    } else if (route == 'POST /v1/posts') {
-      posts.add(await body());
+    } else if (route == 'POST /v1/posts' || route == 'POST /v1/posts/drafts') {
+      final requestBody = await body();
+      _attemptId = requestBody['attempt_id'] as String;
+      (route == 'POST /v1/posts' ? posts : drafts).add(requestBody);
       if (changeBeforeUpload) await file.writeAsBytes([6]);
       if (initError case (final code, final error)) {
         response.statusCode = code;
@@ -1265,12 +1398,11 @@ class _Api {
         });
       }
     } else if (report != null &&
-        posts.isNotEmpty &&
-        route == 'POST /v1/posts/${posts.last['attempt_id']}/progress') {
+        _attemptId != null &&
+        route == 'POST /v1/posts/$_attemptId/progress') {
       report!.complete(await body());
       response.statusCode = 401;
-    } else if (posts.isNotEmpty &&
-        route == 'GET /v1/posts/${posts.last['attempt_id']}') {
+    } else if (_attemptId != null && route == 'GET /v1/posts/$_attemptId') {
       statusChecks++;
       statusMode = request.headers.value('X-Pam-Status-Mode');
       checkStarted?.complete();

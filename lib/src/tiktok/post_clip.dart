@@ -34,7 +34,7 @@ final class PostClip {
     return PostClip(video: video, size: stat.size, modified: stat.modified);
   }
 
-  String? issue(AppLocalizations l10n, int maxDurationSeconds) {
+  String? issue(AppLocalizations l10n, int? maxDurationSeconds) {
     final frame = video.codedFrameSize ?? video.frameSize;
     final fps = video.averageFrameRate;
     if (!const {'hevc', 'h264', 'vp8', 'vp9'}.contains(video.videoCodec) ||
@@ -53,6 +53,12 @@ final class PostClip {
         fps < TikTokVideoLimits.minFps ||
         fps > TikTokVideoLimits.maxFps) {
       return l10n.tiktokFrameRate;
+    }
+    if (maxDurationSeconds == null) {
+      return video.duration >
+              const Duration(seconds: TikTokVideoLimits.maxDraftSeconds)
+          ? l10n.tiktokDraftLength
+          : null;
     }
     if (video.duration > Duration(seconds: maxDurationSeconds)) {
       return l10n.tiktokDuration(maxDurationSeconds);

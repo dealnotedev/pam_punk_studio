@@ -89,10 +89,16 @@ type credentials struct {
 	Refresh      string
 	AccessUntil  int64
 	RefreshUntil int64
+	CanPublish   bool
+	CanUpload    bool
 }
 
 func newCredentials(t tiktok.Token, now time.Time) credentials {
-	return credentials{t.AccessToken, t.RefreshToken, now.Unix() + t.ExpiresIn, now.Unix() + t.RefreshExpiresIn}
+	return credentials{
+		Access: t.AccessToken, Refresh: t.RefreshToken,
+		AccessUntil: now.Unix() + t.ExpiresIn, RefreshUntil: now.Unix() + t.RefreshExpiresIn,
+		CanPublish: t.HasScope("video.publish"), CanUpload: t.HasScope("video.upload"),
+	}
 }
 
 type session struct {
@@ -149,6 +155,9 @@ func (s *Store) lookup(bearer string, now time.Time) (session, error) {
 	if err != nil {
 		return session{}, err
 	}
+	// Earlier sessions required video.publish and did not record scopes.
+	// New credentials write both fields, including an explicit false.
+	v.CanPublish = true
 	if err = json.Unmarshal(clear, &v.credentials); err != nil {
 		return session{}, err
 	}

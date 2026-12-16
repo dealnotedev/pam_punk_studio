@@ -32,22 +32,26 @@ class TikTokExportOptions extends StatelessWidget {
       key: ObjectKey(draft),
       client: client,
       draft: draft,
-      builder: (creator, disconnect) => TikTokPostForm(
-        settings: settings,
-        creator: creator,
-        onDisconnect: disconnect,
-        draft: draft,
-        duration: duration,
-        openLink: client.openLink,
-        onPost: submit == null
-            ? null
-            : (post) => submit((
-                client: client,
-                draft: draft,
-                username: creator.username,
-                post: post,
-              )),
-      ),
+      builder: (accountId, creator, directIssue, disconnect, recheck) =>
+          TikTokPostForm(
+            settings: settings,
+            creator: creator,
+            directIssue: directIssue,
+            onRecheck: recheck,
+            onDisconnect: disconnect,
+            draft: draft,
+            duration: duration,
+            openLink: client.openLink,
+            onPost: submit == null
+                ? null
+                : (post) => submit((
+                    client: client,
+                    draft: draft,
+                    accountId: accountId,
+                    username: creator?.username,
+                    post: post,
+                  )),
+          ),
     );
   }
 }

@@ -23,18 +23,28 @@ enum _Step {
   delayed,
   uncertain,
   complete,
+  delivered,
   failed,
   error,
 }
 
-/// Immutable publishing choices captured when the user presses Post to TikTok.
+/// Immutable destination and account captured before encoding starts.
 /// The draft is only used for cleanup, never to read settings after encoding.
 typedef TikTokSubmission = ({
   TikTokClient client,
   TikTokDraft draft,
-  String username,
-  TikTokPost post,
+  String accountId,
+  String? username,
+  TikTokDestination post,
 });
+
+typedef TikTokOptionsBuilder = Widget Function(
+  String accountId,
+  TikTokCreator? creator,
+  String? directIssue,
+  VoidCallback disconnect,
+  VoidCallback recheck,
+);
 
 /// The drawer handles sign-in and settings. A successful export opens only
 /// the upload and status controls for the submission that started it.
@@ -54,7 +64,7 @@ class TikTokPostPanel extends StatefulWidget {
     super.key,
     required this.client,
     required this.draft,
-    required Widget Function(TikTokCreator, VoidCallback) builder,
+    required TikTokOptionsBuilder builder,
   }) : _options = builder,
        submission = null,
        file = null,
@@ -63,7 +73,7 @@ class TikTokPostPanel extends StatefulWidget {
 
   final TikTokClient client;
   final TikTokDraft draft;
-  final Widget Function(TikTokCreator, VoidCallback)? _options;
+  final TikTokOptionsBuilder? _options;
   final TikTokSubmission? submission;
   final File? file;
   final VoidCallback? onBack;
@@ -76,6 +86,8 @@ class TikTokPostPanel extends StatefulWidget {
 class _TikTokPostPanelState extends State<TikTokPostPanel> {
   _Step _step = _Step.signedOut;
   TikTokCreator? _creator;
+  late String _accountId;
+  bool _asDraft = false;
   String? _fileIssue;
   String _error = '';
   Timer? _timer;
@@ -112,7 +124,8 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       _error = code;
       _step = switch (code) {
         'login_cancelled' => _Step.signedOut,
-        'unaudited_client_can_only_post_to_private_accounts' =>
+        'unaudited_client_can_only_post_to_private_accounts'
+            when widget.submission?.post is TikTokPost =>
           _Step.privateAccountRequired,
         _ => _Step.error,
       };
@@ -159,6 +172,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     try {
       // Reopening the drawer during a transfer follows the same upload.
       final active = _client.transfer.value != null;
+      if (_client.hasPending || active) _asDraft = _client.pendingDraft;
       if (!active && !manual && _client.hasPending) {
         _previous = widget.submission == null;
         if (!_startDeadline()) return;
@@ -166,7 +180,9 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       final status = await _client.pending();
       if (!mounted || request != _request) return;
       if (status != null) {
-        if (!_previous && status != TikTokStatus.failed) widget.draft.clear();
+        if (!_previous && !_asDraft && status != TikTokStatus.failed) {
+          widget.draft.clear();
+        }
         _status(status, manual: manual);
         return;
       }
@@ -178,13 +194,27 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       }
       _previous = false;
       _creator = null;
-      final creator = await _client.creator();
-      if (!mounted) return;
-      _creator = creator;
-      widget.draft.bind(creator);
-      if (creator.requiresPrivateAccount) {
-        setState(() => _step = _Step.privateAccountRequired);
-        return;
+      _asDraft = false;
+      _accountId =
+          _client.accountId ?? (throw const TikTokException('unauthorized'));
+      try {
+        final creator = await _client.creator();
+        if (!mounted) return;
+        _creator = creator;
+        widget.draft.bind(creator);
+      } on TikTokException catch (error) {
+        // These limits belong to Direct Post. Inbox uploads need only the
+        // signed-in account and the user's video.upload grant.
+        if (!const {
+          'publish_scope_required',
+          'unaudited_client_can_only_post_to_private_accounts',
+          'spam_risk_too_many_posts',
+          'reached_active_user_cap',
+        }.contains(error.code)) {
+          rethrow;
+        }
+        if (!mounted) return;
+        _error = error.code;
       }
       setState(() => _step = _Step.compose);
     } catch (error) {
@@ -196,6 +226,9 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     _step = _Step.loading;
     final file = widget.file!;
     final post = submission.post;
+    _asDraft = _client.hasPending
+        ? _client.pendingDraft
+        : post is TikTokInboxDraft;
     try {
       final pending = await _client.pending();
       if (!mounted) return;
@@ -211,22 +244,27 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         throw const TikTokException('invalid_media');
       }
       if (!mounted) return;
-      final creator = await _client.creator();
+      final creator = post is TikTokPost ? await _client.creator() : null;
       // A pop animation can keep this widget mounted after dismissal.
       if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
-      if (creator.username != submission.username) {
+      if (_client.accountId != submission.accountId) {
         throw const TikTokException('creator_settings_changed');
       }
-      _creator = creator;
-      if (creator.requiresPrivateAccount) {
-        throw const TikTokException(
-          'unaudited_client_can_only_post_to_private_accounts',
-        );
+      if (post is TikTokPost && creator != null) {
+        _creator = creator;
+        if (creator.username != submission.username) {
+          throw const TikTokException('creator_settings_changed');
+        }
+        if (creator.requiresPrivateAccount) {
+          throw const TikTokException(
+            'unaudited_client_can_only_post_to_private_accounts',
+          );
+        }
+        if (!creator.allows(post)) {
+          throw const TikTokException('creator_settings_changed');
+        }
       }
-      if (!creator.allows(post)) {
-        throw const TikTokException('creator_settings_changed');
-      }
-      _fileIssue = clip.issue(context.l10n, creator.maxDurationSeconds);
+      _fileIssue = clip.issue(context.l10n, creator?.maxDurationSeconds);
       if (_fileIssue != null) throw const TikTokException('invalid_media');
       final status = await _client.publish(
         path: file.path,
@@ -236,7 +274,9 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         size: clip.size,
         modified: clip.modified,
       );
-      if (status != TikTokStatus.failed) submission.draft.clear();
+      if (post is TikTokPost && status != TikTokStatus.failed) {
+        submission.draft.clear();
+      }
       if (mounted) _status(status);
     } catch (error) {
       if (error is TikTokException && error.code == 'pending_post') {
@@ -277,6 +317,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         TikTokStatus.processing => _Step.processing,
         TikTokStatus.uncertain => _Step.uncertain,
         TikTokStatus.published => _Step.complete,
+        TikTokStatus.delivered => _Step.delivered,
         TikTokStatus.failed => _Step.failed,
       },
     );
@@ -308,7 +349,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     _stopPolling();
     try {
       _client.dismissPending();
-      if (!_previous) widget.draft.clear();
+      if (!_previous && !_asDraft) widget.draft.clear();
       if (widget.onBack case final back?) {
         back();
       } else {
@@ -317,6 +358,16 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     } catch (error) {
       _problem(error);
     }
+  }
+
+  String? _directIssue(AppLocalizations l10n) {
+    final creator = _creator;
+    if (creator == null) return _localizedError(l10n, _error);
+    if (creator.requiresPrivateAccount) return l10n.tiktokDirectPrivate;
+    if (creator.privacyLevels.any(creator.allowsAudience)) return null;
+    return creator.audited
+        ? l10n.tiktokNoAudience
+        : l10n.tiktokPrivateAudienceMissing;
   }
 
   @override
@@ -335,12 +386,14 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     final options = widget._options;
     if (options != null) {
       final panel = _step == _Step.compose
-          ? options(_creator!, _disconnect)
-          : ExportCard(
-              child: _step == _Step.privateAccountRequired
-                  ? _privateAccountHelp(l10n, theme)
-                  : _feedback(l10n, theme),
-            );
+          ? options(
+              _accountId,
+              _creator,
+              _directIssue(l10n),
+              _disconnect,
+              _load,
+            )
+          : ExportCard(child: _feedback(l10n, theme));
       if (storageNotice == null) return panel;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -392,11 +445,9 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
             ),
             const SizedBox(height: 16),
             CustomButton(
-              text: widget.onBack == null
-                  ? l10n.tiktokRecheckAccount
-                  : l10n.tiktokBack,
+              text: l10n.tiktokBack,
               style: CustomButtonStyle.primary,
-              onTap: widget.onBack ?? _load,
+              onTap: widget.onBack,
             ),
             const SizedBox(height: 12),
             Text(
@@ -428,11 +479,16 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     final message = switch (_step) {
       _Step.signedOut => l10n.tiktokConnectHint,
       _Step.signingIn => l10n.tiktokWaiting,
-      _Step.processing => l10n.tiktokProcessing,
-      _Step.delayed => l10n.tiktokProcessingDelayed,
+      _Step.processing =>
+        _asDraft ? l10n.tiktokDraftProcessing : l10n.tiktokProcessing,
+      _Step.delayed =>
+        _asDraft ? l10n.tiktokDraftDelayed : l10n.tiktokProcessingDelayed,
       _Step.uncertain => l10n.tiktokUncertain,
       _Step.complete => l10n.tiktokPublished,
-      _Step.failed => l10n.tiktokFailed,
+      _Step.delivered => l10n.tiktokDraftDelivered,
+      _Step.failed => _asDraft ? l10n.tiktokDraftFailed : l10n.tiktokFailed,
+      _Step.error when _asDraft && _error == 'status_expired' =>
+        l10n.tiktokDraftStatusExpired,
       _Step.error when unresolved && _error == 'network_error' =>
         l10n.tiktokStatusUnavailable,
       _Step.error => _fileIssue ?? _localizedError(l10n, _error),
@@ -440,7 +496,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         throw StateError('This step has its own panel'),
     };
     final failed = _step == _Step.error || _step == _Step.failed;
-    final complete = _step == _Step.complete;
+    final complete = _step == _Step.complete || _step == _Step.delivered;
     final connecting = _step == _Step.signingIn;
     final connected = _client.connected;
     return Column(
@@ -465,7 +521,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         const SizedBox(height: 12),
         if (_previous) ...[
           Text(
-            l10n.tiktokPrevious,
+            _asDraft ? l10n.tiktokDraftPrevious : l10n.tiktokPrevious,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium,
           ),
@@ -478,13 +534,15 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
         const SizedBox(height: 16),
         if (unresolved && connected && _client.transfer.value == null) ...[
           CustomButton(
-            text: l10n.tiktokCheckStatus,
+            text: _asDraft ? l10n.tiktokCheckDraft : l10n.tiktokCheckStatus,
             style: CustomButtonStyle.primary,
             onTap: () => _load(manual: true),
           ),
           const SizedBox(height: 12),
           Text(
-            l10n.tiktokDismissWarning,
+            _asDraft
+                ? l10n.tiktokDraftDismissWarning
+                : l10n.tiktokDismissWarning,
             textAlign: TextAlign.center,
             style: TextStyle(color: theme.textColorSecondary),
           ),
@@ -526,7 +584,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
           )
         else if (complete)
           CustomButton(
-            text: l10n.tiktokNewPost,
+            text: _asDraft ? l10n.tiktokBack : l10n.tiktokNewPost,
             style: CustomButtonStyle.primary,
             onTap: _load,
           ),
@@ -602,6 +660,11 @@ String _localizedError(AppLocalizations l10n, String code) => switch (code) {
   'login_timeout' => l10n.tiktokTimeout,
   'browser_failed' => l10n.tiktokBrowserError,
   'rate_limit_exceeded' => l10n.tiktokRateLimit,
+  'publish_scope_required' => l10n.tiktokPublishPermission,
+  'upload_scope_required' => l10n.tiktokUploadPermission,
+  'unaudited_client_can_only_post_to_private_accounts' =>
+    l10n.tiktokDirectPrivate,
+  'spam_risk_too_many_pending_share' => l10n.tiktokDraftLimit,
   'spam_risk_too_many_posts' => l10n.tiktokPostLimit,
   'spam_risk_user_banned_from_posting' => l10n.tiktokPostingRestricted,
   'reached_active_user_cap' => l10n.tiktokCreatorLimit,

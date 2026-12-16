@@ -8,7 +8,7 @@ const repo = 'https://github.com/dealnotedev/pam_punk_studio';
 const pages = [
   ['overview', 'Overview', 'Find gameplay clips by tag, trim highlights and export MP4s on Windows. Post clips privately to TikTok from the editor.'],
   ['guide', 'Guide', 'Set up Pam Punk Studio on Windows, filter clips by tag, choose a theme and export your first highlight.'],
-  ['tiktok', 'TikTok', 'Connect a private TikTok account, preview your crop and post a gameplay clip with Only me visibility from Pam Punk Studio.', 'Post to TikTok'],
+  ['tiktok', 'TikTok', 'Preview a gameplay clip, connect your TikTok account and check which sharing options your version of Pam Punk Studio supports.', 'Share to TikTok'],
   ['support', 'Support', 'Troubleshoot your gallery, playback, exports and TikTok posts, or report a problem.'],
   ['privacy', 'Privacy Policy', 'How Pam Punk Studio handles local recordings, TikTok sharing, updates and website visits.'],
   ['terms', 'Terms of Service', 'Terms for using Pam Punk Studio and this website.'],

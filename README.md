@@ -178,23 +178,26 @@ The app normally budgets 19 MB for video, audio and container overhead. It check
 
 ### Post to TikTok
 
-Starting with version 1.5.1, open **Export → TikTok** in the Windows editor. Choose **Connect TikTok** and sign in with a **private TikTok account**. You can still edit clips and export locally with **Discord · 20 MB** without signing in.
+Open **Export → TikTok** and choose **Connect TikTok**. Check the account shown in the editor. You can still edit clips and export locally with **Discord · 20 MB** without signing in.
 
-While the Direct Post audit is pending, choose **Only me** for each post. [TikTok limits](https://developers.tiktok.com/docs/en/content-sharing-guidelines) posting through the entire app to **five distinct accounts in any 24-hour period**. If the limit is reached, try again later. [See the step-by-step guide](https://dealnotedev.github.io/pam_punk_studio/tiktok/).
+Windows releases starting with 1.5.1 support [Direct Post](https://dealnotedev.github.io/pam_punk_studio/tiktok/). The **Draft** option in this source tree also requires the updated [service](backend/README.md). If you connected before draft support, choose **Disconnect** and sign in again to grant upload access.
+
+- **Draft** works with public and private accounts. Click **Send as Draft** to upload up to 10 minutes of video. Open the notification in your TikTok **Inbox** on your phone. Finish editing, add a caption, choose an audience and publish when ready. The desktop app sends no caption or post settings with a draft. [TikTok allows up to five pending drafts per account in any 24-hour period](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content).
+- **Direct Post** publishes from Windows. While the Direct Post audit is pending, **Post to TikTok** requires a private TikTok account and **Only me** visibility. [TikTok limits direct posting](https://developers.tiktok.com/docs/en/content-sharing-guidelines) through the entire app to **five distinct accounts in any 24-hour period**.
 
 To change the framing, [crop the video](#crop-the-video) on the timeline. Switching profiles keeps the same crop.
 
 All aspect ratios support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to UHD at 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
 
-Check the connected account in the editor. Pam Punk Studio saves your session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
+Pam Punk Studio saves your session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 
-Preview the selection in the editor. In the export panel, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. Third-party promotions require **Everyone** or **Friends** and are unavailable with **Only me**. Review the linked policies above **Post to TikTok**.
+Preview the selection in the editor. For **Direct Post**, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. Third-party promotions require **Everyone** or **Friends** and are unavailable with **Only me**. Review the linked policies above **Post to TikTok**.
 
-Choose **Post to TikTok** once to save the MP4 in your export folder and automatically upload it to TikTok after conversion. Keep the app open during upload. You can close the progress window and reopen **Export → TikTok** to follow the transfer.
+Both **Send as Draft** and **Post to TikTok** save the MP4 in your export folder and upload it directly to TikTok after conversion. Keep the app open during upload. You can close the progress window and reopen **Export → TikTok** to follow the transfer.
 
-After TikTok confirms receipt, automatic status checks run for up to two minutes. If checks pause or the upload is uncertain, choose **Check post status** for a single check. Choosing **Dismiss** or restarting the app clears local tracking without cancelling the post. Check your TikTok profile before posting the same clip again.
+After TikTok confirms receipt, automatic status checks run for up to two minutes. If they pause or the upload is uncertain, choose **Check draft status** or **Check post status**. Choosing **Dismiss** or restarting the app clears local tracking without cancelling the upload. Check your TikTok **Inbox** for a draft or your profile for a direct post before sending the same clip again.
 
-The service processes your caption and settings and keeps encrypted account credentials for the session. The video travels directly from your PC to TikTok. See the [implementation and release checklist](docs/tiktok-direct-post.md) for testing and approval status.
+The service keeps encrypted account credentials for the session and processes captions and post settings only for **Direct Post**. See the [implementation and release checklist](docs/tiktok-direct-post.md) for testing and approval status.
 
 ## Build
 

@@ -26,6 +26,7 @@ type Provider interface {
 	Revoke(context.Context, string) error
 	CreatorInfo(context.Context, string) (tiktok.Creator, error)
 	Init(context.Context, string, tiktok.Post, int64) (tiktok.Upload, error)
+	InitDraft(context.Context, string, int64) (tiktok.Upload, error)
 	Status(context.Context, string, string) (tiktok.Result, error)
 }
 
@@ -63,6 +64,7 @@ func New(store *Store, provider Provider, clientKey string, audited bool) *API {
 	a.mux.HandleFunc("DELETE /v1/session", a.auth(a.logout))
 	a.mux.HandleFunc("GET /v1/creator", a.auth(a.creator))
 	a.mux.HandleFunc("POST /v1/posts", a.auth(a.start))
+	a.mux.HandleFunc("POST /v1/posts/drafts", a.auth(a.startDraft))
 	a.mux.HandleFunc("GET /v1/posts/{attempt}", a.auth(a.status))
 	a.mux.HandleFunc(progressPattern, a.auth(a.progress))
 	return a
@@ -110,6 +112,22 @@ func reply(w http.ResponseWriter, status int, body any) {
 }
 func fail(w http.ResponseWriter, status int, code string) { reply(w, status, fields{"error": code}) }
 func internal(w http.ResponseWriter)                      { fail(w, 503, "service_unavailable") }
+
+const (
+	publishScopeRequired = "publish_scope_required"
+	uploadScopeRequired  = "upload_scope_required"
+)
+
+// A revoked permission for one action can leave the other available.
+// Keep the distinction in both the immediate response and any saved failure.
+func postingError(err error, missingScope string) error {
+	var e *tiktok.Error
+	if errors.As(err, &e) && e.Code == "scope_not_authorized" {
+		return &tiktok.Error{Code: missingScope, HTTPStatus: e.HTTPStatus}
+	}
+	return err
+}
+
 func upstream(w http.ResponseWriter, err error) {
 	code := tiktok.ErrorCode(err)
 	switch code {
@@ -119,8 +137,9 @@ func upstream(w http.ResponseWriter, err error) {
 		fail(w, 400, code)
 	case "rate_limit_exceeded":
 		fail(w, 429, code)
-	case "scope_not_authorized", "access_denied", "spam_risk_too_many_posts", "spam_risk_user_banned_from_posting",
-		"reached_active_user_cap", "unaudited_client_can_only_post_to_private_accounts":
+	case publishScopeRequired, uploadScopeRequired, "scope_not_authorized", "access_denied",
+		"spam_risk_too_many_posts", "spam_risk_user_banned_from_posting",
+		"spam_risk_too_many_pending_share", "reached_active_user_cap", "unaudited_client_can_only_post_to_private_accounts":
 		fail(w, 403, code)
 	default:
 		fail(w, 502, code)
@@ -156,7 +175,7 @@ func validRedirect(raw string) bool {
 }
 
 func permitted(t tiktok.Token) bool {
-	return t.HasScope("user.info.basic") && t.HasScope("video.publish")
+	return t.HasScope("user.info.basic") && (t.HasScope("video.publish") || t.HasScope("video.upload"))
 }
 
 func (a *API) lock(account string) func() {
@@ -300,9 +319,13 @@ func (a *API) clearSession(w http.ResponseWriter, v session) {
 }
 
 func (a *API) creator(w http.ResponseWriter, r *http.Request, v session) {
+	if !v.CanPublish {
+		fail(w, 403, publishScopeRequired)
+		return
+	}
 	c, err := a.provider.CreatorInfo(r.Context(), v.Access)
 	if err != nil {
-		upstream(w, err)
+		upstream(w, postingError(err, publishScopeRequired))
 		return
 	}
 	// Audit status belongs to this deployment. Keep the creator's actual

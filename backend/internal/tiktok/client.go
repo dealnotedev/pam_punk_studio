@@ -1,4 +1,4 @@
-// Package tiktok implements the server side of Login Kit and Direct Post.
+// Package tiktok implements the server side of Login Kit and the Content Posting API.
 // Credentials, upstream response bodies and transport errors stay private.
 package tiktok
 
@@ -68,7 +68,7 @@ func apiError(status int, code string) error {
 			"server_error", "temporarily_unavailable", "rate_limit_exceeded", "invalid_param",
 			"scope_not_authorized", "access_token_invalid", "invalid_publish_id",
 			"token_not_authorized_for_specified_publish_id", "spam_risk_too_many_posts",
-			"spam_risk_user_banned_from_posting", "reached_active_user_cap",
+			"spam_risk_too_many_pending_share", "spam_risk_user_banned_from_posting", "reached_active_user_cap",
 			"unaudited_client_can_only_post_to_private_accounts", "privacy_level_option_mismatch":
 		case "", "ok":
 			code = "invalid_upstream_response"

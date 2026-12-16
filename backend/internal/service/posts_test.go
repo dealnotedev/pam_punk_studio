@@ -17,8 +17,83 @@ const (
 	postBody = `{"attempt_id":"` + attemptID + `","video_size":45678,"duration_ms":60000,"consent":true,` +
 		`"post_info":{"privacy_level":"SELF_ONLY","title":"Private caption","disable_comment":false,` +
 		`"disable_stitch":true,"disable_duet":true,"brand_content_toggle":false,"brand_organic_toggle":true,"is_aigc":true}}`
-	postPath = "/v1/posts/" + attemptID
+	postPath  = "/v1/posts/" + attemptID
+	draftBody = `{"attempt_id":"` + attemptID + `","video_size":45678,"duration_ms":600000,"consent":true}`
 )
+
+func TestPublicAccountCanSendDraftWithoutDirectPost(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider
+	p.grant.Scope += ",video.upload"
+	p.creator.PrivacyLevelOptions = []string{"PUBLIC_TO_EVERYONE", "SELF_ONLY"}
+	bearer, _ := f.login()
+	reply := f.call("POST", "/v1/posts/drafts", bearer, draftBody, 200)
+	if !reflect.DeepEqual(reply, map[string]any{"upload_url": signedURL, "chunk_size": float64(45678)}) ||
+		p.queries != 0 || p.drafts != 1 || p.draftSize != 45678 || p.usedToken != p.grant.AccessToken || len(p.posts) != 0 {
+		t.Fatal("an inbox upload must be independent of Direct Post settings and the creator duration limit")
+	}
+	f.call("POST", "/v1/posts/drafts", bearer, draftBody, 409)
+	f.call("POST", "/v1/posts", bearer, postBody, 409)
+	if got := boundedStatus(f, bearer); got["status"] != "SEND_TO_USER_INBOX" || p.drafts != 1 {
+		t.Fatal("expected a single draft delivery")
+	}
+	p.draftResult.Status = "PUBLISH_COMPLETE"
+	if got := boundedStatus(f, bearer); got["status"] != "PUBLISH_COMPLETE" {
+		t.Fatal("inbox delivery must not hide a later publication")
+	}
+}
+
+func TestDraftRequiresConsentAndRejectsPublishingSettings(t *testing.T) {
+	f := newFixture(t)
+	f.provider.grant.Scope += ",video.upload"
+	bearer, _ := f.login()
+	f.call("POST", "/v1/posts/drafts", "", draftBody, 401)
+	f.call("POST", "/v1/posts/drafts", bearer, postBody, 400)
+	f.call("POST", "/v1/posts", bearer, draftBody, 400)
+	for _, bad := range [][2]string{
+		{attemptID, "short"}, {":45678", ":0"}, {":45678", ":4000000001"},
+		{":600000", ":0"}, {":600000", ":600001"}, {`"consent":true`, `"consent":false`},
+		{`,"consent":true`, ""}, {`"consent":true`, `"consent":true,"post_info":null`},
+	} {
+		f.call("POST", "/v1/posts/drafts", bearer, strings.Replace(draftBody, bad[0], bad[1], 1), 400)
+	}
+	if f.provider.drafts != 0 || len(f.provider.posts) != 0 || f.provider.queries != 0 {
+		t.Fatal("invalid requests reached TikTok")
+	}
+	f.call("GET", postPath, bearer, "", 404)
+}
+
+func TestDraftReportsPendingShareLimit(t *testing.T) {
+	const limit = "spam_risk_too_many_pending_share"
+	f := newFixture(t)
+	f.provider.grant.Scope += ",video.upload"
+	bearer, _ := f.login()
+	f.provider.initErr = &tiktok.Error{Code: limit}
+	if got := f.call("POST", "/v1/posts/drafts", bearer, draftBody, 403); got["error"] != limit {
+		t.Fatal("expected the draft limit")
+	}
+	if got := boundedStatus(f, bearer); got["status"] != "FAILED" || got["fail_reason"] != limit {
+		t.Fatal("lost the initialization failure after a status check")
+	}
+}
+
+func TestInitReportsWhichPermissionWasRevoked(t *testing.T) {
+	for _, tc := range []struct{ path, body, code string }{
+		{"/v1/posts", postBody, "publish_scope_required"},
+		{"/v1/posts/drafts", draftBody, "upload_scope_required"},
+	} {
+		f := newFixture(t)
+		f.provider.grant.Scope += ",video.upload"
+		bearer, _ := f.login()
+		f.provider.initErr = &tiktok.Error{Code: "scope_not_authorized"}
+		if got := f.call("POST", tc.path, bearer, tc.body, 403); got["error"] != tc.code {
+			t.Fatalf("%s lost the permission required by this action", tc.path)
+		}
+		if got := boundedStatus(f, bearer); got["fail_reason"] != tc.code {
+			t.Fatal("recovered permission error did not match the original response")
+		}
+	}
+}
 
 func TestInvalidPostsDoNotReachTikTok(t *testing.T) {
 	f := newFixture(t)

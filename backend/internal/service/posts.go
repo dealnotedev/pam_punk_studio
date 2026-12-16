@@ -13,18 +13,21 @@ import (
 
 var attemptPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{20,64}$")
 
-type startRequest struct {
-	Attempt  string      `json:"attempt_id"`
-	Size     int64       `json:"video_size"`
-	Duration int64       `json:"duration_ms"`
-	Consent  bool        `json:"consent"`
-	Info     tiktok.Post `json:"post_info"`
+type uploadRequest struct {
+	Attempt  string `json:"attempt_id"`
+	Size     int64  `json:"video_size"`
+	Duration int64  `json:"duration_ms"`
+	Consent  bool   `json:"consent"`
 }
 
-func (q startRequest) valid(audited bool) bool {
-	return q.Consent && attemptPattern.MatchString(q.Attempt) &&
-		q.Duration > 0 && (audited || q.Info.PrivacyLevel == tiktok.SelfOnly) &&
-		q.Info.ValidForUpload(q.Size)
+func (q uploadRequest) valid() bool {
+	return q.Consent && attemptPattern.MatchString(q.Attempt) && q.Duration > 0 &&
+		q.Size > 0 && q.Size <= tiktok.MaxVideoSize
+}
+
+type startRequest struct {
+	uploadRequest
+	Info tiktok.Post `json:"post_info"`
 }
 
 func (q startRequest) allowed(c tiktok.Creator) bool {
@@ -35,13 +38,36 @@ func (q startRequest) allowed(c tiktok.Creator) bool {
 		(!c.StitchDisabled || q.Info.DisableStitch)
 }
 
+func (a *API) startDraft(w http.ResponseWriter, r *http.Request, v session) {
+	if !v.CanUpload {
+		fail(w, 403, uploadScopeRequired)
+		return
+	}
+	// Decode only upload metadata. A draft never carries Direct Post settings.
+	var q uploadRequest
+	if !decode(w, r, &q) {
+		return
+	}
+	if !q.valid() || q.Duration > (10*time.Minute).Milliseconds() {
+		fail(w, 400, "invalid_request")
+		return
+	}
+	a.initialize(w, v, q, uploadScopeRequired, func() (tiktok.Upload, error) {
+		return a.provider.InitDraft(r.Context(), v.Access, q.Size)
+	})
+}
+
 func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
+	if !v.CanPublish {
+		fail(w, 403, publishScopeRequired)
+		return
+	}
 	// Omitted optional interaction flags must never turn an interaction on.
 	q := startRequest{Info: tiktok.Post{DisableComment: true, DisableDuet: true, DisableStitch: true}}
 	if !decode(w, r, &q) {
 		return
 	}
-	if !q.valid(a.audited) {
+	if !q.valid() || (!a.audited && q.Info.PrivacyLevel != tiktok.SelfOnly) || !q.Info.ValidForUpload(q.Size) {
 		fail(w, 400, "invalid_request")
 		return
 	}
@@ -57,7 +83,7 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 	creator, err := a.provider.CreatorInfo(r.Context(), v.Access)
 	if err != nil {
 		a.logUploadError(v, q.Attempt, "creator_error", err)
-		upstream(w, err)
+		upstream(w, postingError(err, publishScopeRequired))
 		return
 	}
 	// TikTok also offers SELF_ONLY to public accounts. Unaudited clients
@@ -71,6 +97,12 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 		return
 	}
 
+	a.initialize(w, v, q.uploadRequest, publishScopeRequired, func() (tiktok.Upload, error) {
+		return a.provider.Init(r.Context(), v.Access, q.Info, q.Size)
+	})
+}
+
+func (a *API) initialize(w http.ResponseWriter, v session, q uploadRequest, missingScope string, init func() (tiktok.Upload, error)) {
 	reserved, err := a.store.reserve(v.account, q.Attempt, a.now())
 	if err != nil {
 		internal(w)
@@ -84,8 +116,9 @@ func (a *API) start(w http.ResponseWriter, r *http.Request, v session) {
 	chunkSize := tiktok.UploadChunkSize(q.Size)
 	a.uploadLog(v, q.Attempt).Info("tiktok_upload", "event", "init", "video_size", q.Size,
 		"chunk_size", chunkSize, "chunk_count", q.Size/chunkSize)
-	upload, err := a.provider.Init(r.Context(), v.Access, q.Info, q.Size)
+	upload, err := init()
 	if err != nil {
+		err = postingError(err, missingScope)
 		a.logUploadError(v, q.Attempt, "init_error", err)
 		// No bytes could be sent without a signed URL. Retain the ID so
 		// resending this request cannot cause another initialization.

@@ -1,17 +1,18 @@
 # Pam Punk Studio TikTok service
 
-The public Windows release includes **Export → TikTok** starting with version 1.5.1. The Production service handles OAuth, creator settings, Direct Post initialization and status. Windows uploads the video directly to TikTok. The service never accepts a media file.
+The service handles OAuth, Direct Post settings, upload initialization and status for **Export → TikTok**. Windows uploads the video directly to TikTok. The service never accepts a media file.
 
 ## Production test
 
 1. Verify the [hosted service](#hosted-production) uses the client key from **Production → Live** and the Desktop redirect URI is `http://127.0.0.1:*/callback/`. Keep `PAM_TIKTOK_AUDITED=false` until TikTok separately approves the Direct Post audit.
 2. From the repository root, run `flutter build windows --profile --no-pub` and start the profile build. It uses the [Production origin](../lib/src/tiktok/client.dart) by default. Keep OAuth secrets on the server.
-3. Open an original clip and choose **Export → TikTok → Connect TikTok**. Sign in with a private profile and grant `user.info.basic` and `video.publish`. Check the account shown in the editor. A browser redirect alone does not confirm that the server exchanged the authorization code.
-4. Select **Only me**, check the preview and disclosures, and click **Post to TikTok** once to create a real post. Confirm completion in the app and check the result in TikTok. If interrupted, use **Check post status** while the app is still running. After a restart, check TikTok before attempting another upload.
+3. Open an original clip and choose **Export → TikTok → Connect TikTok**. Sign in and grant `user.info.basic`, `video.upload` and `video.publish` to test both actions. Check the account shown in the editor. A browser redirect alone does not confirm that the server exchanged the authorization code.
+4. With a public profile, choose **Draft → Send as Draft**. Confirm delivery in the editor, then open the notification in the TikTok inbox on the phone. Editing and publishing happen in TikTok. While the audit is pending, confirm that **Direct Post** still opens and its **Post to TikTok** button is disabled.
+5. For a real private post, use a private profile and select **Direct Post → Only me**. Check the preview and disclosures, then click **Post to TikTok** once. Confirm completion in the app and check the result in TikTok. If interrupted, check the status while the app is still running. After a restart, check the inbox or profile before attempting another upload.
 
 ## Local Sandbox reference
 
-For an isolated local test, use a developer workstation and a private TikTok account listed under **Target Users**. Only use a Client key and Client secret from **Windows Direct Post** in Sandbox. The public Windows release connects to Production.
+For an isolated local test, use a developer workstation and a TikTok account listed under **Target Users**. Use a private account for Direct Post. Only use a Client key and Client secret from **Windows Direct Post** in Sandbox. The public Windows release connects to Production.
 
 From the repository root with Go 1.26 or later and the [Windows build prerequisites](../README.md#build):
 
@@ -26,18 +27,31 @@ flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=http://127
 ```
 
 1. Close other instances of Pam Punk Studio. Double-click [start_tiktok_sandbox.cmd](../tools/start_tiktok_sandbox.cmd). Enter the Sandbox key and secret locally. The launcher masks the secret and passes it to the service process only. It never saves those two inputs or adds them to Flutter. Keep this window open.
-2. Trim a short original clip. Open **Export**, choose **TikTok** under **Export profile**, then select **Connect TikTok**. Authorize the two requested scopes in the browser. The desktop redirect registered in Login Kit must be `http://127.0.0.1:*/callback/` with the trailing slash.
-3. Preview the selection in the editor and check the connected creator. Enter an optional caption, choose **Only me**, set interactions and complete any AI or brand disclosures. Review the **Music Usage Confirmation** link. **Post to TikTok** authorizes a real post to that account. The app encodes locally, rechecks the creator and MP4, then uploads automatically if the checks pass. Cancelling during encoding stops the post.
+2. Trim a short original clip. Open **Export**, choose **TikTok** under **Export profile**, then select **Connect TikTok**. Authorize the requested scopes in the browser. The desktop redirect registered in Login Kit must be `http://127.0.0.1:*/callback/` with the trailing slash.
+3. Preview the selection in the editor and check the connected creator. For **Draft**, click **Send as Draft** to send only the video to the TikTok inbox. For **Direct Post**, enter an optional caption, choose **Only me**, set interactions and complete any AI or brand disclosures. Review the **Music Usage Confirmation** link. **Post to TikTok** authorizes a real post to that account. Cancelling during encoding stops either upload.
 4. Follow encoding, upload and processing in the same dialog. While the app is running, reopen **Export → TikTok** and sign in with the same account if prompted. Checking status never starts another upload. After a restart or if the result is uncertain, check TikTok before posting again.
 5. **Disconnect** revokes access and deletes that account's database records upon success. Closing the editor ends the local service and discards the desktop session. It does not retract uploads.
 
 The launcher uses Windows DPAPI for a random database encryption key in `%LOCALAPPDATA%\Pam Punk Studio\TikTok Sandbox`. Never ship the local service, credentials, keys or database with the desktop release. Use an HTTPS service for all distributed builds.
 
+### Drafts and direct posts
+
+A session requires `user.info.basic` and at least one of the two sharing permissions. The service records both grants in encrypted credentials at login and refresh. A session created before draft support can still post directly. Disconnect and sign in again to authorize drafts.
+
+| Action | Required scope | Behavior |
+| --- | --- | --- |
+| `POST /v1/posts/drafts` | `video.upload` | Accepts only `attempt_id`, `consent: true`, `video_size` and `duration_ms`. Rejects `post_info`. Sends only `source_info` to [TikTok's inbox endpoint](https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video). |
+| `GET /v1/creator` and `POST /v1/posts` | `video.publish` | Retrieves creator settings and checks the audience, account, disclosures and duration before starting a direct post. |
+
+An unavailable permission returns HTTP 403 with `upload_scope_required` or `publish_scope_required`. The other action stays available. Both actions share an attempt ID namespace per account, progress reports and `GET /v1/posts/{attempt}`. A duplicate attempt returns HTTP 409.
+
+TikTok sends the creator a notification when it reports `SEND_TO_USER_INBOX`. Desktop stops polling there. The service leaves the attempt open because a later check can return `PUBLISH_COMPLETE` after the creator posts. TikTok allows [up to five pending drafts in any 24 hours](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content). When TikTok reports `spam_risk_too_many_pending_share`, post or discard pending drafts in TikTok before retrying.
+
 ### Video transfers
 
 Deploy the service first, then distribute the desktop update. The service selects the chunk size, forwards TikTok's optional `uploaded_bytes` and accepts [upload diagnostics](#upload-diagnostics). This update requires no database migration. During rollout, the desktop honors the service's negotiated chunk size and can continue without diagnostic reports.
 
-The service checks the creator's duration limit and accepts metadata for files up to 4,000,000,000 bytes. It returns the signed upload URL and the same `chunk_size` used for initialization. Windows sends a single PUT for files up to 16 MiB. Larger files use sequential 8 MiB chunks, with any remainder added to the last PUT. For example, a 21 MiB file uses an 8 MiB PUT followed by a 13 MiB PUT. See TikTok's [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide).
+The service checks the creator's duration limit for direct posts. Drafts can be [up to 10 minutes long](https://developers.tiktok.com/docs/en/content-posting-api-media-requirements) so the creator can trim them on the phone. Both paths accept metadata for files up to 4,000,000,000 bytes. The service returns the signed upload URL and the same `chunk_size` used for initialization. Windows sends a single PUT for files up to 16 MiB. Larger files use sequential 8 MiB chunks, with any remainder added to the last PUT. For example, a 21 MiB file uses an 8 MiB PUT followed by a 13 MiB PUT. See TikTok's [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide).
 
 Each [PUT](../lib/src/tiktok/upload_chunk.dart) allows 12 seconds to connect, 45 seconds without byte progress and 30 seconds to receive response headers after sending the body. All attempts share a one-hour upload window. The [desktop transport](../lib/src/tiktok/client_transport.dart) can retry the same range after 2, 5 and 10 seconds within that window.
 
@@ -76,7 +90,7 @@ The events omit tokens, raw account, attempt and publication IDs, signed URLs, v
 
 ### If TikTok requires a private account
 
-Until the Direct Post audit is complete, choosing **Only me** on a video also requires a private profile. To keep your regular account public, use **Disconnect** and sign in with a separate private profile. Select **Check account again** in the app to refresh the privacy options before posting.
+Until the Direct Post audit is complete, direct posts require a private profile and **Only me** visibility. Public profiles can still use **Send as Draft**. After a privacy change, select **Check account again** to refresh Direct Post settings.
 
 ## Service configuration
 
@@ -85,7 +99,7 @@ Until the Direct Post audit is complete, choosing **Only me** on a video also re
 | `TIKTOK_CLIENT_KEY` | Client identifier returned to the desktop during sign-in |
 | `TIKTOK_CLIENT_SECRET` | Server-side OAuth secret |
 | `PAM_STORAGE_KEY` | Independent, persistent 32-byte random encryption key encoded with standard base64 |
-| `PAM_TIKTOK_AUDITED` | Unset, empty or `false` restricts uploads to `SELF_ONLY` on private accounts. Use the exact value `true` only for a production client that has passed the Direct Post audit. Other values stop startup. |
+| `PAM_TIKTOK_AUDITED` | Unset, empty or `false` restricts direct posts to `SELF_ONLY` on private accounts. Drafts are unaffected. Use the exact value `true` only for a production client that has passed the Direct Post audit. Other values stop startup. |
 
 The operator sets the audit flag for the approved client. TikTok does not grant approval through this setting. Leave it off in Sandbox. After approval, set it in the production service's `backend.env` and restart `pam-tiktok.service`. Reopen the TikTok export panel to reload permissions. To restore private-only posting, set it to `false` and restart the API.
 
@@ -118,7 +132,7 @@ Use a patched Linux host with a fixed public IPv4 address. The Go server runs as
 ### Operations
 
 - `GET /healthz` returns 200 when the process is running. `GET /readyz` returns 200 when the database is reachable and credentials are loaded. Readiness cannot prove TikTok accepted the credentials. Complete an interactive [Production sign-in](#production-test) to verify that.
-- `GET /v1/config` returns only the public client key. Requests without a session to `GET /v1/creator` and `POST /v1/posts` should return 401. The service blocks browser access to the desktop API and requests with query parameters. The proxy replaces the client IP header, rejects large bodies, and does not record access logs. The service stores rate-limit counters for one minute in memory.
+- `GET /v1/config` returns only the public client key. Requests without a session to `GET /v1/creator`, `POST /v1/posts` and `POST /v1/posts/drafts` should return 401. The service blocks browser access to the desktop API and requests with query parameters. The proxy replaces the client IP header, rejects large bodies, and does not record access logs. The service stores rate-limit counters for one minute in memory.
 - Check `systemctl --user is-active pam-tiktok.service pam-tiktok-https.service` and `systemctl --user is-enabled pam-tiktok.service pam-tiktok-https.service`. Check certificate dates with `openssl s_client -connect "$PAM_PUBLIC_IP:443" -verify_ip "$PAM_PUBLIC_IP" -verify_return_error </dev/null | openssl x509 -noout -dates -issuer`. Caddy manages renewal automatically. After initial setup confirm the expiration advances before the first certificate expires.
 - For updates, upload a new binary under a temporary name, verify its checksum, run `-check -port 18087` and atomically replace the executable. Preserve the previous binary until readiness and authorization checks pass. Restart only `pam-tiktok.service` and restore the previous executable if checks fail. To disable the deployment, stop the HTTPS unit before the API with `systemctl --user disable --now pam-tiktok-https.service pam-tiktok.service`.
 

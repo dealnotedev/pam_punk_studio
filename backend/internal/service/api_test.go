@@ -30,12 +30,15 @@ type fakeTikTok struct {
 	grant                                                 tiktok.Token
 	creator                                               tiktok.Creator
 	result                                                tiktok.Result
+	draftResult                                           tiktok.Result
 	refreshErr, revokeErr, creatorErr, initErr, statusErr error
 
 	exchanges, refreshes, queries, polls                               int
 	code, verifier, redirect, refreshed, revoked, usedToken, publishID string
 	posts                                                              []tiktok.Post
 	size                                                               int64
+	drafts                                                             int
+	draftSize                                                          int64
 }
 
 func (p *fakeTikTok) Exchange(_ context.Context, code, verifier, redirect string) (tiktok.Token, error) {
@@ -62,9 +65,17 @@ func (p *fakeTikTok) Init(_ context.Context, token string, post tiktok.Post, siz
 	p.usedToken, p.size = token, size
 	return tiktok.Upload{PublishID: "provider-id", UploadURL: signedURL}, p.initErr
 }
+func (p *fakeTikTok) InitDraft(_ context.Context, token string, size int64) (tiktok.Upload, error) {
+	p.drafts++
+	p.usedToken, p.draftSize = token, size
+	return tiktok.Upload{PublishID: "draft-provider-id", UploadURL: signedURL}, p.initErr
+}
 func (p *fakeTikTok) Status(_ context.Context, token, publishID string) (tiktok.Result, error) {
 	p.polls++
 	p.usedToken, p.publishID = token, publishID
+	if publishID == "draft-provider-id" {
+		return p.draftResult, p.statusErr
+	}
 	return p.result, p.statusErr
 }
 
@@ -93,7 +104,8 @@ func newFixtureWithAudit(t *testing.T, audited bool) *fixture {
 				ExpiresIn: 7200, RefreshExpiresIn: 15552000, Scope: "video.publish,user.info.basic"},
 			creator: tiktok.Creator{CreatorUsername: "artist", CreatorNickname: "Artist", PrivacyLevelOptions: []string{"SELF_ONLY"},
 				MaxVideoPostDurationSec: 60, DuetDisabled: true, StitchDisabled: true},
-			result: tiktok.Result{Status: "PROCESSING_UPLOAD"},
+			result:      tiktok.Result{Status: "PROCESSING_UPLOAD"},
+			draftResult: tiktok.Result{Status: "SEND_TO_USER_INBOX"},
 		},
 	}
 	f.start()
@@ -205,7 +217,7 @@ func TestDesktopLogin(t *testing.T) {
 	if f.provider.exchanges != 0 {
 		t.Fatal("invalid grants were exchanged")
 	}
-	for _, scope := range []string{"video.publish", "user.info.basic,video.upload", "user.info.basic,video.publish.other"} {
+	for _, scope := range []string{"video.publish", "video.upload", "user.info.basic", "user.info.basic,video.publish.other"} {
 		f.provider.grant.Scope = scope
 		res := f.call("POST", "/v1/session", "", loginBody, 403)
 		if res["error"] != "scope_not_authorized" || len(res) != 1 {
@@ -222,6 +234,45 @@ func TestDesktopLogin(t *testing.T) {
 	if profile["creator_username"] != "artist" || profile["duet_disabled"] != true || p.usedToken != p.grant.AccessToken {
 		t.Fatal("unexpected account data")
 	}
+}
+
+func TestEachUploadRequiresItsOwnGrant(t *testing.T) {
+	f := newFixture(t)
+	p := f.provider
+	p.grant.Scope = "user.info.basic,video.upload"
+	bearer, _ := f.login()
+	if got := f.call("GET", "/v1/creator", bearer, "", 403); got["error"] != "publish_scope_required" {
+		t.Fatal("an upload-only grant must remain usable for drafts")
+	}
+	if got := f.call("POST", "/v1/posts", bearer, postBody, 403); got["error"] != "publish_scope_required" {
+		t.Fatal("expected a Direct Post grant error")
+	}
+	f.call("POST", "/v1/posts/drafts", bearer, draftBody, 200)
+	if p.queries != 0 || len(p.posts) != 0 || p.drafts != 1 {
+		t.Fatal("upload-only account accessed Direct Post")
+	}
+
+	// Refresh can change the grant. The old upload permission must not survive.
+	f.now = f.now.Add(2 * time.Hour)
+	p.grant.Scope = "user.info.basic,video.publish,video.upload.other"
+	if got := f.call("POST", "/v1/posts/drafts", bearer, strings.Replace(draftBody, attemptID, attemptID+"2", 1), 403); got["error"] != "upload_scope_required" {
+		t.Fatal("expected an upload grant error")
+	}
+	f.call("POST", "/v1/posts", bearer, strings.Replace(postBody, attemptID, attemptID+"2", 1), 200)
+	if p.drafts != 1 || len(p.posts) != 1 {
+		t.Fatal("refreshed credentials did not honor the new grant")
+	}
+}
+
+func TestCreatorPermissionErrorLeavesDraftAccessAvailable(t *testing.T) {
+	f := newFixture(t)
+	f.provider.grant.Scope += ",video.upload"
+	bearer, _ := f.login()
+	f.provider.creatorErr = &tiktok.Error{Code: "scope_not_authorized"}
+	if got := f.call("GET", "/v1/creator", bearer, "", 403); got["error"] != "publish_scope_required" {
+		t.Fatal("missing Direct Post permission must not demand a new session")
+	}
+	f.call("POST", "/v1/posts/drafts", bearer, draftBody, 200)
 }
 
 func TestExchangeLimitResets(t *testing.T) {

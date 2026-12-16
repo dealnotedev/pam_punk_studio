@@ -16,7 +16,9 @@ Capture `gallery-light.png` and `gallery-dark.png` together with the same window
 
 ## TikTok integration
 
-The [Direct Post walkthrough](https://dealnotedev.github.io/pam_punk_studio/tiktok/) covers the Windows release starting with 1.5.1. It uses the Production service. While the Direct Post audit is pending, posting requires a private TikTok account and **Only me** visibility. TikTok limits the entire app to five distinct posting accounts in any 24-hour period.
+The [TikTok walkthrough](https://dealnotedev.github.io/pam_punk_studio/tiktok/) covers Direct Post starting with Windows version 1.5.1. While the Direct Post audit is pending, direct posting requires a private TikTok account and **Only me** visibility. TikTok limits the entire app to five distinct direct posting accounts in any 24-hour period.
+
+Keep draft instructions conditional on the **Draft** selector until the updated service and Windows app are available. Drafts work with a public or private account. The user finishes editing and publishes from a TikTok Inbox notification. Update the screenshots and release version when distributing the first build with drafts.
 
 The overview includes a CSS crop preview using the gameplay area of `editor.png`. Check that framing when replacing the editor screenshot. Use a fictional account for the export panel screenshots in `docs/images/`.
 
@@ -26,4 +28,4 @@ Preserve the verified project URL prefix `https://dealnotedev.github.io/pam_punk
 
 Every build runs [the TikTok review checks](check-review.mjs) before GitHub Pages uploads the site. They cover the registered verification file, links from the homepage, walkthrough steps and screenshots, posting limits, support and data requests. When the public Windows build changes its TikTok availability, update the notices and their checks together. Keep the verification file in place after review.
 
-Keep OAuth secrets, access tokens and refresh tokens off this static site. See the [Direct Post plan](../docs/tiktok-direct-post.md) for the separate server responsibilities.
+Keep OAuth secrets, access tokens and refresh tokens off this static site. See the [TikTok integration plan](../docs/tiktok-direct-post.md) for the separate server responsibilities.

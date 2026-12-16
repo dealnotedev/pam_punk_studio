@@ -23,6 +23,7 @@ func TestDesktopContract(t *testing.T) {
 
 func testDesktopContract(t *testing.T, audited bool) {
 	f := newFixtureWithAudit(t, audited)
+	f.provider.grant.Scope += ",video.upload"
 	audience := "SELF_ONLY"
 	if audited {
 		audience = "PUBLIC_TO_EVERYONE"
@@ -44,7 +45,8 @@ func testDesktopContract(t *testing.T, audited bool) {
 	}
 	server.Close()
 	p := f.provider
-	if len(p.posts) != 2 || p.size != 64_000_001 || p.polls != 2 || p.revoked != p.grant.AccessToken {
+	if len(p.posts) != 2 || p.size != 64_000_001 || p.drafts != 1 || p.draftSize != 5 ||
+		p.polls != 3 || p.revoked != p.grant.AccessToken {
 		t.Fatal("unexpected desktop request sequence")
 	}
 	for _, post := range p.posts {

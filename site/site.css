@@ -389,7 +389,7 @@ summary { font-weight: 700; cursor: pointer; padding: 21px 0; font-size: 1.18rem
 details[open] summary { color: var(--lime) }
 details[open] p:first-of-type { margin-top: 0 }
 article.tiktok { max-width: 1000px }
-.tiktok .intro, .tiktok #publish p { max-width: 70ch }
+.tiktok .intro, .tiktok #draft p, .tiktok #publish p { max-width: 70ch }
 .tiktok .intro { margin-bottom: 1.25em }
 .availability { margin-bottom: 36px; padding: 16px 22px; border-left: 3px solid var(--lime); background: #191933 }
 .availability strong { color: var(--lime); margin-right: .5em }

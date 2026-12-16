@@ -213,9 +213,7 @@ final class _Upload {
         final end = index == count - 1 ? size : (index + 1) * chunkSize;
         final result = await _sendRange(source, index * chunkSize, end);
         if (result != null) {
-          final received =
-              result == TikTokStatus.published ||
-              result == TikTokStatus.processing;
+          final received = result.uploadConfirmed;
           if (received) _confirmed = size;
           _event(received ? 'completed' : 'interrupted');
           return result;

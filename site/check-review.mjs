@@ -17,6 +17,7 @@ export async function checkTikTokReview(output, built) {
   // Keep the current posting limits visible until TikTok approves the Direct Post audit.
   const audience = ['private TikTok account', 'Only me'];
   const limits = [...audience, 'Direct Post audit', 'five distinct accounts in any 24-hour period'];
+  const draft = ['Send as Draft', 'Inbox'];
   const contact = 'href="mailto:dealnote.dev@gmail.com"';
   const screenshots = ['assets/tiktok-export.png', 'assets/tiktok-post.png'];
   const pages = {
@@ -24,15 +25,15 @@ export async function checkTikTokReview(output, built) {
       ...limits, 'Export → TikTok', 'href="./tiktok/index.html"', 'href="./support/index.html"',
       'href="./privacy/index.html"', 'href="./terms/index.html"', 'href="tiktok/index.html"',
     ],
-    'guide/index.html': [...limits, 'id="tiktok"'],
+    'guide/index.html': [...limits, ...draft, 'id="tiktok"'],
     'tiktok/index.html': [
-      ...limits, 'id="connect"', 'id="settings"', 'id="publish"', 'Connect TikTok',
+      ...limits, ...draft, 'id="connect"', 'id="draft"', 'id="settings"', 'id="publish"', 'Connect TikTok',
       'href="../support/index.html#tiktok"', 'href="../privacy/index.html#tiktok"',
       ...screenshots.map(path => `src="../${path}"`),
     ],
-    'support/index.html': [...limits, 'id="tiktok"', contact],
-    'privacy/index.html': [...audience, 'id="tiktok"', 'id="requests"', contact],
-    'terms/index.html': [...audience, 'id="tiktok"', contact],
+    'support/index.html': [...limits, ...draft, 'id="tiktok"', contact],
+    'privacy/index.html': [...audience, ...draft, 'id="tiktok"', 'id="requests"', contact],
+    'terms/index.html': [...audience, ...draft, 'id="tiktok"', contact],
   };
 
   for (const path of screenshots) required(path);

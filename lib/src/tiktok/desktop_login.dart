@@ -103,7 +103,7 @@ final class DesktopLogin {
       final uri = Uri.https('www.tiktok.com', '/v2/auth/authorize/', {
         'client_key': clientKey,
         'response_type': 'code',
-        'scope': 'user.info.basic,video.publish',
+        'scope': 'user.info.basic,video.publish,video.upload',
         'redirect_uri': redirect.toString(),
         'state': state,
         // TikTok Desktop requires hex encoding, unlike an RFC 7636 client.

@@ -58,11 +58,11 @@ final class TikTokCreator {
   bool allowsAudience(String? level, {bool branded = false}) =>
       TikTokAudience.supported.contains(level) &&
       privacyLevels.contains(level) &&
-      (audited ||
-          (!requiresPrivateAccount && level == TikTokAudience.onlyMe)) &&
+      (audited || level == TikTokAudience.onlyMe) &&
       (!branded || TikTokAudience.branded.contains(level));
 
   bool allows(TikTokPost post) =>
+      !requiresPrivateAccount &&
       allowsAudience(post.privacy, branded: post.branded) &&
       !(post.comments && commentDisabled) &&
       !(post.duet && duetDisabled) &&
@@ -96,7 +96,16 @@ final class TikTokCreator {
   }
 }
 
-final class TikTokPost {
+sealed class TikTokDestination {
+  const TikTokDestination();
+}
+
+/// TikTok collects the caption and publishing settings on the phone.
+final class TikTokInboxDraft extends TikTokDestination {
+  const TikTokInboxDraft();
+}
+
+final class TikTokPost extends TikTokDestination {
   const TikTokPost({
     required this.caption,
     required this.privacy,
@@ -139,9 +148,11 @@ abstract interface class TikTokClient {
   );
 
   bool get connected;
+  String? get accountId;
   bool get sessionSaveFailed;
   ValueListenable<TikTokTransfer?> get transfer;
   bool get hasPending;
+  bool get pendingDraft;
   Duration get processingRemaining;
   void dismissPending();
   Future<void> connect();
@@ -154,11 +165,11 @@ abstract interface class TikTokClient {
   /// A terminal result is returned once. No video is sent by this method.
   Future<TikTokStatus?> pending();
 
-  /// Sends the verified output of an explicitly requested post.
+  /// Sends the verified output of an explicitly requested draft or post.
   Future<TikTokStatus> publish({
     required String path,
-    required TikTokCreator creator,
-    required TikTokPost post,
+    required TikTokCreator? creator,
+    required TikTokDestination post,
     required int durationMs,
     required int size,
     required DateTime modified,
@@ -167,10 +178,11 @@ abstract interface class TikTokClient {
 }
 
 final class _Attempt {
-  _Attempt(this.size);
+  _Attempt(this.size, {required this.draft});
 
   final id = _attemptId();
   final int size;
+  final bool draft;
   DateTime? receivedAt;
   Future<TikTokStatus?>? poll;
 }
@@ -241,13 +253,16 @@ final class DesktopTikTokClient implements TikTokClient {
   // Keep attempts across sign-in renewals for the lifetime of this client.
   final _pendingByAccount = <String, _Attempt>{};
 
-  _Attempt? get _pending => _pendingByAccount[_current?.account];
+  _Attempt? get _pending => _pendingByAccount[accountId];
 
   @override
   ValueListenable<TikTokTransfer?> get transfer => _transfer;
 
   @override
   bool get hasPending => _pending != null;
+
+  @override
+  bool get pendingDraft => _pending?.draft ?? false;
 
   @override
   Duration get processingRemaining {
@@ -269,6 +284,9 @@ final class DesktopTikTokClient implements TikTokClient {
 
   @override
   bool get connected => _current != null;
+
+  @override
+  String? get accountId => _current?.account;
 
   TikTokSession? get _current {
     final session = _session;
@@ -437,11 +455,9 @@ final class DesktopTikTokClient implements TikTokClient {
     if (uploaded == attempt.size) attempt.receivedAt ??= _now();
     final status = switch (data['status']) {
       'PUBLISH_COMPLETE' => TikTokStatus.published,
+      'SEND_TO_USER_INBOX' => TikTokStatus.delivered,
       'FAILED' => TikTokStatus.failed,
-      'INITIALIZING' ||
-      'PROCESSING_UPLOAD' ||
-      'PROCESSING_DOWNLOAD' ||
-      'SEND_TO_USER_INBOX' =>
+      'INITIALIZING' || 'PROCESSING_UPLOAD' || 'PROCESSING_DOWNLOAD' =>
         attempt.receivedAt == null
             ? TikTokStatus.uncertain
             : TikTokStatus.processing,
@@ -451,7 +467,9 @@ final class DesktopTikTokClient implements TikTokClient {
         data['fail_reason'] == 'auth_removed') {
       _forget(session);
     }
-    if (status == TikTokStatus.published || status == TikTokStatus.failed) {
+    if (status == TikTokStatus.published ||
+        status == TikTokStatus.delivered ||
+        status == TikTokStatus.failed) {
       _pendingByAccount.remove(session.account);
     }
     if (status == TikTokStatus.failed) {
@@ -463,9 +481,13 @@ final class DesktopTikTokClient implements TikTokClient {
         'auth_removed' => 'unauthorized',
         'upload_expired' => 'upload_expired',
         // A failed initialization can be recovered after a lost response.
+        'upload_scope_required' => 'upload_scope_required',
+        'publish_scope_required' => 'publish_scope_required',
         'rate_limit_exceeded' => 'rate_limit_exceeded',
         'reached_active_user_cap' => 'reached_active_user_cap',
         'spam_risk_too_many_posts' => 'spam_risk_too_many_posts',
+        'spam_risk_too_many_pending_share' =>
+          'spam_risk_too_many_pending_share',
         'spam_risk_user_banned_from_posting' =>
           'spam_risk_user_banned_from_posting',
         'spam_risk_text' => 'spam_risk_text',
@@ -480,8 +502,8 @@ final class DesktopTikTokClient implements TikTokClient {
   @override
   Future<TikTokStatus> publish({
     required String path,
-    required TikTokCreator creator,
-    required TikTokPost post,
+    required TikTokCreator? creator,
+    required TikTokDestination post,
     required int durationMs,
     required int size,
     required DateTime modified,
@@ -491,13 +513,18 @@ final class DesktopTikTokClient implements TikTokClient {
       throw const TikTokException('busy');
     }
     final session = _active;
-    if (!creator.allows(post) || post.caption.length > 2200) {
+    if (post is TikTokPost &&
+        (creator == null ||
+            !creator.allows(post) ||
+            post.caption.length > 2200)) {
       throw const TikTokException('invalid_request');
     }
     if (!path.toLowerCase().endsWith('.mp4') ||
         size <= 0 ||
         size > TikTokVideoLimits.maxBytes ||
-        durationMs <= 0) {
+        durationMs <= 0 ||
+        (post is TikTokInboxDraft &&
+            durationMs > TikTokVideoLimits.maxDraftSeconds * 1000)) {
       throw const TikTokException('invalid_media');
     }
     if (_pendingByAccount.containsKey(session.account)) {
@@ -525,16 +552,21 @@ final class DesktopTikTokClient implements TikTokClient {
   Future<TikTokStatus> _send(
     TikTokSession session,
     File file,
-    TikTokPost post,
+    TikTokDestination post,
     int durationMs,
     int size,
     DateTime modified,
     void Function(double)? onProgress,
   ) async {
-    await TikTokTransport.checkFile(file, size, modified);
-    final attempt = _Attempt(size);
-    // Track the attempt before initialization in case the response is lost.
+    final attempt = _Attempt(size, draft: post is TikTokInboxDraft);
+    // Track the destination as soon as the drawer can follow this upload.
     _pendingByAccount[session.account] = attempt;
+    try {
+      await TikTokTransport.checkFile(file, size, modified);
+    } catch (_) {
+      _pendingByAccount.remove(session.account);
+      rethrow;
+    }
     final path = '/v1/posts/${attempt.id}';
     final started = Stopwatch()..start();
     final Map<String, dynamic> response;
@@ -542,12 +574,12 @@ final class DesktopTikTokClient implements TikTokClient {
       response = await _authorized(
         session,
         'POST',
-        '/v1/posts',
+        attempt.draft ? '/v1/posts/drafts' : '/v1/posts',
         body: {
           'attempt_id': attempt.id,
           'video_size': size,
           'duration_ms': durationMs,
-          'post_info': post._postInfo(),
+          if (post is TikTokPost) 'post_info': post._postInfo(),
           'consent': true,
         },
       );
@@ -599,10 +631,7 @@ final class DesktopTikTokClient implements TikTokClient {
         },
       );
       if (status == TikTokStatus.processing) attempt.receivedAt ??= _now();
-      if (status == TikTokStatus.processing ||
-          status == TikTokStatus.published) {
-        onProgress?.call(1);
-      }
+      if (status.uploadConfirmed) onProgress?.call(1);
       return status;
     } on TikTokException catch (error) {
       if (error.code == 'file_changed') {

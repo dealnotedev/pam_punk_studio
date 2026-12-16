@@ -51,6 +51,10 @@ class _Client implements TikTokClient {
   @override
   bool connected = true;
   @override
+  String? get accountId => connected ? 'account-$username' : null;
+  @override
+  bool pendingDraft = false;
+  @override
   bool sessionSaveFailed = false;
   @override
   final ValueNotifier<TikTokTransfer?> transfer = ValueNotifier(null);
@@ -64,6 +68,7 @@ class _Client implements TikTokClient {
   int statusCalls = 0;
   int cancellations = 0;
   final posts = <TikTokPost>[];
+  final drafts = <TikTokInboxDraft>[];
   final durations = <int>[];
   final links = <Uri>[];
   TikTokStatus? status;
@@ -146,14 +151,20 @@ class _Client implements TikTokClient {
   @override
   Future<TikTokStatus> publish({
     required String path,
-    required TikTokCreator creator,
-    required TikTokPost post,
+    required TikTokCreator? creator,
+    required TikTokDestination post,
     required int durationMs,
     required int size,
     required DateTime modified,
     void Function(double progress)? onProgress,
   }) async {
-    posts.add(post);
+    pendingDraft = post is TikTokInboxDraft;
+    switch (post) {
+      case TikTokPost():
+        posts.add(post);
+      case TikTokInboxDraft():
+        drafts.add(post);
+    }
     durations.add(durationMs);
     expect(path, _path);
     expect(size, _clip().size);
@@ -1247,9 +1258,11 @@ void main() {
       client.status = null;
       client.privacy = ['SELF_ONLY', 'PUBLIC_TO_EVERYONE'];
       await _tap(tester, 'New post');
-      expect(find.text('Post to TikTok'), findsNothing);
+      expect(find.text('Send as Draft'), findsOneWidget);
+      await _tap(tester, 'Direct Post');
+      expect(_post(tester).onTap, isNull);
       client.privacy = ['SELF_ONLY'];
-      await _tap(tester, 'Check account again');
+      await _tap(tester, 'Check again');
       expect(find.text('Post to TikTok'), findsOneWidget);
       expect(find.text('Friends'), findsNothing);
       expect(find.text('Followers'), findsNothing);
@@ -1535,11 +1548,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final client = _Client();
       await _show(tester, client, scale: 2);
-      await tester.enterText(find.byType(TextField), 'Draft');
+      await tester.enterText(find.byType(TextField), 'Unsaved caption');
       await _tap(tester, 'Allow comments', toggle: true);
       tester.view.physicalSize = const Size(980, 660);
       await tester.pumpAndSettle();
-      expect(find.text('Draft'), findsOneWidget);
+      expect(find.text('Unsaved caption'), findsOneWidget);
       expect(_checkbox(tester, 'Allow comments').value, isTrue);
       tester.view.physicalSize = const Size(460, 400);
       await tester.pumpAndSettle();
@@ -1547,7 +1560,7 @@ void main() {
       expect(client.connected, isFalse);
       await _tap(tester, 'Connect TikTok');
       expect(client.creatorCalls, 2);
-      expect(find.text('Draft'), findsNothing);
+      expect(find.text('Unsaved caption'), findsNothing);
       expect(_checkbox(tester, 'Allow comments').value, isFalse);
       expect(tester.takeException(), isNull);
     },
@@ -1582,28 +1595,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Sandbox detects a public profile before opening the editor', (
-    tester,
-  ) async {
-    final client = _Client()
-      ..privacy = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
-    await _show(tester, client);
-    expect(find.text('@gameplay'), findsOneWidget);
-    expect(find.textContaining('Private account'), findsOneWidget);
-    expect(find.textContaining('Only me'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    expect(find.text('Post to TikTok'), findsNothing);
-    await _tap(tester, 'Check account again');
-    expect(client.creatorCalls, 2);
-    expect(find.text('Post to TikTok'), findsNothing);
-    client.privacy = ['SELF_ONLY'];
-    await _tap(tester, 'Check account again');
-    expect(client.creatorCalls, 3);
-    expect(find.text('Friends'), findsNothing);
-    expect(_audienceField('Choose an audience'), findsOneWidget);
-    expect(_post(tester).onTap, isNull);
-    expect(client.posts, isEmpty);
-  });
+  testWidgets(
+    'public profiles can draft and edit while only posting is blocked',
+    (tester) async {
+      final client = _Client()
+        ..privacy = [
+          'PUBLIC_TO_EVERYONE',
+          'MUTUAL_FOLLOW_FRIENDS',
+          'SELF_ONLY',
+        ];
+      await _show(tester, client);
+      expect(find.text('@gameplay'), findsOneWidget);
+      expect(find.text('Send as Draft'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ExportCard, '@gameplay'),
+          matching: find.byType(Divider),
+        ),
+        findsNothing,
+      );
+      expect(find.byType(TextField), findsNothing);
+      await _tap(tester, 'Direct Post');
+      await tester.enterText(find.byType(TextField), 'Keep my settings');
+      await _audience(tester);
+      expect(_post(tester).onTap, isNull);
+      expect(_post(tester).tooltip, contains('private account'));
+      expect(find.textContaining('Only private posts'), findsNothing);
+      final check = find.widgetWithText(CustomButton, 'Check again');
+      final message = find.textContaining('Direct Post requires');
+      expect(tester.widget<CustomButton>(check).tooltip, isNull);
+      expect(
+        tester.getSize(check).width,
+        lessThan(tester.getSize(message).width),
+      );
+      expect(
+        tester.getTopLeft(check).dy - tester.getBottomLeft(message).dy,
+        8,
+      );
+      await _tap(tester, 'Check again');
+      expect(client.creatorCalls, 2);
+      expect(find.text('Keep my settings'), findsOneWidget);
+      expect(_post(tester).onTap, isNull);
+      client.privacy = ['SELF_ONLY'];
+      await _tap(tester, 'Check again');
+      expect(client.creatorCalls, 3);
+      expect(find.text('Friends'), findsNothing);
+      expect(_audienceField('Only me'), findsOneWidget);
+      expect(_post(tester).onTap, isNotNull);
+      expect(client.posts, isEmpty);
+    },
+  );
 
   testWidgets('Sandbox account privacy is separate from the Only me audience', (
     tester,
@@ -1664,19 +1705,89 @@ void main() {
     expect(client.posts, isEmpty);
   });
 
-  testWidgets('a creator limit or missing private option blocks sending', (
+  testWidgets(
+    'a creator limit or missing audience only blocks direct posting',
+    (tester) async {
+      final client = _Client()..creatorError = 'spam_risk_too_many_posts';
+      await _show(tester, client);
+      expect(find.text('Send as Draft'), findsOneWidget);
+      await _tap(tester, 'Direct Post');
+      expect(find.textContaining('24-hour posting limit'), findsOneWidget);
+      expect(_post(tester).onTap, isNull);
+      client.creatorError = null;
+      client.privacy = ['FOLLOWER_OF_CREATOR'];
+      await _tap(tester, 'Check again');
+      await _tap(tester, 'Direct Post');
+      expect(find.textContaining('does not offer “Only me”'), findsOneWidget);
+      expect(find.textContaining('Private account'), findsNothing);
+      expect(_post(tester).onTap, isNull);
+      await _tap(tester, 'Draft');
+      expect(find.text('Send as Draft'), findsOneWidget);
+      expect(client.posts, isEmpty);
+    },
+  );
+
+  testWidgets('sending a public profile draft ends at inbox delivery', (
     tester,
   ) async {
-    final client = _Client()..creatorError = 'spam_risk_too_many_posts';
-    await _show(tester, client);
-    expect(find.textContaining('24-hour posting limit'), findsOneWidget);
-    client.creatorError = null;
-    client.privacy = ['FOLLOWER_OF_CREATOR'];
-    await _tap(tester, 'Try again');
-    expect(find.textContaining('does not offer “Only me”'), findsOneWidget);
-    expect(find.textContaining('Private account'), findsNothing);
-    expect(find.text('Post to TikTok'), findsNothing);
+    final client = _Client()..privacy = ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'];
+    final encoding = _Encoding();
+    await _show(
+      tester,
+      client,
+      encoding: encoding,
+      clip: _clip(duration: const Duration(minutes: 2)),
+    );
+    expect(find.textContaining('TikTok inbox'), findsOneWidget);
+    expect(find.byType(PunkCheckbox), findsNothing);
+    expect(find.text('Choose an audience'), findsNothing);
+    expect(find.textContaining('Music Usage Confirmation'), findsNothing);
+    await _tap(tester, 'Send as Draft');
+    expect(client.drafts, isEmpty);
+    encoding.output.complete(File(_path));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(client.drafts, hasLength(1));
     expect(client.posts, isEmpty);
+    expect(client.durations.single, 120000);
+    expect(find.textContaining('processing your draft'), findsOneWidget);
+    client.status = TikTokStatus.delivered;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.textContaining('Draft sent.'), findsOneWidget);
+    expect(find.textContaining('published your post'), findsNothing);
+    final polls = client.statusCalls;
+    await tester.pump(const Duration(minutes: 3));
+    expect(client.statusCalls, polls);
+    expect(client.creatorCalls, 1);
+  });
+
+  testWidgets('switching modes keeps direct settings out of the draft', (
+    tester,
+  ) async {
+    final client = _Client();
+    await _show(tester, client);
+    await tester.enterText(find.byType(TextField), 'Direct post only');
+    await _audience(tester);
+    await _tap(tester, 'Promote a brand, product or service', toggle: true);
+    expect(_post(tester).onTap, isNull);
+    await _tap(tester, 'Draft');
+    expect(find.text('Direct post only'), findsNothing);
+    expect(find.text('Post to TikTok'), findsNothing);
+    expect(find.byType(PunkSwitch), findsNothing);
+    await _tap(tester, 'Send as Draft');
+    expect(client.drafts, hasLength(1));
+    expect(client.posts, isEmpty);
+    client.status = TikTokStatus.delivered;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    client.status = null;
+    await _tap(tester, 'Back to export');
+    await _tap(tester, 'Direct Post');
+    expect(find.text('Direct post only'), findsOneWidget);
+    expect(_audienceField('Only me'), findsOneWidget);
+    expect(_post(tester).onTap, isNull);
   });
 
   testWidgets(
@@ -1696,9 +1807,63 @@ void main() {
       expect(_clip(height: 4097).issue(l10n, 10), l10n.tiktokFrameSize);
       expect(_clip(codec: 'av1').issue(l10n, 10), l10n.tiktokInvalidClip);
       expect(
+        _clip(duration: const Duration(minutes: 10)).issue(l10n, null),
+        isNull,
+      );
+      expect(
+        _clip(duration: const Duration(seconds: 601)).issue(l10n, null),
+        l10n.tiktokDraftLength,
+      );
+      expect(
         _clip(duration: const Duration(milliseconds: 10001)).issue(l10n, 10),
         l10n.tiktokDuration(10),
       );
+    },
+  );
+
+  testWidgets('a draft cannot follow a different account after encoding', (
+    tester,
+  ) async {
+    final encoding = _Encoding();
+    final client = _Client()..creatorError = 'publish_scope_required';
+    await _show(tester, client, encoding: encoding);
+    await _tap(tester, 'Send as Draft');
+    client.username = 'other-account';
+    encoding.output.complete(File(_path));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('account settings changed'), findsOneWidget);
+    expect(client.drafts, isEmpty);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets('a draft quota error is separate from Direct Post limits', (
+    tester,
+  ) async {
+    final client = _Client()
+      ..creatorError = 'publish_scope_required'
+      ..postError = 'spam_risk_too_many_pending_share';
+    await _show(tester, client);
+    await _tap(tester, 'Send as Draft');
+    expect(find.textContaining('5 pending drafts'), findsOneWidget);
+    expect(client.drafts, hasLength(1));
+    expect(client.posts, isEmpty);
+    expect(find.text('Check draft status'), findsNothing);
+  });
+
+  testWidgets(
+    'reopening an uncertain draft checks the inbox without uploading again',
+    (tester) async {
+      final client = _Client()
+        ..pendingDraft = true
+        ..status = TikTokStatus.uncertain;
+      await _show(tester, client);
+      expect(find.textContaining('previous draft'), findsOneWidget);
+      expect(find.textContaining('Check your TikTok inbox'), findsOneWidget);
+      client.status = TikTokStatus.delivered;
+      await _tap(tester, 'Check draft status');
+      expect(find.textContaining('Draft sent.'), findsOneWidget);
+      expect(client.posts, isEmpty);
+      expect(client.drafts, isEmpty);
     },
   );
 }

@@ -1,4 +1,13 @@
-enum TikTokStatus { processing, published, failed, uncertain }
+enum TikTokStatus {
+  processing,
+  published,
+  delivered,
+  failed,
+  uncertain;
+
+  bool get uploadConfirmed =>
+      this == processing || this == delivered || this == published;
+}
 
 enum TikTokTransferPhase { initializing, uploading, reconnecting, verifying }
 
