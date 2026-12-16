@@ -7,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/desktop_header.dart';
+import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
+import 'package:pam_punk_studio/src/export/export_preview.dart';
 import 'package:pam_punk_studio/src/export/export_result_sheet.dart';
 import 'package:pam_punk_studio/src/export/export_session.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
@@ -236,6 +239,70 @@ void main() {
     await tester.tap(find.text('Technical details'));
     await tester.pumpAndSettle();
     expect(find.textContaining('layer-1.pngs'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await dialog, isNull);
+  });
+
+  testWidgets('A short window fits the whole dialog to the square preview', (
+    tester,
+  ) async {
+    tester.view.physicalSize =
+        const Size(800, 720) * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
+    final task = _TestEncodeTask()..completion.complete(File('square.mp4'));
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: const ExportPlan(
+        width: 1080,
+        height: 1080,
+        frameRate: 60,
+        videoBitRate: 5200000,
+        audioBitRate: 128000,
+      ),
+      startEncoding: (_) => task,
+    );
+    addTearDown(session.dispose);
+    await session.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: const Scaffold(),
+      ),
+    );
+    final context = tester.element(find.byType(Scaffold));
+    final dialog = showExportSheet(context, session: session);
+    // Measure the first layout before the native decoder opens the file.
+    await IOOverrides.runZoned(
+      () => tester.pump(),
+      createFile: (path) => throw FileSystemException('Unavailable', path),
+    );
+    final frame = tester.getRect(find.byType(ExportPreview));
+    final header = find.ancestor(
+      of: find.text('Export complete'),
+      matching: find.byType(Row),
+    );
+    expect(frame.width, frame.height);
+    expect(frame.width, lessThan(588));
+    expect(tester.getRect(header).left, frame.left);
+    expect(tester.getRect(header).right, frame.right);
+
+    void checkFooter() {
+      final bounds = tester.getRect(header);
+      expect(tester.getRect(find.byType(ExportPlanSummary)).left, bounds.left);
+      expect(tester.getRect(find.byType(CustomButton)).right, bounds.right);
+    }
+
+    checkFooter();
+    tester.view.physicalSize =
+        const Size(480, 420) * tester.view.devicePixelRatio;
+    await tester.pumpAndSettle();
+    checkFooter();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(await dialog, isNull);

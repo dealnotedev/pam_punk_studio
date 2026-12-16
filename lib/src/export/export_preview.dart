@@ -15,6 +15,11 @@ const _controlsPadding = 9.0;
 
 /// Playback controls for a completed local export.
 class ExportPreview extends StatelessWidget {
+  static const minOverlayWidth = 416.0;
+
+  static double frameAspectRatio(double videoRatio) =>
+      math.max(1.0, videoRatio);
+
   const ExportPreview({
     super.key,
     required this.video,
@@ -44,12 +49,8 @@ class ExportPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, box) {
-        final frameRatio = math.max(1.0, aspectRatio);
-        final width = math.min(
-          box.maxWidth,
-          MediaQuery.sizeOf(context).height * .55 * frameRatio,
-        );
-        final height = width / frameRatio;
+        final width = box.maxWidth;
+        final height = width / frameAspectRatio(aspectRatio);
         final frame = ClipPath(
           clipper: const ShapeBorderClipper(
             shape: BeveledRectangleBorder(
@@ -75,22 +76,18 @@ class ExportPreview extends StatelessWidget {
             ),
           ),
         );
-        final overlay = width >= 416 && height >= 144;
-        final barWidth = overlay ? width - 2 * _overlayInset : box.maxWidth;
+        final overlay = width >= minOverlayWidth && height >= 144;
+        final barWidth = overlay ? width - 2 * _overlayInset : width;
         final available = barWidth - 2 * _controlsPadding;
         final compact =
             available < 420 || MediaQuery.textScalerOf(context).scale(12) > 16;
-        return Center(
-          heightFactor: 1,
-          widthFactor: 1,
-          child: _PreviewLayout(
-            // Changing rows replaces the sliders and ends any active gesture.
-            key: ValueKey((overlay, compact)),
-            preview: this,
-            frame: frame,
-            overlay: overlay,
-            compact: compact,
-          ),
+        // Changing rows replaces the sliders and ends any active gesture.
+        return _PreviewLayout(
+          key: ValueKey((overlay, compact)),
+          preview: this,
+          frame: frame,
+          overlay: overlay,
+          compact: compact,
         );
       },
     );

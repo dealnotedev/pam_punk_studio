@@ -29,7 +29,7 @@ void main() {
       await tester.pumpWidget(_preview(aspectRatio: 1));
       final square = tester.getRect(_frame);
       expect(tester.getRect(find.byKey(_video)), square);
-      expect(square.width, square.height);
+      expect(square.size, const Size.square(588));
       expect(square.center, tester.getCenter(find.byType(ExportPreview)));
       final overlay = find.ancestor(
         of: _seek,
@@ -51,17 +51,17 @@ void main() {
     },
   );
 
-  testWidgets('Controls adapt to the fitted width in a short window', (
+  testWidgets('Controls adapt to the width supplied by the dialog', (
     tester,
   ) async {
-    await tester.pumpWidget(_preview(aspectRatio: 4 / 3));
+    await tester.pumpWidget(_preview(width: 440, aspectRatio: 4 / 3));
     final video = tester.getRect(find.byKey(_video));
     expect(tester.getRect(_frame), video);
-    expect(video.width / video.height, closeTo(4 / 3, 0.001));
+    expect(video.size, const Size(440, 330));
     expect(tester.getRect(_seek).bottom, lessThan(video.bottom));
     expect(find.text('00:11 / 00:31'), findsOneWidget);
 
-    await tester.pumpWidget(_preview(aspectRatio: 1));
+    await tester.pumpWidget(_preview(width: 330, aspectRatio: 1));
     expect(
       tester.getRect(_seek).top,
       greaterThan(tester.getRect(_frame).bottom),

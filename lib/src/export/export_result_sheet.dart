@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -53,6 +54,9 @@ class _ExportSheet extends StatefulWidget {
 }
 
 class _ExportSheetState extends State<_ExportSheet> {
+  static const _padding = EdgeInsets.all(16);
+  static const _sectionGap = 12.0;
+
   bool _revealing = false;
   bool _showDetails = false;
   Object? _revealError;
@@ -219,6 +223,29 @@ class _ExportSheetState extends State<_ExportSheet> {
       media = _encodingProgress(l10n);
     }
 
+    final content = SingleChildScrollView(
+      primary: false,
+      padding: _padding,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: _sectionGap,
+        children: [
+          _header(l10n, output),
+          if (post != null)
+            media
+          else ...[
+            AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              child: media,
+            ),
+            _footer(l10n, output),
+          ],
+        ],
+      ),
+    );
     return PopScope<bool>(
       canPop: !_encoding,
       onPopInvokedWithResult: (didPop, _) {
@@ -244,34 +271,28 @@ class _ExportSheetState extends State<_ExportSheet> {
               side: BorderSide(color: frameColor.withValues(alpha: 0.7)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: SingleChildScrollView(
-              primary: false,
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _header(l10n, output),
-                  const SizedBox(height: 12),
-                  if (post != null)
-                    media
-                  else ...[
-                    AnimatedSwitcher(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      child: media,
-                    ),
-                    const SizedBox(height: 12),
-                    _footer(l10n, output),
-                  ],
-                ],
+            child: LayoutBuilder(
+              builder: (context, box) => SizedBox(
+                width: media is _ExportPlayer
+                    ? _previewDialogWidth(box.maxHeight, media.aspectRatio)
+                    : null,
+                child: content,
               ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  double _previewDialogWidth(double maxHeight, double aspectRatio) {
+    // Reserve the standard header and footer heights. If the window is very
+    // short or text wraps, the sheet scrolls to keep the controls usable.
+    const headerAndFooter = 48.0 + 40.0;
+    final height =
+        maxHeight - _padding.vertical - 2 * _sectionGap - headerAndFooter;
+    final width = height * ExportPreview.frameAspectRatio(aspectRatio);
+    return math.max(width, ExportPreview.minOverlayWidth) + _padding.horizontal;
   }
 
   Widget _header(AppLocalizations l10n, File? output) {
@@ -435,30 +456,58 @@ class _ExportSheetState extends State<_ExportSheet> {
               ),
             ),
           ),
-        OverflowBar(
-          alignment: MainAxisAlignment.spaceBetween,
-          overflowAlignment: OverflowBarAlignment.end,
-          spacing: 12,
-          overflowSpacing: 8,
-          children: [
-            ExportPlanSummary(plan: _plan),
-            if (_encoding)
-              CustomButton(
-                style: CustomButtonStyle.secondary,
-                text: MaterialLocalizations.of(context).cancelButtonLabel,
-                onTap: _cancelling ? null : _close,
-              ),
-            if (output != null)
-              CustomButton(
-                style: CustomButtonStyle.primary,
-                prefixIcon: PunkGlyph.folderOpen,
-                text: l10n.showInExplorer,
-                loading: _revealing,
-                onTap: _revealing ? null : () => _reveal(output),
-              ),
-          ],
-        ),
+        if (output != null)
+          _completedActions(l10n, output)
+        else
+          OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.end,
+            spacing: 12,
+            overflowSpacing: 8,
+            children: [
+              ExportPlanSummary(plan: _plan),
+              if (_encoding)
+                CustomButton(
+                  style: CustomButtonStyle.secondary,
+                  text: MaterialLocalizations.of(context).cancelButtonLabel,
+                  onTap: _cancelling ? null : _close,
+                ),
+            ],
+          ),
       ],
+    );
+  }
+
+  Widget _completedActions(AppLocalizations l10n, File output) {
+    final summary = ExportPlanSummary(plan: _plan);
+    final button = CustomButton(
+      style: CustomButtonStyle.primary,
+      prefixIcon: PunkGlyph.folderOpen,
+      text: l10n.showInExplorer,
+      loading: _revealing,
+      onTap: _revealing ? null : () => _reveal(output),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth < ExportPreview.minOverlayWidth ||
+            MediaQuery.textScalerOf(context).scale(12) > 16) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              summary,
+              Align(alignment: AlignmentDirectional.centerEnd, child: button),
+            ],
+          );
+        }
+        return Row(
+          spacing: 12,
+          children: [
+            Expanded(child: summary),
+            button,
+          ],
+        );
+      },
     );
   }
 }
@@ -553,18 +602,9 @@ class _ExportPlayerState extends State<_ExportPlayer> {
 
   Widget _preview(BuildContext context) {
     if (_previewFailed) {
-      return Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth:
-                MediaQuery.sizeOf(context).height * .55 * widget.aspectRatio,
-          ),
-          child: AspectRatio(
-            aspectRatio: widget.aspectRatio,
-            child: Center(child: Text(context.l10n.exportPreviewUnavailable)),
-          ),
-        ),
+      return AspectRatio(
+        aspectRatio: ExportPreview.frameAspectRatio(widget.aspectRatio),
+        child: Center(child: Text(context.l10n.exportPreviewUnavailable)),
       );
     }
     return Listener(
