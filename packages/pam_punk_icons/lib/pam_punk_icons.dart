@@ -680,14 +680,17 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(3.5, 12), (12, 16.2), (20.5, 12)]);
       draw.line([(3.5, 17), (12, 21.2), (20.5, 17)]);
     case PunkGlyph.lightning:
-      draw.fill([
-        (11, 2),
-        (19, 2),
-        (14, 9),
-        (20, 9),
-        (8.5, 22),
-        (10, 13.5),
-        (4, 13.5),
+      draw.outline([
+        (12, 3),
+        (18, 3),
+        (13.5, 9.5),
+        (20, 9.5),
+        (20, 11),
+        (10, 21),
+        (8.5, 21),
+        (10.5, 14.5),
+        (4, 14.5),
+        (4, 11),
       ]);
     case PunkGlyph.lock:
       draw.line([
