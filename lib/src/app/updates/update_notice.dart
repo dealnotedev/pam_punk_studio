@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -83,7 +84,7 @@ class _UpdateNoticeState extends State<UpdateNotice> {
               size: 20,
               color: theme.colorScheme.secondary,
             ),
-            const SizedBox(width: 12),
+            const Gap(12),
             Expanded(
               child: Semantics(
                 liveRegion: true,
@@ -110,7 +111,7 @@ class _UpdateNoticeState extends State<UpdateNotice> {
                 ),
               ),
             ),
-            const SizedBox(width: 12),
+            const Gap(12),
             CustomButton(
               text: l10n.updateOpen,
               style: CustomButtonStyle.primary,
@@ -118,7 +119,7 @@ class _UpdateNoticeState extends State<UpdateNotice> {
               loading: _opening,
               onTap: _opening ? null : _open,
             ),
-            const SizedBox(width: 8),
+            const Gap(8),
             RippleIcon(
               tooltip: l10n.updateDismiss,
               size: 16,

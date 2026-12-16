@@ -15,6 +15,7 @@ dependencies:
   desktop_drop: ^0.7.1
   ffi: ^2.2.0
   file_selector: ^1.1.0
+  gap: ^3.1.0
   intl: ^0.20.3
   material_ui: ^1.13.0
   pam_punk_icons:

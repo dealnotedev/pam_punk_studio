@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -194,7 +195,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const Gap(12),
               ExportToggle(
                 label: l10n.tiktokMode,
                 options: [
@@ -215,7 +216,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const Gap(12),
         if (asDraft)
           ..._draftControls()
         else ...[
@@ -228,9 +229,9 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
                 style: CustomButtonStyle.primary,
                 tooltip: blocked,
               ),
-            const SizedBox(height: 8),
+            const Gap(8),
             Text(blocked, style: theme.textTheme.bodySmall),
-            const SizedBox(height: 8),
+            const Gap(8),
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: CustomButton(
@@ -256,13 +257,13 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     return [
       Text(l10n.tiktokDraftHint, style: theme.textTheme.bodyMedium),
       if (tooLong) ...[
-        const SizedBox(height: 8),
+        const Gap(8),
         Text(
           l10n.tiktokDraftLength,
           style: TextStyle(color: theme.colorScheme.error),
         ),
       ],
-      const SizedBox(height: 16),
+      const Gap(16),
       CustomButton(
         text: l10n.tiktokSendDraft,
         prefixIcon: PunkGlyph.upload,
@@ -355,15 +356,15 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
           ),
         ),
       ),
-      const SizedBox(height: 12),
+      const Gap(12),
       Text(l10n.tiktokAudience, style: theme.textTheme.labelLarge),
-      const SizedBox(height: 8),
+      const Gap(8),
       _audienceDropdown(creator),
       if (!creator.audited && blocked == null) ...[
-        const SizedBox(height: 6),
+        const Gap(6),
         Text(l10n.tiktokPrivateOnly, style: hint),
       ],
-      const SizedBox(height: 6),
+      const Gap(6),
       _check(
         l10n.tiktokComments,
         _draft._comments,
@@ -408,7 +409,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
           Text(l10n.tiktokPaidPartnership, style: hint),
       ],
       if (exceedsLimit) ...[
-        const SizedBox(height: 10),
+        const Gap(10),
         Text(
           l10n.tiktokDuration(creator.maxDurationSeconds),
           style: TextStyle(color: theme.colorScheme.error),
@@ -423,18 +424,18 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
           children: metadata,
         ),
       ),
-      const SizedBox(height: 12),
+      const Gap(12),
       Text(l10n.tiktokNotice, style: hint),
-      const SizedBox(height: 8),
+      const Gap(8),
       _consent(),
       if (_linkFailed) ...[
-        const SizedBox(height: 8),
+        const Gap(8),
         Text(
           l10n.tiktokBrowserError,
           style: TextStyle(color: theme.colorScheme.error),
         ),
       ],
-      const SizedBox(height: 16),
+      const Gap(16),
       CustomButton(
         text: l10n.tiktokShare,
         prefixIcon: PunkGlyph.musicNote,

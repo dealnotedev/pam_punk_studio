@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderSliverGrid;
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -1091,7 +1092,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 size: 18,
                 color: theme.colorScheme.secondary,
               ),
-              const SizedBox(width: 8),
+              const Gap(8),
               Expanded(
                 child: Semantics(
                   header: true,
@@ -1132,7 +1133,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                     onToggle: widget.enabled ? _toggleTag : null,
                   ),
                 ),
-                SizedBox(width: compactSearch ? 5 : 14),
+                Gap(compactSearch ? 5 : 14),
               ],
               if (pickVideo != null) ...[
                 if (labeledOpen)
@@ -1156,7 +1157,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                       color: theme.textColorPrimary,
                     ),
                   ),
-                const SizedBox(width: 5),
+                const Gap(5),
               ],
               RippleIcon(
                 tooltip: l10n.highlightsAddFolder,
@@ -1352,7 +1353,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ),
           ),
           if (!compactButton) ...[
-            const SizedBox(width: 6),
+            const Gap(6),
             Semantics(
               label: l10n.highlightsRemoveFolder,
               child: CustomButton(
@@ -1520,7 +1521,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               icon: icon,
               tint: _hasUnreadableFolders ? color : theme.accentColor,
             ),
-            const SizedBox(height: 12),
+            const Gap(12),
             Text(
               l10n.highlightsEmpty,
               textAlign: TextAlign.center,
@@ -1530,17 +1531,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                 fontWeight: FontWeight.w800,
               ),
             ),
-            const SizedBox(height: 6),
+            const Gap(6),
             Text(message, textAlign: TextAlign.center, style: style),
             if (widget.onPickVideo != null) ...[
-              const SizedBox(height: 4),
+              const Gap(4),
               Text(
                 l10n.highlightsDropVideoHint,
                 textAlign: TextAlign.center,
                 style: style,
               ),
             ],
-            const SizedBox(height: 14),
+            const Gap(14),
             CustomButton(
               text: l10n.highlightsAddFolder,
               style: CustomButtonStyle.secondary,
@@ -1606,7 +1607,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ),
           ),
         ),
-        const SizedBox(height: _captionGap),
+        const Gap(_captionGap),
         SizedBox(
           height: metadataHeight,
           child: Align(

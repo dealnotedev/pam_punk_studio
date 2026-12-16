@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -125,7 +126,7 @@ class ExportToggleOption extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         iconWidget,
-                        SizedBox(width: dense ? 4 : 6),
+                        Gap(dense ? 4 : 6),
                         Flexible(
                           child: Text(
                             label,

@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -68,7 +69,7 @@ class ExportPlanSummary extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: 3),
+        const Gap(3),
         Text(
           [
             encoder,

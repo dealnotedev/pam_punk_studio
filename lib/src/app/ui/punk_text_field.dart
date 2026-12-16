@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'punk_input_border.dart';
@@ -104,7 +105,7 @@ class _PunkTextFieldState extends State<PunkTextField> {
                 ?widget.labelAction,
               ],
             ),
-            const SizedBox(height: 8),
+            const Gap(8),
             Semantics(
               label: widget.label,
               child: TextField(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -447,7 +448,7 @@ class LayerDrawerFrame extends StatelessWidget {
       child: Row(
         children: [
           PunkIcon(icon, size: 18, color: theme.colorScheme.secondary),
-          const SizedBox(width: 8),
+          const Gap(8),
           Expanded(
             child: Semantics(
               header: true,
@@ -478,7 +479,7 @@ class LayerDrawerFrame extends StatelessWidget {
             l10n.captionRedo,
             controller.canRedo ? controller.redo : null,
           ),
-          const SizedBox(width: 8),
+          const Gap(8),
           RippleIcon(
             size: 18,
             padding: 10,

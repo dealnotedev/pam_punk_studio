@@ -199,9 +199,11 @@ void main() {
     'Edit video keeps its shape, height and arrow with or without layers',
     (tester) async {
       const fonts = 'packages/pam_punk_ui/assets/fonts/chakra_petch';
-      await (FontLoader(
-        Themes.fontFamily,
-      )..addFont(rootBundle.load('$fonts/ChakraPetch-Bold.ttf'))).load();
+      await tester.runAsync(() async {
+        final loader = FontLoader(Themes.fontFamily)
+          ..addFont(rootBundle.load('$fonts/ChakraPetch-Bold.ttf'));
+        await loader.load();
+      });
       for (final theme in [Themes.dark, Themes.light]) {
         double? height;
         for (final count in [6, 0]) {

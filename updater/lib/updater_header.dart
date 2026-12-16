@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
@@ -73,7 +74,7 @@ class UpdaterHeader extends StatelessWidget {
                   child: StudioWordmark(title: strings.appName),
                 ),
               ),
-              const SizedBox(height: 10),
+              const Gap(10),
               Semantics(
                 header: true,
                 liveRegion: true,
@@ -81,7 +82,7 @@ class UpdaterHeader extends StatelessWidget {
                   children: [
                     if (status != null) ...[
                       PunkIcon(status.$1, size: 24, color: status.$2),
-                      const SizedBox(width: 8),
+                      const Gap(8),
                     ],
                     Expanded(
                       child: Text(
@@ -98,7 +99,7 @@ class UpdaterHeader extends StatelessWidget {
                 ),
               ),
               if (current != null || latest != null) ...[
-                const SizedBox(height: 10),
+                const Gap(10),
                 _Versions(
                   current: current,
                   latest:
@@ -157,7 +158,7 @@ class _Versions extends StatelessWidget {
                   size: 16,
                   color: theme.accentColor,
                 ),
-                const SizedBox(width: 10),
+                const Gap(10),
               ],
               Flexible(
                 child: Container(
@@ -191,13 +192,13 @@ class _Versions extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(width: 4),
+              const Gap(4),
               PunkIcon(
                 PunkGlyph.package,
                 color: theme.textColorSecondary,
                 size: 16,
               ),
-              const SizedBox(width: 6),
+              const Gap(6),
               Text(size, style: style.copyWith(fontSize: 13)),
             ],
           ),

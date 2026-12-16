@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -364,7 +365,7 @@ class _PaletteState extends State<_Palette> {
                       _results()
                     else ...[
                       if (roomForShortcuts) ...[
-                        const SizedBox(height: 8),
+                        const Gap(8),
                         Text(
                           _recent.isEmpty
                               ? l10n.emojiQuickPicks
@@ -383,13 +384,13 @@ class _PaletteState extends State<_Palette> {
                           ],
                         ),
                       ],
-                      const SizedBox(height: 6),
+                      const Gap(6),
                       _Categories(
                         selected: _category,
                         onChanged: _chooseCategory,
                         compact: content.maxWidth < scale.scale(265),
                       ),
-                      const SizedBox(height: 6),
+                      const Gap(6),
                       const Divider(height: 1),
                     ],
                   ],

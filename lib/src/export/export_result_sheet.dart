@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -322,7 +323,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             child: PunkIcon(icon, color: color),
           ),
         ),
-        const SizedBox(width: 12),
+        const Gap(12),
         Expanded(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -339,7 +340,7 @@ class _ExportSheetState extends State<_ExportSheet> {
                   ),
                 ),
               ),
-              const SizedBox(height: 3),
+              const Gap(3),
               Text(
                 filename,
                 maxLines: 1,
@@ -349,7 +350,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             ],
           ),
         ),
-        const SizedBox(width: 8),
+        const Gap(8),
         RippleIcon(
           size: 18,
           padding: 11,
@@ -429,7 +430,7 @@ class _ExportSheetState extends State<_ExportSheet> {
                     size: 16,
                     color: theme.textColorSecondary,
                   ),
-                  const SizedBox(width: 8),
+                  const Gap(8),
                   Expanded(
                     child: Text(
                       l10n.exportCpuFallback,

@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 class ClipCoverBadge extends StatelessWidget {
@@ -43,7 +44,7 @@ class ClipCoverBadge extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             icon,
-            const SizedBox(width: 5),
+            const Gap(5),
             Flexible(
               child: Transform.translate(
                 // Compensate for the font's baseline to center the visible glyphs.

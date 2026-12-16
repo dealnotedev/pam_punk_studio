@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -74,7 +75,7 @@ class GallerySectionHeader extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const Gap(10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -104,16 +105,10 @@ class GallerySectionHeader extends StatelessWidget {
                   ],
                 ),
               ),
-              if (trailing case final action?) ...[
-                const SizedBox(width: 8),
-                action,
-              ],
+              if (trailing case final action?) ...[const Gap(8), action],
             ],
           ),
-          if (below case final controls?) ...[
-            const SizedBox(height: 6),
-            controls,
-          ],
+          if (below case final controls?) ...[const Gap(6), controls],
         ],
       ),
     );

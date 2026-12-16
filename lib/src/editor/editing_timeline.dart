@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart'
     show PointerScrollEvent, PointerSignalEvent;
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -167,7 +168,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
       builder: (context, video) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: _verticalInset),
+          const Gap(_verticalInset),
           SizedBox(
             height: 42,
             child: IgnorePointer(
@@ -184,7 +185,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
           ),
           video!,
           if (_controller.layers.isNotEmpty) ...[
-            SizedBox(height: gap),
+            Gap(gap),
             divider,
             Expanded(
               child: Builder(

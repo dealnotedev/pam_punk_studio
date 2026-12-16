@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -481,7 +482,7 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const Gap(8),
                 Text(
                   context.l10n.clipTagFilterCount(
                     tag?.usageCount ?? widget.untaggedCount,

@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -95,7 +96,7 @@ class CustomButton extends StatelessWidget {
               else if (prefixIcon != null)
                 PunkIcon(prefixIcon, size: 16, color: foreground),
               if (text.isNotEmpty) ...[
-                if (loading || prefixIcon != null) const SizedBox(width: 8),
+                if (loading || prefixIcon != null) const Gap(8),
                 Flexible(
                   child: Text(
                     text,
@@ -110,7 +111,7 @@ class CustomButton extends StatelessWidget {
               ],
               if (suffixIcon != null) ...[
                 if (text.isNotEmpty || loading || prefixIcon != null)
-                  const SizedBox(width: 8),
+                  const Gap(8),
                 PunkIcon(suffixIcon, size: 16, color: foreground),
               ],
             ],

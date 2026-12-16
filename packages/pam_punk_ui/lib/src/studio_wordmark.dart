@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'themes.dart';
@@ -32,7 +33,7 @@ class StudioWordmark extends StatelessWidget {
                 height: 1,
               ),
             ),
-            const SizedBox(width: 7),
+            const Gap(7),
             Text(
               'STUDIO',
               maxLines: 1,

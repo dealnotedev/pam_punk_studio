@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  gap: ^3.1.0
   material_ui: ^1.13.0
   pam_punk_icons:
     path: ../pam_punk_icons

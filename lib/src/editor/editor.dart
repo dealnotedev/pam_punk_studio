@@ -7,6 +7,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -2254,7 +2255,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     strokeWidth: 2,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const Gap(12),
                 Text(
                   context.l10n.openingVideo(name),
                   maxLines: 2,
@@ -2294,7 +2295,7 @@ class _ClipEditorState extends State<ClipEditor> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: _playerPane(video)),
-            SizedBox(height: gap),
+            Gap(gap),
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: panelHeightBudget),
               child: SingleChildScrollView(
@@ -2397,7 +2398,7 @@ class _ClipEditorState extends State<ClipEditor> {
             color: theme.textColorPrimary,
           ),
         ),
-        const SizedBox(width: 10),
+        const Gap(10),
         Expanded(
           child: video == null
               ? title
@@ -2416,14 +2417,14 @@ class _ClipEditorState extends State<ClipEditor> {
                     final details = Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [title, const SizedBox(height: 2), tags],
+                      children: [title, const Gap(2), tags],
                     );
                     if (inlineRating) {
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Expanded(child: details),
-                          const SizedBox(width: 12),
+                          const Gap(12),
                           rating,
                         ],
                       );
@@ -2506,9 +2507,9 @@ class _ClipEditorState extends State<ClipEditor> {
               size: 26,
               color: theme.textColorSecondary,
             ),
-            const SizedBox(height: 10),
+            const Gap(10),
             Text(l10n.previewUnavailable),
-            const SizedBox(height: 6),
+            const Gap(6),
             Text(
               switch (_player.previewFailure) {
                 PreviewDecodeFailure.damaged => l10n.previewCorrupt,
@@ -2522,14 +2523,14 @@ class _ClipEditorState extends State<ClipEditor> {
               textAlign: TextAlign.center,
               style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
             ),
-            const SizedBox(height: 10),
+            const Gap(10),
             CustomButton(
               text: l10n.clipTagsRetry,
               style: CustomButtonStyle.secondary,
               onTap: _canEdit ? () => _retryPreview(video) : null,
             ),
             if (sourceFormat != null) ...[
-              const SizedBox(height: 10),
+              const Gap(10),
               Text(
                 l10n.sourceVideoFormat(sourceFormat),
                 textAlign: TextAlign.center,
@@ -2750,7 +2751,7 @@ class _ClipEditorState extends State<ClipEditor> {
                           foreground: foreground,
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const Gap(6),
                       ListenableBuilder(
                         listenable: _monitor,
                         builder: (context, _) => PreviewQualityControl(
@@ -2838,7 +2839,7 @@ class _ClipEditorState extends State<ClipEditor> {
                             color: foreground,
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const Gap(6),
                       ],
                       PreviewVolumeControl(
                         value: volume,
@@ -3186,7 +3187,7 @@ class _ClipEditorState extends State<ClipEditor> {
                   color: theme.accentColor,
                   size: 44,
                 ),
-                const SizedBox(height: 9),
+                const Gap(9),
                 Text(
                   context.l10n.dropVideoHere,
                   style: Theme.of(context).textTheme.headlineSmall,

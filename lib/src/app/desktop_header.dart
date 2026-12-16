@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:window_manager/window_manager.dart';
@@ -134,7 +135,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                 child: PunkIcon(PunkGlyph.pam, size: 30, blink: blink),
               ),
             ),
-            const SizedBox(width: 9),
+            const Gap(9),
             StudioWordmark(title: l10n.appTitle),
           ],
         ),
@@ -212,7 +213,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                     onTap: editor.onDone,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const Gap(8),
               ] else if (widget.onOpenExports case final onOpenExports?)
                 _ExportFolderButton(
                   label: l10n.exportFolder,
@@ -233,7 +234,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                       color: theme.border,
                     ),
                   ),
-                const SizedBox(width: 5),
+                const Gap(5),
                 RippleIcon(
                   size: 16,
                   iconWidget: PunkIcon(
@@ -273,7 +274,7 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                   onTap: windowManager.close,
                 ),
               ],
-              const SizedBox(width: 8),
+              const Gap(8),
             ],
           ),
         ],
@@ -364,7 +365,7 @@ class _ExportFolderButton extends StatelessWidget {
                   children: [
                     PunkIcon(PunkGlyph.folderOpen, size: 16, color: tint),
                     if (showLabel) ...[
-                      const SizedBox(width: 7),
+                      const Gap(7),
                       Text(
                         label,
                         style: TextStyle(

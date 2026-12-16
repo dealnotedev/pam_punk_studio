@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -64,7 +65,7 @@ class TrimControls extends StatelessWidget {
             children: [
               icon,
               if (!compact) ...[
-                const SizedBox(width: 7),
+                const Gap(7),
                 Flexible(
                   child: Text(
                     label,

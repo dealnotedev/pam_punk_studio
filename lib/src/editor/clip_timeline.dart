@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/semantics.dart' show OrdinalSortKey;
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
@@ -610,7 +611,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(width: 1, height: 15, color: grip),
-                  const SizedBox(width: 2),
+                  const Gap(2),
                   Container(width: 1, height: 15, color: grip),
                 ],
               ),

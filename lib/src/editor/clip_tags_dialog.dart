@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -215,11 +216,11 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const Gap(16),
             _buildSelectedTags(context),
-            const SizedBox(height: 14),
+            const Gap(14),
             _buildSearch(context),
-            const SizedBox(height: 10),
+            const Gap(10),
             Flexible(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 274),
@@ -237,7 +238,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
                   ),
                 ),
               ),
-            const SizedBox(height: 14),
+            const Gap(14),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -247,7 +248,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
                     MaterialLocalizations.of(context).cancelButtonLabel,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const Gap(10),
                 CustomButton(
                   text: l10n.clipTagsSave,
                   style: CustomButtonStyle.primary,
@@ -269,7 +270,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionLabel(context, l10n.clipTagsSelected),
-        const SizedBox(height: 6),
+        const Gap(6),
         if (_selected.isEmpty)
           Text(
             l10n.clipTagsNoneSelected,

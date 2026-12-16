@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/ui/themes.dart';
@@ -111,7 +112,7 @@ class GalleryToggle<T> extends StatelessWidget {
                       selected,
                       selected && enabled ? accent : foreground,
                     ),
-                    const SizedBox(width: 4),
+                    const Gap(4),
                   ],
                   Flexible(
                     child: Text(

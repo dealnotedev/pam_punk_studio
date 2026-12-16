@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -247,7 +248,7 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
                 Row(
                   children: [
                     play,
-                    const SizedBox(width: 8),
+                    const Gap(8),
                     Expanded(
                       child: FittedBox(
                         alignment: AlignmentDirectional.centerStart,
@@ -258,7 +259,7 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    const Gap(4),
                     volume,
                   ],
                 ),
@@ -267,19 +268,19 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
           : Row(
               children: [
                 play,
-                const SizedBox(width: 12),
+                const Gap(12),
                 stamp(current, active: true),
-                const SizedBox(width: 2),
+                const Gap(2),
                 Expanded(child: seek),
-                const SizedBox(width: 2),
+                const Gap(2),
                 stamp(total),
-                const SizedBox(width: 14),
+                const Gap(14),
                 SizedBox(
                   width: 1,
                   height: 18,
                   child: ColoredBox(color: theme.border),
                 ),
-                const SizedBox(width: 6),
+                const Gap(6),
                 volume,
               ],
             ),

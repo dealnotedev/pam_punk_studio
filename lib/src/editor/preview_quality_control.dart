@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -95,7 +96,7 @@ class PreviewQualityControl extends StatelessWidget {
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(width: 4),
+              const Gap(4),
               RotatedBox(
                 quarterTurns: open ? 2 : 0,
                 child: PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),

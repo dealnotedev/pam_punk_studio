@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
@@ -11,7 +12,7 @@ class ClipTagBar extends StatelessWidget {
   final List<String> tags;
   final VoidCallback? onEdit;
 
-  static const _gap = SizedBox(width: 6);
+  static const _gap = Gap(6);
 
   @override
   Widget build(BuildContext context) {

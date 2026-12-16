@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -397,7 +398,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       if (storageNotice == null) return panel;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [storageNotice, const SizedBox(height: 12), panel],
+        children: [storageNotice, const Gap(12), panel],
       );
     }
     if (_step == _Step.privateAccountRequired) {
@@ -421,7 +422,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
                   color: theme.accentColor,
                 ),
               ),
-              const SizedBox(height: 6),
+              const Gap(6),
             ],
             Semantics(
               liveRegion: true,
@@ -433,9 +434,9 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const Gap(12),
             Text(l10n.tiktokPrivateExplanation),
-            const SizedBox(height: 12),
+            const Gap(12),
             ColoredBox(
               color: theme.surfaceTertiary,
               child: Padding(
@@ -443,13 +444,13 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
                 child: Text(l10n.tiktokPrivateSteps),
               ),
             ),
-            const SizedBox(height: 16),
+            const Gap(16),
             CustomButton(
               text: l10n.tiktokBack,
               style: CustomButtonStyle.primary,
               onTap: widget.onBack,
             ),
-            const SizedBox(height: 12),
+            const Gap(12),
             Text(
               l10n.tiktokPrivateAlternative,
               textAlign: TextAlign.center,
@@ -518,27 +519,27 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
                 : theme.accentColor,
             size: 34,
           ),
-        const SizedBox(height: 12),
+        const Gap(12),
         if (_previous) ...[
           Text(
             _asDraft ? l10n.tiktokDraftPrevious : l10n.tiktokPrevious,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium,
           ),
-          const SizedBox(height: 6),
+          const Gap(6),
         ],
         Semantics(
           liveRegion: true,
           child: Text(message, textAlign: TextAlign.center),
         ),
-        const SizedBox(height: 16),
+        const Gap(16),
         if (unresolved && connected && _client.transfer.value == null) ...[
           CustomButton(
             text: _asDraft ? l10n.tiktokCheckDraft : l10n.tiktokCheckStatus,
             style: CustomButtonStyle.primary,
             onTap: () => _load(manual: true),
           ),
-          const SizedBox(height: 12),
+          const Gap(12),
           Text(
             _asDraft
                 ? l10n.tiktokDraftDismissWarning
@@ -546,7 +547,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
             textAlign: TextAlign.center,
             style: TextStyle(color: theme.textColorSecondary),
           ),
-          const SizedBox(height: 8),
+          const Gap(8),
           CustomButton(
             text: l10n.tiktokDismiss,
             style: CustomButtonStyle.secondary,
@@ -624,13 +625,13 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       mainAxisSize: MainAxisSize.min,
       children: [
         LinearProgressIndicator(value: progress),
-        const SizedBox(height: 12),
+        const Gap(12),
         Semantics(
           liveRegion: true,
           child: Text(message, textAlign: TextAlign.center),
         ),
         if (progress != null) ...[
-          const SizedBox(height: 4),
+          const Gap(4),
           Text(
             l10n.tiktokUploadProgress((progress * 100).floor()),
             style: theme.textTheme.titleLarge?.copyWith(
@@ -640,7 +641,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
           ),
         ],
         if (transfer != null) ...[
-          const SizedBox(height: 8),
+          const Gap(8),
           Text(
             l10n.tiktokKeepOpen,
             textAlign: TextAlign.center,

@@ -16,6 +16,7 @@ dependencies:
   dio: ^5.11.1
   ffi: ^2.2.0
   flutter_markdown_plus: ^1.0.12
+  gap: ^3.1.0
   intl: ^0.20.3
   material_ui: ^1.13.0
   pam_punk_icons:

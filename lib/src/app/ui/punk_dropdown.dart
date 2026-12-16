@@ -1,3 +1,4 @@
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -73,7 +74,7 @@ class PunkDropdown<T extends Object> extends StatelessWidget {
           children: [
             if (selected?.icon case final icon?) ...[
               PunkIcon(icon, size: 16, color: theme.accentColor),
-              const SizedBox(width: 8),
+              const Gap(8),
             ],
             Expanded(
               child: Text(
@@ -85,7 +86,7 @@ class PunkDropdown<T extends Object> extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const Gap(8),
             RotatedBox(
               quarterTurns: open ? 2 : 0,
               child: PunkIcon(

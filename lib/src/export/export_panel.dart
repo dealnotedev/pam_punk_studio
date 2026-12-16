@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -89,7 +90,7 @@ class ExportPanel extends StatelessWidget {
         if (starting && postOptionsBuilder != null)
           Text(l10n.exportCheckingGpu, style: secondary),
         if (reason != null) ...[
-          const SizedBox(height: 4),
+          const Gap(4),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -101,7 +102,7 @@ class ExportPanel extends StatelessWidget {
                   color: theme.textColorSecondary,
                 ),
               ),
-              const SizedBox(width: 6),
+              const Gap(6),
               Expanded(child: Text(reason, style: secondary)),
             ],
           ),
@@ -129,7 +130,7 @@ class ExportPanel extends StatelessWidget {
                       summary,
                       const Divider(height: 24),
                       Text(l10n.exportSpeed, style: theme.textTheme.labelLarge),
-                      const SizedBox(height: 8),
+                      const Gap(8),
                       LayoutBuilder(
                         builder: (context, space) =>
                             speedToggle(space.maxWidth < scaler.scale(165)),
@@ -137,7 +138,7 @@ class ExportPanel extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                const Gap(12),
                 action,
               ],
             );
@@ -150,12 +151,12 @@ class ExportPanel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(child: summary),
-                  const SizedBox(width: 12),
+                  const Gap(12),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       speedToggle(rowWidth < scaler.scale(labelledToggleWidth)),
-                      const SizedBox(width: 10),
+                      const Gap(10),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 190),
                         child: action,

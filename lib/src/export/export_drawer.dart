@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -128,11 +129,7 @@ class ExportDrawer extends StatelessWidget {
                     padding: const EdgeInsets.all(12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _profileCard(context),
-                        const SizedBox(height: 12),
-                        child,
-                      ],
+                      children: [_profileCard(context), const Gap(12), child],
                     ),
                   ),
                 ),
@@ -155,7 +152,7 @@ class ExportDrawer extends StatelessWidget {
               size: 18,
               color: theme.colorScheme.secondary,
             ),
-            const SizedBox(width: 8),
+            const Gap(8),
             Expanded(
               child: Focus(
                 autofocus: true,
@@ -203,7 +200,7 @@ class ExportDrawer extends StatelessWidget {
         children: [
           _clipPreview(context, theme),
           if (outsideCount > 0) ...[
-            const SizedBox(height: 8),
+            const Gap(8),
             Row(
               spacing: 6,
               children: [
@@ -214,7 +211,7 @@ class ExportDrawer extends StatelessWidget {
           ],
           const Divider(height: 24),
           Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
-          const SizedBox(height: 8),
+          const Gap(8),
           _profileToggle(context),
         ],
       ),
@@ -247,7 +244,7 @@ class ExportDrawer extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 10),
+        const Gap(10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,7 +255,7 @@ class ExportDrawer extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              const SizedBox(height: 3),
+              const Gap(3),
               Text(
                 '${timecode(start)} – ${timecode(end)}',
                 style: TextStyle(

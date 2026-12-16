@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart' as rendering;
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -705,7 +706,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                       size: 14,
                       color: theme.textColorPrimary,
                     ),
-                    const SizedBox(width: 4),
+                    const Gap(4),
                   ],
                   Flexible(
                     child: Text(

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 
@@ -129,9 +130,9 @@ class _EncodingEffectState extends State<EncodingEffect>
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const Gap(10),
           readout!,
-          const SizedBox(height: 6),
+          const Gap(6),
           ExcludeSemantics(child: PunkProgressBar(value: charge)),
         ],
       ),
@@ -149,7 +150,7 @@ class _EncodingEffectState extends State<EncodingEffect>
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const Gap(12),
           Semantics(
             container: true,
             label: widget.semanticsLabel,

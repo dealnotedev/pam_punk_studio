@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -386,7 +387,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
                               .closeButtonLabel,
                           onTap: widget.enabled ? widget.onDismiss : null,
                         ),
-                        const SizedBox(width: 8),
+                        const Gap(8),
                       ],
                     ),
                   ),

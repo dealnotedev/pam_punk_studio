@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -265,7 +266,7 @@ class _CaptionInspectorState extends State<CaptionInspector> {
           _layer.italic,
           _layer.copyWith(italic: !_layer.italic),
         ),
-        const SizedBox(width: 4),
+        const Gap(4),
         for (final (align, label, icon) in [
           (TextAlign.left, l10n.captionAlignLeft, PunkGlyph.alignLeft),
           (TextAlign.center, l10n.captionAlignCenter, PunkGlyph.alignCenter),

@@ -246,7 +246,9 @@ class _LayerTracksState extends State<_LayerTracks> {
             child: ListView.builder(
               controller: _scroll,
               itemExtent: _height,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(_height * 2),
+              scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(
+                _height * 2,
+              ),
               padding: _timeline.padding,
               itemCount: _rows.length,
               findChildIndexCallback: (key) {
@@ -298,7 +300,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     final l10n = context.l10n;
     return Row(
       children: [
-        const SizedBox(width: 3),
+        const Gap(3),
         RippleIcon(
           size: 16,
           padding: 6,
@@ -345,7 +347,7 @@ class _LayerTracksState extends State<_LayerTracks> {
           '${row.count}',
           style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
         ),
-        const SizedBox(width: 8),
+        const Gap(8),
       ],
     );
   }
@@ -367,7 +369,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     final groupLabel = context.l10n.layerGroupCheck(title);
     return Row(
       children: [
-        const SizedBox(width: 7),
+        const Gap(7),
         if (layer.groupId == null && check != null)
           Tooltip(
             message: groupLabel,
@@ -389,8 +391,8 @@ class _LayerTracksState extends State<_LayerTracks> {
             ),
           )
         else
-          const SizedBox(width: 19),
-        const SizedBox(width: 4),
+          const Gap(19),
+        const Gap(4),
         RippleIcon(
           iconWidget: PunkIcon(
             layerGlyph(layer),

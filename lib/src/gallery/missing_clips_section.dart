@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -78,7 +79,7 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
                 final index = clips.indexWhere((clip) => clip.id == key.value);
                 return index < 0 ? null : index;
               },
-              separatorBuilder: (_, _) => const SizedBox(height: 6),
+              separatorBuilder: (_, _) => const Gap(6),
               itemBuilder: (context, index) {
                 final clip = clips[index];
                 return _MissingClipCard(
@@ -148,7 +149,7 @@ class _MissingClipCard extends StatelessWidget {
               );
             },
           ),
-        const SizedBox(width: 10),
+        const Gap(10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -165,7 +166,7 @@ class _MissingClipCard extends StatelessWidget {
               ),
               _OriginalFolderLink(path: file.parent.path),
               if (clip.rating != null || clip.tags.isNotEmpty) ...[
-                const SizedBox(height: 6),
+                const Gap(6),
                 Wrap(
                   spacing: 4,
                   runSpacing: 4,
@@ -235,14 +236,14 @@ class _MissingClipCard extends StatelessWidget {
                 return Row(
                   children: [
                     Expanded(child: details),
-                    const SizedBox(width: 14),
+                    const Gap(14),
                     actions,
                   ],
                 );
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [details, const SizedBox(height: 6), actions],
+                children: [details, const Gap(6), actions],
               );
             },
           ),
@@ -289,7 +290,7 @@ class _MissingClipSearchActions extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   PunkIcon(icon, size: 16, color: foreground),
-                  const SizedBox(width: 6),
+                  const Gap(6),
                   Flexible(
                     child: Text(
                       label,
@@ -404,7 +405,7 @@ class _OriginalFolderLink extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 5),
+                const Gap(5),
                 PunkIcon(PunkGlyph.copy, size: 14, color: theme.accentColor),
               ],
             ),

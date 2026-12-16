@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
@@ -420,7 +421,7 @@ class _EditorState extends State<_Editor> with SingleTickerProviderStateMixin {
                 padding: const EdgeInsets.all(16),
                 children: [
                   SizedBox(height: 440, child: player),
-                  const SizedBox(height: 12),
+                  const Gap(12),
                   panel,
                 ],
               );

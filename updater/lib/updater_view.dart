@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:gap/gap.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -252,7 +253,7 @@ class _NotesPanelState extends State<_NotesPanel> {
                     color: theme.colorScheme.secondary,
                     size: 19,
                   ),
-                  const SizedBox(width: 9),
+                  const Gap(9),
                   Text(
                     strings.whatsNew,
                     style: TextStyle(
@@ -329,7 +330,7 @@ class _Footer extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 3),
+          const Gap(3),
         ],
         if (state.detail.isNotEmpty)
           Text(
@@ -340,10 +341,7 @@ class _Footer extends StatelessWidget {
               height: 1.4,
             ),
           ),
-        if (state.action == null) ...[
-          const SizedBox(height: 10),
-          const PunkProgressBar(),
-        ],
+        if (state.action == null) ...[const Gap(10), const PunkProgressBar()],
       ],
     );
     final info = downloading && download != null
@@ -381,13 +379,13 @@ class _Footer extends StatelessWidget {
               crossAxisAlignment: downloading
                   ? CrossAxisAlignment.end
                   : CrossAxisAlignment.stretch,
-              children: [info, const SizedBox(height: 12), button],
+              children: [info, const Gap(12), button],
             );
           }
           return Row(
             children: [
               Expanded(child: info),
-              const SizedBox(width: 16),
+              const Gap(16),
               button,
             ],
           );
@@ -438,7 +436,7 @@ class _DownloadStatus extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: 8),
+        const Gap(8),
         PunkProgressBar(value: fraction),
       ],
     );

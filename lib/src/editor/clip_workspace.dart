@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/ui/workspace_toolbar.dart';
@@ -97,7 +98,7 @@ class _ClipWorkspaceState extends State<ClipWorkspace> {
                           Expanded(
                             child: RepaintBoundary(child: buildEditor(split)),
                           ),
-                        if (!overlay) SizedBox(width: panelWidth * fraction),
+                        if (!overlay) Gap(panelWidth * fraction),
                       ],
                     ),
                   ),
