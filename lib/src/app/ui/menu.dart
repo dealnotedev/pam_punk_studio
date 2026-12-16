@@ -312,36 +312,42 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
         : label == null && !open
         ? theme.textColorPrimary
         : accent;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        if (selected?.icon ?? widget.icon case final icon?)
+          PunkIcon(icon, size: 16, color: color),
+        if (label != null)
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ),
+      ],
+    );
     return Padding(
       padding: inline
           ? const EdgeInsets.symmetric(horizontal: 5, vertical: 3)
-          : const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          : const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: inline ? 2 : 6,
         children: [
-          if (selected?.icon ?? widget.icon case final icon?) ...[
-            PunkIcon(icon, size: 16, color: color),
-            if (label != null) const SizedBox(width: 6),
-          ],
-          if (label != null) ...[
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                ),
-              ),
-            ),
-            SizedBox(width: inline ? 2 : 6),
+          Flexible(child: content),
+          if (label != null)
             RotatedBox(
               quarterTurns: open ? 2 : 0,
               child: PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
             ),
-          ],
         ],
       ),
     );

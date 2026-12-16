@@ -9,7 +9,43 @@ import 'package:pam_punk_studio/src/app/ui/menu.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_dropdown.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 
+import 'punk_glyph_finder.dart';
+
 void main() {
+  testWidgets('choice menus keep the arrow at the right edge', (tester) async {
+    const items = [
+      PunkMenuItem(value: 1, label: 'None'),
+      PunkMenuItem(value: 2, label: 'Impacts', icon: PunkGlyph.lightning),
+      PunkMenuItem(value: 3, label: 'A long label that exceeds the menu width'),
+    ];
+    for (final item in items) {
+      await tester.pumpWidget(
+        _app(
+          SizedBox(
+            width: 240,
+            child: PunkMenu<int>.choice(
+              value: item.value,
+              items: items,
+              onSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+      final menu = tester.getRect(find.byType(PunkMenu<int>));
+      final arrow = tester.getRect(findPunkGlyph(PunkGlyph.chevronDown));
+      expect(menu.right - arrow.right, 8);
+      final label = tester.getRect(find.text(item.label));
+      if (item.icon case final icon?) {
+        final leading = tester.getRect(findPunkGlyph(icon));
+        expect(leading.left - menu.left, 8);
+        expect(label.left - leading.right, 6);
+      } else {
+        expect(label.left - menu.left, 8);
+      }
+      expect(label.right, lessThanOrEqualTo(arrow.left - 6));
+    }
+  });
+
   testWidgets('holding an activation key does not make an implicit choice', (
     tester,
   ) async {
