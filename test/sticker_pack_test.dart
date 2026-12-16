@@ -18,7 +18,7 @@ void main() {
         expect(ids.add(sticker.id), isTrue, reason: sticker.id);
         expect(sticker.label, isNotEmpty);
         final (period, frames) = switch (sticker.id) {
-          'yescat' => (const Duration(milliseconds: 160), 2),
+          'yescat' || 'nocat' => (const Duration(milliseconds: 160), 2),
           'facepalm' => (const Duration(seconds: 2), 24),
           _ => (const Duration(seconds: 1), 12),
         };

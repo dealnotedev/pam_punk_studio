@@ -317,9 +317,18 @@ void _vibeCat(Canvas c, int frame) {
   }
 }
 
-void _yesCat(Canvas c, int frame) {
-  // The reference alternates directly between head up (0) and down (1).
-  final nod = frame.toDouble();
+void _yesCat(Canvas c, int frame) => _tabbyCat(c, nod: frame.toDouble());
+
+void _noCat(Canvas c, int frame) {
+  // The second pose mirrors the whole head, including the tilt of the ears.
+  if (frame == 1) {
+    c.translate(240, 0);
+    c.scale(-1, 1);
+  }
+  _tabbyCat(c, turned: true);
+}
+
+void _tabbyCat(Canvas c, {double nod = 0, bool turned = false}) {
   const fur = Color(0xff9e794a);
   const stripe = Color(0xff684122);
   const chin = Color(0xff816948);
@@ -411,15 +420,17 @@ void _yesCat(Canvas c, int frame) {
 
   // The far eye is smaller and lower in the tilted, wide-angle view.
   for (final side in [-1.0, 1.0]) {
-    final x = 116 + side * (60 + 3 * nod);
-    final y = 63 - side * 5 + 13 * nod;
-    final r = 19 + 2 * side;
+    final x = turned ? 116 + side * 62 : 116 + side * (60 + 3 * nod);
+    final y = (turned ? 61 : 63) - side * 5 + 13 * nod;
+    final r = turned && side < 0 ? 15.5 : 19 + 2 * side;
     _fill(c, _oval(x, y, r + 1, r - 3 + 3 * nod), eye);
     _fill(c, _oval(x - 6, y - 5, 3.5), _paper);
   }
 
   c.translate(111, 90 + 19 * nod);
   c.rotate(-.055);
+  // The nose swings farther than the cheeks in the wide-angle view.
+  final noseX = turned ? -10.0 : 0.0;
   _fill(
     c,
     Path()
@@ -430,8 +441,8 @@ void _yesCat(Canvas c, int frame) {
   );
   final lip = Path()
     ..moveTo(-74, 44)
-    ..cubicTo(-63, 59, -26, 66, 0, 54)
-    ..cubicTo(29, 65, 70, 60, 89, 42);
+    ..cubicTo(-63, 59, noseX - 26, 66, noseX, 54)
+    ..cubicTo(noseX + 29, 65, 70, 60, 89, 42);
   _fill(
     c,
     Path.from(lip)
@@ -442,8 +453,8 @@ void _yesCat(Canvas c, int frame) {
   _line(
     c,
     Path()
-      ..moveTo(0, 54)
-      ..lineTo(0, 16),
+      ..moveTo(noseX, 54)
+      ..lineTo(noseX, 16),
     6,
     shadow,
   );
@@ -466,6 +477,7 @@ void _yesCat(Canvas c, int frame) {
     c.restore();
   }
 
+  c.translate(noseX, 0);
   final nose = Path()
     ..moveTo(-38, -6)
     ..cubicTo(-38, -22, 36, -24, 38, -8)

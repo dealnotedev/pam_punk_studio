@@ -495,10 +495,12 @@ void main() {
       );
       expect(find.text('Facepalm').hitTestable(), findsOneWidget);
       expect(find.text('Yes Cat'), findsOneWidget);
+      expect(find.text('No Cat'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Studio'));
       await tester.pumpAndSettle();
       expect(find.text('Facepalm'), findsNothing);
       expect(find.text('Yes Cat'), findsNothing);
+      expect(find.text('No Cat'), findsNothing);
       expect(find.text(studio.first.label).hitTestable(), findsOneWidget);
       await controller.flush();
     });

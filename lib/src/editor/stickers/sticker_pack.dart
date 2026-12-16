@@ -61,6 +61,14 @@ final List<StickerSource> stickerPack = const [
     frameCount: 2,
     period: Duration(milliseconds: 160),
   ),
+  _Sticker(
+    'nocat',
+    'No Cat',
+    _noCat,
+    collection: StickerCollection.specials,
+    frameCount: 2,
+    period: Duration(milliseconds: 160),
+  ),
 ];
 
 const _defaultFrameCount = 12;
