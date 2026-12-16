@@ -146,7 +146,7 @@ void main() {
     expect(find.byType(ExportButton), findsOneWidget);
   }
 
-  testWidgets('the drawer labels the source and the edited running time', (
+  testWidgets('the drawer shows the source label only on hover', (
     tester,
   ) async {
     await load(
@@ -155,10 +155,29 @@ void main() {
       outputDuration: const Duration(seconds: 42),
     );
     await openDrawer(tester);
-    expect(find.text('Source thumbnail'), findsOneWidget);
+    const label = 'Source thumbnail';
+    expect(find.text(label), findsNothing);
     expect(find.text('Edited length · 00:42.000'), findsOneWidget);
     expect(find.text('00:00.000 – 03:00.000'), findsOneWidget);
     expect(find.textContaining('outside selection'), findsNothing);
+
+    final thumbnail = find.byTooltip(label);
+    expect(
+      find.semantics.byPredicate((node) => node.tooltip == label),
+      findsOne,
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(thumbnail));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text(label), findsOneWidget);
+
+    await mouse.moveTo(tester.getCenter(find.text(_video.path)));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text(label), findsNothing);
   });
 
   testWidgets('export lists the number of layers outside the selection', (
@@ -399,13 +418,14 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  testWidgets('only speed choices have tooltips when TikTok is available', (
+  testWidgets('the thumbnail and speed choices have tooltips with TikTok', (
     tester,
   ) async {
     await load(tester, const Size(1280, 760));
     await openDrawer(tester);
     await tester.tap(find.text('TikTok'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Source thumbnail'), findsOneWidget);
     for (final target in [
       find.text(_video.path),
       closeButton(),

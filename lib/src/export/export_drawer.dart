@@ -222,33 +222,25 @@ class ExportDrawer extends StatelessWidget {
     final name = File(video.path).uri.pathSegments.last;
     return Row(
       children: [
-        SizedBox(
-          width: 80,
-          child: Column(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: SizedBox(
-                  width: 80,
-                  height: 45,
-                  child: ColoredBox(
-                    color: theme.inputBackground,
-                    child: frame == null
-                        ? const Center(child: PunkIcon(PunkGlyph.videoCamera))
-                        : Image.memory(
-                            frame,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                          ),
-                  ),
-                ),
+        Tooltip(
+          message: context.l10n.sourceThumbnail,
+          triggerMode: TooltipTriggerMode.manual,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              width: 80,
+              height: 45,
+              child: ColoredBox(
+                color: theme.inputBackground,
+                child: frame == null
+                    ? const Center(child: PunkIcon(PunkGlyph.videoCamera))
+                    : Image.memory(
+                        frame,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                      ),
               ),
-              Text(
-                context.l10n.sourceThumbnail,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall,
-              ),
-            ],
+            ),
           ),
         ),
         const SizedBox(width: 10),
