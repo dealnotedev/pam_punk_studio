@@ -433,6 +433,30 @@ void _cases() {
     },
   );
 
+  test(
+    'three-frame software export keeps all presentation timestamps',
+    () async {
+      final output = '${work.path}/three-frames.mp4';
+      const duration = Duration(milliseconds: 100);
+      await engine
+          .encode(
+            video: silent,
+            start: Duration.zero,
+            end: duration,
+            outputPath: output,
+            plan: ExportPlan.forClip(
+              duration: duration,
+              frameSize: silent.frameSize,
+              frameRate: silent.averageFrameRate,
+              hasAudio: false,
+            )!,
+          )
+          .result;
+      await _verifyStreams(output, 3, audio: false);
+      await _verifyFrames(output, [0, 1, 2], ramp: false);
+    },
+  );
+
   for (final (offset, length, held, count) in [
     (0, 1000, 6, 30),
     (100, 1000, 3, 30),

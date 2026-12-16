@@ -1395,6 +1395,13 @@ final class VideoEngine {
       HevcEncoder.x265.codec,
       '-preset',
       'slow',
+      // x265 4.4 can reorder three frames without the initial DTS offset.
+      // MP4 then shortens the video track by one frame.
+      if (interval.inMicroseconds * plan.frameRate <
+          4 * Duration.microsecondsPerSecond) ...[
+        '-bf',
+        '0',
+      ],
       if (quality != null) ...[
         '-crf',
         '${quality.crf}',
