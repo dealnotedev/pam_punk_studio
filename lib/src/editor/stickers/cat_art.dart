@@ -318,10 +318,8 @@ void _vibeCat(Canvas c, int frame) {
 }
 
 void _yesCat(Canvas c, int frame) {
-  // A firm nod followed by a smaller one. From below, the muzzle travels
-  // farther than the ears as the head pitches down.
-  const nods = [0.0, .32, 1.0, .83, .30, .04, .12, .62, .91, .58, .16, -.04];
-  final nod = nods[frame];
+  // The reference alternates directly between head up (0) and down (1).
+  final nod = frame.toDouble();
   const fur = Color(0xff9e794a);
   const stripe = Color(0xff684122);
   const chin = Color(0xff816948);

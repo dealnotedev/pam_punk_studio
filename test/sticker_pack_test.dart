@@ -17,18 +17,26 @@ void main() {
         expect(sticker.id, matches(RegExp(r'^[a-z]+$')));
         expect(ids.add(sticker.id), isTrue, reason: sticker.id);
         expect(sticker.label, isNotEmpty);
-        final seconds = sticker.id == 'facepalm' ? 2 : 1;
-        expect(sticker.period, Duration(seconds: seconds), reason: sticker.id);
-        final frames = 12 * seconds;
+        final (period, frames) = switch (sticker.id) {
+          'yescat' => (const Duration(milliseconds: 160), 2),
+          'facepalm' => (const Duration(seconds: 2), 24),
+          _ => (const Duration(seconds: 1), 12),
+        };
+        expect(sticker.period, period, reason: sticker.id);
+        Duration frameStart(int index) => Duration(
+          microseconds: (period.inMicroseconds * index / frames).ceil(),
+        );
         final first = await _pixels(sticker, Duration.zero);
         final repeated = await _pixels(sticker, sticker.period);
         expect(listEquals(first, repeated), isTrue, reason: sticker.id);
         var moved = false;
         for (var i = 0; i < frames; i++) {
-          final t = Duration(microseconds: (1000000 * i / 12).ceil());
+          final t = frameStart(i);
+          final last = frameStart(i + 1) - const Duration(microseconds: 1);
           final key = sticker.frameAt(t);
-          expect(key, i);
-          expect(sticker.frameAt(t + sticker.period), key);
+          expect(key, i, reason: sticker.id);
+          expect(sticker.frameAt(last), i, reason: sticker.id);
+          expect(sticker.frameAt(t + period), key, reason: sticker.id);
           final bytes = i == 0 ? first : await _pixels(sticker, t);
           moved |= !listEquals(bytes, first);
           final w = (sticker.aspectRatio * _height).round() + _pad * 2;

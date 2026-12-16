@@ -50,6 +50,7 @@ final List<StickerSource> stickerPack = const [
     'Facepalm',
     _facepalm,
     collection: StickerCollection.specials,
+    frameCount: 24,
     period: Duration(seconds: 2),
   ),
   _Sticker(
@@ -57,10 +58,12 @@ final List<StickerSource> stickerPack = const [
     'Yes Cat',
     _yesCat,
     collection: StickerCollection.specials,
+    frameCount: 2,
+    period: Duration(milliseconds: 160),
   ),
 ];
 
-const _framesPerSecond = 12;
+const _defaultFrameCount = 12;
 
 class _Sticker implements StickerSource {
   const _Sticker(
@@ -69,6 +72,7 @@ class _Sticker implements StickerSource {
     this._draw, {
     this.collection = StickerCollection.studio,
     this.width = 240,
+    this.frameCount = _defaultFrameCount,
     this.period = const Duration(seconds: 1),
   });
 
@@ -80,6 +84,7 @@ class _Sticker implements StickerSource {
   final StickerCollection collection;
   final void Function(Canvas, int) _draw;
   final double width;
+  final int frameCount;
 
   @override
   double get aspectRatio => width / 240;
@@ -90,8 +95,8 @@ class _Sticker implements StickerSource {
   @override
   int frameAt(Duration elapsed) =>
       (elapsed.inMicroseconds % period.inMicroseconds) *
-      _framesPerSecond ~/
-      Duration.microsecondsPerSecond;
+      frameCount ~/
+      period.inMicroseconds;
 
   @override
   void paint(Canvas canvas, Size size, Duration elapsed) {
@@ -117,7 +122,7 @@ const _red = Color(0xffcc255a);
 const _gold = Color(0xffffd145);
 const _orange = Color(0xffff823b);
 
-double _phase(int frame) => frame * 2 * math.pi / _framesPerSecond;
+double _phase(int frame) => frame * 2 * math.pi / _defaultFrameCount;
 
 Path _poly(List<(double, double)> points) =>
     Path()..addPolygon([for (final p in points) Offset(p.$1, p.$2)], true);
