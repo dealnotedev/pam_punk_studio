@@ -117,9 +117,14 @@ final class SourcePlayer implements EditorPlayback {
       _open(path, play: play, loop: loop);
 
   @override
-  Future<void> openVideo(VideoInfo video, {Duration? retryAt}) => _open(
+  Future<void> openVideo(
+    VideoInfo video, {
+    PreviewProject? project,
+    Duration? retryAt,
+  }) => _open(
     video.path,
     known: video,
+    project: project,
     play: retryAt == null,
     loop: false,
     retryAt: retryAt,
@@ -128,12 +133,17 @@ final class SourcePlayer implements EditorPlayback {
   Future<void> _open(
     String path, {
     VideoInfo? known,
+    PreviewProject? project,
     Duration? retryAt,
     required bool play,
     required bool loop,
   }) async {
     if (_disposed) throw StateError('Player closed');
     final closed = _stop(clearLayers: retryAt == null);
+    if (project != null) {
+      _layers = project.layers;
+      _sounds = project.sounds;
+    }
     final pending = _first = Completer<void>();
     // Callers that do not wait for a frame handle errors on the error stream.
     pending.future.ignore();
@@ -149,8 +159,19 @@ final class SourcePlayer implements EditorPlayback {
       _duration.set(video.duration);
       final size = video.frameSize ?? (width: 960, height: 540);
       _size.value = Size(size.width.toDouble(), size.height.toDouble());
-      _showSource(retryAt ?? Duration.zero, play: play, loop: loop);
-      if (retryAt != null) await pending.future;
+      final selection = project?.selection;
+      if (selection != null && selection.plan != null) {
+        showEdit(selection, position: Duration.zero);
+      } else {
+        // Ordinary playback and trim stops use absolute source positions.
+        _showSource(
+          retryAt ?? selection?.start ?? Duration.zero,
+          play: play,
+          loop: loop,
+        );
+      }
+      // Keep the opening panel visible until the restored image is ready.
+      if (project != null || retryAt != null) await pending.future;
     } catch (error) {
       if (_first != pending) return;
       _cancelFirst(error);

@@ -5,8 +5,25 @@ import 'dart:typed_data';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
+import 'sounds/sound_source.dart';
+import 'text/caption.dart';
+import 'time/time_map.dart';
 import 'timeline_position.dart';
 import 'timeline_window.dart';
+
+/// The saved selection and its media, ready for the first preview frame.
+final class PreviewProject {
+  PreviewProject({
+    required Duration start,
+    required Duration end,
+    required this.layers,
+    this.sounds = const {},
+  }) : selection = TimeMap(layers: layers, start: start, end: end);
+
+  final TimeMap selection;
+  final List<Caption> layers;
+  final Map<String, SoundSource> sounds;
+}
 
 abstract interface class EditorPlayback {
   Duration get sourcePosition;
@@ -18,9 +35,13 @@ abstract interface class EditorPlayback {
   /// Captures the current paused video frame as a PNG, if available.
   Future<Uint8List?> captureFrame();
 
-  /// Fresh opens play immediately. A retry keeps the current layers and
-  /// waits for a paused frame at the requested source time.
-  Future<void> openVideo(VideoInfo video, {Duration? retryAt});
+  /// Fresh opens play the saved selection. A retry keeps the current layers
+  /// and waits for a paused frame at the requested source time.
+  Future<void> openVideo(
+    VideoInfo video, {
+    PreviewProject? project,
+    Duration? retryAt,
+  });
   Future<void> stop();
   Future<void> pause();
   Future<void> play();
@@ -70,6 +91,7 @@ final class EditorViewModel {
     required this._playback,
     required this._probe,
     required this._readThumbnail,
+    this._openProject,
     this._readThumbnailBatch,
     this._isBlocked,
   }) {
@@ -82,6 +104,7 @@ final class EditorViewModel {
 
   final EditorPlayback _playback;
   final Future<VideoInfo> Function(String path) _probe;
+  final Future<PreviewProject?> Function(VideoInfo? video)? _openProject;
   final Future<Uint8List?> Function(
     VideoInfo video,
     Duration position,
@@ -187,10 +210,11 @@ final class EditorViewModel {
       if (_disposed) return;
       final video = await _probe(path);
       if (_disposed) return;
-      _replaceClip(video);
+      final project = await _replaceClip(video);
+      if (_disposed) return;
       _publish();
       try {
-        await _playback.openVideo(video);
+        await _playback.openVideo(video, project: project);
       } catch (error) {
         if (!_disposed) _setPreviewError(error);
       }
@@ -218,18 +242,22 @@ final class EditorViewModel {
     if (!_canEdit) return null;
     _loading = true;
     _requestedSeek = null;
-    _replaceClip(null);
+    final closing = _replaceClip(null);
     _publish();
     try {
-      await _playbackWork;
-      await _seekWork;
-      if (!_disposed) await _playback.stop();
+      await Future.wait<void>([closing, _stopPlayback()]);
       return null;
     } catch (error) {
       return error;
     } finally {
       _finishLoading();
     }
+  }
+
+  Future<void> _stopPlayback() async {
+    await _playbackWork;
+    await _seekWork;
+    if (!_disposed) await _playback.stop();
   }
 
   /// Releases readers of the source before moving it to the Recycle Bin.
@@ -271,8 +299,10 @@ final class EditorViewModel {
       if (_disposed) return false;
       await recycle();
       if (selected && !_disposed) {
-        _replaceClip(null);
-        if (replacementPath != null && !(_isBlocked?.call() ?? false)) {
+        await _replaceClip(null);
+        if (!_disposed &&
+            replacementPath != null &&
+            !(_isBlocked?.call() ?? false)) {
           await _openClip(replacementPath);
         }
       }
@@ -310,7 +340,7 @@ final class EditorViewModel {
     return Platform.isWindows ? absolute.toLowerCase() : absolute;
   }
 
-  void _replaceClip(VideoInfo? video) {
+  Future<PreviewProject?> _replaceClip(VideoInfo? video) async {
     _cancelFrameLoad();
     _previewRevision++;
     _video = video;
@@ -326,6 +356,12 @@ final class EditorViewModel {
     _precisePosition = null;
     _playPastOutPoint = false;
     _previewEnd = null;
+    final project = await _openProject?.call(video);
+    if (project != null) {
+      _start = project.selection.start;
+      _end = project.selection.end;
+    }
+    return project;
   }
 
   void setThumbnailCount(int count, [TimelineWindow? window]) {

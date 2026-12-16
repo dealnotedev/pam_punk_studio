@@ -287,6 +287,7 @@ class _ClipEditorState extends State<ClipEditor> {
     );
     _viewModel = EditorViewModel(
       playback: _player,
+      openProject: _openProject,
       probe: (path) async {
         final engine = await _loadEngine();
         if (!mounted) throw StateError('The editor is closed.');
@@ -310,23 +311,6 @@ class _ClipEditorState extends State<ClipEditor> {
     _editorUpdates = _viewModel.state.changes.listen((_) {
       if (!mounted) return;
       final editorState = _viewModel.state.current;
-      if (!identical(_draftSource, editorState.video)) {
-        _cachedTiming = null;
-        _previousTiming = const [];
-        _draft.dispose();
-        _draft = TikTokDraft();
-        _draftSource = editorState.video;
-        _monitor.open(_draftSource);
-        _framing.restore(null);
-        _exportOpen = false;
-        _setEditing(false);
-        _warnedAboutAudio = false;
-        _audio.stop();
-        _activeStickers = const {};
-        _stickers.retain(const {});
-        _sounds?.retainArchived(const {});
-        unawaited(_captions.open(editorState.video));
-      }
       _syncFraming();
       _selectedClip.value = editorState.selectedPath;
       _catalog.select(editorState.video);
@@ -701,6 +685,36 @@ class _ClipEditorState extends State<ClipEditor> {
     _returnToSource(seek: false);
     _dragging = false;
     await _viewModel.loadClip(path);
+  }
+
+  Future<PreviewProject?> _openProject(VideoInfo? video) async {
+    _cachedTiming = null;
+    _previousTiming = const [];
+    _draft.dispose();
+    _draft = TikTokDraft();
+    _draftSource = video;
+    _monitor.open(video);
+    _exportOpen = false;
+    _setEditing(false);
+    _warnedAboutAudio = false;
+    _audio.stop();
+    _activeStickers = const {};
+    _stickers.retain(const {});
+    _sounds?.retainArchived(const {});
+
+    await _captions.open(video);
+    if (!mounted) return null;
+    final frame = _captions.framing;
+    _framing.restore(frame.crop);
+    if (!_captions.ready) return null;
+    final project = PreviewProject(
+      layers: _captions.layers,
+      sounds: _sources,
+      start: frame.start,
+      end: frame.end,
+    );
+    _cachedTiming = project.selection;
+    return project;
   }
 
   Future<void> _retryPreview(VideoInfo video) async {
@@ -1224,7 +1238,11 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _recordFraming() {
     final state = _viewModel.state.current;
-    if (!_captions.ready || !identical(_captions.source, state.video)) return;
+    if (state.loading ||
+        !_captions.ready ||
+        !identical(_captions.source, state.video)) {
+      return;
+    }
     _captions.setFraming(
       start: state.start,
       end: state.end,
@@ -1273,7 +1291,9 @@ class _ClipEditorState extends State<ClipEditor> {
   void _timingChanged() {
     final edits = _captions.layers.where((l) => l.isTime).toList();
     _soundLayers = _captions.layers.where((l) => l.isSound).toList();
-    _player.updateLayers(_captions.layers, _sources);
+    if (_viewModel.state.current.openingPath == null) {
+      _player.updateLayers(_captions.layers, _sources);
+    }
     if (listEquals(_previousTiming, edits)) return;
     final previous = _previousTiming;
     _cachedTiming = null;

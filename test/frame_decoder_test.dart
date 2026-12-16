@@ -7,8 +7,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/editor_view_model.dart';
 import 'package:pam_punk_studio/src/editor/source_player.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/frame_decoder.dart';
 import 'package:pam_punk_studio/src/editor/time/preview_image.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
@@ -128,9 +131,10 @@ void _cases() {
     return decoder;
   }
 
-  SourcePlayer player({bool refine = true}) {
+  SourcePlayer player({bool refine = true, void Function()? onChanged}) {
     final playback = SourcePlayer(
       loadEngine: () async => engine,
+      onChanged: onChanged,
       useHardware: false,
       refineOnPause: refine,
     );
@@ -152,6 +156,106 @@ void _cases() {
       codec.dispose();
     }
   }
+
+  test(
+    'gallery autoplay uses saved slow motion from the first frame',
+    () async {
+      final store = CaptionStore(directory: work);
+      final project = CaptionController(store: store);
+      addTearDown(project.dispose);
+      await project.open(source);
+      expect(
+        project.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: Duration.zero,
+          end: source.duration,
+        ),
+        isTrue,
+      );
+      project.add(
+        text: 'Title',
+        start: Duration.zero,
+        end: const Duration(seconds: 1),
+      );
+      await project.open(null);
+
+      Duration? firstMapping;
+      late final SourcePlayer playback;
+      playback = player(
+        onChanged: () {
+          if (playback.isPlaying) {
+            firstMapping ??= playback.sourcePositionAt(
+              const Duration(seconds: 2),
+            );
+          }
+        },
+      );
+      final editor = EditorViewModel(
+        playback: playback,
+        probe: engine.probe,
+        openProject: (video) async {
+          await project.open(video);
+          final frame = project.framing;
+          return PreviewProject(
+            start: frame.start,
+            end: frame.end,
+            layers: project.layers,
+          );
+        },
+        readThumbnail: (_, _, _) async => null,
+      );
+      addTearDown(editor.dispose);
+
+      await editor.loadClip(source.path);
+      expect(editor.state.current.previewError, isNull);
+      expect(project.loadState, ProjectLoadState.loaded);
+      expect(playback.isPlaying, isTrue);
+      expect(firstMapping, const Duration(seconds: 1));
+      expect(playback.editedLayers.single.end, const Duration(seconds: 2));
+      expect(playback.backend, 'software');
+    },
+  );
+
+  test(
+    'gallery autoplay starts at the trim point with and without time edits',
+    () async {
+      final playback = player();
+      const start = Duration(seconds: 2);
+      const end = Duration(seconds: 5);
+      const slow = Caption(
+        id: 1,
+        text: 'Slow Motion',
+        start: start,
+        end: end,
+        timing: TimeEdit(kind: TimeKind.slowMotion, speed: .5),
+      );
+      await playback.openVideo(
+        source,
+        project: PreviewProject(start: start, end: end, layers: const [slow]),
+      );
+      expect(playback.isPlaying, isTrue);
+      expect(playback.sourcePosition, start);
+      expect(playback.editMap?.duration, const Duration(seconds: 6));
+      expect(
+        playback.sourcePositionAt(const Duration(seconds: 2)),
+        const Duration(seconds: 3),
+      );
+
+      await playback.openVideo(
+        source,
+        project: PreviewProject(
+          start: start,
+          end: end,
+          layers: [slow.copyWith(bypassed: true)],
+        ),
+      );
+      expect(playback.isPlaying, isTrue);
+      expect(playback.edited, isFalse);
+      expect(playback.position, start);
+      await playback.pause();
+      expect(await capture(playback), 60);
+    },
+  );
 
   test('timeline PNGs keep frame order and orientation across seeks', () async {
     final copy = await File(source.path).copy('${work.path}/timeline.mp4');

@@ -9,6 +9,59 @@ import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
   test(
+    'opening waits for saved edits before revealing or playing the clip',
+    () async {
+      final playback = _FakePlayback();
+      final saved = Completer<PreviewProject>();
+      final model = _editor(playback, openProject: (_) => saved.future);
+      final ready = <EditorState>[];
+      final subscription = model.state.changes
+          .where((state) => !state.loading)
+          .listen(ready.add);
+      addTearDown(subscription.cancel);
+
+      final opening = model.loadClip('clip.mp4');
+      await pumpEventQueue();
+      expect(model.state.current.openingPath, 'clip.mp4');
+      expect(model.state.current.loading, isTrue);
+      expect(playback.openedPaths, isEmpty);
+
+      const start = Duration(seconds: 2);
+      const end = Duration(seconds: 7);
+      saved.complete(PreviewProject(start: start, end: end, layers: const []));
+      await opening;
+      await pumpEventQueue();
+      expect(ready.first.openingPath, isNull);
+      expect(ready.first.start, start);
+      expect(ready.first.end, end);
+      expect(playback.position, start);
+      expect(playback.isPlaying, isTrue);
+      playback.tick(end);
+      await pumpEventQueue();
+      expect(playback.isPlaying, isFalse);
+    },
+  );
+
+  test(
+    'returning to the gallery stops playback while edits are saving',
+    () async {
+      final playback = _FakePlayback();
+      final saving = Completer<PreviewProject?>();
+      final model = _editor(
+        playback,
+        openProject: (video) async => video == null ? saving.future : null,
+      );
+      await model.loadClip('clip.mp4');
+      expect(playback.isPlaying, isTrue);
+      final closing = model.returnToGallery();
+      await pumpEventQueue();
+      expect(playback.isPlaying, isFalse);
+      saving.complete(null);
+      expect(await closing, isNull);
+    },
+  );
+
+  test(
     'restoring a saved range updates both endpoints and ignores stale clips',
     () async {
       final playback = _FakePlayback();
@@ -897,10 +950,12 @@ EditorViewModel _editor(
   _FakePlayback playback, {
   Duration duration = const Duration(seconds: 10),
   Future<VideoInfo> Function(String path)? probe,
+  Future<PreviewProject?> Function(VideoInfo? video)? openProject,
   _ThumbnailReader? thumbnails,
 }) {
   final model = EditorViewModel(
     playback: playback,
+    openProject: openProject,
     probe: probe ?? (path) async => _video(path, duration: duration),
     readThumbnail: thumbnails?.read ?? (_, _, _) async => null,
   );
@@ -990,10 +1045,14 @@ final class _FakePlayback implements EditorPlayback {
   }
 
   @override
-  Future<void> openVideo(VideoInfo video, {Duration? retryAt}) async {
+  Future<void> openVideo(
+    VideoInfo video, {
+    PreviewProject? project,
+    Duration? retryAt,
+  }) async {
     openedPaths.add(video.path);
     if (openError case final error?) throw error;
-    position = retryAt ?? Duration.zero;
+    position = retryAt ?? project?.selection.start ?? Duration.zero;
     isPlaying = retryAt == null;
     if (retryAt != null) await retryGate;
   }
