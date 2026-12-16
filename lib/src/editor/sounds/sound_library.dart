@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../library_failure.dart';
 import 'sound_pack.dart';
 import 'sound_source.dart';
 
@@ -17,6 +18,10 @@ enum SoundImportFailure implements Exception {
   capacity,
   decode,
 }
+
+enum _CatalogState { closed, partial, ready }
+
+typedef _SoundRead = (Map<String, SoundSource>, Object?);
 
 /// Keeps decoded effects independent of the original file location.
 /// All synthesis, waveform scans, decoding and hashing run off the UI isolate.
@@ -40,8 +45,16 @@ final class SoundLibrary {
   static final _maxPcm = _bytesPerSecond * maxDuration.inSeconds;
   static final _stored = RegExp(r'^file-[a-f0-9]{64}\.sfx$');
   final _sounds = <String, SoundSource>{};
-  Map<String, SoundSource> get sources => UnmodifiableMapView(_sounds);
-  Future<void>? _opening;
+  final _hidden = <String>{};
+  Set<String> _retained = const {};
+  Map<String, SoundSource> get playable => UnmodifiableMapView(_sounds);
+  Map<String, SoundSource> get sources => _hidden.isEmpty
+      ? playable
+      : Map.unmodifiable({
+          for (final sound in _sounds.values)
+            if (!_hidden.contains(sound.id)) sound.id: sound,
+        });
+  _CatalogState _state = _CatalogState.closed;
   Future<void> _pending = Future.value();
   Future<void> get pendingWrite => _pending;
 
@@ -56,64 +69,164 @@ final class SoundLibrary {
     );
   }
 
-  Future<void> open() => _opening ??= _open();
+  Future<void> open() => _serial(() => _open(retry: true));
 
-  Future<void> _open() async {
-    final sounds = await _load(_folder.path, _capacity);
+  // Report independent file failures to the editor, but keep the rest of
+  // the catalog available for playback, removal or repair by reimport.
+  Future<void> _open({bool retry = false}) async {
+    if (_state == _CatalogState.ready ||
+        !retry && _state == _CatalogState.partial) {
+      return;
+    }
+    _state = _CatalogState.closed;
+    final _SoundRead loaded;
+    try {
+      loaded = await _load(_folder.path, _capacity);
+    } catch (_) {
+      if (_sounds.isEmpty) _sounds.addAll(await Isolate.run(_builtIns));
+      rethrow;
+    }
+    final (sounds, issue) = loaded;
+    _sounds.removeWhere((id, _) => !_hidden.contains(id));
+    _hidden.removeAll(sounds.keys);
     _sounds.addAll(sounds);
+    _state = issue == null ? _CatalogState.ready : _CatalogState.partial;
+    if (retry && issue != null) throw issue;
   }
 
-  static Future<Map<String, SoundSource>> _load(
+  static Map<String, SoundSource> _builtIns() => {
+    for (final source in buildSoundPack()) source.id: source,
+  };
+
+  static Future<_SoundRead> _load(
     String folder,
     int capacity,
   ) => Isolate.run(() async {
-    final result = {for (final source in buildSoundPack()) source.id: source};
+    final result = _builtIns();
     final dir = Directory(folder);
-    if (!await dir.exists()) return result;
-    var count = 0;
-    var remaining = capacity;
-    await for (final entry in dir.list(followLinks: false)) {
-      if (entry is! File || !_stored.hasMatch(entry.uri.pathSegments.last)) {
-        continue;
-      }
-      if (count >= maxImports || remaining <= 0) break;
-      try {
-        final source = await _readCache(entry);
-        if (source == null || source.samples.lengthInBytes > remaining) {
-          continue;
-        }
-        result[source.id] = source;
-        remaining -= source.samples.lengthInBytes;
-        count++;
-      } on FileSystemException {
-        // One missing or locked file must not prevent using other effects.
-      } on FormatException {
-        // Importing the same original again repairs a damaged cache entry.
-      }
+    if (await FileSystemEntity.type(folder) == FileSystemEntityType.notFound) {
+      return (result, null);
     }
-    return result;
+    final files = await dir
+        .list(followLinks: false)
+        .where(
+          (entry) =>
+              entry is File && _stored.hasMatch(entry.uri.pathSegments.last),
+        )
+        .cast<File>()
+        .toList();
+    files.sort((a, b) => a.path.compareTo(b.path));
+    return _readSounds(files, result, remaining: capacity);
   });
 
-  // Serialize imports so two concurrent picks cannot exceed the same budget.
-  Future<SoundSource> importFile(File file) {
-    final next = _pending.then((_) async {
-      await open();
-      final imports = _sounds.values.where((source) => source.imported);
-      final sizes = {
-        for (final entry in imports) entry.id: entry.samples.lengthInBytes,
-      };
-      final source = await _import(
-        file.absolute.path,
-        _folder.path,
-        ffmpeg,
-        sizes,
-        _capacity,
-      );
-      return _sounds[source.id] = source;
-    });
+  // Only visible imports count against the catalog quota. Archived copies
+  // are resolved by project references, never by scanning the archive.
+  static Future<_SoundRead> _readSounds(
+    Iterable<File> files,
+    Map<String, SoundSource> result, {
+    int? remaining,
+  }) async {
+    Object? issue;
+    var count = 0;
+    for (final entry in files) {
+      if (remaining != null && (count >= maxImports || remaining <= 0)) break;
+      try {
+        final source = await _readCache(entry);
+        if (remaining != null) {
+          if (source.samples.lengthInBytes > remaining) continue;
+          remaining -= source.samples.lengthInBytes;
+        }
+        result[source.id] = source;
+        count++;
+      } on NewerLibraryException catch (error) {
+        issue = error;
+      } on PathNotFoundException {
+        // An unresolved project layer is reported by the editor.
+      } on FileSystemException catch (error) {
+        issue ??= error;
+      } on FormatException catch (error) {
+        issue ??= error;
+      }
+    }
+    return (result, issue);
+  }
+
+  Future<T> _serial<T>(Future<T> Function() action) {
+    final next = _pending.then((_) => action());
     _pending = next.then<void>((_) {}, onError: (Object _) {});
     return next;
   }
+
+  // Archive just the app-owned PCM. Even a recovery copy outside the catalog
+  // can still resolve the original content ID without consuming an import slot.
+  Future<void> removeImport(String id) => _serial(() async {
+    await _open();
+    if (!_stored.hasMatch('$id.sfx') || sources[id]?.imported != true) {
+      throw ArgumentError.value(id, 'id', 'Unknown imported sound');
+    }
+    final file = File.fromUri(_folder.uri.resolve('$id.sfx'));
+    final archive = File.fromUri(_folder.uri.resolve('archive/$id.sfx'));
+    await _archive(file, archive);
+    _hidden.add(id);
+  });
+
+  static Future<void> _archive(File file, File archive) =>
+      Isolate.run(() async {
+        // The visible copy could have changed since the catalog was loaded.
+        // Verify it before replacing the last playable copy of a saved edit.
+        await _readCache(file);
+        await archive.parent.create(recursive: true);
+        await _rejectNewer(archive);
+        await file.rename(archive.path);
+      });
+
+  static Future<_SoundRead> _restoreFiles(List<File> files) =>
+      Isolate.run(() => _readSounds(files, {}));
+
+  Future<void> restore(Set<String> ids) {
+    final retained = _retained;
+    return _serial(() async {
+      await _open();
+      final files = [
+        for (final id in ids)
+          if (!_sounds.containsKey(id) && _stored.hasMatch('$id.sfx'))
+            File.fromUri(_folder.uri.resolve('archive/$id.sfx')),
+      ];
+      if (files.isEmpty) return;
+      final (sounds, issue) = await _restoreFiles(files);
+      // A clip switch may release references during the read or while queued.
+      if (!identical(retained, _retained)) {
+        sounds.removeWhere((id, _) => !_retained.contains(id));
+      }
+      _sounds.addAll(sounds);
+      _hidden.addAll(sounds.keys);
+      if (issue != null) throw issue;
+    });
+  }
+
+  void retainArchived(Set<String> ids) {
+    _retained = Set.of(ids);
+    _sounds.removeWhere((id, _) => _hidden.contains(id) && !ids.contains(id));
+    _hidden.retainAll(ids);
+  }
+
+  // Serialize imports so two concurrent picks cannot exceed the same budget.
+  Future<SoundSource> importFile(File file) => _serial(() async {
+    await _open();
+    final imports = sources.values.where((source) => source.imported);
+    final sizes = {
+      for (final entry in imports) entry.id: entry.samples.lengthInBytes,
+    };
+    final source = await _import(
+      file.absolute.path,
+      _folder.path,
+      ffmpeg,
+      sizes,
+      _capacity,
+    );
+    _hidden.remove(source.id);
+    return _sounds[source.id] = source;
+  });
 
   static Future<SoundSource> _import(
     String path,
@@ -135,6 +248,8 @@ final class SoundLibrary {
     if (sizes.length >= maxImports) throw SoundImportFailure.capacity;
     final dir = Directory(folder);
     await dir.create(recursive: true);
+    final destination = File.fromUri(dir.uri.resolve('$id.sfx'));
+    await _rejectNewer(destination);
     final work = await dir.createTemp('.decode-');
     try {
       // A seekable snapshot preserves MP3 encoder padding metadata. It is
@@ -155,7 +270,8 @@ final class SoundLibrary {
       );
       final staging = File.fromUri(work.uri.resolve('decoded.sfx'));
       await _writeCache(staging, source);
-      await staging.rename(File.fromUri(dir.uri.resolve('$id.sfx')).path);
+      await _rejectNewer(destination);
+      await staging.rename(destination.path);
       return source;
     } finally {
       await work.delete(recursive: true);
@@ -247,26 +363,56 @@ final class SoundLibrary {
     await file.writeAsBytes(bytes, flush: true);
   }
 
-  static Future<SoundSource?> _readCache(File file) async {
-    final bytes = await _read(file, _maxPcm + 4096);
-    if (bytes == null || bytes.length < 8 || bytes.length % 4 != 0) return null;
+  // Check the version before applying any v1 PCM size or alignment rules.
+  // A later editor may use another payload behind the same header.
+  static Object? _header(Uint8List bytes) {
+    if (bytes.length < 4) return null;
     final length = ByteData.sublistView(bytes).getUint32(0);
-    final offset = (length + 7) & ~3;
-    if (offset > 4096 ||
-        offset >= bytes.length ||
-        bytes.length - offset > _maxPcm) {
-      return null;
-    }
+    if (length > 4092 || 4 + length > bytes.length) return null;
     final header = jsonDecode(utf8.decode(bytes.sublist(4, 4 + length)));
+    if (header case {'version': int version} when version > 1) {
+      throw const NewerLibraryException();
+    }
+    return header;
+  }
+
+  static Future<void> _rejectNewer(File file) async {
+    try {
+      final input = await file.open();
+      try {
+        _header(await input.read(4096));
+      } finally {
+        await input.close();
+      }
+    } on PathNotFoundException {
+      // This sound has no previous copy.
+    } on NewerLibraryException {
+      rethrow;
+    } on FormatException {
+      // Reimport may repair a damaged cache of a supported version.
+    }
+  }
+
+  static Future<SoundSource> _readCache(File file) async {
+    Never invalid() => throw const FormatException('Damaged sound cache');
+    final bytes = await _read(file, _maxPcm + 4096);
+    if (bytes == null) {
+      await _rejectNewer(file);
+      invalid();
+    }
+    final header = _header(bytes);
+    if (header == null || bytes.length % 4 != 0) invalid();
+    final offset = (ByteData.sublistView(bytes).getUint32(0) + 7) & ~3;
+    if (offset >= bytes.length || bytes.length - offset > _maxPcm) invalid();
     if (header case {
       'version': 1,
       'id': String id,
       'label': String label,
       'checksum': String hash,
     }) {
-      if ('$id.sfx' != file.uri.pathSegments.last) return null;
+      if ('$id.sfx' != file.uri.pathSegments.last) invalid();
       final pcm = Uint8List.sublistView(bytes, offset);
-      if (sha256.convert(pcm).toString() != hash) return null;
+      if (sha256.convert(pcm).toString() != hash) invalid();
       return SoundSource(
         id: id,
         label: label,
@@ -275,6 +421,6 @@ final class SoundLibrary {
         samples: Int16List.sublistView(pcm),
       );
     }
-    return null;
+    invalid();
   }
 }

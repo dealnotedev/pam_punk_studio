@@ -17,8 +17,9 @@ abstract interface class EditorPlayback {
   /// Captures the current paused video frame as a PNG, if available.
   Future<Uint8List?> captureFrame();
 
-  /// Opens the source and starts playback.
-  Future<void> openVideo(VideoInfo video);
+  /// Fresh opens play immediately. A retry keeps the current layers and
+  /// waits for a paused frame at the requested source time.
+  Future<void> openVideo(VideoInfo video, {Duration? retryAt});
   Future<void> stop();
   Future<void> pause();
   Future<void> play();
@@ -100,6 +101,8 @@ final class EditorViewModel {
   String? _selectedPath;
   Object? _error;
   Object? _previewError;
+  int _previewRevision = 0;
+  int? _retrying;
   TimelineThumbnails? _thumbnails;
   int _thumbnailCount = 0;
   List<Uint8List?> _frames = const [];
@@ -133,6 +136,36 @@ final class EditorViewModel {
       await _openClip(path, resumeFrames: resumeFrames);
     } finally {
       _finishLoading();
+    }
+  }
+
+  Future<void> retryPreview() async {
+    final video = _video;
+    final revision = _previewRevision;
+    if (!_canEdit ||
+        video == null ||
+        _previewError == null ||
+        _retrying == revision) {
+      return;
+    }
+    _retrying = revision;
+    bool current() => !_disposed && !_loading && revision == _previewRevision;
+    try {
+      await _playbackWork;
+      await _seekWork;
+      if (!current()) return;
+      final position = _precisePosition ?? _playback.sourcePosition;
+      await _playback.openVideo(video, retryAt: position);
+      if (!current()) return;
+      _previewError = null;
+      _publish();
+      // The user can still adjust the trim or playhead during a retry.
+      final latest = _precisePosition;
+      if (latest != null && latest != position) _requestSeek(latest);
+    } catch (error) {
+      if (current()) _setPreviewError(error);
+    } finally {
+      if (_retrying == revision) _retrying = null;
     }
   }
 
@@ -275,6 +308,7 @@ final class EditorViewModel {
 
   void _replaceClip(VideoInfo? video) {
     _cancelFrameLoad();
+    _previewRevision++;
     _video = video;
     _selectedPath = video?.path;
     _error = null;
@@ -608,6 +642,9 @@ final class EditorViewModel {
   }
 
   void _setPreviewError(Object error) {
+    _previewRevision++;
+    // Startup can reset the player clock before it fails again.
+    _precisePosition ??= _playback.sourcePosition;
     _previewError = error;
     _publish();
   }

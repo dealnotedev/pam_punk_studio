@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -8,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/source_player.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/frame_decoder.dart';
+import 'package:pam_punk_studio/src/editor/time/preview_image.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/time/time_preview.dart';
@@ -27,9 +30,34 @@ const _ffmpeg = String.fromEnvironment(
 );
 const _count = 240;
 const _gpu = bool.fromEnvironment('PAM_TEST_GPU_PREVIEW');
+// These cases require a pam_preview.dll rebuilt with the new read statuses.
+const _recovery = bool.fromEnvironment('PAM_TEST_PREVIEW_RECOVERY');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('closing a decoder never waits on a lost adapter reply', () async {
+    final pending = Completer<int?>();
+    final decoder = FrameDecoder(
+      video: const VideoInfo(
+        path: 'source.mp4',
+        duration: Duration(seconds: 1),
+        hasAudio: false,
+      ),
+      ffmpeg: _ffmpeg,
+      adapter: pending.future,
+    );
+    final read = expectLater(
+      decoder.frame(0, reverse: false),
+      throwsStateError,
+    );
+    try {
+      await decoder.close().timeout(const Duration(milliseconds: 300));
+      await read;
+    } finally {
+      pending.complete(0);
+      await decoder.close();
+    }
+  });
   group(
     'Live Windows frame decoder',
     _cases,
@@ -47,11 +75,12 @@ Future<void> _generate(List<String> arguments) async {
 void _cases() {
   late Directory work;
   late VideoInfo source;
+  final ffprobe = File(_ffmpeg).absolute.parent.uri
+      .resolve('ffprobe.exe')
+      .toFilePath();
   final engine = VideoEngine.withTools(
     ffmpeg: File(_ffmpeg).absolute.path,
-    ffprobe: File(_ffmpeg).absolute.parent.uri
-        .resolve('ffprobe.exe')
-        .toFilePath(),
+    ffprobe: ffprobe,
     hardware: HardwareSupport.none,
   );
   setUpAll(() async {
@@ -500,6 +529,52 @@ void _cases() {
     },
   );
 
+  test('clearing a stalled upload releases a pending copy and permits another clip', () async {
+    final waiting = Completer<void>();
+    final delayed = Completer<ui.Image>();
+    final previous = await previewImage(
+      PreviewFormat(source),
+      await open(source).frame(8, reverse: false),
+    );
+    var requests = 0, errors = 0;
+    final preview = TimePreview(
+      onChanged: () {},
+      onError: () => errors++,
+      onAudioError: () => fail('Unexpected audio'),
+      useHardware: false,
+      decodeImage: (format, bytes) {
+        if (requests++ == 0) {
+          waiting.complete();
+          return delayed.future;
+        }
+        return previewImage(format, TransferableTypedData.fromList([bytes]));
+      },
+    );
+    addTearDown(preview.dispose);
+    void show(VideoInfo video) => preview.show(
+      video: video,
+      ffmpeg: _ffmpeg,
+      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      layers: const [],
+      sources: const {},
+      position: Duration.zero,
+      rate: 1,
+      volume: 0,
+      play: false,
+    );
+    show(source);
+    await waiting.future.timeout(const Duration(seconds: 5));
+    final copy = preview.screenshot();
+    await preview.clear();
+    expect(await copy.timeout(const Duration(seconds: 1)), isNull);
+    show(await engine.probe(source.path));
+    expect(await preview.screenshot(), isNotEmpty);
+    delayed.complete(previous);
+    await Future<void>.delayed(Duration.zero);
+    expect(previous.debugDisposed, isTrue);
+    expect(errors, 0);
+  });
+
   test(
     'reverse crosses the cache limit and drains the last B frames',
     () async {
@@ -595,6 +670,169 @@ void _cases() {
     expect(preview.image.value, isNull);
     expect(errors, 0);
   });
+
+  // Intra-only frames make every packet independently decodable. Change
+  // the payload after writing the seek table so the following PTS is known.
+  Future<VideoInfo> damaged(int count, {bool truncate = false}) async {
+    final path = '${work.path}/damaged-$count.mp4';
+    await _generate([
+      '-i',
+      source.path,
+      '-frames:v',
+      '60',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-g',
+      '1',
+      '-movflags',
+      '+faststart',
+      path,
+    ]);
+    final probe = await Process.run(ffprobe, [
+      '-v',
+      'error',
+      '-show_packets',
+      '-show_entries',
+      'packet=pos,size',
+      '-of',
+      'json',
+      path,
+    ]);
+    expect(probe.exitCode, 0, reason: probe.stderr.toString());
+    final packets = jsonDecode(probe.stdout as String)['packets'] as List;
+    final file = File(path);
+    final bytes = await file.readAsBytes();
+    for (final packet in packets.skip(12).take(count)) {
+      final from = int.parse(packet['pos'] as String);
+      bytes.fillRange(from, from + int.parse(packet['size'] as String), 0);
+    }
+    await file.writeAsBytes(
+      truncate
+          ? bytes.sublist(0, int.parse(packets[12]['pos'] as String))
+          : bytes,
+    );
+    return engine.probe(path);
+  }
+
+  test('a truncated recording drains the final complete picture', () async {
+    final video = await damaged(0, truncate: true);
+    final decoder = open(video);
+    await _verifyFrame(decoder, 0);
+    await _verifyFrame(decoder, 11);
+    await _verifyFrame(decoder, 12, expected: 11);
+    await _verifyFrame(decoder, 27, expected: 11);
+    await decoder.close().timeout(const Duration(seconds: 3));
+  }, skip: !_recovery);
+
+  test(
+    'one bad packet holds its predecessor and preserves the decoder backend',
+    () async {
+      final video = await damaged(1);
+      for (final adapter in <int?>[null, if (_gpu) 0]) {
+        final decoder = open(video, adapter: adapter);
+        final initial = await decoder.render(0, reverse: false);
+        if (adapter != null) expect(initial.surface, isNonZero);
+        await _verifyFrame(decoder, 11);
+        await _verifyFrame(decoder, 12, expected: 11);
+        await _verifyFrame(decoder, 13);
+        expect(
+          (await decoder.render(14, reverse: false)).surface,
+          initial.surface,
+        );
+      }
+    },
+    skip: !_recovery,
+  );
+
+  test(
+    'continued damage stops within a bounded read and a new recording opens',
+    () async {
+      final video = await damaged(20);
+      for (final adapter in <int?>[null, if (_gpu) 0]) {
+        final decoder = open(video, adapter: adapter);
+        await _verifyFrame(decoder, 0);
+        await expectLater(
+          decoder.frame(33, reverse: false).timeout(const Duration(seconds: 3)),
+          throwsA(PreviewDecodeFailure.damaged),
+        );
+        await decoder.close().timeout(const Duration(seconds: 3));
+        await _verifyFrame(open(source, adapter: adapter), 13);
+      }
+    },
+    skip: !_recovery,
+  );
+
+  test(
+    'retry retains the failed playhead and restores edited layers paused',
+    () async {
+      final video = await damaged(22);
+      final playback = player();
+      await playback.openVideo(video);
+      await playback.pause();
+      await playback.firstFrame.timeout(const Duration(seconds: 4));
+      const layer = Caption(
+        id: 1,
+        text: 'Layer',
+        start: Duration.zero,
+        end: Duration(seconds: 1),
+      );
+      playback.updateLayers(const [layer], const {});
+      final failure = playback.errors.first;
+      const position = Duration(milliseconds: 1100);
+      await playback.seek(position);
+      await failure.timeout(const Duration(seconds: 4));
+      expect(playback.previewFailure, PreviewDecodeFailure.damaged);
+      expect(playback.sourcePosition, position);
+      const earlier = Duration(milliseconds: 100);
+      await playback
+          .openVideo(video, retryAt: earlier)
+          .timeout(const Duration(seconds: 4));
+      expect(playback.isPlaying, isFalse);
+      expect(playback.previewFailure, isNull);
+      expect(playback.sourcePosition, earlier);
+      expect(playback.editedLayers, [layer]);
+      expect(await capture(playback), 3);
+    },
+    skip: !_recovery,
+  );
+
+  test('preview reports the source error, releases a pending copy and recovers on retry', () async {
+    final video = await damaged(21);
+    var failures = 0;
+    final preview = TimePreview(
+      onChanged: () {},
+      onError: () => failures++,
+      onAudioError: () => fail('Unexpected audio'),
+      useHardware: false,
+    );
+    addTearDown(preview.dispose);
+    void show(VideoInfo video) => preview.show(
+      video: video,
+      ffmpeg: _ffmpeg,
+      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      layers: const [],
+      sources: const {},
+      position: Duration.zero,
+      rate: 1,
+      volume: 0,
+      play: false,
+    );
+    show(video);
+    expect(await preview.screenshot(), isNotEmpty);
+    preview.seek(const Duration(milliseconds: 1100));
+    expect(
+      await preview.screenshot().timeout(const Duration(seconds: 3)),
+      isNull,
+    );
+    expect(preview.failure, PreviewDecodeFailure.damaged);
+    expect(failures, 1);
+    expect(preview.active, isFalse);
+    show(source);
+    expect(await preview.screenshot(), isNotEmpty);
+    expect(preview.failure, isNull);
+  }, skip: !_recovery);
 
   test(
     'seeking into a variable-rate gap holds its actual preceding frame',

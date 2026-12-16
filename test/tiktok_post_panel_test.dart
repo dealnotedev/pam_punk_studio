@@ -1045,7 +1045,8 @@ void main() {
       addTearDown(draft.dispose);
       final client = _Client()..connected = false;
       await _showDrawer(tester, client, draft, seconds: 65);
-      expect(find.textContaining('01:05.000'), findsOneWidget);
+      expect(find.text('00:00.000 – 01:05.000'), findsOneWidget);
+      expect(find.text('Edited length · 01:05.000'), findsOneWidget);
       await _tap(tester, 'Connect TikTok');
       expect(find.textContaining('up to 60 seconds'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Final round');
@@ -1064,7 +1065,8 @@ void main() {
         encoding: encoding,
         clip: _clip(duration: const Duration(microseconds: 10000001)),
       );
-      expect(find.textContaining('00:10.000'), findsOneWidget);
+      expect(find.text('00:00.000 – 00:10.000'), findsOneWidget);
+      expect(find.text('Edited length · 00:10.000'), findsOneWidget);
       expect(find.text('Final round'), findsOneWidget);
       expect(client.creatorCalls, 1);
       await _tap(tester, 'Post to TikTok');

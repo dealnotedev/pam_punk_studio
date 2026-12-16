@@ -15,6 +15,7 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/app_settings.dart';
 import '../app/preview_quality.dart';
+import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
@@ -44,6 +45,7 @@ import '../tiktok/export_options.dart';
 import 'clip_catalog_controller.dart';
 import 'clip_rating_control.dart';
 import 'clip_tag_bar.dart';
+import 'control_letter.dart';
 import 'clip_tags_dialog.dart';
 import 'clip_timeline.dart';
 import 'clip_workspace.dart';
@@ -55,9 +57,11 @@ import 'effects/effect_kind.dart';
 import 'effects/effect_preview.dart';
 import 'editing_timeline.dart';
 import 'editing_workspace.dart';
+import 'editor_shortcuts.dart';
 import 'editor_view_model.dart';
 import 'fun/fun_library.dart';
 import 'fun/fun_preset.dart';
+import 'library_failure.dart';
 import 'preview_monitor.dart';
 import 'preview_playback_controls.dart';
 import 'preview_quality_control.dart';
@@ -163,7 +167,8 @@ class _ClipEditorState extends State<ClipEditor> {
       _player.edited ? _player.editedLayers : _captions.layers;
   Future<void>? _openingAudio;
   List<Caption> _soundLayers = const [];
-  Map<String, SoundSource> get _sources => _sounds?.sources ?? const {};
+  Map<String, SoundSource> get _sources => _sounds?.playable ?? const {};
+  Set<String> _activeStickers = const {};
   final _projectStore = CaptionStore();
   ProjectLoadState _lastLoad = ProjectLoadState.closed;
   late final _captions =
@@ -175,6 +180,7 @@ class _ClipEditorState extends State<ClipEditor> {
         )
         ..addListener(_followSelection)
         ..addListener(_timingChanged)
+        ..addListener(_syncStickerMedia)
         ..addListener(_syncFraming);
   bool _importing = false;
   final _textFocus = FocusNode();
@@ -242,7 +248,20 @@ class _ClipEditorState extends State<ClipEditor> {
   void _audioUnavailable() {
     if (!mounted || _exiting || _warnedAboutAudio) return;
     _warnedAboutAudio = true;
-    _notify(context.l10n.previewAudioUnavailable);
+    final video = _draftSource;
+    final l10n = context.l10n;
+    _notify(
+      switch (_player.audioFailure) {
+        AudioFailure.decode => l10n.previewDecodeFailed,
+        AudioFailure.worker => l10n.previewWorkerFailed,
+        _ => l10n.previewDeviceFailed,
+      },
+      retry: () {
+        if (!mounted || _exiting || !identical(video, _draftSource)) return;
+        _warnedAboutAudio = false;
+        _player.retryAudio();
+      },
+    );
   }
 
   @override
@@ -258,7 +277,9 @@ class _ClipEditorState extends State<ClipEditor> {
       },
       onAudioError: _audioUnavailable,
     );
-    _audio = SoundPreview(_player, _audioUnavailable);
+    _audio = SoundPreview(_player, () {
+      if (mounted && !_exiting) _notify(context.l10n.previewAudioUnavailable);
+    });
     _monitor = PreviewMonitor(
       selection: _settings.previewQuality,
       player: _player,
@@ -300,7 +321,9 @@ class _ClipEditorState extends State<ClipEditor> {
         _setEditing(false);
         _warnedAboutAudio = false;
         _audio.stop();
+        _activeStickers = const {};
         _stickers.retain(const {});
+        _sounds?.retainArchived(const {});
         unawaited(_captions.open(editorState.video));
       }
       _syncFraming();
@@ -667,6 +690,29 @@ class _ClipEditorState extends State<ClipEditor> {
     await _viewModel.loadClip(path);
   }
 
+  Future<void> _retryPreview(VideoInfo video) async {
+    if (!_canEdit) return;
+    final key = _captions.sourceKey;
+    if (key == null) {
+      await _load(video.path);
+      return;
+    }
+    try {
+      final current = await _projectStore.identify(video);
+      if (!mounted || !_canEdit || !identical(video, _draftSource)) return;
+      if (current != key || key != _captions.sourceKey) {
+        _notify(context.l10n.projectSourceChanged);
+        return;
+      }
+    } on FileSystemException {
+      if (mounted && identical(video, _draftSource)) {
+        _notify(context.l10n.previewReadError);
+      }
+      return;
+    }
+    await _viewModel.retryPreview();
+  }
+
   Future<void> _returnToGallery() async {
     if (!_canEdit) return;
     _returnToSource(seek: false);
@@ -734,10 +780,20 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  void _notify(String message) {
+  void _notify(String message, {VoidCallback? retry}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: retry == null
+              ? null
+              : SnackBarAction(
+                  label: context.l10n.clipTagsRetry,
+                  onPressed: retry,
+                ),
+        ),
+      );
   }
 
   Future<void> _changePreviewVolume([double? volume]) async {
@@ -774,22 +830,57 @@ class _ClipEditorState extends State<ClipEditor> {
 
   bool _checkStickers({Duration? at}) {
     final state = _viewModel.state.current;
-    final missing = _captions.layers.any(
-      (layer) =>
-          _missingSticker(layer) &&
-          (at != null
-              ? layer.visibleAt(at)
-              : layer.start < state.end && layer.end > state.start),
-    );
-    if (missing) _notify(context.l10n.stickerMissing);
-    return !missing;
+    final missing = _captions.layers
+        .where(
+          (layer) =>
+              _missingSticker(layer) &&
+              (at != null
+                  ? layer.visibleAt(at)
+                  : layer.start < state.end && layer.end > state.start),
+        )
+        .firstOrNull;
+    if (missing == null) return true;
+    _notify(context.l10n.mediaNeeded(layerName(context, missing)));
+    return false;
   }
 
-  Future<void> _restoreStickers(Set<String> ids) async {
+  // Undo keeps layer metadata, while full-resolution pixels are reloaded by
+  // digest only when a sticker returns. An export or copy owns its painters.
+  void _syncStickerMedia({bool force = false}) {
+    if (!mounted ||
+        _exiting ||
+        !_captions.ready ||
+        _copyingFrame ||
+        _importing ||
+        _exporting ||
+        _startingExport) {
+      return;
+    }
+    final ids = _captions.layers
+        .map((l) => l.stickerId)
+        .whereType<String>()
+        .toSet();
+    if (!force &&
+        ids.length == _activeStickers.length &&
+        ids.containsAll(_activeStickers)) {
+      return;
+    }
+    final added = ids.difference(_activeStickers);
+    _activeStickers = ids;
+    _stickers.retain(ids);
+    if (_lastLoad == ProjectLoadState.loading) return;
+    if (added.isNotEmpty) unawaited(_restoreStickers(added, history: true));
+  }
+
+  Future<void> _restoreStickers(Set<String> ids, {bool history = false}) async {
     final video = _draftSource;
     var missing = false;
+    // An earlier removal can still be queued behind an in-flight decode.
+    if (history) await _stickers.pendingWrite;
     for (final id in ids) {
       if (!mounted || !identical(video, _draftSource)) return;
+      if (history && !_activeStickers.contains(id)) continue;
+      if (_stickers.sources.containsKey(id)) continue;
       try {
         await _stickers.load(id);
       } catch (error) {
@@ -798,8 +889,43 @@ class _ClipEditorState extends State<ClipEditor> {
         debugPrint('Could not restore a sticker: $error');
       }
     }
-    if (missing && mounted && identical(video, _draftSource)) {
-      _notify(context.l10n.stickerMissing);
+    if (mounted && identical(video, _draftSource)) {
+      if (history) setState(() {});
+      if (missing) _notify(context.l10n.stickerMissing);
+    }
+  }
+
+  Future<void> _removeImport(String id, {required bool sound}) async {
+    if (!_canEdit) return;
+    final l10n = context.l10n;
+    final label = sound ? _sounds?.sources[id]?.label : _stickers.labelFor(id);
+    if (label == null) return;
+    final approved = await confirmProjectAction(
+      context,
+      title: l10n.libraryRemove,
+      message: sound
+          ? l10n.libraryClearSound(label)
+          : l10n.libraryClearSticker(label),
+      action: l10n.libraryRemove,
+    );
+    if (!mounted || !approved || !_canEdit) return;
+    setState(() => _importing = true);
+    try {
+      if (sound) {
+        await _sounds!.removeImport(id);
+        _sounds!.retainArchived(_captions.historySoundIds);
+      } else {
+        await _stickers.removeImport(id);
+      }
+    } on FormatException catch (error) {
+      _libraryFailure(error, stickers: !sound);
+    } catch (error) {
+      if (mounted && !_exiting) _notify(l10n.libraryRemoveError);
+    } finally {
+      if (mounted) {
+        setState(() => _importing = false);
+        _syncStickerMedia(force: true);
+      }
     }
   }
 
@@ -866,16 +992,63 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _openAudio() => _openingAudio ??= _readAudio();
 
+  void _libraryFailure(Object error, {required bool stickers}) {
+    if (!mounted || _exiting) return;
+    final l10n = context.l10n;
+    _notify(
+      switch (error) {
+        NewerLibraryException() => l10n.libraryNewer,
+        FormatException() || TypeError() => l10n.libraryDamaged,
+        _ => l10n.libraryReadError,
+      },
+      retry: () async {
+        if (!mounted || _exiting) return;
+        try {
+          if (stickers) {
+            await _stickers.open();
+            if (mounted && _captions.ready) {
+              await _restoreStickers(_activeStickers, history: true);
+            }
+          } else {
+            await _openAudio();
+            if (!mounted || !_captions.ready) return;
+            final video = _draftSource;
+            try {
+              await _sounds?.restore(_captions.historySoundIds);
+            } finally {
+              if (mounted && !_exiting && identical(video, _draftSource)) {
+                _player.updateLayers(_captions.layers, _sources, force: true);
+                setState(() {});
+              }
+            }
+            return;
+          }
+          if (mounted) setState(() {});
+        } catch (error) {
+          _libraryFailure(error, stickers: stickers);
+        }
+      },
+    );
+  }
+
   Future<void> _readAudio() async {
     try {
       final engine = await _loadEngine();
-      final library = SoundLibrary(ffmpeg: engine.ffmpegPath);
-      await library.open();
-      _sounds = library;
+      final library = _sounds ??= SoundLibrary(ffmpeg: engine.ffmpegPath);
+      Object? failure;
+      try {
+        await library.open();
+      } catch (error) {
+        failure = error;
+      }
       try {
         await _fun.open(library.sources);
       } catch (error) {
-        if (mounted && !_exiting) _notify(context.l10n.funLibraryFailed);
+        failure ??= error;
+      }
+      if (failure != null) {
+        _openingAudio = null;
+        _libraryFailure(failure, stickers: false);
       }
     } catch (error) {
       _openingAudio = null;
@@ -888,12 +1061,20 @@ class _ClipEditorState extends State<ClipEditor> {
     final video = _draftSource;
     try {
       await _openAudio();
+      if (mounted && identical(video, _draftSource)) {
+        await _sounds?.restore(ids);
+      }
     } catch (error) {
       debugPrint('Could not open sound library: $error');
+      if (mounted && identical(video, _draftSource)) {
+        _libraryFailure(error, stickers: false);
+      }
+      return;
     }
     if (mounted &&
         !_exiting &&
         identical(video, _draftSource) &&
+        _openingAudio != null &&
         !ids.every(_sources.containsKey)) {
       _notify(context.l10n.soundMissing);
     }
@@ -925,6 +1106,7 @@ class _ClipEditorState extends State<ClipEditor> {
           SoundImportFailure.size ||
           SoundImportFailure.duration => l10n.soundTooLarge,
           SoundImportFailure.capacity => l10n.soundLimit,
+          NewerLibraryException() => l10n.libraryNewer,
           _ => l10n.soundImportFailed,
         });
       }
@@ -1064,7 +1246,7 @@ class _ClipEditorState extends State<ClipEditor> {
       start: start,
       end: start + kind.duration > last ? last : start + kind.duration,
     )) {
-      _notify(context.l10n.timeCollision);
+      _notifyTimeConflict(start, last, fallback: context.l10n.timeCollision);
       return;
     }
     _showTool(EditorTool.time, inspect: true);
@@ -1142,42 +1324,100 @@ class _ClipEditorState extends State<ClipEditor> {
     _showTool(EditorTool.sounds, inspect: true);
   }
 
+  bool _notifyTimeConflict(Duration start, Duration end, {String? fallback}) {
+    final other = _captions.timeConflict(start, end);
+    if (other == null) {
+      if (fallback != null) _notify(fallback);
+      return false;
+    }
+    _notify(timeConflictLabel(context, other));
+    return true;
+  }
+
   Future<void> _insertPreset(FunPreset preset) async {
     if (!_canEdit || !_captions.ready) return;
     final video = _draftSource;
-    final start = _insertionTime(preset.duration);
-    final end = _viewModel.state.current.end;
-    final layers = <Caption>[];
-    _audio.audition(null);
-    setState(() => _importing = true);
+    final frame = _currentFrame;
+    final l10n = context.l10n;
+    final PresetPlacement plan;
     try {
-      for (final original in preset.layers) {
-        final from = start + original.start;
-        if (from >= end) continue;
-        if (original.stickerId case final id?) {
-          await _stickers.load(id);
-        }
-        if (original.isSound && !_sources.containsKey(original.soundId)) {
-          throw const FormatException('Missing sound');
-        }
-        final layer = original.copyWith(start: from, end: start + original.end);
-        layers.add(layer.end > end ? layer.trimTo(from, end) : layer);
+      plan = preset.place(at: _position, start: frame.start, end: frame.end);
+    } on FormatException {
+      _notify(l10n.funInvalid);
+      return;
+    }
+    for (final layer in plan.layers.where((l) => l.isTime)) {
+      if (_notifyTimeConflict(layer.start, layer.end)) return;
+    }
+    _audio.audition(null);
+    final trimmed = plan.shortened.isNotEmpty || plan.omitted.isNotEmpty;
+    if (trimmed || plan.shifted) {
+      final approved = await confirmProjectAction(
+        context,
+        title: preset.name,
+        message: trimmed
+            ? [
+                l10n.funTrimDetails(preset.name, editableTimecode(plan.at)),
+                for (final layer in plan.shortened)
+                  '${l10n.funTrimmed} · ${layerName(context, layer)}',
+                for (final layer in plan.omitted)
+                  '${l10n.funOmitted} · ${layerName(context, layer)}',
+              ].join('\n')
+            : l10n.funShiftDetails(preset.name, editableTimecode(plan.at)),
+        action: trimmed ? l10n.funTrim : l10n.funShift,
+      );
+      if (!approved ||
+          !mounted ||
+          !_canEdit ||
+          !identical(video, _draftSource) ||
+          _currentFrame != frame) {
+        return;
       }
+    }
+    setState(() => _importing = true);
+    String? missing;
+    try {
+      for (final layer in plan.layers) {
+        if (!mounted || _exiting || !identical(video, _draftSource)) return;
+        missing = layerName(context, layer);
+        if (layer.stickerId case final id?) await _stickers.load(id);
+        if (layer.soundId case final id? when !_sources.containsKey(id)) {
+          await _sounds?.restore({id});
+          if (!_sources.containsKey(id)) {
+            throw const FormatException('Missing sound');
+          }
+        }
+      }
+      if (!mounted ||
+          _exiting ||
+          !identical(video, _draftSource) ||
+          frame != _currentFrame) {
+        return;
+      }
+      if (!_captions.addPreset(preset.name, plan.layers)) {
+        _notify(l10n.funInvalid);
+        return;
+      }
+    } on NewerLibraryException catch (error) {
+      _libraryFailure(error, stickers: false);
+      return;
     } catch (error) {
-      if (mounted && !_exiting) _notify(context.l10n.funMissing);
+      if (mounted && !_exiting) {
+        _notify(
+          error == StickerImportFailure.memoryLimit
+              ? l10n.stickerMemoryLimit
+              : missing == null
+              ? l10n.funMissing
+              : l10n.funMissingLayer(preset.name, missing),
+        );
+      }
       return;
     } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-    if (!mounted ||
-        !_canEdit ||
-        !identical(video, _draftSource) ||
-        layers.isEmpty) {
-      return;
-    }
-    if (!_captions.addPreset(preset.name, layers)) {
-      _notify(context.l10n.timeCollision);
-      return;
+      if (mounted) {
+        setState(() => _importing = false);
+        _syncStickerMedia(force: true);
+        _sounds?.retainArchived(_captions.historySoundIds);
+      }
     }
     _showTool(EditorTool.fun, inspect: true);
     _previewLayer();
@@ -1197,24 +1437,13 @@ class _ClipEditorState extends State<ClipEditor> {
   Future<void> _deletePreset(FunPreset preset) async {
     if (!_canEdit || !preset.custom) return;
     final l10n = context.l10n;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.funConfirm),
-        content: Text('${preset.name}\n\n${l10n.funDeleteInfo}'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.funDeleteAction),
-          ),
-        ],
-      ),
+    final confirmed = await confirmProjectAction(
+      context,
+      title: l10n.funConfirm,
+      message: '${preset.name}\n\n${l10n.funDeleteInfo}',
+      action: l10n.funDeleteAction,
     );
-    if (confirmed != true || !mounted || _exiting) return;
+    if (!confirmed || !mounted || _exiting) return;
     try {
       await _fun.delete(preset.id);
       if (mounted) setState(() {});
@@ -1427,7 +1656,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _notify(context.l10n.soundLibraryFailed);
         return;
       }
-      _notify(context.l10n.stickerLibraryFailed);
+      _libraryFailure(error, stickers: true);
     }
     if (mounted && _canEdit && _editing && request == _toolRequest) {
       _showTool(tool);
@@ -1481,27 +1710,34 @@ class _ClipEditorState extends State<ClipEditor> {
             ),
           )
         : _tool == EditorTool.sounds || _tool == EditorTool.fun
-        ? SoundDrawer(
-            mode: mode,
-            controller: _captions,
-            fun: _tool == EditorTool.fun,
-            onFunChanged: (fun) =>
-                _openTool(fun ? EditorTool.fun : EditorTool.sounds),
-            sources: _sources,
-            presets: _fun.presets,
-            importing: _importing,
-            onImport: _importSound,
-            onAdd: _addSound,
-            onAudition: _audio.audition,
-            onInsert: _insertPreset,
-            onSave: _savePreset,
-            onDelete: _deletePreset,
-            onSelect: _inspectLayer,
-            onPreview: _previewLayer,
-            onSeek: _seekSource,
-            onClose: _dismissTool,
-            position: _position,
-            positions: _positions.map(_sourcePosition),
+        ? StreamBuilder<double>(
+            stream: _player.volumes,
+            initialData: _player.volume,
+            builder: (context, volume) => SoundDrawer(
+              muted: volume.data == 0,
+              mode: mode,
+              controller: _captions,
+              fun: _tool == EditorTool.fun,
+              onFunChanged: (fun) =>
+                  _openTool(fun ? EditorTool.fun : EditorTool.sounds),
+              sources: _sources,
+              catalog: _sounds?.sources,
+              onRemoveImport: (id) => _removeImport(id, sound: true),
+              presets: _fun.presets,
+              importing: _importing,
+              onImport: _importSound,
+              onAdd: _addSound,
+              onAudition: _audio.audition,
+              onInsert: _insertPreset,
+              onSave: _savePreset,
+              onDelete: _deletePreset,
+              onSelect: _inspectLayer,
+              onPreview: _previewLayer,
+              onSeek: _seekSource,
+              onClose: _dismissTool,
+              position: _position,
+              positions: _positions.map(_sourcePosition),
+            ),
           )
         : _tool == EditorTool.effects
         ? EffectDrawer(
@@ -1529,6 +1765,7 @@ class _ClipEditorState extends State<ClipEditor> {
             onSticker: (id) => _addSticker(id: id),
             onImport: _addSticker,
             onFavorite: (id) => _updateLibrary(_stickers.toggleFavorite(id)),
+            onRemoveImport: (id) => _removeImport(id, sound: false),
             onSeek: _seekSource,
             onPreview: _previewLayer,
           );
@@ -1561,7 +1798,10 @@ class _ClipEditorState extends State<ClipEditor> {
       debugPrint('Could not copy the current frame: $error');
       if (mounted && !_exiting) _notify(context.l10n.previewCopyFrameFailed);
     } finally {
-      if (mounted && !_exiting) setState(() => _copyingFrame = false);
+      if (mounted && !_exiting) {
+        setState(() => _copyingFrame = false);
+        _syncStickerMedia();
+      }
     }
   }
 
@@ -1607,16 +1847,20 @@ class _ClipEditorState extends State<ClipEditor> {
     );
     if (snapshot == null) return;
     if (!withoutLayers && !_checkStickers()) return;
-    if (!withoutLayers &&
-        _soundLayers.any(
-          (l) =>
-              audible(l) &&
-              l.start < selection.end &&
-              l.end > selection.start &&
-              !_sources.containsKey(l.soundId),
-        )) {
-      _notify(context.l10n.soundMissing);
-      return;
+    if (!withoutLayers) {
+      final missing = _soundLayers
+          .where(
+            (l) =>
+                audible(l) &&
+                l.start < selection.end &&
+                l.end > selection.start &&
+                !_sources.containsKey(l.soundId),
+          )
+          .firstOrNull;
+      if (missing != null) {
+        _notify(context.l10n.mediaNeeded(layerName(context, missing)));
+        return;
+      }
     }
     final (:start, :end, :crop) = snapshot.frame;
     final clock = snapshot.clock;
@@ -1759,12 +2003,14 @@ class _ClipEditorState extends State<ClipEditor> {
     final openingPath = state.openingPath;
     final showEditor = video != null || openingPath != null;
     final error = state.error;
-    return CallbackShortcuts(
+    return EditorShortcuts(
+      onPlayback: _togglePlayback,
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
+        const ControlLetter(
+          LogicalKeyboardKey.keyO,
+          PhysicalKeyboardKey.keyO,
+        ): () =>
             unawaited(_pickVideo()),
-        const SingleActivator(LogicalKeyboardKey.space): () =>
-            unawaited(_togglePlayback()),
         if (_framing.editing && _canEdit)
           const SingleActivator(
             LogicalKeyboardKey.escape,
@@ -2129,10 +2375,15 @@ class _ClipEditorState extends State<ClipEditor> {
                   },
                 ),
         ),
-        if (video != null && !_exportOpen) ...[
-          const SizedBox(width: 12),
-          ExportButton(onTap: _canEdit ? _openExport : null),
-        ],
+        if (video != null)
+          Visibility(
+            visible: !_exportOpen,
+            maintainState: true,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: ExportButton(onTap: _canEdit ? _openExport : null),
+            ),
+          ),
       ],
     );
   }
@@ -2198,11 +2449,23 @@ class _ClipEditorState extends State<ClipEditor> {
             Text(l10n.previewUnavailable),
             const SizedBox(height: 6),
             Text(
-              localizedFailure(error, l10n),
+              switch (_player.previewFailure) {
+                PreviewDecodeFailure.damaged => l10n.previewCorrupt,
+                PreviewDecodeFailure.input => l10n.previewReadError,
+                PreviewDecodeFailure.codec => l10n.previewCodecError,
+                PreviewDecodeFailure.device => l10n.previewDeviceError,
+                null => localizedFailure(error, l10n),
+              },
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            CustomButton(
+              text: l10n.clipTagsRetry,
+              style: CustomButtonStyle.secondary,
+              onTap: _canEdit ? () => _retryPreview(video) : null,
             ),
             if (sourceFormat != null) ...[
               const SizedBox(height: 10),
@@ -2359,11 +2622,14 @@ class _ClipEditorState extends State<ClipEditor> {
                         source: size,
                         crop: draft,
                         onChanged: _framing.move,
+                        onApply: _canEdit ? _framing.apply : null,
+                        onCancel: _canEdit ? _framing.cancel : null,
                         label: l10n.cropFrame,
                       ),
               ),
               PositionedDirectional(
                 top: 8,
+                start: 8,
                 end: 8,
                 child: CropAdjustmentActions(
                   controller: _framing,
@@ -2522,25 +2788,23 @@ class _ClipEditorState extends State<ClipEditor> {
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_visibleLayers.isNotEmpty) ...[
-                        RippleIcon(
+                      RippleIcon(
+                        size: 16,
+                        padding: 6,
+                        borderRadius: BorderRadius.circular(6),
+                        background: overlay,
+                        hoverColor: foreground.withValues(alpha: .16),
+                        tooltip: playing
+                            ? l10n.pausePlaybackShortcut
+                            : l10n.playSegmentShortcut,
+                        onTap: _canEdit ? _togglePlayback : null,
+                        iconWidget: PunkIcon(
+                          playing ? PunkGlyph.pause : PunkGlyph.play,
                           size: 16,
-                          padding: 6,
-                          borderRadius: BorderRadius.circular(6),
-                          background: overlay,
-                          hoverColor: foreground.withValues(alpha: .16),
-                          tooltip: playing
-                              ? l10n.pausePlaybackShortcut
-                              : l10n.playSegmentShortcut,
-                          onTap: _canEdit ? _togglePlayback : null,
-                          iconWidget: PunkIcon(
-                            playing ? PunkGlyph.pause : PunkGlyph.play,
-                            size: 16,
-                            color: foreground,
-                          ),
+                          color: foreground,
                         ),
-                        const SizedBox(width: 6),
-                      ],
+                      ),
+                      const SizedBox(width: 6),
                       PreviewVolumeControl(
                         value: volume,
                         onChanged: _canEdit ? _changePreviewVolume : null,
@@ -2759,6 +3023,7 @@ class _ClipEditorState extends State<ClipEditor> {
       frames: state.frames,
       start: state.start,
       end: state.end,
+      outputDuration: duration,
       profile: _profile,
       tikTokAvailable: client != null && !recovery,
       onProfileChanged: _canEdit

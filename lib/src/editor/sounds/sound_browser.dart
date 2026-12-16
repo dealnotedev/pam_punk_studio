@@ -8,6 +8,7 @@ import '../../app/ui/buttons.dart';
 import '../../app/ui/menu.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
+import '../../app/ui/timecode.dart';
 import '../../export/export_card.dart';
 import '../text/caption_drawer.dart' show LayerTileGrid;
 import 'library_text_field.dart';
@@ -39,18 +40,22 @@ class SoundBrowser extends StatefulWidget {
   const SoundBrowser({
     super.key,
     this.standalone = false,
+    this.muted = false,
     required this.sources,
     required this.importing,
     required this.onImport,
     required this.onAdd,
+    this.onRemoveImport,
     required this.onAudition,
   });
 
   final bool standalone;
+  final bool muted;
   final Map<String, SoundSource> sources;
   final bool importing;
   final VoidCallback onImport;
   final ValueChanged<SoundSource> onAdd;
+  final ValueChanged<String>? onRemoveImport;
   final ValueChanged<SoundSource?> onAudition;
 
   @override
@@ -78,7 +83,7 @@ class _SoundBrowserState extends State<SoundBrowser> {
   @override
   void didUpdateWidget(SoundBrowser oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.importing && widget.importing) _stop();
+    if (widget.importing || widget.muted) _stop();
     if ((oldWidget.importing || widget.importing) && _importCount > _imports) {
       _category = 'Imported';
       _searching = false;
@@ -106,7 +111,7 @@ class _SoundBrowserState extends State<SoundBrowser> {
     if (!mounted) return;
     if (active ? _target == source.id : _target != source.id) return;
     setState(_stop);
-    if (!active || widget.importing) return;
+    if (!active || widget.importing || widget.muted) return;
     _target = source.id;
     // Don't fire every crossed sound on the way to another control.
     _delay = Timer(const Duration(milliseconds: 180), () {
@@ -230,11 +235,25 @@ class _SoundBrowserState extends State<SoundBrowser> {
               if (widget.standalone) importButton,
             ],
           ),
+          if (current == 'Imported' && !_searching)
+            Text(
+              l10n.soundQuota(
+                _importCount,
+                timecode(
+                  sources
+                      .where((s) => s.imported)
+                      .fold(Duration.zero, (total, s) => total + s.duration),
+                ),
+              ),
+              style: theme.textTheme.bodySmall,
+            ),
           Text(
             visible.isEmpty
                 ? _searching
                       ? l10n.soundNoMatch
                       : l10n.soundEmpty
+                : widget.muted
+                ? l10n.soundPreviewMuted
                 : l10n.soundHover,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.textColorSecondary,
@@ -244,15 +263,33 @@ class _SoundBrowserState extends State<SoundBrowser> {
             minimumWidth: 228,
             children: [
               for (final source in visible)
-                _SoundTile(
+                Row(
                   key: ValueKey(source.id),
-                  source: source,
-                  active: _playing == source.id,
-                  onHover: (active) => _hover(source, active),
-                  onTap: () {
-                    setState(_stop);
-                    widget.onAdd(source);
-                  },
+                  children: [
+                    Expanded(
+                      child: _SoundTile(
+                        source: source,
+                        active: _playing == source.id,
+                        onHover: (active) => _hover(source, active),
+                        onTap: () {
+                          setState(_stop);
+                          widget.onAdd(source);
+                        },
+                      ),
+                    ),
+                    if (source.imported && widget.onRemoveImport != null)
+                      RippleIcon(
+                        size: 16,
+                        iconWidget: const PunkIcon(PunkGlyph.delete, size: 16),
+                        tooltip: '${l10n.libraryRemove} · ${source.label}',
+                        onTap: widget.importing
+                            ? null
+                            : () {
+                                setState(_stop);
+                                widget.onRemoveImport!(source.id);
+                              },
+                      ),
+                  ],
                 ),
             ],
           ),
@@ -264,7 +301,6 @@ class _SoundBrowserState extends State<SoundBrowser> {
 
 class _SoundTile extends StatelessWidget {
   const _SoundTile({
-    super.key,
     required this.source,
     required this.active,
     required this.onHover,

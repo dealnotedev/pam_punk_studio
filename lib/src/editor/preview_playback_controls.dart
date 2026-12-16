@@ -83,12 +83,6 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
   bool _buttonShowsPause = false;
 
   @override
-  void initState() {
-    super.initState();
-    _restartHideTimer();
-  }
-
-  @override
   void didUpdateWidget(covariant PreviewPlaybackControls oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.playing == widget.playing) return;
@@ -105,7 +99,7 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
 
   void _restartHideTimer() {
     _hideTimer?.cancel();
-    if (widget.playing && !_mouseOverPreview) return;
+    if (!widget.playing || !_mouseOverPreview) return;
     _hideTimer = Timer(
       _hideDelay,
       () => setState(() => _buttonTimedOut = true),
@@ -120,8 +114,7 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final showButton =
-        !_buttonTimedOut && (!widget.playing || _mouseOverPreview);
+    final showButton = !widget.playing || _mouseOverPreview && !_buttonTimedOut;
     final playbackButton = RippleIcon(
       size: widget.iconSize,
       padding: widget.padding,

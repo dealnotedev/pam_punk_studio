@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -26,6 +27,7 @@ final class TimePreview {
     required VoidCallback onAudioError,
     this.useHardware = true,
     this.refineOnPause = true,
+    this.decodeImage,
     this.onPressure,
   }) : _audio = LiveAudio(onUnavailable: onAudioError);
 
@@ -36,12 +38,15 @@ final class TimePreview {
   final image = ValueNotifier<ui.Image?>(null);
   final bool useHardware;
   final bool refineOnPause;
+  final PreviewPixelDecoder? decodeImage;
   final ValueChanged<bool>? onPressure;
   int? _longEdge = 960;
   int _cacheBytes = 192 << 20;
   int _wanted = 0, _busy = 0;
   Duration _sampleStart = Duration.zero;
   PreviewFormat? get format => _decoder?.format;
+  PreviewDecodeFailure? _failure;
+  PreviewDecodeFailure? get failure => _failure;
 
   void configure({required int? longEdge, required int cacheBytes}) {
     if (_longEdge == longEdge && _cacheBytes == cacheBytes) return;
@@ -115,6 +120,18 @@ final class TimePreview {
   Stream<bool> get playback => _playing.stream;
   TimeMap? get clock => _clock?.map;
   List<Caption> get layers => _layers;
+  AudioFailure? get audioFailure => _audio.failure;
+
+  void retryAudio() {
+    if (_disposed || !active || audioFailure == null) return;
+    _audio.retry();
+    if (!_running) return;
+    if (_first) {
+      _prime(_anchor);
+    } else {
+      _sync();
+    }
+  }
 
   void prepare({
     required VideoInfo video,
@@ -125,6 +142,7 @@ final class TimePreview {
     if (_disposed) return;
     if (video != _video) {
       if (_video != null) unawaited(clear());
+      _failure = null;
       _video = video;
     }
     final decoder = _decoder ??= FrameDecoder(
@@ -397,7 +415,7 @@ final class TimePreview {
         );
         if (stale()) return;
       }
-      final next = await previewImage(decoder.format, frame.pixels!);
+      final next = await _upload(decoder.format, frame.pixels!);
       if (stale()) {
         next.dispose();
         return;
@@ -416,7 +434,10 @@ final class TimePreview {
     } catch (error) {
       if (!stale()) {
         debugPrint('Live video decode failed: $error');
-        unawaited(clear());
+        _failure = error is PreviewDecodeFailure ? error : null;
+        // The edit clock disappears on release. Keep its source time so a
+        // retry can resume on the same frame, including during reverse.
+        unawaited(_release(sourcePositionAt(position)));
         onChanged();
         onError();
       }
@@ -431,6 +452,25 @@ final class TimePreview {
     if (!_first) return;
     _first = false;
     _begin();
+  }
+
+  Completer<void>? _uploadCancel;
+
+  Future<ui.Image> _upload(
+    PreviewFormat format,
+    TransferableTypedData data,
+  ) async {
+    final cancel = _uploadCancel = Completer<void>();
+    try {
+      return await previewImage(
+        format,
+        data,
+        decode: decodeImage,
+        cancelled: cancel.future,
+      );
+    } finally {
+      _uploadCancel = null;
+    }
   }
 
   Future<Uint8List?> screenshot() async {
@@ -455,7 +495,14 @@ final class TimePreview {
         final format = decoder.format;
         final data = await decoder.frame(_displayed, reverse: false);
         if (_disposed || generation != _revision) return null;
-        frame = await previewImage(format, data);
+        frame = await _upload(format, data);
+        if (_disposed || generation != _revision) {
+          frame.dispose();
+          return null;
+        }
+      } catch (_) {
+        if (_disposed || generation != _revision) return null;
+        rethrow;
       } finally {
         _drawing = false;
         if (active && (_first || _target?.index != _displayed)) _request();
@@ -466,6 +513,8 @@ final class TimePreview {
 
   void hide() {
     _revision++;
+    _uploadCancel?.complete();
+    _uploadCancel = null;
     _pause(redraw: false);
     _clock = null;
     _position = Duration.zero;
@@ -478,8 +527,11 @@ final class TimePreview {
     old?.dispose();
   }
 
-  Future<void> clear() async {
+  Future<void> clear() => _release(Duration.zero);
+
+  Future<void> _release(Duration sourcePosition) async {
     hide();
+    _position = sourcePosition;
     _video = null;
     final decoder = _decoder;
     _decoder = null;

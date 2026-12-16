@@ -21,28 +21,48 @@ typedef _Init = ({
   PcmOutput? output,
 });
 
-/// Keep only the newest command while the isolate starts. A seek or gain
-/// change sends a small clock message, never the decoded source or cue data.
+/// One atomic edit. PCM is registered by buffer identity within the recording.
+/// On a slider drag only the cue parameters change.
+final class _MixUpdate {
+  _MixUpdate(this.timing, this.cues, this.samples);
+
+  final LiveAudioMixer? timing;
+  final List<(int, CueParameters)> cues;
+  final Map<int, TransferableTypedData> samples;
+}
+
+/// Keep only the newest command while the isolate starts. A cue edit sends
+/// parameters independently of clock corrections and decoder lifecycle.
 final class _Worker {
-  _Worker(VideoInfo video, String ffmpeg, PcmOutput? output, this._onError) {
+  _Worker(
+    VideoInfo video,
+    String ffmpeg,
+    PcmOutput? output,
+    this._onError,
+    this._onSampleTransfer,
+  ) {
     final port = ReceivePort();
     port.listen((message) {
       if (message == null) {
         port.close();
         _closed.complete();
+        if (!_closing) _onError(AudioFailure.worker);
       } else if (message is SendPort) {
         _commands = message;
         if (_closing) {
           message.send(null);
         } else if (_clock != null) {
-          message.send(_mixer);
+          _publishMix(includeTiming: true);
           message.send(_clock);
         } else {
           _mixer = null;
         }
-      } else if (!_closing && _clock != null) {
+      } else if (!_closing && message is AudioFailure) {
+        if (_clock != null) _onError(message);
+      } else if (!_closing) {
+        // The exit notification reports a fatal failure exactly once, even
+        // if the UI paused playback before receiving this diagnostic.
         debugPrint('Audio preview unavailable: $message');
-        _onError();
       }
     });
     unawaited(
@@ -70,12 +90,57 @@ final class _Worker {
     }
   }
 
-  final VoidCallback _onError;
+  final ValueChanged<AudioFailure> _onError;
+  final ValueChanged<int>? _onSampleTransfer;
+  final _ids = Map<Int16List, int>.identity();
+  int _nextId = 0;
   final _closed = Completer<void>();
   SendPort? _commands;
   bool _closing = false;
   LiveAudioMixer? _mixer;
   _Clock? _clock;
+
+  void _publishMix({required bool includeTiming}) {
+    final mixer = _mixer!;
+    final samples = <int, TransferableTypedData>{};
+    final cues = <(int, CueParameters)>[];
+    for (final cue in mixer.mix.cues) {
+      final pcm = cue.samples;
+      final id = _ids.putIfAbsent(pcm, () {
+        final id = _nextId++;
+        samples[id] = TransferableTypedData.fromList([pcm]);
+        _onSampleTransfer?.call(pcm.lengthInBytes);
+        return id;
+      });
+      cues.add((id, cue.parameters));
+    }
+    // Keep muted samples available for immediate undo. When a new buffer
+    // arrives, release older buffers that are no longer in the mix.
+    if (samples.isNotEmpty) {
+      final active = cues.map((c) => c.$1).toSet();
+      _ids.removeWhere((_, id) => !active.contains(id));
+    }
+    _commands!.send(
+      _MixUpdate(
+        includeTiming
+            ? LiveAudioMixer._withMix(mixer, AudioMix(const []))
+            : null,
+        cues,
+        samples,
+      ),
+    );
+  }
+
+  void configure(LiveAudioMixer mixer) {
+    if (_clock == null || _mixer == mixer) return;
+    final previous = _mixer;
+    _mixer = mixer;
+    if (_commands != null) {
+      _publishMix(
+        includeTiming: previous == null || !previous._sameTiming(mixer),
+      );
+    }
+  }
 
   void update(
     LiveAudioMixer mixer,
@@ -96,11 +161,8 @@ final class _Worker {
         return;
       }
     }
-    if (_mixer != mixer) {
-      _mixer = mixer;
-      _commands?.send(mixer);
-    }
     _clock = _Clock(frame, rate, volume, prime);
+    configure(mixer);
     _commands?.send(_clock);
   }
 
@@ -129,8 +191,8 @@ void _playAudio(_Init init) {
     () {
       port.listen((message) {
         switch (message) {
-          case LiveAudioMixer mixer:
-            session.mixer = mixer;
+          case _MixUpdate mix:
+            session.configure(mix);
           case _Clock clock:
             session.update(clock);
           case false:
@@ -161,10 +223,28 @@ final class _Session {
   Future<void> _closing = Future.value();
   LinearPcm? _stream;
   late LiveAudioMixer mixer;
+  final _bank = <int, Int16List>{};
   _Clock? _clock;
   Timer? _timer;
   Stopwatch? _missingDevice;
   bool _warned = false;
+
+  void configure(_MixUpdate update) {
+    if (update.samples.isNotEmpty) {
+      final active = update.cues.map((c) => c.$1).toSet();
+      _bank.removeWhere((id, _) => !active.contains(id));
+      for (final entry in update.samples.entries) {
+        _bank[entry.key] = entry.value.materialize().asInt16List();
+      }
+    }
+    mixer = LiveAudioMixer._withMix(
+      update.timing ?? mixer,
+      AudioMix([
+        for (final (id, parameters) in update.cues)
+          SoundCue.fromParameters(_bank[id]!, parameters),
+      ]),
+    );
+  }
 
   void update(_Clock clock) {
     if (_clock?.rate != clock.rate && _clock != null) reset();
@@ -214,7 +294,7 @@ final class _Session {
     final stream = _stream;
     if (!_warned && (_pages.failed || (stream?.failed ?? false))) {
       _warned = true;
-      init.reply.send('Could not decode the recording audio');
+      init.reply.send(AudioFailure.decode);
     }
     final horizon = frame + rate * 12000;
     if (stream == null) {
@@ -254,7 +334,7 @@ final class _Session {
     })) {
       reset();
       _missingDevice = Stopwatch()..start();
-      init.reply.send('Could not open the Windows audio output');
+      init.reply.send(AudioFailure.output);
     }
   }
 

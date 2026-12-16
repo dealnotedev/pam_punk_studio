@@ -96,15 +96,19 @@ void main() {
       );
       expect(hint.message, contains('Click again to reposition'));
       await click(square);
+      expect(
+        find.text('Drag or use arrow keys · Enter to apply · Esc to discard'),
+        findsOneWidget,
+      );
       final offset = VideoCrop.square.positioned(.8, .5);
       framing.move(offset);
-      await click(find.byTooltip('Apply crop'));
+      await click(find.byTooltip('Apply crop (Enter)'));
       expect(framing.applied, offset);
       await click(square);
       expect(framing.draft.value, offset);
       await click(center);
       expect(framing.draft.value, VideoCrop.square);
-      await click(find.byTooltip('Cancel crop (Esc)'));
+      await click(find.byTooltip('Discard move (Esc)'));
       expect(framing.applied, offset);
       await click(square);
       await click(center);
@@ -115,6 +119,31 @@ void main() {
       await click(find.bySemanticsLabel('Original'));
       expect(framing.applied, isNull);
       expect(framing.editing, isFalse);
+    },
+  );
+
+  testWidgets(
+    'the crop instructions wrap without hiding actions at large text sizes',
+    (tester) async {
+      final framing = CropController();
+      addTearDown(framing.dispose);
+      await tester.pumpWidget(
+        _host(
+          CropAdjustmentActions(controller: framing, enabled: true),
+          maxWidth: 296,
+          textScaler: const TextScaler.linear(2),
+        ),
+      );
+      expect(find.textContaining('Enter to apply'), findsOneWidget);
+      expect(
+        find.byTooltip('Discard move (Esc)').hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip('Apply crop (Enter)').hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

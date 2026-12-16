@@ -117,6 +117,39 @@ void main() {
     await controller.flush();
   });
 
+  testWidgets(
+    'an old confirmation cannot remove a newly selected group with the same name',
+    (tester) async {
+      await load(tester);
+      await tap(tester, 'Group (2)');
+      await tap(tester, 'Create group');
+      final first = controller.selected!;
+      controller.add(start: Duration.zero, end: const Duration(seconds: 2));
+      controller.duplicate();
+      final pair = controller.layers.skip(2).map((layer) => layer.id).toSet();
+      expect(controller.groupLayers(pair, 'Group 1'), isTrue);
+      final before = controller.layers;
+      controller.select(first.id);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Group');
+      expect(
+        tester.widget<Text>(find.text('Remove group')).style!.color,
+        Themes.dark.colorScheme.error,
+      );
+      expect(
+        tester.widget<Text>(find.text('Ungroup')).style!.color,
+        isNot(Themes.dark.colorScheme.error),
+      );
+      await tap(tester, 'Remove group');
+      controller.select(pair.first);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Remove all layers');
+      expect(controller.layers, before);
+      expect(controller.selected!.id, pair.first);
+      await controller.flush();
+    },
+  );
+
   testWidgets('group menu opens the inspector and keeps rename reversible', (
     tester,
   ) async {
@@ -158,6 +191,15 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, 'Group');
     await tap(tester, 'Remove group');
+    expect(find.text('Remove group and layers?'), findsOneWidget);
+    expect(find.textContaining('“Group 1” and all 2 layers'), findsOneWidget);
+    expect(controller.selectedGroup, hasLength(2));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(controller.selectedGroup, hasLength(2));
+    await tap(tester, 'Group');
+    await tap(tester, 'Remove group');
+    await tap(tester, 'Remove all layers');
     expect(controller.layers, isEmpty);
     controller.undo();
     expect(controller.selectedGroup, hasLength(2));

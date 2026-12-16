@@ -227,6 +227,29 @@ void main() {
     },
   );
 
+  test(
+    'removing an import drops all picker entries but keeps layer artwork',
+    () async {
+      final library = create();
+      final original = await input('star.png', base64Decode(_png));
+      final sticker = await library.importFile(original);
+      await library.recordUse(sticker.id);
+      await library.toggleFavorite(sticker.id);
+      await library.removeImport(sticker.id);
+      expect(library.sources[sticker.id], same(sticker));
+      final next = create();
+      await next.open();
+      expect(next.imports, isEmpty);
+      expect(next.recent, isEmpty);
+      expect(next.favorites, isEmpty);
+      expect((await next.load(sticker.id)).aspectRatio, 2);
+      expect(await original.readAsBytes(), base64Decode(_png));
+      await expectLater(next.removeImport('burst'), throwsArgumentError);
+      await next.importFile(original);
+      expect(next.imports, [sticker.id]);
+    },
+  );
+
   test('an unknown catalog version is preserved on a failed import', () async {
     await folder.create();
     final index = File.fromUri(folder.uri.resolve('library.json'));
@@ -237,6 +260,11 @@ void main() {
     final file = await input('ok.png', base64Decode(_png));
     await expectLater(lib.importFile(file), throwsFormatException);
     expect(await index.readAsString(), newer);
+    await index.writeAsString(
+      '{"version":1,"imports":{},"favorites":["burst"],"recent":[]}',
+    );
+    await lib.open();
+    expect(lib.favorites, ['burst']);
   });
 
   test(

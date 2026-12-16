@@ -63,6 +63,7 @@ void main() {
     double height = 980,
     double scale = 1,
     bool preset = false,
+    bool muted = false,
     LayerToolMode mode = LayerToolMode.combined,
     Duration playhead = const Duration(seconds: 1),
     Stream<Duration>? positions,
@@ -109,11 +110,13 @@ void main() {
             },
             child: StatefulBuilder(
               builder: (context, setState) => SoundDrawer(
+                muted: muted,
                 mode: mode,
                 controller: controller,
                 fun: fun,
                 onFunChanged: (next) => setState(() => fun = next),
                 sources: sources,
+                onRemoveImport: deleted.add,
                 presets: presets,
                 importing: false,
                 onImport: () => imports++,
@@ -243,6 +246,44 @@ void main() {
     },
   );
 
+  testWidgets('removing an imported sound does not insert it', (tester) async {
+    sources['custom'] = SoundSource(
+      id: 'custom',
+      label: 'Bell',
+      category: 'Imported',
+      imported: true,
+      samples: Int16List(9600),
+    );
+    addTearDown(() => sources.remove('custom'));
+    await load(tester);
+    await tap(tester, find.byTooltip('Sound category'));
+    await tap(tester, find.text('Imported'));
+    expect(
+      find.text('1 of 128 sounds · 00:00.100 of 5:00 used'),
+      findsOneWidget,
+    );
+    await tap(tester, find.byTooltip('Remove from library · Bell'));
+    expect(deleted, ['custom']);
+    expect(controller.layers, isEmpty);
+  });
+
+  testWidgets(
+    'muted preview explains silent tiles but still allows insertion',
+    (tester) async {
+      await load(tester, muted: true);
+      expect(find.textContaining('Preview muted'), findsOneWidget);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.text('Big boom')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(auditions, isEmpty);
+      await mouse.removePointer();
+      await tap(tester, find.text('Big boom'));
+      expect(controller.layers.single.soundId, 'boom');
+      await controller.flush();
+    },
+  );
+
   testWidgets('category menus cancel auditions including pending hover', (
     tester,
   ) async {
@@ -275,6 +316,19 @@ void main() {
     expect(sound.end, const Duration(milliseconds: 1305));
     expect(sound.fadeIn, const Duration(milliseconds: 305));
     expect(sound.validSound, isTrue);
+    await controller.flush();
+  });
+
+  testWidgets('preset buttons announce each kind of layer once', (
+    tester,
+  ) async {
+    await load(tester, preset: true);
+    final button = find.bySemanticsLabel(RegExp('Add preset · Critical Hit'));
+    final label = tester.getSemantics(button).label;
+    expect(
+      label.split(' · ').last.split(', '),
+      unorderedEquals(['Effects', 'Stickers', 'Text', 'Sound FX']),
+    );
     await controller.flush();
   });
 
@@ -461,6 +515,9 @@ void main() {
       expect(controller.layers.every((l) => l.groupId == null), isTrue);
       await tap(tester, findPunkGlyph(PunkGlyph.undo));
       await tap(tester, find.byTooltip('Remove group'));
+      expect(find.textContaining('“Bruh” and all 4 layers'), findsOneWidget);
+      expect(controller.selectedGroup, hasLength(4));
+      await tap(tester, find.text('Remove all layers'));
       expect(controller.layers, isEmpty);
       await tap(tester, findPunkGlyph(PunkGlyph.undo));
       expect(controller.selectedGroup.length, 4);

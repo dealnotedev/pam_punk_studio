@@ -211,6 +211,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   PointerDownEvent? _touch;
   ({int pointer, _Part part, _TrackRow row, double x, bool seekOnTap})? _drag;
   bool _moved = false;
+  Caption? _blockedBy;
 
   Caption _adjust(_TrackRow row, _Part part, Duration delta) {
     final layer = row.layer;
@@ -249,9 +250,27 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   void _seek(Caption layer, _Part part) =>
       widget.onSeek(_previewTime(layer, part != _Part.end, widget.frameRate));
 
+  void _showConflict(Caption other) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(timeConflictLabel(context, other))),
+      );
+  }
+
   void _apply(Caption next, _Part part) {
     if (part == _Part.group) {
-      if (!widget.controller.moveGroup(next.start)) return;
+      final moved = widget.controller.moveGroup(
+        next.start,
+        onConflict: (other) {
+          if (_drag == null) {
+            _showConflict(other);
+          } else {
+            _blockedBy = other;
+          }
+        },
+      );
+      if (!moved) return;
     } else {
       widget.controller.update(next, coalesceKey: part);
     }
@@ -294,6 +313,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         microseconds: (fraction * widget.duration.inMicroseconds).round(),
       ),
     );
+    _blockedBy = null;
     if (current == next) return;
     _moved = true;
     _apply(next, drag.part);
@@ -485,6 +505,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               if (!_activate(row)) return;
               focus.requestFocus();
               _moved = false;
+              _blockedBy = null;
               _drag = (
                 pointer: event.pointer,
                 part: part,
@@ -563,6 +584,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                     if (drag == null) return;
                     _drag = null;
                     widget.controller.endGesture();
+                    if (_blockedBy case final other?) _showConflict(other);
                     if (!_moved && drag.seekOnTap) _seek(layer, part);
                   },
                   child: Tooltip(

@@ -2,7 +2,7 @@
 
 16 December 2026 · `feature/studio-creative-tools` · `fceef1d...7315a61` · 30 commits, 233 changed files
 
-**Keep this branch in internal testing.** Start with safe recovery and export fidelity. Run the FFmpeg distribution review in parallel. Keep editor redesign and broad refactoring out of the critical path.
+**Keep this branch in internal testing.** P0 rows 1–3 landed in `a17d964`. P1 covers rows 5–6. Row 4 remains deferred, including changes to FFmpeg packaging and licensing.
 
 [All 277 audit IDs and their disposition](studio-audit-triage.md) · [Evidence](#evidence) · [Delivery order](#delivery-order) · [Release checks](#release-checks)
 
@@ -30,6 +30,24 @@ The Windows run below passed **770 tests** and skipped **2**. Static analysis an
 
 ```powershell
 flutter test --no-pub --reporter expanded --dart-define=PAM_TEST_TIME_EXPORT=true --dart-define=PAM_TEST_GPU_PREVIEW=true --dart-define=PAM_TEST_CAPTION_EXPORT=true --dart-define=PAM_TEST_EFFECT_EXPORT=true --dart-define=PAM_TEST_SOUND_EXPORT=true
+```
+
+## P1 implementation check · 16 December
+
+The default Flutter run passed **759 tests** and skipped **48**. The native run below passed **833 tests** and skipped **2**. The time benchmark and the real Windows credential vault test remained disabled. Static analysis and `git diff --check` passed. Some H.264 fixtures emitted decoder warnings. The audio continuity tests used simulated output. No interactive desktop walkthrough, live post or release build was performed.
+
+| Area | Regression coverage | Remaining checks |
+| --- | --- | --- |
+| F · Playback | [Decoder tests](../test/frame_decoder_test.dart) cover a bad packet, sustained corruption, truncated input, preview retry and a pending frame copy. [Image tests](../test/preview_image_test.dart) exercise cancellation, timeout and late completion. [Audio tests](../test/live_audio_test.dart) check continuous samples after 60 gain changes and undo in linear and paged playback. The decoder launch count and queue reset count do not increase during these edits. | Listen on a physical device, disconnect a GPU and force a real read error during playback. Track VFR seeks and frame delivery separately. |
+| G · Libraries | [Sound tests](../test/sound_library_test.dart) hit both quotas, restart after removal, preserve newer or damaged data and reload archived references. [Sticker tests](../test/sticker_library_test.dart) cover reloading unlisted artwork and releasing decoded pixels. [Preset tests](../test/fun_library_test.dart) exercise all 34 built-ins and plan shifts, shortened layers and omissions. | Local archives still consume disk space. Test repeated undo and clip switches under real memory pressure. |
+| H · Export | [Job tests](../test/export_session_test.dart) exercise storage estimates, cancellation, deterministic failures, hardware fallback and a competing output file. The next export checks the working volume for marked, inactive job directories older than 24 hours. [Drawer tests](../test/export_drawer_test.dart) distinguish the source range from the edited duration. | Free space is an estimate and can change during a job. Verify a forced shutdown, disk exhaustion and publication with different physical drives. |
+| I · Controls | [Focus tests](../test/editor_shortcuts_test.dart), [caption tests](../test/caption_drawer_test.dart), [crop tests](../test/crop_overlay_test.dart) and [group tests](../test/group_actions_test.dart) cover keyboard activation, composition, crop confirmation and destructive actions. [Timeline tests](../test/caption_timeline_test.dart) verify the conflicting interval after a rejected group move. | Check screen reader announcements, both themes and real input methods on Windows. |
+
+The native run used Windows 10.0.26300, FFmpeg 9.1 and a test copy of the runtime with `pam_preview.dll` rebuilt from [the preview reader](../windows/ffmpeg/pam_preview.c). The test DLL SHA-256 was `0B3782960F69646DFE51C325E6B32711D744A61ED1E8A2C7048DB6283E015D2B`. Use an equivalent freshly built runtime for the recovery cases. The original staged binaries and distribution recipe are unchanged.
+
+```powershell
+$runtime = 'build/preview-p1-04152/ffmpeg.exe'
+flutter test --no-pub --reporter expanded --dart-define=PAM_TEST_TIME_EXPORT=true --dart-define=PAM_TEST_GPU_PREVIEW=true --dart-define=PAM_TEST_CAPTION_EXPORT=true --dart-define=PAM_TEST_EFFECT_EXPORT=true --dart-define=PAM_TEST_SOUND_EXPORT=true --dart-define=PAM_TEST_PREVIEW_RECOVERY=true "--dart-define=SOUND_TEST_FFMPEG=$runtime" --dart-define=SOUND_TEST_GENERATOR=ffmpeg
 ```
 
 ## Evidence
@@ -70,7 +88,7 @@ Each row is a reviewable outcome. Split changes to persisted formats, native bin
 | 1 | Read failure recovery and failed saves (A) | Start now | A damaged project remains intact, an explicit local export succeeds and a failed save cannot disappear on ordinary exit. |
 | 2 | Stable identity and framing (B) | Recovery path | Relink is conflict-safe. Reopening restores the same crop and selection even without layers. |
 | 3 | Export timing and color (C, D) | Start with fixtures in parallel with 1 | Pass the frame-ID checks and prevent unsupported color output. |
-| 4 | Runtime packaging (E) | Investigate immediately alongside 1–3 | Verify actual loaded modules, package contents, matching sources and notices before distribution. |
+| 4 | Runtime packaging (E) | Deferred | Verify actual loaded modules, package contents, matching sources and notices before distribution. |
 | 5 | Preview, audio and asset safety (F, G) | Audio can start now. Asset deletion needs reliable reference checks. | No silent truncation, recoverable quotas, bounded decode failures and continuous source audio on parameter edits. |
 | 6 | Export errors and controls (H, I) | Can ship independently in small changes | No pointless retries on storage failure. The keyboard activates the intended target. Destructive actions are clear. |
 | 7 | Timeline, presentation and performance (J–L) | Stable frame and project contracts | Test actual editing tasks and publish comparable measurements before and after changes. |

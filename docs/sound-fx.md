@@ -12,6 +12,10 @@ Volume ranges from 0 to 200%. The two fades are linear. **Ducking** controls how
 
 Import MP3 or WAV files up to 16 MiB and 15 seconds each. The [library](../lib/src/editor/sounds/sound_library.dart) accepts up to 128 imports totaling five minutes. It keeps a decoded local copy under `%LOCALAPPDATA%\Pam Punk Studio\sounds`. Moving the original is safe. Reimporting the same bytes restores a missing sound. Export pauses for an unresolved audible sound inside the trim until you relink, mute or remove it.
 
+The Imported view shows both limits. **Remove from library** moves the app's own sound cache to `sounds\archive` and returns the slot and duration to the library. Projects, undo history, recovery copies and presets still resolve that sound by content ID. Back up the entire sounds folder, including the archive. Reimport the same bytes to make a sound visible again. The archive can grow beyond the visible library quota. Removing a sticker likewise preserves its local artwork.
+
+If an index or a cached sound cannot be read, built-in media remains available. Retry after restoring folder access or repairing the file. Open newer library formats in a compatible version of the editor.
+
 ## Fun Presets
 
 The [18 Studio recipes](../lib/src/editor/fun/fun_preset.dart) include Bruh, Critical Hit, WTF?!, Mission Failed, Sus, Gigachad, Emotional Damage, Victory, Record Scratch, Plot Twist, Tiny Win, Nope, Panic Mode, Clutch, Error 404, One More Try, Awkward Silence and Pam Approved.
@@ -23,6 +27,8 @@ Choose **+ → Fun Presets** and click a tile to insert the group and preview it
 **Create preset** can save individual layers or a combination from the current project. Choose a name of up to 40 characters. The earliest selected start becomes time zero. Relative offsets, trims and individual settings are preserved. The [library](../lib/src/editor/fun/fun_library.dart) keeps custom recipes in `%LOCALAPPDATA%\Pam Punk Studio\fun\library.json`. A saved preset references local sound and sticker assets. Deleting a recipe has no effect on existing clips. Version 4 introduced sound and group metadata. Version 5 added time edits. [Version 6](../README.md#save-and-recover-an-edit) reads earlier projects. Saved recipes containing time edits use library version 2.
 
 ## Playback and export
+
+Changes to cue volume, ducking, fades and timing update the active mixer. The worker reuses registered samples while the recording continues playing. If the preview is muted, raise the preview volume to audition sounds. After reconnecting a device, retry playback or focus the tile again.
 
 - A [shared mixer](../lib/src/media/audio_mix.dart) works in stereo at 48 kHz. It evaluates each cue at its source position, sums overlapping layers in floating point and soft-limits high peaks. The [audio worker](../lib/src/editor/time/live_audio_worker.dart) mixes the source and cues outside the Flutter UI isolate, monitors the playback position reported by Windows and feeds a [queue of three 20 ms buffers](../lib/src/platform/windows/windows_pcm_output.dart). Ducking attenuates the recording independently of the volume slider. A missing audio device leaves video playback available.
 - [Ordinary playback](../lib/src/editor/time/linear_pcm.dart) uses one continuous FFmpeg pipe with a bounded stereo buffer. FFmpeg's `atempo` filter preserves the original track's pitch at all five monitoring speeds. A seek or rate change restarts the pipe at the new position. A muted gallery preview starts no audio decoder. [Time edits](speed-and-time.md) use cached pages for jumps and reverse passes. Changing the speed of a time edit intentionally changes the pitch of the recording. Monitoring speed resamples added sound effects.

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/ui/workspace_toolbar.dart';
+import 'panel_focus.dart';
 
 class ClipWorkspace extends StatefulWidget {
   const ClipWorkspace({
@@ -113,7 +114,7 @@ class _ClipWorkspaceState extends State<ClipWorkspace> {
                       width: panelWidth,
                       child: IgnorePointer(
                         ignoring: !open,
-                        child: ExcludeFocus(excluding: !open, child: panel),
+                        child: PanelFocus(open: open, child: panel),
                       ),
                     ),
                 ],

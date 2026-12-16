@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/library_failure.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_library.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
@@ -114,9 +116,212 @@ void main() {
     expect(await cache.exists(), isFalse);
   });
 
+  test(
+    'a blocked import folder keeps built-ins playable and can be retried',
+    () async {
+      final blocker = await file('library').writeAsString('locked');
+      final library = SoundLibrary(
+        directory: Directory(blocker.path),
+        ffmpeg: 'unused',
+      );
+      await expectLater(library.open(), throwsA(isA<FileSystemException>()));
+      expect(library.sources['bass'], isNotNull);
+      expect(await blocker.readAsString(), 'locked');
+      await blocker.delete();
+      await library.open();
+      expect(library.sources['bass'], isNotNull);
+    },
+  );
+
+  test(
+    'a partially newer catalog keeps supported sounds usable through retry',
+    () async {
+      await cache.create();
+      final valid = 'file-${"b" * 64}';
+      final newer = 'file-${"a" * 64}';
+      final future = await file('library/$newer.sfx')
+          .writeAsBytes(_cachedSound(newer, version: 2));
+      await file('library/$valid.sfx').writeAsBytes(_cachedSound(valid));
+      final library = SoundLibrary(directory: cache, ffmpeg: 'unused');
+      await expectLater(library.open(), throwsA(isA<NewerLibraryException>()));
+      expect(library.sources, contains('bass'));
+      expect(library.sources, contains(valid));
+      expect(library.sources, isNot(contains(newer)));
+      await library.removeImport(valid);
+      expect(await future.readAsBytes(), _cachedSound(newer, version: 2));
+      await future.writeAsBytes(_cachedSound(newer));
+      await library.open();
+      expect(library.sources, contains(newer));
+      expect(library.sources, isNot(contains(valid)));
+      expect(library.playable, contains(valid));
+    },
+  );
+
+  test(
+    'an archived sound from a newer editor does not block other references',
+    () async {
+      await Directory.fromUri(cache.uri.resolve('archive/'))
+          .create(recursive: true);
+      final valid = 'file-${"b" * 64}';
+      final newer = 'file-${"a" * 64}';
+      final future = await file('library/archive/$newer.sfx')
+          .writeAsBytes(_cachedSound(newer, version: 2));
+      await file('library/archive/$valid.sfx')
+          .writeAsBytes(_cachedSound(valid));
+      final library = SoundLibrary(directory: cache, ffmpeg: 'unused');
+      await expectLater(
+        library.restore({newer, valid}),
+        throwsA(isA<NewerLibraryException>()),
+      );
+      expect(library.playable, contains(valid));
+      expect(library.playable, isNot(contains(newer)));
+      expect(library.sources, isNot(contains(valid)));
+      await future.writeAsBytes(_cachedSound(newer));
+      await library.restore({newer, valid});
+      expect(library.playable, contains(newer));
+      expect(library.sources, isNot(contains(newer)));
+    },
+  );
+
+  test(
+    'an old archive read cannot pin removed references after switching clips',
+    () async {
+      await Directory.fromUri(cache.uri.resolve('archive/'))
+          .create(recursive: true);
+      final keep = 'file-${"a" * 64}';
+      final drop = 'file-${"b" * 64}';
+      for (final id in [keep, drop]) {
+        await file('library/archive/$id.sfx').writeAsBytes(_cachedSound(id));
+      }
+      final library = SoundLibrary(directory: cache, ffmpeg: 'unused');
+      final restoring = library.restore({keep, drop});
+      library.retainArchived({keep});
+      await restoring;
+      expect(library.playable, contains(keep));
+      expect(library.playable, isNot(contains(drop)));
+      await library.restore({drop});
+      expect(library.playable, contains(drop));
+      expect(library.sources, isNot(contains(drop)));
+    },
+  );
+
+  test(
+    'removing a damaged import keeps the last playable archived copy',
+    () async {
+      await Directory.fromUri(cache.uri.resolve('archive/'))
+          .create(recursive: true);
+      final id = 'file-${"d" * 64}';
+      final archive = await file('library/archive/$id.sfx')
+          .writeAsBytes(_cachedSound(id));
+      final active = await file('library/$id.sfx')
+          .writeAsBytes(_cachedSound(id));
+      final library = SoundLibrary(directory: cache, ffmpeg: 'unused');
+      await library.open();
+      final damaged = _cachedSound(id);
+      damaged.last ^= 1;
+      await active.writeAsBytes(damaged);
+      await expectLater(library.removeImport(id), throwsFormatException);
+      expect(await archive.readAsBytes(), _cachedSound(id));
+      expect(await active.readAsBytes(), damaged);
+      expect(library.sources, contains(id));
+    },
+  );
+
   // Set this to either the staged Windows runtime or a compatible system binary.
   const ffmpeg = String.fromEnvironment('SOUND_TEST_FFMPEG');
   if (ffmpeg.isEmpty) return;
+
+  test(
+    'reimport and removal preserve a newer archive of the same sound',
+    () async {
+      final library = SoundLibrary(directory: cache, ffmpeg: ffmpeg);
+      final original = await file('bell.wav').writeAsBytes(_wav(100));
+      final id = (await library.importFile(original)).id;
+      await library.removeImport(id);
+      final archive = file('library/archive/$id.sfx');
+      // Newer formats need not have our frame alignment.
+      final futureBytes = [..._cachedSound(id, version: 2), 7];
+      await archive.writeAsBytes(futureBytes);
+      await library.importFile(original);
+      final active = file('library/$id.sfx');
+      final copy = await active.readAsBytes();
+      await expectLater(
+        library.removeImport(id),
+        throwsA(isA<NewerLibraryException>()),
+      );
+      expect(await archive.readAsBytes(), futureBytes);
+      expect(await active.readAsBytes(), copy);
+      expect(library.sources, contains(id));
+      await active.writeAsBytes(futureBytes);
+      await expectLater(
+        library.importFile(original),
+        throwsA(isA<NewerLibraryException>()),
+      );
+      expect(await active.readAsBytes(), futureBytes);
+    },
+  );
+
+  for (final files in [SoundLibrary.maxImports, 20]) {
+    test(
+      'the real ${files == 20 ? "five minute" : "128 file"} limit can be reclaimed after restart',
+      () async {
+        SoundLibrary library() =>
+            SoundLibrary(directory: cache, ffmpeg: ffmpeg);
+        final sounds = library();
+        final original = file('source.wav');
+        final bytes = _wav(files == 20 ? 15000 : 30);
+        for (var i = 0; i < files; i++) {
+          bytes[44] = i;
+          await sounds.importFile(await original.writeAsBytes(bytes));
+        }
+        final imports = sounds.sources.values.where((s) => s.imported).toList();
+        expect(imports, hasLength(files));
+        final extra = await file('extra.wav').writeAsBytes(_wav(10));
+        await expectLater(
+          sounds.importFile(extra),
+          throwsA(SoundImportFailure.capacity),
+        );
+        await sounds.removeImport(imports.last.id);
+        final next = library();
+        final replacement = await next.importFile(extra);
+        expect(next.sources, contains(replacement.id));
+        expect(next.sources, isNot(contains(imports.last.id)));
+        expect(await original.readAsBytes(), bytes);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+
+  test('removal frees duration quota without breaking saved edits or deleting the source', () async {
+    SoundLibrary openLibrary() => SoundLibrary(
+      directory: cache,
+      ffmpeg: ffmpeg,
+      durationBudget: const Duration(milliseconds: 250),
+    );
+    final library = openLibrary();
+    final bytes = _wav(200);
+    final original = await file('first.wav').writeAsBytes(bytes);
+    final first = await library.importFile(original);
+    final second = await file('second.wav').writeAsBytes(_wav(201));
+    await expectLater(
+      library.importFile(second),
+      throwsA(SoundImportFailure.capacity),
+    );
+    await library.removeImport(first.id);
+    expect(library.sources, isNot(contains(first.id)));
+    expect(await original.readAsBytes(), bytes);
+    final reopened = openLibrary();
+    final next = await reopened.importFile(second);
+    expect(reopened.sources[next.id], isNotNull);
+    await reopened.restore({first.id});
+    expect(reopened.playable[first.id]!.samples, orderedEquals(first.samples));
+    expect(reopened.sources, isNot(contains(first.id)));
+    await expectLater(reopened.removeImport('bass'), throwsArgumentError);
+    await expectLater(reopened.removeImport('../demo'), throwsArgumentError);
+    await reopened.removeImport(next.id);
+    expect((await reopened.importFile(original)).id, first.id);
+    expect(reopened.sources, contains(first.id));
+  });
 
   test('imports mono WAV at 24 kHz, reopens without the original and repairs by digest', () async {
     final library = SoundLibrary(directory: cache, ffmpeg: ffmpeg);
@@ -137,7 +342,7 @@ void main() {
     broken.last ^= 1;
     await encoded.writeAsBytes(broken);
     final repaired = SoundLibrary(directory: cache, ffmpeg: ffmpeg);
-    await repaired.open();
+    await expectLater(repaired.open(), throwsFormatException);
     expect(repaired.sources, isNot(contains(source.id)));
     final renamed = await file('Renamed.wav').writeAsBytes(bytes);
     expect((await repaired.importFile(renamed)).id, source.id);
@@ -191,6 +396,24 @@ void main() {
     expect(imported.duration.inMilliseconds, closeTo(330, 1));
     expect(imported.peaks, contains(1));
   });
+}
+
+Uint8List _cachedSound(String id, {int version = 1}) {
+  final pcm = Uint8List.fromList([1, 0, 1, 0]);
+  final header = utf8.encode(
+    jsonEncode({
+      'version': version,
+      'id': id,
+      'label': 'Imported',
+      'checksum': sha256.convert(pcm).toString(),
+    }),
+  );
+  final offset = (header.length + 7) & ~3;
+  final bytes = Uint8List(offset + pcm.length);
+  ByteData.sublistView(bytes).setUint32(0, header.length);
+  bytes.setRange(4, 4 + header.length, header);
+  bytes.setAll(offset, pcm);
+  return bytes;
 }
 
 /// A 24 kHz, single-channel PCM fixture independent of the decoding tool.

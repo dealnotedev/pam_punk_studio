@@ -27,6 +27,15 @@
 
 #define PAM_EXPORT __declspec(dllexport)
 
+/* Negative pam_next results are shared with FrameDecoder in Dart. */
+enum {
+    PAM_EOF = -1,
+    PAM_CODEC_ERROR = -2,
+    PAM_DAMAGED = -3,
+    PAM_INPUT_ERROR = -4,
+    PAM_DEVICE_ERROR = -5,
+};
+
 typedef struct PamDecoder {
     AVFormatContext *input;
     AVStream *stream;
@@ -38,6 +47,7 @@ typedef struct PamDecoder {
     struct SwsContext *scaler;
     int rotation;
     int draining;
+    int hardware_rejected;
     int64_t origin;
     int64_t frame_us;
     int64_t next_us;
@@ -100,10 +110,10 @@ static int setup_device(PamDecoder *s, int64_t luid, int w, int h, int rotation)
 static enum AVPixelFormat choose_d3d11(AVCodecContext *codec,
                                        const enum AVPixelFormat *formats)
 {
-    (void)codec;
     for (; *formats != AV_PIX_FMT_NONE; formats++)
         if (*formats == AV_PIX_FMT_D3D11)
             return *formats;
+    ((PamDecoder *)codec->opaque)->hardware_rejected = 1;
     return AV_PIX_FMT_NONE;
 }
 
@@ -210,6 +220,7 @@ static PamDecoder *open_decoder(const char *path_utf8, int width, int height,
             goto fail;
         /* Keep all immediate-context calls on the same worker. */
         s->codec->thread_count = 1;
+        s->codec->opaque = s;
         s->codec->get_format = choose_d3d11;
     } else {
         s->codec->thread_count = av_clip(av_cpu_count(), 1, 6);
@@ -298,17 +309,21 @@ PAM_EXPORT int pam_seek(void *handle, int64_t target_us)
 
 /* A NULL packet at end of input drains delayed frames, including the
  * final B-frames needed at the beginning of a reverse pass. */
-static int send_next_packet(PamDecoder *s, int64_t first_us)
+static int send_next_packet(PamDecoder *s, int64_t first_us, int *input_error)
 {
     int ret;
     for (;;) {
         ret = av_read_frame(s->input, s->packet);
+        if (ret == AVERROR_EOF && s->input->pb && s->input->pb->error < 0)
+            ret = s->input->pb->error;
         if (ret == AVERROR_EOF) {
             s->draining = 1;
             return avcodec_send_packet(s->codec, NULL);
         }
-        if (ret < 0)
+        if (ret < 0) {
+            *input_error = ret != AVERROR_INVALIDDATA;
             return ret;
+        }
         if (s->packet->stream_index == s->stream->index)
             break;
         av_packet_unref(s->packet);
@@ -332,24 +347,39 @@ static int send_next_packet(PamDecoder *s, int64_t first_us)
     return ret;
 }
 
-/* Return a timestamp relative to the media origin, -1 at EOF, -2 on error. */
+/* Return a timestamp relative to the media origin or a negative status. */
 PAM_EXPORT int64_t pam_next(void *handle, int64_t first_us)
 {
     PamDecoder *s = handle;
     AVFrame *frame;
     int64_t pts, timestamp, duration;
-    int ret;
+    int ret, invalid = 0;
     if (!s)
-        return -2;
+        return PAM_CODEC_ERROR;
     frame = s->frame;
     for (;;) {
         ret = avcodec_receive_frame(s->codec, frame);
         if (ret == 0)
             break;
         if (ret == AVERROR_EOF)
-            return -1;
-        if (ret != AVERROR(EAGAIN) || s->draining || send_next_packet(s, first_us) < 0)
-            return -2;
+            return PAM_EOF;
+        if (ret == AVERROR(EAGAIN) && !s->draining) {
+            int input_error = 0;
+            ret = send_next_packet(s, first_us, &input_error);
+            if (input_error)
+                return PAM_INPUT_ERROR;
+            if (ret == 0)
+                continue;
+        }
+        if (s->surface && (s->hardware_rejected || ret == AVERROR_EXTERNAL ||
+            FAILED(ID3D11Device_GetDeviceRemovedReason(s->surface->device))))
+            return PAM_DEVICE_ERROR;
+        /* A damaged packet may fail during demux, send or threaded
+         * receive. Only a decoded picture resets the error budget. */
+        if (ret != AVERROR_INVALIDDATA)
+            return PAM_CODEC_ERROR;
+        if (++invalid > 8)
+            return PAM_DAMAGED;
     }
     pts = frame->best_effort_timestamp;
     if (pts == AV_NOPTS_VALUE)

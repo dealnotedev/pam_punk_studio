@@ -45,6 +45,7 @@ class TimeDrawer extends StatefulWidget {
 
 class _TimeDrawerState extends State<TimeDrawer> {
   final _scroll = ScrollController();
+  final _controls = FocusNode(canRequestFocus: false, skipTraversal: true);
   int? _selection;
   CaptionController get _controller => widget.controller;
 
@@ -68,8 +69,22 @@ class _TimeDrawerState extends State<TimeDrawer> {
   @override
   void dispose() {
     _controller.removeListener(_followSelection);
+    _controls.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _add(TimeKind kind, {required bool fromKeyboard}) {
+    final previous = _selection;
+    widget.onAdd(kind);
+    // A rejected insertion leaves the tile in focus for another choice.
+    if (!fromKeyboard || previous == _selection) return;
+    final id = _selection;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && id == _selection) {
+        _controls.traversalDescendants.firstOrNull?.requestFocus();
+      }
+    });
   }
 
   void _followSelection() {
@@ -140,6 +155,7 @@ class _TimeDrawerState extends State<TimeDrawer> {
                       if (selected != null && selected.isTime)
                         _TimeSettings(
                           key: ValueKey(selected.id),
+                          controls: _controls,
                           controller: _controller,
                           layer: selected,
                           onSeek: widget.onSeek,
@@ -167,17 +183,18 @@ class _TimeDrawerState extends State<TimeDrawer> {
                             TimeTile(
                               key: ValueKey(kind),
                               kind: kind,
-                              onAdd: widget.onAdd,
+                              onAdd: _add,
                             ),
                         ],
                       ),
-                      if (!MediaQuery.disableAnimationsOf(context))
-                        Text(
-                          l10n.timeHint,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.textColorSecondary,
-                          ),
+                      Text(
+                        MediaQuery.disableAnimationsOf(context)
+                            ? l10n.timeStaticHint
+                            : l10n.timeHint,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.textColorSecondary,
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -226,11 +243,13 @@ class _TimeDrawerState extends State<TimeDrawer> {
 class _TimeSettings extends StatelessWidget {
   const _TimeSettings({
     super.key,
+    required this.controls,
     required this.controller,
     required this.layer,
     required this.onPreview,
     required this.onSeek,
   });
+  final FocusNode controls;
   final CaptionController controller;
   final Caption layer;
   final VoidCallback onPreview;
@@ -286,14 +305,24 @@ class _TimeSettings extends StatelessWidget {
             color: theme.textColorSecondary,
           ),
         ),
-        ..._controls(context),
-        if (_edit.kind != TimeKind.freezeFrame)
-          PunkSwitch(
-            dense: true,
-            label: l10n.timeMute,
-            value: _edit.muteAudio,
-            onChanged: (value) => _update(_edit.copyWith(muteAudio: value)),
+        Focus(
+          focusNode: controls,
+          child: Column(
+            spacing: 8,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ..._controls(context),
+              if (_edit.kind != TimeKind.freezeFrame)
+                PunkSwitch(
+                  dense: true,
+                  label: l10n.timeMute,
+                  value: _edit.muteAudio,
+                  onChanged: (value) =>
+                      _update(_edit.copyWith(muteAudio: value)),
+                ),
+            ],
           ),
+        ),
         PunkSwitch(
           dense: true,
           label: l10n.timeBypass,

@@ -28,6 +28,7 @@ class StickerBrowser extends StatefulWidget {
     required this.onImport,
     required this.onSticker,
     required this.onFavorite,
+    this.onRemoveImport,
   });
 
   final bool standalone;
@@ -38,6 +39,7 @@ class StickerBrowser extends StatefulWidget {
   final VoidCallback? onImport;
   final ValueChanged<String>? onSticker;
   final ValueChanged<String>? onFavorite;
+  final ValueChanged<String>? onRemoveImport;
 
   @override
   State<StickerBrowser> createState() => _StickerBrowserState();
@@ -247,6 +249,12 @@ class _StickerBrowserState extends State<StickerBrowser> {
                           ? null
                           : () => add(id),
                       onFavorite: toggle == null ? null : () => toggle(id),
+                      onRemove:
+                          !widget.importing &&
+                              widget.onRemoveImport != null &&
+                              _library.imports.contains(id)
+                          ? () => widget.onRemoveImport!(id)
+                          : null,
                     ),
                   ),
               ],
@@ -266,6 +274,7 @@ class _StickerTile extends StatefulWidget {
     required this.favorite,
     required this.onTap,
     required this.onFavorite,
+    required this.onRemove,
   });
 
   final String label;
@@ -274,6 +283,7 @@ class _StickerTile extends StatefulWidget {
   final bool favorite;
   final VoidCallback? onTap;
   final VoidCallback? onFavorite;
+  final VoidCallback? onRemove;
 
   @override
   State<_StickerTile> createState() => _StickerTileState();
@@ -282,6 +292,8 @@ class _StickerTile extends StatefulWidget {
 class _StickerTileState extends State<_StickerTile>
     with SingleTickerProviderStateMixin {
   AnimationController? _animation;
+  bool _hovered = false;
+  bool _focused = false;
 
   @override
   void didUpdateWidget(_StickerTile oldWidget) {
@@ -289,9 +301,11 @@ class _StickerTileState extends State<_StickerTile>
     if (widget.source != oldWidget.source) _animation?.reset();
   }
 
-  void _hover(bool hovering) {
+  void _preview({bool? hovered, bool? focused}) {
+    _hovered = hovered ?? _hovered;
+    _focused = focused ?? _focused;
     final period = widget.source?.period;
-    if (!hovering ||
+    if ((!_hovered && !_focused) ||
         period == null ||
         period == Duration.zero ||
         MediaQuery.disableAnimationsOf(context)) {
@@ -358,7 +372,8 @@ class _StickerTileState extends State<_StickerTile>
             label: '${l10n.stickerAdd} · ${widget.label}',
             child: InkWell(
               onTap: widget.onTap,
-              onHover: _hover,
+              onHover: (value) => _preview(hovered: value),
+              onFocusChange: (value) => _preview(focused: value),
               hoverColor: theme.accentColor.withValues(alpha: .13),
               focusColor: theme.accentColor.withValues(alpha: .2),
               child: ExcludeSemantics(
@@ -400,7 +415,19 @@ class _StickerTileState extends State<_StickerTile>
               ),
             ),
           ),
-          if (source != null && source.period > Duration.zero)
+          if (widget.onRemove != null)
+            Positioned(
+              top: 0,
+              left: 0,
+              child: RippleIcon(
+                size: 14,
+                padding: 5,
+                iconWidget: const PunkIcon(PunkGlyph.delete, size: 14),
+                tooltip: '${l10n.libraryRemove} · ${widget.label}',
+                onTap: widget.onRemove,
+              ),
+            )
+          else if (source != null && source.period > Duration.zero)
             Positioned(
               top: 4,
               left: 5,

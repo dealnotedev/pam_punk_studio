@@ -12,6 +12,7 @@ import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
 import '../fun/fun_library.dart';
 import '../fun/fun_preset.dart';
+import '../group_actions.dart';
 import '../text/caption.dart';
 import '../text/caption_controller.dart';
 import '../text/caption_drawer.dart';
@@ -61,7 +62,8 @@ class _FunPanelState extends State<FunPanel> {
   }
 
   void _move(Duration time) {
-    if (_controller.moveGroup(time)) {
+    Caption? conflict;
+    if (_controller.moveGroup(time, onConflict: (other) => conflict = other)) {
       widget.onSeek(time);
       return;
     }
@@ -69,7 +71,15 @@ class _FunPanelState extends State<FunPanel> {
     setState(() => _moveRevision++);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(context.l10n.timeCollision)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            conflict == null
+                ? context.l10n.timeCollision
+                : timeConflictLabel(context, conflict!),
+          ),
+        ),
+      );
   }
 
   @override
@@ -341,8 +351,12 @@ class _GroupSettings extends StatelessWidget {
                 size: 17,
                 padding: 8,
                 tooltip: l10n.funRemove,
-                iconWidget: const PunkIcon(PunkGlyph.delete, size: 17),
-                onTap: controller.removeGroup,
+                iconWidget: PunkIcon(
+                  PunkGlyph.delete,
+                  size: 17,
+                  color: theme.colorScheme.error,
+                ),
+                onTap: () => confirmGroupRemoval(context, controller),
               ),
             ],
           ),

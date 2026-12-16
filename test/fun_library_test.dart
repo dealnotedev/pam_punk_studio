@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/fun/fun_library.dart';
+import 'package:pam_punk_studio/src/editor/fun/fun_preset.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -34,6 +35,42 @@ void main() {
     groupName: 'Previous take',
     entrance: CaptionMotion.bounce,
     angle: -.2,
+  );
+
+  test(
+    'near the out point the entire preset moves together or lists every cut',
+    () {
+      final recipe = FunPreset(
+        id: 'cue',
+        name: 'Cue',
+        layers: [
+          words.copyWith(id: 1, clearGroup: true, start: Duration.zero),
+          words.copyWith(id: 2, clearGroup: true),
+        ],
+      );
+      const start = Duration(seconds: 3);
+      final shifted = recipe.place(
+        at: const Duration(seconds: 9),
+        start: start,
+        end: const Duration(seconds: 10),
+      );
+      expect(shifted.at, const Duration(seconds: 6));
+      expect(shifted.shifted, isTrue);
+      expect(shifted.layers.last.start, const Duration(milliseconds: 8250));
+      expect(shifted.layers.last.end, const Duration(seconds: 10));
+      expect(shifted.shortened, isEmpty);
+      expect(shifted.omitted, isEmpty);
+      final shortened = recipe.place(
+        at: const Duration(seconds: 4),
+        start: start,
+        end: const Duration(seconds: 5),
+      );
+      expect(shortened.at, start);
+      expect(shortened.layers.single.end, const Duration(seconds: 5));
+      expect(shortened.shortened.single.id, 1);
+      expect(shortened.omitted.single.id, 2);
+      expect(recipe.layers.last.end, const Duration(seconds: 4));
+    },
   );
 
   test('each built-in combines real media with editable layers', () async {
@@ -69,6 +106,13 @@ void main() {
     );
     for (final preset in library.presets) {
       final layers = preset.layers;
+      final placement = preset.place(
+        at: Duration.zero,
+        start: Duration.zero,
+        end: preset.duration,
+      );
+      expect(placement.layers, layers, reason: preset.name);
+      expect(placement.shifted, isFalse);
       expect(preset.custom, isFalse);
       expect(layers, Caption.ordered(layers));
       expect(layers.any((l) => l.start == Duration.zero), isTrue);

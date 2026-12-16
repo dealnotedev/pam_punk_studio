@@ -16,7 +16,8 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../editor/source_player.dart';
-import '../media/video_engine.dart' show VideoFailure;
+import '../media/video_engine.dart'
+    show EncodeStage, VideoFailure, VideoEncodingFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
@@ -55,6 +56,7 @@ class _ExportSheet extends StatefulWidget {
 
 class _ExportSheetState extends State<_ExportSheet> {
   bool _revealing = false;
+  bool _showDetails = false;
   Object? _revealError;
 
   ExportSession get _session => widget.session;
@@ -169,16 +171,56 @@ class _ExportSheetState extends State<_ExportSheet> {
       final message = switch (error) {
         VideoFailure.fileSizeLimit ||
         VideoFailure.segmentTooLong when _plan.isTikTok => l10n.tiktokSizeLimit,
+        FileSystemException(:final osError)
+            when Platform.isWindows
+                ? const {39, 112, 1295}.contains(osError?.errorCode)
+                : osError?.errorCode == 28 =>
+          l10n.errorExportDiskFull,
+        FileSystemException() => l10n.errorExportAccess,
+        ProcessException(errorCode: 2 || 3) => l10n.errorVideoToolsMissing,
+        ProcessException() => l10n.errorExportAccess,
         _ => localizedFailure(error, l10n),
+      };
+      final details = switch (error) {
+        VideoEncodingFailure(:final diagnostics) => diagnostics.trim(),
+        FileSystemException() || ProcessException() => error.toString(),
+        _ => '',
       };
       media = Center(
         key: const ValueKey('error'),
         heightFactor: 1,
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: SelectableText(
-            message,
-            style: TextStyle(color: theme.colorScheme.error),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              SelectableText(
+                message,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+              if (details.isNotEmpty)
+                Semantics(
+                  expanded: _showDetails,
+                  child: CustomButton(
+                    style: CustomButtonStyle.secondary,
+                    prefixIcon: _showDetails
+                        ? PunkGlyph.chevronDown
+                        : PunkGlyph.chevronRight,
+                    text: l10n.exportFailureDetails,
+                    onTap: () => setState(() => _showDetails = !_showDetails),
+                  ),
+                ),
+              if (_showDetails && details.isNotEmpty)
+                SelectableText(
+                  details,
+                  style: TextStyle(
+                    color: theme.textColorSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+            ],
           ),
         ),
       );
@@ -316,12 +358,21 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   Widget _encodingProgress(AppLocalizations l10n) {
-    final progress = _session.progress;
+    final progress = _session.stage == EncodeStage.encoding
+        ? _session.progress
+        : null;
     String status;
     if (_cancelling) {
       status = l10n.stoppingFfmpeg;
     } else if (progress == null) {
-      status = l10n.startingFfmpeg;
+      status = switch (_session.stage) {
+        EncodeStage.preparing => l10n.exportPreparing,
+        EncodeStage.detectingHardware => l10n.exportCheckingGpu,
+        EncodeStage.checkingStorage => l10n.exportCheckingStorage,
+        EncodeStage.preparingLayers => l10n.exportRenderingLayers,
+        EncodeStage.finalizing => l10n.exportFinalizing,
+        EncodeStage.encoding => l10n.startingFfmpeg,
+      };
     } else {
       final retries = progress.attempt - 1;
       status = progress.plan?.encoder.isHardware ?? false

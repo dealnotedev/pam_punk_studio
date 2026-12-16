@@ -8,10 +8,36 @@ import '../app/ui/menu.dart';
 import '../app/ui/punk_text_field.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
+import 'project_dialogs.dart';
 import 'text/caption.dart';
 import 'text/caption_controller.dart';
 
 enum _Action { inspect, rename, ungroup, remove }
+
+Future<void> confirmGroupRemoval(
+  BuildContext context,
+  CaptionController controller,
+) async {
+  final group = controller.selectedGroup;
+  if (!controller.ready || group.isEmpty) return;
+  final layers = controller.layers;
+  final selected = controller.selected;
+  final l10n = context.l10n;
+  final confirmed = await confirmProjectAction(
+    context,
+    title: l10n.groupRemoveTitle,
+    message: l10n.groupRemoveInfo(group.first.groupName!, group.length),
+    action: l10n.groupRemoveAll,
+  );
+  // The catalog or timeline may have changed while the dialog was open.
+  if (confirmed &&
+      context.mounted &&
+      controller.ready &&
+      identical(layers, controller.layers) &&
+      identical(selected, controller.selected)) {
+    controller.removeGroup();
+  }
+}
 
 class GroupActions extends StatelessWidget {
   const GroupActions({
@@ -129,6 +155,7 @@ class GroupActions extends StatelessWidget {
           value: _Action.remove,
           label: l10n.funRemove,
           icon: PunkGlyph.delete,
+          destructive: true,
         ),
       ],
       onSelected: (action) {
@@ -140,7 +167,7 @@ class GroupActions extends StatelessWidget {
           case _Action.ungroup:
             controller.ungroup();
           case _Action.remove:
-            controller.removeGroup();
+            confirmGroupRemoval(context, controller);
         }
       },
     );

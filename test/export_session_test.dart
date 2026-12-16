@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export/export_session.dart';
+import 'package:pam_punk_studio/src/media/time_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 const _clipDuration = Duration(seconds: 10);
@@ -635,6 +636,210 @@ void main() {
     );
   });
 
+  test('export recovers only abandoned jobs on the working volume', () async {
+    final scratch = await outputDirectory.createTemp('scratch-');
+    final destination = await outputDirectory.createTemp('destination-');
+    Future<Directory> previousJob({
+      bool recent = false,
+      bool owned = true,
+    }) async {
+      final folder = await scratch.createTemp('.pam-punk-studio-encode-');
+      final name = folder.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+      final owner = await File.fromUri(
+        folder.uri.resolve('.owner'),
+      ).writeAsString(owned ? 'Pam Punk Studio export v1\n$name' : 'foreign');
+      if (!recent) {
+        await owner.setLastModified(
+          DateTime.now().subtract(const Duration(days: 2)),
+        );
+      }
+      final work = await Directory.fromUri(folder.uri.resolve('work/'))
+          .create();
+      await File.fromUri(work.uri.resolve('pamloop-2.yuv')).create();
+      await File.fromUri(folder.uri.resolve('candidate.mp4')).create();
+      return folder;
+    }
+
+    final abandoned = await previousJob();
+    final recent = await previousJob(recent: true);
+    final foreign = await previousJob(owned: false);
+    final active = await previousJob();
+    final lease = await File.fromUri(active.uri.resolve('.owner'))
+        .open(mode: FileMode.append);
+    await lease.lock(FileLock.exclusive);
+    addTearDown(lease.close);
+    final modified = await previousJob();
+    final unrelated = await File.fromUri(modified.uri.resolve('work/user.mp4'))
+        .writeAsString('keep this');
+    final engine = VideoEngine.withTools(
+      ffmpeg: 'ffmpeg',
+      ffprobe: 'ffprobe',
+      hardware: _nvidia,
+      workspaceRoot: scratch,
+      startEncodeProcess: (_, arguments, {workingDirectory}) async {
+        expect(Directory(workingDirectory!).parent.parent.path, scratch.path);
+        expect(await destination.list().toList(), isEmpty);
+        _writeOutput(arguments, workingDirectory);
+        return _EncodeProcess()..finish();
+      },
+    );
+    final session = ExportSession.forClip(
+      engine: engine,
+      video: _gpuVideo,
+      start: Duration.zero,
+      end: _clipDuration,
+      plan: _gpuPlan,
+      outputDirectory: destination,
+    );
+    addTearDown(session.dispose);
+    await session.start();
+    expect(session.error, isNull);
+    expect(await session.output!.exists(), isTrue);
+    expect(await abandoned.exists(), isFalse);
+    expect(await unrelated.readAsString(), 'keep this');
+    expect(
+      (await scratch.list().toList()).map((d) => d.path),
+      unorderedEquals([recent.path, foreign.path, active.path, modified.path]),
+    );
+  }, skip: !Platform.isWindows);
+
+  for (final capacityMiB in [512, 600]) {
+    test(
+      'a 3-second boomerang preflights just one copy at $capacityMiB MiB',
+      () async {
+        var launches = 0;
+        final engine = VideoEngine.withTools(
+          ffmpeg: 'ffmpeg',
+          ffprobe: 'ffprobe',
+          hardware: _nvidia,
+          availableBytes: (_) => capacityMiB * 1024 * 1024,
+          startEncodeProcess: (_, arguments, {workingDirectory}) async {
+            launches++;
+            _writeOutput(arguments, workingDirectory!);
+            return _EncodeProcess()..finish();
+          },
+        );
+        final session = ExportSession.forClip(
+          engine: engine,
+          video: _gpuVideo,
+          start: Duration.zero,
+          end: const Duration(seconds: 3),
+          timing: TimePlan([
+            for (var i = 0; i < 3; i++)
+              TimePass(
+                from: Duration.zero,
+                to: const Duration(seconds: 3),
+                start: Duration(seconds: i * 3),
+                end: Duration(seconds: (i + 1) * 3),
+                reverse: i.isOdd,
+              ),
+          ]),
+          plan: _gpuPlan,
+          outputDirectory: outputDirectory,
+        );
+        addTearDown(session.dispose);
+        await session.start();
+        // 180 packed YUV420 frames use 559,872,000 bytes at 1920 × 1080.
+        if (capacityMiB == 512) {
+          expect(launches, 0);
+          expect(session.status, ExportStatus.failed);
+          expect(
+            (session.error as ExportSpaceFailure).requiredBytes,
+            greaterThanOrEqualTo(559872000),
+          );
+          expect(await outputDirectory.list().toList(), isEmpty);
+        } else {
+          expect(launches, 1);
+          expect(session.status, ExportStatus.succeeded);
+        }
+      },
+    );
+  }
+
+  test('a full disk stops the first encode even with a GPU fallback', () async {
+    var launches = 0;
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        launches++;
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess(
+          diagnostics:
+              'Error writing trailer: No space left on device\n'
+              '${'Finishing remaining frames\n' * 45}',
+        )..finish(1);
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+    await session.start();
+    expect(session.status, ExportStatus.failed);
+    expect(launches, 1);
+    final error = session.error as VideoEncodingFailure;
+    expect(error.issue, ExportIssue.diskFull);
+    expect(error.diagnostics, contains('No space left on device'));
+    expect(error.diagnostics.split('\n').length, lessThanOrEqualTo(40));
+    expect(await outputDirectory.list().toList(), isEmpty);
+  });
+
+  for (final message in [
+    'Error opening output file candidate.mp4: Permission denied',
+    'Error opening input: No such file or directory',
+    'Error opening input: Invalid data found when processing input',
+    "[AVFilterGraph] No such filter: 'pamloop'",
+    'Error parsing filterchain: Invalid argument',
+    '[Parsed_pamfx_11] Malformed effects.bin (expected sorted PFX1 records).',
+    '[out#0/mp4] Error writing trailer: Input/output error',
+    '[fc#0] Error while filtering: Input/output error',
+    'Stream specifier 2:v in filtergraph description matches no streams.',
+  ]) {
+    test('a deterministic failure disables all retries for $message', () async {
+      var launches = 0;
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          launches++;
+          return _EncodeProcess(diagnostics: message)..finish(1);
+        },
+        video: _gpuVideo,
+        plan: _gpuPlan,
+        hardware: _nvidia,
+      );
+      addTearDown(session.dispose);
+      await session.start();
+      expect(session.status, ExportStatus.failed);
+      expect(launches, 1);
+      expect((session.error as VideoEncodingFailure).diagnostics, message);
+      expect(await outputDirectory.list().toList(), isEmpty);
+    });
+  }
+
+  test('a missing CUDA scaler can still fall back to CPU filters', () async {
+    var launches = 0;
+    final session = _session(
+      outputDirectory,
+      (_, arguments, {workingDirectory}) async {
+        launches++;
+        if (arguments.contains('-hwaccel_output_format')) {
+          return _EncodeProcess(
+            diagnostics: "No such filter: 'scale_cuda'\nError initializing complex filters.",
+          )..finish(1);
+        }
+        _writeOutput(arguments, workingDirectory!);
+        return _EncodeProcess()..finish();
+      },
+      video: _gpuVideo,
+      plan: _gpuPlan,
+      hardware: _nvidia,
+    );
+    addTearDown(session.dispose);
+    await session.start();
+    expect(session.status, ExportStatus.succeeded);
+    expect(launches, 2);
+  });
+
   test('a failing GPU encoder falls back to x265', () async {
     final invocations = <List<String>>[];
     final progressEvents = <EncodeProgress>[];
@@ -974,6 +1179,65 @@ void main() {
       'cpu pass=1',
       'cpu pass=2',
     ]);
+  });
+
+  test('cancelling while finishing never publishes the candidate', () async {
+    late Directory work;
+    final destination = File.fromUri(
+      outputDirectory.uri.resolve('sample - 0-10000.mp4'),
+    );
+    final stages = <EncodeStage>[];
+    final session = _session(outputDirectory, (
+      _,
+      args, {
+      workingDirectory,
+    }) async {
+      work = Directory(workingDirectory!);
+      _writeOutput(args, workingDirectory);
+      return _EncodeProcess()..finish();
+    });
+    addTearDown(session.dispose);
+    session.addListener(() {
+      if (session.status != ExportStatus.running) return;
+      stages.add(session.stage);
+      if (session.stage == EncodeStage.finalizing) unawaited(session.cancel());
+    });
+    await session.start();
+    expect(
+      stages,
+      containsAllInOrder([
+        EncodeStage.preparing,
+        EncodeStage.detectingHardware,
+        EncodeStage.checkingStorage,
+        EncodeStage.encoding,
+        EncodeStage.finalizing,
+      ]),
+    );
+    expect(session.status, ExportStatus.cancelled);
+    expect(await work.exists(), isFalse);
+    expect(await destination.exists(), isFalse);
+    expect(await outputDirectory.list().toList(), isEmpty);
+  });
+
+  test('a file created during encoding wins the publication race', () async {
+    final destination = File.fromUri(
+      outputDirectory.uri.resolve('sample - 0-10000.mp4'),
+    );
+    final session = _session(outputDirectory, (
+      _,
+      args, {
+      workingDirectory,
+    }) async {
+      _writeOutput(args, workingDirectory!);
+      await destination.writeAsString('other application');
+      return _EncodeProcess()..finish();
+    });
+    addTearDown(session.dispose);
+    await session.start();
+    expect(session.status, ExportStatus.failed);
+    expect(session.error, VideoFailure.outputAlreadyExists);
+    expect(await destination.readAsString(), 'other application');
+    expect(await outputDirectory.list().toList(), hasLength(1));
   });
 
   test('encoder failure removes partial output and temporary files', () async {

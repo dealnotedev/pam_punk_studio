@@ -11,6 +11,8 @@ import 'package:win32/win32.dart' as win;
 import '../../media/video_engine.dart';
 import '../preview_resolution.dart';
 
+enum PreviewDecodeFailure implements Exception { damaged, input, codec, device }
+
 /// Output dimensions use the display orientation and never upscale the source.
 final class PreviewFormat {
   PreviewFormat(
@@ -99,6 +101,7 @@ final class _Decoder {
         return open(path, w, h, rotation);
       });
       if (_handle == nullptr) {
+        if (adapter != null) throw PreviewDecodeFailure.device;
         throw StateError('Could not open preview decoder');
       }
     } catch (_) {
@@ -140,18 +143,24 @@ final class _Decoder {
   );
 
   void seek(int us) {
-    if (_seek(_handle, us) < 0) throw StateError('Preview seek failed');
+    if (_seek(_handle, us) < 0) throw PreviewDecodeFailure.input;
   }
 
   int next(int firstUs) {
     final pts = _next(_handle, firstUs);
-    if (pts < -1) throw StateError('Preview decode failed');
-    return pts;
+    // pam_next returns -1 only after draining the last buffered picture.
+    return switch (pts) {
+      >= -1 => pts,
+      -3 => throw PreviewDecodeFailure.damaged,
+      -4 => throw PreviewDecodeFailure.input,
+      -5 => throw PreviewDecodeFailure.device,
+      _ => throw PreviewDecodeFailure.codec,
+    };
   }
 
   void store(int slot) {
     if (surface != 0) {
-      if (_store(_handle, slot) != 0) throw StateError('GPU scaling failed');
+      if (_store(_handle, slot) != 0) throw PreviewDecodeFailure.device;
       return;
     }
     if (slot == _buffers.length) _buffers.add(malloc<Uint8>(_bytes));
@@ -163,14 +172,14 @@ final class _Decoder {
   DecodedFrame output(int slot, {required bool copy}) {
     if (surface != 0 && !copy) {
       if (_present(_handle, slot) != 0) {
-        throw StateError('GPU presentation failed');
+        throw PreviewDecodeFailure.device;
       }
       return (surface: surface, pixels: null);
     }
     final pixels = using((arena) {
       final buffer = surface == 0 ? _buffers[slot] : arena<Uint8>(_bytes);
       if (surface != 0 && _read(_handle, slot, buffer) != 0) {
-        throw StateError('Could not copy GPU frame');
+        throw PreviewDecodeFailure.device;
       }
       return TransferableTypedData.fromList([buffer.asTypedList(_bytes)]);
     });
@@ -179,6 +188,7 @@ final class _Decoder {
 
   void resize(PreviewFormat format) {
     if (_resize(_handle, format.width, format.height) < 0) {
+      if (surface != 0) throw PreviewDecodeFailure.device;
       throw StateError('Cannot resize the preview surface');
     }
     _shared = _getSurface(_handle);
@@ -489,7 +499,7 @@ void _worker(_Config config) {
     (error, stack) {
       // Driver failures can occur during background reads as well as on
       // demand. Discard every device slot and retry the pending request once.
-      if (adapter != null) {
+      if (adapter != null && error == PreviewDecodeFailure.device) {
         try {
           software();
           if (pending != null) render(pending!);
@@ -500,7 +510,9 @@ void _worker(_Config config) {
         }
       }
       close();
-      config.reply.send('$error\n$stack');
+      config.reply.send(
+        error is PreviewDecodeFailure ? error : '$error\n$stack',
+      );
     },
   );
 }
@@ -529,7 +541,22 @@ final class FrameDecoder {
     VideoInfo video,
     Future<int?>? adapter,
   ) async {
-    final luid = await adapter;
+    // A lost platform-channel reply must not hold a file open or prevent
+    // startup. Missing adapter information selects software decoding.
+    final probe = _adapter;
+    void complete(int? id) {
+      if (!probe.isCompleted) probe.complete(id);
+    }
+
+    if (adapter == null) {
+      complete(null);
+    } else {
+      adapter.then<void>(complete, onError: (Object _) => complete(null));
+    }
+    final luid = await probe.future.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => null,
+    );
     if (_closing) {
       _receive(null);
       return;
@@ -560,6 +587,7 @@ final class FrameDecoder {
   }
 
   final _port = ReceivePort();
+  final _adapter = Completer<int?>();
   final _closed = Completer<void>();
   SendPort? _send;
   int? _warm;
@@ -583,7 +611,9 @@ final class FrameDecoder {
       _result?.complete(message);
       _result = null;
     } else {
-      _error ??= StateError(message?.toString() ?? 'Decoder closed');
+      _error ??= message is PreviewDecodeFailure
+          ? message
+          : StateError(message?.toString() ?? 'Decoder closed');
       _result?.completeError(_error!);
       _result = null;
       if (message == null) {
@@ -623,6 +653,7 @@ final class FrameDecoder {
   Future<void> close() {
     if (!_closing) {
       _closing = true;
+      if (!_adapter.isCompleted) _adapter.complete(null);
       _send?.send(null);
     }
     return _closed.future;

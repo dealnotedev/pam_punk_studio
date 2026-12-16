@@ -15,6 +15,7 @@ import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
 import '../../app/ui/workspace_toolbar.dart';
 import '../../export/export_card.dart';
+import '../control_letter.dart';
 import '../stickers/sticker_browser.dart';
 import '../stickers/sticker_library.dart';
 import 'caption.dart';
@@ -55,6 +56,7 @@ class CaptionDrawer extends StatefulWidget {
     this.onImport,
     this.onSticker,
     this.onFavorite,
+    this.onRemoveImport,
     this.importing = false,
   });
 
@@ -74,6 +76,7 @@ class CaptionDrawer extends StatefulWidget {
   final VoidCallback? onImport;
   final ValueChanged<String>? onSticker;
   final ValueChanged<String>? onFavorite;
+  final ValueChanged<String>? onRemoveImport;
   final bool importing;
 
   @override
@@ -170,6 +173,36 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
   void _write(String text) =>
       _edit((layer) => layer.copyWith(text: text), coalesceKey: _content);
 
+  KeyEventResult _handleTextKey(FocusNode node, KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.space ||
+        (_focus.hasFocus && !_content.value.composing.isCollapsed)) {
+      return KeyEventResult.skipRemainingHandlers;
+    }
+    final keys = HardwareKeyboard.instance;
+    const bold = ControlLetter(
+      LogicalKeyboardKey.keyB,
+      PhysicalKeyboardKey.keyB,
+    );
+    const italic = ControlLetter(
+      LogicalKeyboardKey.keyI,
+      PhysicalKeyboardKey.keyI,
+    );
+    const escape = SingleActivator(
+      LogicalKeyboardKey.escape,
+      includeRepeats: false,
+    );
+    if (widget.mode == LayerToolMode.inspect && escape.accepts(event, keys)) {
+      widget.onClose();
+    } else if (_focus.hasFocus && bold.accepts(event, keys)) {
+      _edit((layer) => layer.copyWith(bold: !layer.bold));
+    } else if (_focus.hasFocus && italic.accepts(event, keys)) {
+      _edit((layer) => layer.copyWith(italic: !layer.italic));
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
   void _insertEmoji(String emoji) {
     final text = _content.text;
     final selection = _content.selection;
@@ -228,6 +261,7 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
               onImport: widget.onImport,
               onSticker: widget.onSticker,
               onFavorite: widget.onFavorite,
+              onRemoveImport: widget.onRemoveImport,
             ),
           if (!_controller.ready || showControls)
             ExportCard(child: _layers(context, visual)),
@@ -306,52 +340,24 @@ class _CaptionDrawerState extends State<CaptionDrawer> {
             ),
         ],
         if (selected != null && selected.isText)
-          Focus(
-            canRequestFocus: false,
-            onKeyEvent: (_, event) =>
-                event.logicalKey == LogicalKeyboardKey.space
-                ? KeyEventResult.skipRemainingHandlers
-                : KeyEventResult.ignored,
-            child: PunkEmojiPicker(
-              key: ValueKey(selected.id),
-              fieldFocus: _focus,
-              recent: widget.settings?.recentEmoji ?? const [],
-              onSelected: _insertEmoji,
-              builder: (button) => CallbackShortcuts(
-                bindings: {
-                  if (widget.mode == LayerToolMode.inspect)
-                    const SingleActivator(
-                      LogicalKeyboardKey.escape,
-                      includeRepeats: false,
-                    ): () {
-                      if (_content.value.composing.isCollapsed) {
-                        widget.onClose();
-                      }
-                    },
-                  const SingleActivator(
-                    LogicalKeyboardKey.keyB,
-                    control: true,
-                    includeRepeats: false,
-                  ): () =>
-                      _edit((layer) => layer.copyWith(bold: !layer.bold)),
-                  const SingleActivator(
-                    LogicalKeyboardKey.keyI,
-                    control: true,
-                    includeRepeats: false,
-                  ): () =>
-                      _edit((layer) => layer.copyWith(italic: !layer.italic)),
-                },
-                child: PunkTextField(
-                  label: l10n.captionContent,
-                  labelAction: button,
-                  hintText: l10n.captionHint,
-                  controller: _content,
-                  focusNode: _focus,
-                  maxCharacters: Caption.maxLength,
-                  minLines: 2,
-                  maxLines: 4,
-                  onChanged: _write,
-                ),
+          PunkEmojiPicker(
+            key: ValueKey('emoji-${selected.id}'),
+            fieldFocus: _focus,
+            recent: widget.settings?.recentEmoji ?? const [],
+            onSelected: _insertEmoji,
+            builder: (button) => Focus(
+              canRequestFocus: false,
+              onKeyEvent: _handleTextKey,
+              child: PunkTextField(
+                label: l10n.captionContent,
+                labelAction: button,
+                hintText: l10n.captionHint,
+                controller: _content,
+                focusNode: _focus,
+                maxCharacters: Caption.maxLength,
+                minLines: 2,
+                maxLines: 4,
+                onChanged: _write,
               ),
             ),
           ),

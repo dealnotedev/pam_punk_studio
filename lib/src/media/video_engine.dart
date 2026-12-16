@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
+import 'export_workspace.dart';
 import 'timeline_thumbnails.dart';
 import 'time_filters.dart';
 import 'time_plan.dart';
@@ -132,6 +133,15 @@ final class HardwareSupport {
   final EncoderFeatures features;
 }
 
+enum EncodeStage {
+  preparing,
+  detectingHardware,
+  checkingStorage,
+  preparingLayers,
+  encoding,
+  finalizing,
+}
+
 final class EncodeProgress {
   const EncodeProgress({
     required this.attempt,
@@ -194,11 +204,74 @@ final class VideoProbeFailure implements Exception {
   final String diagnostics;
 }
 
+/// Failures shared by every frame path, including the software encoder.
+enum ExportIssue {
+  diskFull,
+  access,
+  input,
+  graph;
+
+  static ExportIssue? _classify(String diagnostic) {
+    final line = diagnostic.toLowerCase();
+    if (line.contains('no space left on device') ||
+        line.contains('disk full') ||
+        line.contains('disk quota exceeded') ||
+        line.contains('not enough space on the disk')) {
+      return diskFull;
+    }
+    // Missing device filters and driver libraries belong to the hardware
+    // path. A missing project filter affects the software graph as well.
+    if (line.contains('_cuda') ||
+        line.contains('nvcuda.dll') ||
+        line.contains('nvencodeapi') ||
+        line.contains('d3d11va')) {
+      return null;
+    }
+    if (line.contains('permission denied') ||
+        line.contains('access is denied') ||
+        line.contains('access denied') ||
+        line.contains('read-only file system') ||
+        line.contains('input/output error') &&
+            (line.contains('writing') ||
+                line.contains('muxer') ||
+                line.contains('while filtering') ||
+                line.contains('pamloop'))) {
+      return access;
+    }
+    if (line.contains('no such filter') ||
+        line.contains('error parsing filter') ||
+        line.contains('error parsing a filter') ||
+        line.contains('matches no streams') ||
+        line.contains(
+          'cannot find a matching stream for unlabeled input pad',
+        ) ||
+        line.contains('malformed effects.bin') ||
+        line.contains('cannot read effects.bin') ||
+        line.contains('pamfx requires frame timestamps')) {
+      return graph;
+    }
+    if (line.contains('no such file or directory') ||
+        line.contains('error opening input') &&
+            line.contains('invalid data found') ||
+        line.contains('moov atom not found')) {
+      return input;
+    }
+    return null;
+  }
+}
+
 final class VideoEncodingFailure implements Exception {
-  const VideoEncodingFailure(this.exitCode, this.diagnostics);
+  const VideoEncodingFailure(this.exitCode, this.diagnostics, {this.issue});
 
   final int exitCode;
   final String diagnostics;
+  final ExportIssue? issue;
+}
+
+final class ExportSpaceFailure implements Exception {
+  const ExportSpaceFailure(this.requiredBytes, this.availableBytes);
+
+  final int requiredBytes, availableBytes;
 }
 
 abstract interface class EncodeTask {
@@ -289,6 +362,8 @@ final class VideoEngine {
     required this._ffmpeg,
     required this._ffprobe,
     this._startEncodeProcess = Process.start,
+    this._availableBytes = ExportWorkspace.availableBytes,
+    this._workspaceRoot,
     HardwareSupport? hardware,
     this._probeTimeout = const Duration(seconds: 10),
   }) : _hardware = hardware == null ? null : Future.value(hardware),
@@ -300,7 +375,7 @@ final class VideoEngine {
   static const _shortCoverOffset = Duration(milliseconds: 100);
   static const _frameTimeout = Duration(seconds: 30);
   static const _probeLevel = (name: '3', idc: 90);
-  static const _candidateName = 'candidate.mp4';
+  static const _candidateName = '../candidate.mp4';
   static const _statsName = 'x265-pass.log';
   // Only the higher TikTok ceilings need Level 5.1 High tier.
   static const _x265MainTier = 'high-tier=0';
@@ -323,6 +398,8 @@ final class VideoEngine {
   String get ffmpegPath => _ffmpeg;
   final String _ffprobe;
   final EncodeProcessStarter _startEncodeProcess;
+  final int? Function(Directory) _availableBytes;
+  final Directory? _workspaceRoot;
   final Duration _probeTimeout;
   final _pendingCovers = <String, Future<File?>>{};
   Future<HardwareSupport>? _hardware;
@@ -383,6 +460,7 @@ final class VideoEngine {
         return VideoEngine.withTools(
           ffmpeg: ffmpeg.path,
           ffprobe: ffprobe.path,
+          workspaceRoot: ExportWorkspace.defaultRoot,
         );
       }
     }
@@ -880,6 +958,7 @@ final class VideoEngine {
     TimePlan? timing,
     VideoEffects? effects,
     AudioMix? audio,
+    void Function(EncodeStage stage)? onStage,
     void Function(EncodeProgress progress)? onProgress,
   }) {
     final task = _EncodeTask();
@@ -894,6 +973,7 @@ final class VideoEngine {
       effects: effects,
       audio: audio,
       plan: plan,
+      onStage: onStage,
       onProgress: onProgress,
     );
     return task;
@@ -910,6 +990,7 @@ final class VideoEngine {
     required VideoEffects? effects,
     required AudioMix? audio,
     required ExportPlan plan,
+    required void Function(EncodeStage stage)? onStage,
     required void Function(EncodeProgress progress)? onProgress,
   }) async {
     if (start.isNegative || end <= start || end > video.duration) {
@@ -930,7 +1011,14 @@ final class VideoEngine {
       throw VideoFailure.outputAlreadyExists;
     }
 
+    void stage(EncodeStage stage) {
+      task._checkCancelled();
+      onStage?.call(stage);
+      task._checkCancelled();
+    }
+
     // Software encoding only needs the decoder.
+    stage(EncodeStage.detectingHardware);
     final hardware = await task._unlessCancelled(
       plan.encoder.isHardware
           ? this.hardware
@@ -938,18 +1026,48 @@ final class VideoEngine {
               (decoder) => HardwareSupport(decoder: decoder),
             ),
     );
+    stage(EncodeStage.checkingStorage);
     await output.parent.create(recursive: true);
     task._checkCancelled();
-    final work = await output.parent.createTemp('.pam-punk-studio-encode-');
+    final workspace = await ExportWorkspace.open(
+      output.parent,
+      preferred: _workspaceRoot,
+    );
+    final work = workspace.work;
+    File? candidate;
     try {
+      task._checkCancelled();
       final clock = timing == null ? null : TimeFilters(timing);
       final sourceFps = clock == null ? null : video.samplingFrameRate;
-      final timedVideo = clock?.video(
+      final timedVideo = clock?.prepareVideo(
         plan.frameRateArgument,
         plan.frameRate,
         sourceFps: sourceFps,
         pixels: plan.width * plan.height,
       );
+      // Reserve a bitrate-based estimate for the candidate. A hard ceiling
+      // alone would demand 4 GB even for a very short TikTok clip.
+      final bitRate =
+          plan.videoBitRate + plan.audioBitRate + ExportPlan.containerBitRate;
+      final candidateBytes = math.min(
+        plan.sizeLimitBytes,
+        (bitRate * (last - first).inMicroseconds / 8000000).ceil(),
+      );
+      void checkSpace() {
+        final available = _availableBytes(work);
+        final required = candidateBytes + (timedVideo?.scratchBytes ?? 0);
+        if (available != null && available < required) {
+          throw ExportSpaceFailure(required, available);
+        }
+      }
+
+      checkSpace();
+      if (overlays.isNotEmpty ||
+          effects != null ||
+          timing != null ||
+          audio != null) {
+        stage(EncodeStage.preparingLayers);
+      }
       final filtered =
           await effects?.prepare(
             work: work,
@@ -993,13 +1111,16 @@ final class VideoEngine {
                       gpu: false,
                       compositionFps: sourceFps ?? plan.frameRate,
                     ) +
-                    (timedVideo == null ? '' : ',$timedVideo') +
+                    (timedVideo == null ? '' : ',${timedVideo.graph}') +
                     (filtered ? ',format=rgb0,pamfx' : ''),
                 rate: plan.frameRateArgument,
                 frameRate: plan.frameRate,
                 checkCancelled: task._checkCancelled,
               ),
       );
+      task._checkCancelled();
+      // Prepared PNGs, effect data and PCM streams are now on this volume.
+      if (job.overlayArguments.isNotEmpty || sound != null) checkSpace();
       var activePlan = plan;
       if (activePlan.encoder.isHardware &&
           activePlan.encoder != hardware.encoder) {
@@ -1012,9 +1133,10 @@ final class VideoEngine {
         // A driver, memory, or session failure must not block the export.
         // Software encoding is slower but needs no hardware.
         try {
-          return await _encodeWithRetries(job, activePlan, output);
-        } on VideoEncodingFailure {
+          candidate = await _encodeWithRetries(job, activePlan);
+        } on VideoEncodingFailure catch (failure) {
           task._checkCancelled();
+          if (failure.issue != null) rethrow;
         } on VideoFailure catch (failure) {
           // Size failures mean the GPU rate control missed the budget.
           // Try the profile's software rate control instead.
@@ -1025,23 +1147,28 @@ final class VideoEngine {
           }
           task._checkCancelled();
         }
-        activePlan = activePlan.withEncoder(HevcEncoder.x265);
+        if (candidate == null) {
+          activePlan = activePlan.withEncoder(HevcEncoder.x265);
+        }
       }
-      return await _encodeWithRetries(job, activePlan, output);
-    } finally {
+      candidate ??= await _encodeWithRetries(job, activePlan);
+      stage(EncodeStage.finalizing);
+      // Cleanup can take time for animated stickers. Keep cancellation
+      // available until the final rename, then finish synchronously.
+      await workspace.clearScratch();
+      task._checkCancelled();
       try {
-        await work.delete(recursive: true);
-      } on FileSystemException {
-        // A cleanup failure should not hide the encoding result.
+        return ExportWorkspace.publish(candidate, output);
+      } on PathExistsException {
+        throw VideoFailure.outputAlreadyExists;
       }
+    } finally {
+      if (!workspace.cleanupAttempted) await workspace.clearScratch();
+      workspace.close();
     }
   }
 
-  Future<File> _encodeWithRetries(
-    _EncodeJob job,
-    ExportPlan plan,
-    File output,
-  ) async {
+  Future<File> _encodeWithRetries(_EncodeJob job, ExportPlan plan) async {
     final task = job.task;
     final paths = _framePaths(plan, job.video, job.hardware);
     if (job.overlayArguments.isNotEmpty) paths.remove(_FramePath.gpu);
@@ -1059,10 +1186,10 @@ final class VideoEngine {
             reuseFirstPass: firstPassReady,
           );
           break;
-        } on VideoEncodingFailure {
+        } on VideoEncodingFailure catch (failure) {
           // Try a frame path with fewer hardware dependencies.
           task._checkCancelled();
-          if (pathIndex == paths.length - 1) rethrow;
+          if (failure.issue != null || pathIndex == paths.length - 1) rethrow;
           pathIndex++;
           firstPassReady = false;
         }
@@ -1072,7 +1199,7 @@ final class VideoEngine {
       task._checkCancelled();
       if (actualBytes <= 0) throw VideoFailure.emptyOutput;
       if (activePlan.fitsSize(actualBytes)) {
-        return _publish(job.candidate, output);
+        return job.candidate;
       }
       if (attempt < maxAttempts) {
         // Reuse statistics when retrying a two-pass encode at a lower rate.
@@ -1522,6 +1649,8 @@ final class VideoEngine {
     task._process = process;
     if (task._cancelled) process.kill();
     final diagnostics = Queue<String>();
+    ExportIssue? issue;
+    String? cause;
     var fraction = 0.0;
     var blockTime = 0;
     final int exitCode;
@@ -1535,6 +1664,11 @@ final class VideoEngine {
           .transform(const LineSplitter());
       await Future.wait([
         stderr.forEach((line) {
+          // The first error can scroll out of FFmpeg's diagnostic tail.
+          if (issue == null) {
+            issue = ExportIssue._classify(line);
+            if (issue != null) cause = line;
+          }
           if (diagnostics.length == 40) diagnostics.removeFirst();
           diagnostics.addLast(line);
         }),
@@ -1566,24 +1700,17 @@ final class VideoEngine {
     }
     task._checkCancelled();
     if (exitCode != 0) {
-      throw VideoEncodingFailure(exitCode, diagnostics.join('\n'));
+      if (cause != null && !diagnostics.contains(cause)) {
+        diagnostics.removeFirst();
+        diagnostics.addFirst(cause!);
+      }
+      throw VideoEncodingFailure(
+        exitCode,
+        diagnostics.join('\n'),
+        issue: issue,
+      );
     }
     report(1);
-  }
-
-  static File _publish(File candidate, File output) {
-    // Reserve the destination exclusively so another export cannot replace it.
-    output.createSync(exclusive: true);
-    try {
-      return candidate.renameSync(output.path);
-    } on FileSystemException {
-      try {
-        output.deleteSync();
-      } on FileSystemException {
-        // Keep the original publish error.
-      }
-      rethrow;
-    }
   }
 
   static Duration _videoDelay(Object? firstVideo, Object? firstStream) {

@@ -34,6 +34,8 @@ class RippleIcon extends StatelessWidget {
       child: InkWell(
         borderRadius: radius,
         onTap: onTap,
+        focusColor: Theme.of(context).colorScheme.secondary
+            .withValues(alpha: .28),
         hoverColor: hoverColor,
         child: SizedBox.square(
           dimension: size + padding * 2,

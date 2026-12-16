@@ -6,6 +6,14 @@ import '../stickers/sticker_pack.dart';
 import '../text/caption.dart';
 import '../time/time_edit.dart';
 
+typedef PresetPlacement = ({
+  Duration at,
+  bool shifted,
+  List<Caption> layers,
+  List<Caption> shortened,
+  List<Caption> omitted,
+});
+
 /// A recipe contains ordinary editable layers. Its first event is at zero
 /// and its local IDs are replaced each time it is added to a recording.
 final class FunPreset {
@@ -26,6 +34,54 @@ final class FunPreset {
   final Duration duration;
   bool get hasTime => layers.any((l) => l.isTime);
   Duration get outputDuration => editedLength(duration, layers);
+
+  /// Fit the whole recipe on the source clock. If even the entire selection
+  /// is too short, report every affected member before the editor can commit.
+  PresetPlacement place({
+    required Duration at,
+    required Duration start,
+    required Duration end,
+  }) {
+    if (end <= start || !Caption.validTimeTrack(layers)) {
+      throw const FormatException('Invalid preset or selection');
+    }
+    final requested = at < start
+        ? start
+        : at > end
+        ? end
+        : at;
+    final latest = end - duration;
+    final origin = latest < start
+        ? start
+        : requested > latest
+        ? latest
+        : requested;
+    final placed = <Caption>[], shortened = <Caption>[], omitted = <Caption>[];
+    for (final member in layers) {
+      Caption.fromJson(member.toJson());
+      final from = origin + member.start;
+      final to = origin + member.end;
+      if (from >= end) {
+        omitted.add(member);
+        continue;
+      }
+      final layer = member.copyWith(start: from, end: to);
+      if (to > end) {
+        shortened.add(member);
+        placed.add(layer.trimTo(from, end));
+      } else {
+        placed.add(layer);
+      }
+    }
+    if (placed.isEmpty) throw const FormatException('Empty preset');
+    return (
+      at: origin,
+      shifted: origin != requested,
+      layers: List.unmodifiable(placed),
+      shortened: List.unmodifiable(shortened),
+      omitted: List.unmodifiable(omitted),
+    );
+  }
 
   static Duration editedLength(Duration source, Iterable<Caption> items) {
     var result = source;

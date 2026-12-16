@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import '../library_failure.dart';
 import '../sounds/sound_source.dart';
 import '../text/caption.dart';
 import 'fun_preset.dart';
@@ -57,6 +58,9 @@ final class FunLibrary {
       return;
     }
     final data = jsonDecode(contents);
+    if (data case {'version': int version} when version > 2) {
+      throw const NewerLibraryException();
+    }
     if (data case {'version': int version, 'presets': List entries}
         when version == 1 || version == 2) {
       final ids = <String>{};

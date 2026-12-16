@@ -32,6 +32,7 @@ void main() {
     bool configured = true,
     bool locked = false,
     double scale = 1,
+    Duration? outputDuration,
     ExportProfile initialProfile = ExportProfile.discord,
     VideoCrop? crop,
     VoidCallback? onExport,
@@ -77,10 +78,13 @@ void main() {
                         child: Row(
                           children: [
                             const Expanded(child: SizedBox(height: 70)),
-                            if (!open)
-                              ExportButton(
+                            Visibility(
+                              visible: !open,
+                              maintainState: true,
+                              child: ExportButton(
                                 onTap: () => setState(() => open = true),
                               ),
+                            ),
                           ],
                         ),
                       ),
@@ -98,6 +102,7 @@ void main() {
                   frames: const [],
                   start: Duration.zero,
                   end: end,
+                  outputDuration: outputDuration,
                   profile: profile,
                   tikTokAvailable: configured,
                   onProfileChanged: locked
@@ -138,6 +143,45 @@ void main() {
     expect(drawer, findsNothing);
     expect(find.byType(ExportButton), findsOneWidget);
   }
+
+  testWidgets('the drawer labels the source and the edited running time', (
+    tester,
+  ) async {
+    await load(
+      tester,
+      const Size(1280, 720),
+      outputDuration: const Duration(seconds: 42),
+    );
+    await openDrawer(tester);
+    expect(find.text('Source thumbnail'), findsOneWidget);
+    expect(find.text('Edited length · 00:42.000'), findsOneWidget);
+    expect(find.text('00:00.000 – 03:00.000'), findsOneWidget);
+  });
+
+  testWidgets('keyboard focus enters export and returns on Escape', (
+    tester,
+  ) async {
+    await load(tester, const Size(800, 720));
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(
+      primaryFocus?.context?.findAncestorWidgetOfExactType<ExportButton>(),
+      isNotNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(
+      primaryFocus?.context?.findAncestorWidgetOfExactType<ExportDrawer>(),
+      isNotNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expect(
+      primaryFocus?.context?.findAncestorWidgetOfExactType<ExportButton>(),
+      isNotNull,
+    );
+  });
 
   testWidgets(
     'Windows export settings scroll by wheel with no visible scrollbar',
@@ -235,7 +279,8 @@ void main() {
       await tester.tap(find.text('Trim'));
       await tester.pumpAndSettle();
       expect(find.text('H.265 · MP4 · 1920 × 1080 · 60 fps'), findsOneWidget);
-      expect(find.textContaining('00:05.000'), findsOneWidget);
+      expect(find.text('00:00.000 – 00:05.000'), findsOneWidget);
+      expect(find.text('Edited length · 00:05.000'), findsOneWidget);
       await closeDrawer(tester);
       expect(tester.getRect(editor), original);
       expect(tester.element(editor), same(element));
@@ -385,7 +430,7 @@ void main() {
         );
         expect(summary.plan.crop, crop);
         expect(find.textContaining('594 × 1056'), findsOneWidget);
-        expect(find.textContaining('00:05.000'), findsOneWidget);
+        expect(find.text('00:00.000 – 00:05.000'), findsOneWidget);
         for (final label in [
           'Crop',
           'Video format',
@@ -474,7 +519,7 @@ void main() {
     expect(find.text('H.265 · MP4 · 1920 × 1080 · 60 fps'), findsOneWidget);
     expect(find.textContaining('NVENC · 20 Mb/s target'), findsOneWidget);
     expect(find.textContaining('AAC 256 kb/s'), findsOneWidget);
-    expect(find.textContaining('03:00.000'), findsOneWidget);
+    expect(find.text('00:00.000 – 03:00.000'), findsOneWidget);
     await closeDrawer(tester);
     expect(find.text('Gallery'), findsOneWidget);
     await openDrawer(tester);
@@ -493,7 +538,7 @@ void main() {
     expect(find.textContaining('< 20 MB'), findsOneWidget);
     expect(find.text('Post to TikTok'), findsNothing);
     expect(find.text('Export clip'), findsOneWidget);
-    expect(find.textContaining('03:00.000'), findsOneWidget);
+    expect(find.text('00:00.000 – 03:00.000'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

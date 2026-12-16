@@ -14,6 +14,15 @@ final class TimeFilters {
     double fps, {
     required int pixels,
     double? sourceFps,
+  }) => prepareVideo(rate, fps, pixels: pixels, sourceFps: sourceFps).graph;
+
+  /// Compile the graph and its disk requirement together so that they
+  /// always share the same frame rounding and repeat grouping.
+  ({String graph, int scratchBytes}) prepareVideo(
+    String rate,
+    double fps, {
+    required int pixels,
+    double? sourceFps,
   }) {
     int frame(Duration d) => (d.inMicroseconds * fps / 1000000).round();
     int source(Duration d) =>
@@ -23,6 +32,7 @@ final class TimeFilters {
         pass.end == plan.duration ? total : frame(pass.end);
     final input = math.max(1, source(plan.passes.last.to));
     final parts = <String>[];
+    var scratchBytes = 0;
     for (var i = 0; i < plan.passes.length; i++) {
       final pass = plan.passes[i];
       final first = math.min(input - 1, source(pass.from));
@@ -47,9 +57,11 @@ final class TimeFilters {
       i = limit - 1;
       final n = end(plan.passes[i]) - frame(pass.start);
       if (n <= 0) continue;
+      final onDisk = large && (pass.reverse || plays > 1);
+      if (onDisk) scratchBytes += length * pixels * 3 ~/ 2;
       final filters = [
         'trim=start_frame=$first:end_frame=${pass.freeze ? first + 1 : last}',
-        if (large && (pass.reverse || plays > 1))
+        if (onDisk)
           'pamloop=slot=$slot:plays=$plays:backwards=$backwards'
         else if (pass.reverse)
           'reverse',
@@ -90,8 +102,10 @@ final class TimeFilters {
       ]);
       parts.add(filters.join(','));
     }
-    return 'format=yuv420p,tpad=stop_mode=clone:stop=1,'
+    final graph =
+        'format=yuv420p,tpad=stop_mode=clone:stop=1,'
         '${_join(parts, audio: false)},settb=expr=1/($rate),setpts=N,fps=$rate';
+    return (graph: graph, scratchBytes: scratchBytes);
   }
 
   /// Resample the original soundtrack only. Each ramp is integrated over

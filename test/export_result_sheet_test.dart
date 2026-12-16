@@ -103,7 +103,7 @@ void main() {
     expect(find.textContaining('1920 × 1080'), findsOneWidget);
     expect(find.textContaining('59.94'), findsOneWidget);
     expect(find.textContaining('CRF 20'), findsOneWidget);
-    expect(find.text('Starting FFmpeg…'), findsOneWidget);
+    expect(find.text('Preparing the clip…'), findsOneWidget);
     expect(find.text('clip.mp4'), findsOneWidget);
     expect(find.byTooltip('clip.mp4'), findsNothing);
     final header = find.byType(DesktopHeader);
@@ -189,6 +189,56 @@ void main() {
     expect(cancelled, isTrue);
     expect(disposed, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a storage failure explains the fix before showing diagnostics', (
+    tester,
+  ) async {
+    final task = _TestEncodeTask();
+    final session = ExportSession(
+      sourceName: 'match.mp4',
+      plan: const ExportPlan(
+        width: 1920,
+        height: 1080,
+        frameRate: 60,
+        videoBitRate: 5200000,
+        audioBitRate: 128000,
+      ),
+      startEncoding: (_) => task,
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: const Scaffold(),
+      ),
+    );
+    final context = tester.element(find.byType(Scaffold));
+    final dialog = showExportSheet(context, session: session);
+    final encoding = session.start();
+    await tester.pump();
+    final code = Platform.isWindows ? 112 : 28;
+    task.completion.completeError(
+      FileSystemException(
+        'Write failed',
+        'layer-1.pngs',
+        OSError('Disk full', code),
+      ),
+    );
+    await encoding;
+    await tester.pumpAndSettle();
+    expect(find.text('match.mp4'), findsOneWidget);
+    expect(
+      find.textContaining('Free space on the export drive'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('layer-1.pngs'), findsNothing);
+    await tester.tap(find.text('Technical details'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('layer-1.pngs'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await dialog, isNull);
   });
 
   testWidgets('a failed preview keeps the completed export available', (

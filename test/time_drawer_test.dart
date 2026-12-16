@@ -132,6 +132,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('keyboard insertion focuses the new time controls', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.insert);
+    final tile = Focus.of(tester.element(find.byType(TimeThumbnail).first));
+    tile.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.timing!.kind, TimeKind.slowMotion);
+    expect(
+      primaryFocus?.context?.findAncestorWidgetOfExactType<Slider>(),
+      isNotNull,
+    );
+    await controller.flush();
+  });
+
   testWidgets('the time palette switches to settings after insertion', (
     tester,
   ) async {
@@ -176,6 +194,7 @@ void main() {
     tester,
   ) async {
     await load(tester);
+    expect(find.textContaining('Hover or focus'), findsOneWidget);
     final sample = find.byType(TimeThumbnail).first;
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
@@ -189,6 +208,8 @@ void main() {
     expect(tester.widget<TimeThumbnail>(sample).active, isFalse);
     Focus.of(tester.element(sample)).requestFocus();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.widget<TimeThumbnail>(sample).active, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(playback, 0);
@@ -364,9 +385,12 @@ void main() {
         scale: 1.5,
         reducedMotion: true,
       );
+      expect(find.text('Time edits can’t overlap.'), findsOneWidget);
+      expect(find.textContaining('Hover'), findsNothing);
       final sample = find.byType(TimeThumbnail).first;
       Focus.of(tester.element(sample)).requestFocus();
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
       expect(tester.widget<TimeThumbnail>(sample).active, isFalse);
       await tap(tester, find.text('Speed Ramp'));
       await tap(

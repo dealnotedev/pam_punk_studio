@@ -92,6 +92,10 @@ final class CaptionController extends ChangeNotifier {
   Duration get duration => _video?.duration ?? Duration.zero;
   double? get frameRate => _video?.averageFrameRate;
   List<Caption> get layers => _current.layers;
+  Set<String> get historySoundIds => {
+    for (final snapshot in [_current, ..._undo, ..._redo, ?_gesture])
+      for (final layer in snapshot.layers) ?layer.soundId,
+  };
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
   bool get gestureActive => _gesture != null;
@@ -130,13 +134,23 @@ final class CaptionController extends ChangeNotifier {
       start >= Duration.zero &&
       end > start &&
       end <= duration &&
-      !layers.any(
+      timeConflict(start, end, exceptId: exceptId) == null;
+
+  Caption? timeConflict(
+    Duration start,
+    Duration end, {
+    int? exceptId,
+    int? exceptGroup,
+  }) => layers
+      .where(
         (other) =>
             other.isTime &&
             other.id != exceptId &&
+            (exceptGroup == null || other.groupId != exceptGroup) &&
             start < other.end &&
             end > other.start,
-      );
+      )
+      .firstOrNull;
 
   /// Edges and drags stop at neighboring edits without jumping across one.
   ({Duration min, Duration max}) timeBounds(Caption layer) {
@@ -447,7 +461,7 @@ final class CaptionController extends ChangeNotifier {
     _change(layers.where((l) => l.groupId != group).toList(), null);
   }
 
-  bool moveGroup(Duration start) {
+  bool moveGroup(Duration start, {ValueChanged<Caption>? onConflict}) {
     final group = selected?.groupId;
     if (group == null) return false;
     final from = groupStart!;
@@ -461,7 +475,21 @@ final class CaptionController extends ChangeNotifier {
         else
           layer,
     ];
-    if (!Caption.validTimeTrack(next)) return false;
+    if (!Caption.validTimeTrack(next)) {
+      for (final member in next) {
+        if (!member.isTime || member.groupId != group) continue;
+        final other = timeConflict(
+          member.start,
+          member.end,
+          exceptGroup: group,
+        );
+        if (other != null) {
+          onConflict?.call(other);
+          break;
+        }
+      }
+      return false;
+    }
     _change(Caption.ordered(next), _current.selection);
     return true;
   }

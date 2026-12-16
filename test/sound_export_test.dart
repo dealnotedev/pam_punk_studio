@@ -84,9 +84,13 @@ void main() {
           ),
         ]),
         onProgress: (_) {
-          final work = dir.listSync().whereType<Directory>().single;
-          final control = File.fromUri(work.uri.resolve('duck.f32'));
-          final pcm = File.fromUri(work.uri.resolve('sounds.pcm'));
+          final pcm = dir
+              .listSync(recursive: true)
+              .whereType<File>()
+              .singleWhere(
+                (file) => file.uri.pathSegments.last == 'sounds.pcm',
+              );
+          final control = File.fromUri(pcm.parent.uri.resolve('duck.f32'));
           expect(pcm.lengthSync(), audioFrame(_ms(800)) * 4);
           final envelope = Float32List.sublistView(control.readAsBytesSync());
           expect(envelope[200], 1);

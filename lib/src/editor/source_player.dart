@@ -8,8 +8,13 @@ import 'editor_view_model.dart';
 import 'observable_value.dart';
 import 'sounds/sound_source.dart';
 import 'text/caption.dart';
+import 'time/frame_decoder.dart' show PreviewDecodeFailure;
+import 'time/live_audio.dart' show AudioFailure;
 import 'time/time_map.dart';
 import 'time/time_preview.dart';
+
+export 'time/frame_decoder.dart' show PreviewDecodeFailure;
+export 'time/live_audio.dart' show AudioFailure;
 
 /// One decoder and audio output for a recording, including its time edits.
 /// Source positions drive trim stops. Edited positions belong to the output
@@ -72,6 +77,9 @@ final class SourcePlayer implements EditorPlayback {
   double get volume => _volume.current;
   double get rate => _rate.current;
   String get backend => _preview.backend;
+  PreviewDecodeFailure? get previewFailure => _preview.failure;
+  AudioFailure? get audioFailure => _preview.audioFailure;
+  void retryAudio() => _preview.retryAudio();
   bool get completed => _preview.completed;
   bool get edited => _preview.clock?.plan != null;
   TimeMap? get editMap => edited ? _preview.clock : null;
@@ -109,17 +117,23 @@ final class SourcePlayer implements EditorPlayback {
       _open(path, play: play, loop: loop);
 
   @override
-  Future<void> openVideo(VideoInfo video) =>
-      _open(video.path, known: video, play: true, loop: false);
+  Future<void> openVideo(VideoInfo video, {Duration? retryAt}) => _open(
+    video.path,
+    known: video,
+    play: retryAt == null,
+    loop: false,
+    retryAt: retryAt,
+  );
 
   Future<void> _open(
     String path, {
     VideoInfo? known,
+    Duration? retryAt,
     required bool play,
     required bool loop,
   }) async {
     if (_disposed) throw StateError('Player closed');
-    final closed = stop();
+    final closed = _stop(clearLayers: retryAt == null);
     final pending = _first = Completer<void>();
     // Callers that do not wait for a frame handle errors on the error stream.
     pending.future.ignore();
@@ -135,7 +149,8 @@ final class SourcePlayer implements EditorPlayback {
       _duration.set(video.duration);
       final size = video.frameSize ?? (width: 960, height: 540);
       _size.value = Size(size.width.toDouble(), size.height.toDouble());
-      _showSource(Duration.zero, play: play, loop: loop);
+      _showSource(retryAt ?? Duration.zero, play: play, loop: loop);
+      if (retryAt != null) await pending.future;
     } catch (error) {
       if (_first != pending) return;
       _cancelFirst(error);
@@ -227,13 +242,17 @@ final class SourcePlayer implements EditorPlayback {
   Future<Uint8List?> captureFrame() => _preview.screenshot();
 
   @override
-  Future<void> stop() {
+  Future<void> stop() => _stop(clearLayers: true);
+
+  Future<void> _stop({required bool clearLayers}) {
     _cancelFirst(StateError('Recording closed'));
     _first = null;
     _video = null;
     _ffmpeg = null;
-    _layers = const [];
-    _sounds = const {};
+    if (clearLayers) {
+      _layers = const [];
+      _sounds = const {};
+    }
     if (_duration.current > Duration.zero) _duration.set(Duration.zero);
     _size.value = null;
     return _closing ??= _preview.clear().whenComplete(() => _closing = null);

@@ -207,10 +207,18 @@ class _CaptionInspectorState extends State<CaptionInspector> {
     );
   }
 
-  Widget _toggle(PunkGlyph icon, String label, bool active, Caption next) {
+  Widget _toggle(
+    PunkGlyph icon,
+    String label,
+    bool active,
+    Caption next, {
+    bool exclusive = false,
+  }) {
     final theme = Theme.of(context);
     return Semantics(
-      selected: active,
+      toggled: exclusive ? null : active,
+      selected: exclusive ? active : null,
+      inMutuallyExclusiveGroup: exclusive,
       child: RippleIcon(
         tooltip: label,
         size: 18,
@@ -268,6 +276,7 @@ class _CaptionInspectorState extends State<CaptionInspector> {
             label,
             _layer.alignment == align,
             _layer.copyWith(alignment: align),
+            exclusive: true,
           ),
       ],
     );

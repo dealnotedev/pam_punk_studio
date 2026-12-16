@@ -10,6 +10,7 @@ import '../../l10n/l10n.dart';
 import '../app/desktop_header.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
+import 'panel_focus.dart';
 import 'text/caption_controller.dart';
 
 enum EditorTool {
@@ -297,90 +298,97 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
       top: origin.dy,
       left: origin.dx,
       width: width,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: height),
-        child: Material(
-          elevation: 12,
-          color: theme.surfacePrimary,
-          shape: BeveledRectangleBorder(
-            side: BorderSide(color: theme.borderActive),
-            borderRadius: const BorderRadius.only(
-              topRight: Radius.circular(12),
-              bottomLeft: Radius.circular(12),
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ColoredBox(
-                color: theme.surfaceSecondary,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.move,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          dragStartBehavior: DragStartBehavior.down,
-                          onPanUpdate: (event) => setState(() {
-                            final current = inspect ? _inspector : _library;
-                            final next = clamp(
-                              clamp(current ?? origin) + event.delta,
-                            );
-                            if (inspect) {
-                              _inspector = next;
-                            } else {
-                              _library = next;
-                            }
-                          }),
-                          child: Tooltip(
-                            message: l10n.editMove,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
-                              ),
-                              child: Row(
-                                spacing: 10,
-                                children: [
-                                  PunkIcon(
-                                    tool.icon,
-                                    color: theme.colorScheme.secondary,
-                                    size: 18,
+      child: PanelFocus(
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          label: title,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height),
+            child: Material(
+              elevation: 12,
+              color: theme.surfacePrimary,
+              shape: BeveledRectangleBorder(
+                side: BorderSide(color: theme.borderActive),
+                borderRadius: const BorderRadius.only(
+                  topRight: Radius.circular(12),
+                  bottomLeft: Radius.circular(12),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ColoredBox(
+                    color: theme.surfaceSecondary,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.move,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              dragStartBehavior: DragStartBehavior.down,
+                              onPanUpdate: (event) => setState(() {
+                                final current = inspect ? _inspector : _library;
+                                final next = clamp(
+                                  clamp(current ?? origin) + event.delta,
+                                );
+                                if (inspect) {
+                                  _inspector = next;
+                                } else {
+                                  _library = next;
+                                }
+                              }),
+                              child: Tooltip(
+                                message: l10n.editMove,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 10,
                                   ),
-                                  Expanded(
-                                    child: Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                    ),
+                                  child: Row(
+                                    spacing: 10,
+                                    children: [
+                                      PunkIcon(
+                                        tool.icon,
+                                        color: theme.colorScheme.secondary,
+                                        size: 18,
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                        RippleIcon(
+                          iconWidget: const PunkIcon(PunkGlyph.close, size: 18),
+                          size: 18,
+                          tooltip: MaterialLocalizations.of(context)
+                              .closeButtonLabel,
+                          onTap: widget.enabled ? widget.onDismiss : null,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                     ),
-                    RippleIcon(
-                      iconWidget: const PunkIcon(PunkGlyph.close, size: 18),
-                      size: 18,
-                      tooltip: MaterialLocalizations.of(context)
-                          .closeButtonLabel,
-                      onTap: widget.enabled ? widget.onDismiss : null,
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                ),
+                  ),
+                  Flexible(child: widget.palette!),
+                ],
               ),
-              Flexible(child: widget.palette!),
-            ],
+            ),
           ),
         ),
       ),

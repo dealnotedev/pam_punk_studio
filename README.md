@@ -20,9 +20,11 @@ The theme button next to the window controls cycles through system, light and da
 
 ## Share a highlight
 
-Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** to play or pause the selection. For a still image, pause on a frame and choose **Copy frame**.
+Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** on the editor background to play or pause the selection. With a button focused, **Space** activates that button. For a still image, pause on a frame and choose **Copy frame**.
 
 ![The editor with seven seconds selected on the timeline and the MP4 export settings visible](docs/images/editor.png)
+
+The export panel shows the **Source thumbnail** and the selected range in the recording. **Edited length** includes speed changes, freezes and repeats. Press **Esc** to dismiss the panel. If the export drive runs short of space, free space on that drive or shorten the selection before trying again.
 
 In the simple clip view, choose **Export** above the preview to open the panel on the right. If you’re editing layers, choose **Done** in the window title bar first. The **Discord · 20 MB** profile shows the planned resolution, frame rate and encoding settings as you change the selection. Choose **Fast** or **Quality**, then **Export clip** to save a separate MP4 under 20 MB. Use **Show in File Explorer** to locate the file and attach it to a message. Pam Punk Studio processes the video on your PC and leaves the original untouched.
 
@@ -34,7 +36,7 @@ In either editor, hover over the four frame icons near the trim controls to see 
 
 To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. The controls over the preview let you center the frame, keep the new position with the checkmark or cancel with **×** or **Esc**.
 
-For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
+Repositioning puts keyboard focus on the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. Press **Enter** to apply or **Esc** to discard the move. The preview, **Copy frame** and both Discord and TikTok exports share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
 
 ### Edit video in the current window
 
@@ -68,6 +70,7 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 
 - Choose **+ → Stickers** and click one of the 16 original designs. Four animate in a loop. Hover over a moving sticker to preview it. Click its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
 - Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images repeat throughout the selected interval, keeping their frame delays when you seek, trim or export.
+- **Remove from library** hides an imported sticker from Imported, Recent and Favorites. The editor keeps its local copy for existing projects, presets and undo. Reimport the same file to list it again.
 - Drag a sticker on the paused video, resize it from the corner or turn it with the top handle. **Position** includes horizontal and vertical flips and opacity. Use the same timing strip, layer order, motion presets and undo history as text.
 
 Imports are limited to 16 MiB per file. Small animations work best. A sequence can contain up to 180 frames and 32 million decoded pixels across those frames. The editor keeps up to 64 million decoded pixels of imported artwork per open recording.
@@ -100,6 +103,7 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 ![The mixer and a selected waveform below the clip timeline](docs/images/editor-sounds.png)
 
 - Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file.
+- **Imported** shows how much of the 128-sound and five-minute limits you have used. Choose **Remove from library** on a sound to free its slot and duration. A local archive preserves playback in existing projects and presets. This action leaves the original file in place and does not reclaim disk space.
 - Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
 - Set **Volume**, **Fade in** and **Fade out**. **Ducking** lowers the original soundtrack while the cue plays. A 70% setting leaves 30% of the original level. **Mute sound** keeps the layer for later. **Preview sound** plays its interval with the other layers.
 
@@ -110,6 +114,8 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 1. Choose **+ → Fun Presets** and pick one of 34 reactions. **Studio** has 18 original reactions. **Time** has 16 more, including **Instant Replay**, **Wait for it** and **Directed by...**. The reaction plays on your video as soon as it is inserted.
 2. The preset appears as a [group of layers](#group-layers). Drag its bar or edit **Group start** to move the entire reaction. Click a member’s pencil to adjust just that layer. Undoing the insertion removes every member together.
 3. Choose **+ → Fun Presets → Create preset**, give it a name and select the layers to reuse. Find it under **Saved** on any clip. Removing a saved preset leaves earlier edits intact.
+
+Near the end of a selection, review the proposed earlier start to keep the whole preset. If the entire selection is too short, the dialog lists each layer to shorten or omit. Cancel to leave the timeline unchanged. A time conflict shows the occupied interval so you can choose another position.
 
 [Watch the six-second demo](docs/images/sound-demo.mp4) with Critical Hit, Big boom and Victory. The editor exported HEVC with stereo AAC. This browser copy uses H.264 and preserves the exported audio. See [audio, preset and export details](docs/sound-fx.md).
 

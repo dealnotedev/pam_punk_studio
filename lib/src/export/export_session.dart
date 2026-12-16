@@ -25,7 +25,7 @@ final class ExportSession extends ChangeNotifier {
   }) : this._(
          sourceName: sourceName,
          plan: plan,
-         resolveEncoding: () => startEncoding,
+         resolveEncoding: (_) => startEncoding,
          prepare: prepare,
        );
 
@@ -54,7 +54,7 @@ final class ExportSession extends ChangeNotifier {
       sourceName: sourceName,
       plan: plan,
       prepare: prepare,
-      resolveEncoding: () async {
+      resolveEncoding: (onStage) async {
         final path = await _nextOutputPath(
           outputDirectory,
           sourceName,
@@ -71,6 +71,7 @@ final class ExportSession extends ChangeNotifier {
           effects: effects,
           audio: audio,
           plan: plan,
+          onStage: onStage,
           onProgress: report,
         );
       },
@@ -79,13 +80,16 @@ final class ExportSession extends ChangeNotifier {
 
   final String sourceName;
   final ExportPlan plan;
-  final FutureOr<_StartEncoding> Function() _resolveEncoding;
+  final FutureOr<_StartEncoding> Function(ValueChanged<EncodeStage>)
+  _resolveEncoding;
   final Future<void> Function()? _prepare;
   final _completed = Completer<void>();
 
   EncodeTask? _task;
   ExportStatus _status = ExportStatus.ready;
   ExportStatus get status => _status;
+  EncodeStage _stage = EncodeStage.preparing;
+  EncodeStage get stage => _stage;
   EncodeProgress? _progress;
   EncodeProgress? get progress => _progress;
   File? _output;
@@ -121,7 +125,7 @@ final class ExportSession extends ChangeNotifier {
       _checkCancelled();
       await _prepare?.call();
       _checkCancelled();
-      final startEncoding = await _resolveEncoding();
+      final startEncoding = await _resolveEncoding(_setStage);
       _checkCancelled();
       final task = _task = startEncoding(_report);
       if (_status == ExportStatus.cancelling) task.cancel();
@@ -148,8 +152,15 @@ final class ExportSession extends ChangeNotifier {
     if (_status == ExportStatus.cancelling) throw const EncodeCancelled();
   }
 
+  void _setStage(EncodeStage stage) {
+    if (_status != ExportStatus.running || _stage == stage) return;
+    _stage = stage;
+    notifyListeners();
+  }
+
   void _report(EncodeProgress progress) {
     if (_status != ExportStatus.running) return;
+    _stage = EncodeStage.encoding;
     _progress = progress;
     notifyListeners();
   }

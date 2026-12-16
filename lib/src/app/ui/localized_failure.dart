@@ -19,11 +19,16 @@ String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
     l10n.errorReadVideo,
     diagnostics,
   ),
-  VideoEncodingFailure(:final exitCode, :final diagnostics) => _withDiagnostics(
-    l10n,
-    l10n.errorFfmpegExitCode(exitCode),
-    diagnostics,
-  ),
+  VideoEncodingFailure(issue: ExportIssue.diskFull) => l10n.errorExportDiskFull,
+  ExportSpaceFailure(:final requiredBytes, :final availableBytes) =>
+    l10n.errorExportSpace(
+      (requiredBytes / (1 << 20)).ceil(),
+      availableBytes ~/ (1 << 20),
+    ),
+  VideoEncodingFailure(issue: ExportIssue.access) => l10n.errorExportAccess,
+  VideoEncodingFailure(issue: ExportIssue.graph) => l10n.errorExportGraph,
+  VideoEncodingFailure(issue: ExportIssue.input) => l10n.errorExportInput,
+  VideoEncodingFailure(:final exitCode) => l10n.errorFfmpegExitCode(exitCode),
   ExportedVideoMissing(:final path) => l10n.errorExportedVideoMissing(path),
   WindowsExplorerUnavailable() => l10n.errorWindowsExplorerUnavailable,
   _ => error.toString(),

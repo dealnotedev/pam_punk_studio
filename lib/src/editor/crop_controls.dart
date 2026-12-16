@@ -132,44 +132,62 @@ class CropAdjustmentActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    return Material(
-      color: theme.surfacePrimary,
-      elevation: 4,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: theme.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 4,
-          children: [
-            RippleIcon(
-              tooltip: l10n.cropCenter,
-              iconWidget: const PunkIcon(PunkGlyph.crosshair, size: 16),
-              size: 16,
-              onTap: enabled ? controller.center : null,
-            ),
-            RippleIcon(
-              tooltip: l10n.cropCancel,
-              iconWidget: const PunkIcon(PunkGlyph.close, size: 16),
-              size: 16,
-              onTap: enabled ? controller.cancel : null,
-            ),
-            RippleIcon(
-              tooltip: l10n.cropApplyHint,
-              iconWidget: PunkIcon(
-                PunkGlyph.check,
-                size: 16,
-                color: theme.buttonTextColorPrimary,
+    return Align(
+      alignment: AlignmentDirectional.topEnd,
+      heightFactor: 1,
+      child: Material(
+        color: theme.surfacePrimary,
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: theme.border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 4,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Text(
+                  l10n.cropMoveHint,
+                  style: TextStyle(color: theme.textColorPrimary, fontSize: 12),
+                ),
               ),
-              size: 16,
-              background: theme.buttonColorPrimary,
-              borderRadius: BorderRadius.circular(5),
-              onTap: enabled ? controller.apply : null,
-            ),
-          ],
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
+                  RippleIcon(
+                    tooltip: l10n.cropCenter,
+                    iconWidget: const PunkIcon(PunkGlyph.crosshair, size: 16),
+                    size: 16,
+                    onTap: enabled ? controller.center : null,
+                  ),
+                  RippleIcon(
+                    tooltip: l10n.cropCancel,
+                    iconWidget: const PunkIcon(PunkGlyph.close, size: 16),
+                    size: 16,
+                    onTap: enabled ? controller.cancel : null,
+                  ),
+                  RippleIcon(
+                    tooltip: l10n.cropApplyHint,
+                    iconWidget: PunkIcon(
+                      PunkGlyph.check,
+                      size: 16,
+                      color: theme.buttonTextColorPrimary,
+                    ),
+                    size: 16,
+                    background: theme.buttonColorPrimary,
+                    borderRadius: BorderRadius.circular(5),
+                    onTap: enabled ? controller.apply : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -16,6 +16,8 @@ import 'time_map.dart';
 
 part 'live_audio_worker.dart';
 
+enum AudioFailure { output, decode, worker }
+
 /// A pass projected onto exact stereo sample boundaries. The first sample
 /// of a reverse pass is the final sample before the exclusive source end.
 final class _AudioPass {
@@ -28,6 +30,16 @@ final class _AudioPass {
   final TimePass clock;
   final int begin, end, first, last;
   bool get silent => clock.mute || clock.freeze || first > last;
+
+  bool matches(_AudioPass other) =>
+      begin == other.begin &&
+      end == other.end &&
+      first == other.first &&
+      last == other.last &&
+      silent == other.silent &&
+      clock.reverse == other.clock.reverse &&
+      clock.initial == other.clock.initial &&
+      clock.finalRate == other.clock.finalRate;
 
   double at(double frame) {
     final t = (frame - begin) / (end - begin);
@@ -63,6 +75,23 @@ final class LiveAudioMixer {
   final int? linearStart;
   final AudioMix mix;
   final List<_AudioPass> _passes;
+
+  LiveAudioMixer._withMix(LiveAudioMixer source, this.mix)
+    : length = source.length,
+      linearStart = source.linearStart,
+      _passes = source._passes;
+
+  bool _sameTiming(LiveAudioMixer other) {
+    if (linearStart != other.linearStart ||
+        length != other.length ||
+        _passes.length != other._passes.length) {
+      return false;
+    }
+    for (var i = 0; i < _passes.length; i++) {
+      if (!_passes[i].matches(other._passes[i])) return false;
+    }
+    return true;
+  }
 
   int _passAt(double frame) {
     var lo = 0;
@@ -158,20 +187,40 @@ final class LiveAudioMixer {
 /// Create the audio worker lazily on first audible playback. No decoder
 /// starts for a paused editor or a muted gallery preview.
 final class LiveAudio {
-  LiveAudio({required this.onUnavailable}) : _output = null;
+  LiveAudio({required this.onUnavailable})
+    : _output = null,
+      _onSampleTransfer = null;
 
   @visibleForTesting
-  LiveAudio.withOutput(PcmOutput output, {required this.onUnavailable})
-    : _output = output;
+  LiveAudio.withOutput(
+    PcmOutput output, {
+    required this.onUnavailable,
+    this._onSampleTransfer,
+  }) : _output = output;
 
   final VoidCallback onUnavailable;
   final PcmOutput? _output;
+  final ValueChanged<int>? _onSampleTransfer;
   VideoInfo? _video;
   String _ffmpeg = '';
   LiveAudioMixer? _mixer;
   _Worker? _worker;
   Future<void> _closing = Future.value();
   bool _disposed = false;
+  bool _suspended = false;
+  AudioFailure? _failure;
+  AudioFailure? get failure => _failure;
+
+  void _unavailable(AudioFailure reason) {
+    if (reason == AudioFailure.worker) {
+      // One automatic restart. A persistent worker failure must not spawn
+      // another isolate on every video tick.
+      _worker = null;
+      _suspended = _failure == reason;
+    }
+    _failure = reason;
+    onUnavailable();
+  }
 
   void prepare({required VideoInfo video, required String ffmpeg}) {
     if (_disposed || (_video == video && _ffmpeg == ffmpeg)) return;
@@ -183,16 +232,14 @@ final class LiveAudio {
   void configure({required TimeMap map, required AudioMix mix}) {
     if (_disposed) return;
     final previous = _mixer;
-    if (previous != null &&
-        map.plan == null &&
-        previous.linearStart == audioFrame(map.start) &&
-        previous.length == audioFrame(map.duration) &&
-        previous.mix.cues.isEmpty &&
-        mix.cues.isEmpty) {
-      return;
+    final mixer = LiveAudioMixer(map, mix);
+    if (previous != null && previous._sameTiming(mixer)) {
+      if (previous.mix.cues.isEmpty && mix.cues.isEmpty) return;
+    } else {
+      reset();
     }
-    reset();
-    _mixer = LiveAudioMixer(map, mix);
+    _mixer = mixer;
+    _worker?.configure(mixer);
   }
 
   /// Start decoding in parallel with the first image without opening WinMM
@@ -235,21 +282,43 @@ final class LiveAudio {
       reset();
       return;
     }
-    final worker = _worker ??= _Worker(video, _ffmpeg, _output, onUnavailable);
+    if (_suspended) return;
+    final worker = _worker ??= _Worker(
+      video,
+      _ffmpeg,
+      _output,
+      _unavailable,
+      _onSampleTransfer,
+    );
     worker.update(mixer, frame, rate, volume, prime);
   }
 
-  void reset() => _worker?.reset();
+  void reset() {
+    _suspended = false;
+    _worker?.reset();
+  }
 
   Future<void> clear() {
     _video = null;
     _mixer = null;
+    _releaseWorker();
+    return _closing;
+  }
+
+  /// Drop failed decoders and device state. The next sync uses the current
+  /// position and the existing edit, even after an unavailable output.
+  void retry() {
+    if (!_disposed && _failure != null) _releaseWorker();
+  }
+
+  void _releaseWorker() {
+    _failure = null;
+    _suspended = false;
     final worker = _worker;
     _worker = null;
     if (worker != null) {
       _closing = Future.wait([_closing, worker.close()]).then((_) {});
     }
-    return _closing;
   }
 
   Future<void> dispose() {

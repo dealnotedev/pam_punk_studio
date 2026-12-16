@@ -24,7 +24,7 @@ String timeEditHint(BuildContext context, TimeKind kind) {
 class TimeTile extends StatefulWidget {
   const TimeTile({super.key, required this.kind, required this.onAdd});
   final TimeKind kind;
-  final ValueChanged<TimeKind> onAdd;
+  final void Function(TimeKind, {required bool fromKeyboard}) onAdd;
 
   @override
   State<TimeTile> createState() => _TimeTileState();
@@ -59,10 +59,7 @@ class _TimeTileState extends State<TimeTile> {
         child: InkWell(
           onHover: (v) => setState(() => _hover = v),
           onFocusChange: (v) => setState(() => _focus = v),
-          onTap: () {
-            if (_focus) FocusManager.instance.primaryFocus?.unfocus();
-            widget.onAdd(kind);
-          },
+          onTap: () => widget.onAdd(kind, fromKeyboard: _focus),
           child: ExcludeSemantics(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

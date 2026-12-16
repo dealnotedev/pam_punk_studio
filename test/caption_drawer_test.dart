@@ -114,6 +114,7 @@ void main() {
                 stickers: library != null,
                 onImport: () => imports++,
                 onFavorite: library?.star,
+                onRemoveImport: library?.imports.remove,
                 onSticker: (id) {
                   library!.recent.add(id);
                   controller.add(
@@ -225,6 +226,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.selected!.text, max);
     expect(find.text('512 / 512'), findsOneWidget);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'font shortcuts follow Cyrillic keys and leave composition alone',
+    (tester) async {
+      await load(tester);
+      final field = tester.widget<TextField>(content).controller!;
+      Future<bool> key(int code, PhysicalKeyboardKey physical) =>
+          tester.sendKeyEvent(
+            LogicalKeyboardKey(code),
+            physicalKey: physical,
+            platform: 'web',
+          );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await key(0x0438, PhysicalKeyboardKey.keyB);
+      await key(0x0448, PhysicalKeyboardKey.keyI);
+      await tester.pump();
+      expect(controller.selected!.bold, isFalse);
+      expect(controller.selected!.italic, isFalse);
+      // A remapped Latin letter still wins over the physical key.
+      await key(LogicalKeyboardKey.keyJ.keyId, PhysicalKeyboardKey.keyB);
+      expect(controller.selected!.bold, isFalse);
+      final composing = field.value.copyWith(
+        composing: const TextRange(start: 0, end: 3),
+      );
+      field.value = composing;
+      expect(await key(0x0438, PhysicalKeyboardKey.keyB), isFalse);
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.keyI), isFalse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(field.value, composing);
+      expect(controller.selected!.bold, isFalse);
+      expect(controller.selected!.italic, isFalse);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('font buttons announce toggles and one alignment choice', (
+    tester,
+  ) async {
+    await load(tester);
+    final bold = find.byTooltip('Bold');
+    final italic = find.byTooltip('Italic');
+    await tester.ensureVisible(bold);
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(bold), isSemantics(isToggled: true));
+    await tap(tester, bold);
+    expect(tester.getSemantics(bold), isSemantics(isToggled: false));
+    expect(tester.getSemantics(italic), isSemantics(isToggled: true));
+    await tap(tester, find.byTooltip('Align left'));
+    expect(
+      tester.getSemantics(find.byTooltip('Align left')),
+      isSemantics(isInMutuallyExclusiveGroup: true, isSelected: true),
+    );
+    expect(
+      tester.getSemantics(find.byTooltip('Center text')),
+      isSemantics(isInMutuallyExclusiveGroup: true, isSelected: false),
+    );
     await controller.flush();
   });
 
@@ -508,6 +568,17 @@ void main() {
       await controller.flush();
     },
   );
+
+  testWidgets('removing an imported sticker does not insert it', (
+    tester,
+  ) async {
+    final library = _Library();
+    await load(tester, library: library, empty: true);
+    await tap(tester, findPunkGlyph(PunkGlyph.folderOpen));
+    await tap(tester, find.byTooltip('Remove from library · file:0'));
+    expect(library.imports, isNot(contains('file:0')));
+    expect(controller.layers, isEmpty);
+  });
 
   testWidgets('animated sticker previews stop when the mouse leaves', (
     tester,

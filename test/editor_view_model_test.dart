@@ -46,6 +46,112 @@ void main() {
     expect(model.state.current.previewError, 'Video decoder failed');
   });
 
+  test(
+    'retry opens the failed preview paused without replacing the project',
+    () async {
+      final playback = _FakePlayback()..openError = StateError('No decoder');
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+      model.setThumbnailCount(4);
+      model.setStart(const Duration(seconds: 2));
+      model.setEnd(const Duration(seconds: 7));
+      const position = Duration(seconds: 5, microseconds: 321);
+      model.seekPrecisely(position);
+      await pumpEventQueue();
+      final before = model.state.current;
+      playback.openError = null;
+      await model.retryPreview();
+      final after = model.state.current;
+      expect(after.previewError, isNull);
+      expect(after.video, same(before.video));
+      expect(after.frames, same(before.frames));
+      expect(after.start, before.start);
+      expect(after.end, before.end);
+      expect(after.precisePosition, position);
+      expect(playback.position, position);
+      expect(playback.isPlaying, isFalse);
+      await model.retryPreview();
+      expect(playback.openedPaths, ['clip.mp4', 'clip.mp4']);
+    },
+  );
+
+  test(
+    'a stale retry cannot replace the new clip or report its old error',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(playback);
+      await model.loadClip('first.mp4');
+      playback.tick(const Duration(seconds: 3));
+      playback.errorsController.add('Driver lost');
+      await pumpEventQueue();
+      final gate = Completer<void>();
+      playback.retryGate = gate.future;
+      final retry = model.retryPreview();
+      await pumpEventQueue();
+      expect(playback.position, const Duration(seconds: 3));
+      await model.retryPreview();
+      expect(playback.openedPaths, ['first.mp4', 'first.mp4']);
+      await model.loadClip('second.mp4');
+      gate.completeError(StateError('Stale retry'));
+      await retry;
+      expect(model.state.current.video!.path, 'second.mp4');
+      expect(model.state.current.previewError, isNull);
+      expect(playback.isPlaying, isTrue);
+      expect(playback.position, Duration.zero);
+    },
+  );
+
+  test('retry keeps a new error and honors edits made while opening', () async {
+    final playback = _FakePlayback();
+    final model = _editor(playback);
+    await model.loadClip('first.mp4');
+    playback.errorsController.add('Driver lost');
+    await pumpEventQueue();
+    final failed = Completer<void>();
+    playback.retryGate = failed.future;
+    final retry = model.retryPreview();
+    await pumpEventQueue();
+    playback.errorsController.add('Unreadable source');
+    await pumpEventQueue();
+    failed.complete();
+    await retry;
+    expect(model.state.current.previewError, 'Unreadable source');
+    final recovered = Completer<void>();
+    playback.retryGate = recovered.future;
+    final next = model.retryPreview();
+    await pumpEventQueue();
+    model.setStart(const Duration(seconds: 4));
+    recovered.complete();
+    await next;
+    await pumpEventQueue();
+    expect(model.state.current.previewError, isNull);
+    expect(playback.position, const Duration(seconds: 4));
+    expect(playback.isPlaying, isFalse);
+  });
+
+  test(
+    'a failed reopen cannot reset the next retry to the beginning',
+    () async {
+      final playback = _FakePlayback();
+      final model = _editor(playback);
+      await model.loadClip('clip.mp4');
+      playback.tick(const Duration(seconds: 6));
+      playback.errorsController.add('Driver lost');
+      await pumpEventQueue();
+      final failed = Completer<void>();
+      playback.retryGate = failed.future;
+      final retry = model.retryPreview();
+      await pumpEventQueue();
+      playback.position = Duration.zero;
+      failed.completeError(StateError('Could not open decoder'));
+      await retry;
+      expect(model.state.current.previewError, isStateError);
+      playback.retryGate = null;
+      await model.retryPreview();
+      expect(playback.position, const Duration(seconds: 6));
+    },
+  );
+
   test('trim clamps both handles and keeps a minimum selection', () async {
     final model = _editor(_FakePlayback());
     await model.loadClip('clip.mp4');
@@ -824,6 +930,7 @@ final class _FakePlayback implements EditorPlayback {
   final errorsController = StreamController<String>.broadcast();
   Future<void>? pauseGate;
   Future<void>? seekGate;
+  Future<void>? retryGate;
   Future<Uint8List?>? captureGate;
   Uint8List? captureBytes;
   Object? openError;
@@ -854,11 +961,12 @@ final class _FakePlayback implements EditorPlayback {
   }
 
   @override
-  Future<void> openVideo(VideoInfo video) async {
+  Future<void> openVideo(VideoInfo video, {Duration? retryAt}) async {
     openedPaths.add(video.path);
     if (openError case final error?) throw error;
-    position = Duration.zero;
-    isPlaying = true;
+    position = retryAt ?? Duration.zero;
+    isPlaying = retryAt == null;
+    if (retryAt != null) await retryGate;
   }
 
   @override

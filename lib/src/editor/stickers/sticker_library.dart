@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../library_failure.dart';
 import 'sticker_source.dart';
 
 part 'sticker_image.dart';
@@ -97,7 +98,10 @@ class StickerLibrary extends ChangeNotifier {
   }
 
   /// Loads the catalog and encoded thumbnails without decoding any originals.
-  Future<void> open() => _opening ??= _open();
+  Future<void> open() => _opening ??= _open().catchError((Object error) {
+    _opening = null;
+    throw error;
+  });
 
   Future<void> _open() async {
     final String contents;
@@ -107,6 +111,9 @@ class StickerLibrary extends ChangeNotifier {
       return;
     }
     final json = jsonDecode(contents) as Map<String, dynamic>;
+    if (json case {'version': int version} when version > 1) {
+      throw const NewerLibraryException();
+    }
     if (json['version'] != 1) {
       throw const FormatException('Unsupported sticker library version');
     }
@@ -175,6 +182,22 @@ class StickerLibrary extends ChangeNotifier {
     _pending = next.then<void>((_) {}, onError: (Object _) {});
     return next;
   }
+
+  /// Only unlist the import. Projects and presets resolve artwork by digest.
+  Future<void> removeImport(String id) => _serial(() async {
+    if (!_labels.containsKey(id)) {
+      throw ArgumentError.value(id, 'id', 'Unknown imported sticker');
+    }
+    final labels = Map.of(_labels)..remove(id);
+    final favorites = [..._favorites]..remove(id);
+    final recent = [..._recent]..remove(id);
+    await _save(labels: labels, favorites: favorites, recent: recent);
+    _labels.remove(id);
+    _thumbs.remove(id);
+    _favorites = List.unmodifiable(favorites);
+    _recent = List.unmodifiable(recent);
+    if (!_disposed) notifyListeners();
+  });
 
   Future<void> toggleFavorite(String id) => _serial(() async {
     final next = [..._favorites];

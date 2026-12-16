@@ -18,6 +18,7 @@ class PunkMenuItem<T extends Object> {
     required this.label,
     this.checked,
     this.icon,
+    this.destructive = false,
     this.disabledReason,
     bool enabled = true,
   }) : enabled = enabled && disabledReason == null;
@@ -28,6 +29,7 @@ class PunkMenuItem<T extends Object> {
   /// For independently checked actions. Choices use [PunkMenu.value].
   final bool? checked;
   final PunkGlyph? icon;
+  final bool destructive;
 
   /// A reason disables the item and appears in a tooltip.
   final String? disabledReason;
@@ -377,10 +379,13 @@ class _MenuRow<T extends Object> extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final active = selected ?? item.checked ?? false;
+    final accent = item.destructive
+        ? theme.colorScheme.error
+        : theme.accentColor;
     final color = !item.enabled
         ? theme.textColorDisabled
-        : active
-        ? theme.accentColor
+        : active || item.destructive
+        ? accent
         : theme.textColorPrimary;
     final button = MenuItemButton(
       autofocus: autofocus,
@@ -406,7 +411,7 @@ class _MenuRow<T extends Object> extends StatelessWidget {
         ),
         overlayColor: WidgetStateProperty.resolveWith((states) {
           final focused = states.contains(WidgetState.focused);
-          return theme.accentColor.withValues(alpha: focused ? .18 : .09);
+          return accent.withValues(alpha: focused ? .18 : .09);
         }),
       ),
       leadingIcon: switch (item.icon) {

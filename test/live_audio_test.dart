@@ -22,11 +22,19 @@ const _start = Duration(seconds: 1);
 /// The worker sees a simulated output queue driven by a real monotonic
 /// clock. Tests exercise the isolate and PCM bytes without using speakers.
 final class _Monitor implements PcmOutput {
-  _Monitor(this.receiver, {this.fail = false, this.failOnce = false});
+  _Monitor(
+    this.receiver, {
+    this.fail = false,
+    this.failOnce = false,
+    this.reportReset = false,
+    this.throwOnReset = false,
+  });
 
   final SendPort receiver;
   final bool fail;
+  final bool reportReset;
   bool failOnce;
+  bool throwOnReset;
   final _clock = Stopwatch();
   int _submitted = 0;
 
@@ -40,7 +48,7 @@ final class _Monitor implements PcmOutput {
       return false;
     }
     if (fail) return false;
-    if (pendingFrames == 0) reset();
+    if (pendingFrames == 0) _drain();
     while (pendingFrames <= 2 * WindowsPcmOutput.frames) {
       final out = Int16List(2 * WindowsPcmOutput.frames);
       if (!render(out)) break;
@@ -53,6 +61,15 @@ final class _Monitor implements PcmOutput {
 
   @override
   void reset() {
+    if (throwOnReset) {
+      throwOnReset = false;
+      throw StateError('Output reset failed');
+    }
+    if (reportReset) receiver.send('reset');
+    _drain();
+  }
+
+  void _drain() {
     _clock
       ..stop()
       ..reset();
@@ -132,6 +149,111 @@ void main() {
     );
     expect(ready, isTrue);
     expect(out, [750, 250, 1000, 0, 1250, -250]);
+  });
+
+  test(
+    'live cue edits reach the running queue without waiting for a clock tick',
+    () async {
+      final port = ReceivePort();
+      addTearDown(port.close);
+      final events = StreamIterator<dynamic>(port);
+      addTearDown(events.cancel);
+      final uploads = <int>[];
+      final audio = LiveAudio.withOutput(
+        _Monitor(port.sendPort, reportReset: true),
+        onUnavailable: () => fail('Unexpected audio error'),
+        onSampleTransfer: uploads.add,
+      );
+      addTearDown(audio.dispose);
+      const video = VideoInfo(
+        path: 'silent.mp4',
+        duration: Duration(seconds: 3),
+        hasAudio: false,
+      );
+      audio.prepare(video: video, ffmpeg: 'unused');
+      final samples = Int16List(288000)..fillRange(0, 288000, 8000);
+      void configure(double gain) => audio.configure(
+        map: TimeMap(
+          layers: const [],
+          start: Duration.zero,
+          end: video.duration,
+        ),
+        mix: AudioMix([
+          SoundCue(
+            samples: samples,
+            start: Duration.zero,
+            end: video.duration,
+            gain: gain,
+          ),
+        ]),
+      );
+      Future<void> hear(int expected) async {
+        while (await events.moveNext().timeout(const Duration(seconds: 4))) {
+          expect(
+            events.current,
+            isA<Int16List>(),
+            reason: 'The output queue must stay open',
+          );
+          final block = events.current as Int16List;
+          if (block.first == expected) {
+            expect(block, everyElement(expected));
+            return;
+          }
+        }
+        fail('Output closed before receiving $expected');
+      }
+
+      configure(1);
+      audio.sync(position: Duration.zero, playing: true, rate: 1, volume: 100);
+      await hear(8000);
+      configure(.5);
+      await hear(4000);
+      configure(1);
+      await hear(8000);
+      expect(uploads, [samples.lengthInBytes]);
+    },
+  );
+
+  test('a worker failure while paused is reported and replay starts a fresh worker', () async {
+    final port = ReceivePort();
+    addTearDown(port.close);
+    final events = StreamIterator<dynamic>(port);
+    addTearDown(events.cancel);
+    final failure = Completer<void>();
+    final audio = LiveAudio.withOutput(
+      _Monitor(port.sendPort, throwOnReset: true),
+      onUnavailable: failure.complete,
+    );
+    addTearDown(audio.dispose);
+    const video = VideoInfo(
+      path: 'silent.mp4',
+      duration: Duration(seconds: 4),
+      hasAudio: false,
+    );
+    final samples = Int16List(384000)
+      ..fillRange(0, 96000, 400)
+      ..fillRange(96000, 384000, 800);
+    audio.prepare(video: video, ffmpeg: 'unused');
+    audio.configure(
+      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      mix: AudioMix([
+        SoundCue(samples: samples, start: Duration.zero, end: video.duration),
+      ]),
+    );
+    audio.sync(position: Duration.zero, playing: true, rate: 1, volume: 100);
+    expect(await events.moveNext().timeout(const Duration(seconds: 3)), isTrue);
+    expect(events.current as Int16List, everyElement(400));
+    audio.reset();
+    await failure.future.timeout(const Duration(seconds: 2));
+    expect(audio.failure, AudioFailure.worker);
+    audio.sync(position: _start * 2, playing: true, rate: 1, volume: 100);
+    do {
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+    } while ((events.current as Int16List).first == 400);
+    expect(events.current as Int16List, everyElement(800));
   });
 
   test('the audio worker plays consecutive buffers without UI updates and stops on reset', () async {
@@ -219,6 +341,7 @@ void main() {
       );
       sync();
       await failure.future.timeout(const Duration(seconds: 4));
+      expect(audio.failure, AudioFailure.output);
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       sync();
       final block = await port.first.timeout(const Duration(seconds: 2));
@@ -425,6 +548,159 @@ void main() {
       defaultValue: 'build/windows/x64/ffmpeg-runtime/runtime/bin/ffmpeg.exe',
     ),
   ).absolute.path;
+
+  for (final reverse in [false, true]) {
+    test(
+      'cue drag and undo preserve ${reverse ? 'paged' : 'linear'} source audio',
+      () async {
+        final work = await Directory.systemTemp.createTemp('pam live edits ');
+        addTearDown(() => work.delete(recursive: true));
+        final source = File('${work.path}/cue.wav');
+        await _writeWav(source, seconds: 6, sample: (i) => 1000 + i % 8000);
+        final video = VideoInfo(
+          path: source.path,
+          duration: const Duration(seconds: 6),
+          hasAudio: true,
+        );
+        final port = ReceivePort();
+        addTearDown(port.close);
+        final events = StreamIterator<dynamic>(port);
+        addTearDown(events.cancel);
+        final uploads = <int>[];
+        final audio = LiveAudio.withOutput(
+          _Monitor(port.sendPort, reportReset: true),
+          onUnavailable: () => fail('Unexpected audio error'),
+          onSampleTransfer: uploads.add,
+        );
+        addTearDown(audio.dispose);
+        audio.prepare(video: video, ffmpeg: ffmpeg);
+        TimeMap clock() => TimeMap(
+          start: _start,
+          end: video.duration,
+          layers: [
+            if (reverse)
+              Caption(
+                id: 1,
+                text: 'Back',
+                start: _start,
+                end: video.duration,
+                timing: const TimeEdit(kind: TimeKind.reverse),
+              ),
+          ],
+        );
+        final cue = Int16List(480000)..fillRange(0, 480000, 1000);
+        void edit(double gain) => audio.configure(
+          map: clock(),
+          mix: AudioMix([
+            SoundCue(
+              samples: cue,
+              start: Duration.zero,
+              end: video.duration,
+              gain: gain,
+            ),
+          ]),
+        );
+        Future<Int16List> next() async {
+          expect(
+            await events.moveNext().timeout(const Duration(seconds: 4)),
+            isTrue,
+          );
+          expect(
+            events.current,
+            isA<Int16List>(),
+            reason: 'Unexpected device reset',
+          );
+          return events.current as Int16List;
+        }
+
+        audio.configure(map: clock(), mix: AudioMix(const []));
+        audio.sync(
+          position: Duration.zero,
+          playing: true,
+          rate: 1,
+          volume: 100,
+        );
+        // Stereo source is anti-phase, cue is in phase. Read both independently.
+        final initial = await next();
+        int sourceAt(Int16List block) => (block[0] - block[1]) ~/ 2;
+        var sourceFrame = sourceAt(initial);
+        final heard = <int>{};
+        for (var i = 1; i <= 18; i++) {
+          // 60 live parameter updates, then undo the change.
+          if (i <= 10) {
+            for (var step = 1; step <= 6; step++) {
+              edit(((i - 1) * 6 + step) / 60);
+            }
+          } else if (i == 15) {
+            edit(0);
+          }
+          final block = await next();
+          sourceFrame =
+              1000 + (sourceFrame - 1000 + (reverse ? -960 : 960)) % 8000;
+          expect(
+            sourceAt(block),
+            sourceFrame,
+            reason: 'Source gap in block $i',
+          );
+          heard.add((block[0] + block[1]) ~/ 2);
+        }
+        expect(heard, contains(1000));
+        expect(heard.length, greaterThan(3));
+        final last = await next();
+        expect(last[0] + last[1], 0);
+        expect(uploads, [cue.lengthInBytes]);
+      },
+    );
+  }
+
+  test(
+    'retrying a missing recording track decodes it at the current playhead',
+    () async {
+      final work = await Directory.systemTemp.createTemp('pam audio retry ');
+      addTearDown(() => work.delete(recursive: true));
+      final source = File('${work.path}/repaired.wav');
+      final video = VideoInfo(
+        path: source.path,
+        duration: const Duration(seconds: 5),
+        hasAudio: true,
+      );
+      final port = ReceivePort();
+      addTearDown(port.close);
+      final restored = Completer<void>();
+      port.listen((block) {
+        if ((block as Int16List).first == 3000 && !restored.isCompleted) {
+          restored.complete();
+        }
+      });
+      final failure = Completer<void>();
+      final audio = LiveAudio.withOutput(
+        _Monitor(port.sendPort),
+        onUnavailable: failure.complete,
+      );
+      addTearDown(audio.dispose);
+      audio.prepare(video: video, ffmpeg: ffmpeg);
+      audio.configure(
+        map: TimeMap(
+          layers: const [],
+          start: Duration.zero,
+          end: video.duration,
+        ),
+        mix: AudioMix(const []),
+      );
+      audio.sync(position: Duration.zero, playing: true, rate: 1, volume: 100);
+      await failure.future.timeout(const Duration(seconds: 3));
+      expect(audio.failure, AudioFailure.decode);
+      await _writeWav(
+        source,
+        seconds: 5,
+        sample: (i) => i < 48000 ? 1000 : 3000,
+      );
+      audio.retry();
+      expect(audio.failure, isNull);
+      audio.sync(position: _start * 2, playing: true, rate: 1, volume: 100);
+      await restored.future.timeout(const Duration(seconds: 2));
+    },
+  );
 
   test('continuous PCM preserves tone frequency across the five monitor speeds after a trim', () async {
     final work = await Directory.systemTemp.createTemp('pam tempo ');

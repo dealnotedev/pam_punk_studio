@@ -73,6 +73,7 @@ class ExportDrawer extends StatelessWidget {
     required this.frames,
     required this.start,
     required this.end,
+    this.outputDuration,
     required this.profile,
     required this.tikTokAvailable,
     required this.onProfileChanged,
@@ -84,6 +85,7 @@ class ExportDrawer extends StatelessWidget {
   final List<Uint8List?> frames;
   final Duration start;
   final Duration end;
+  final Duration? outputDuration;
   final ExportProfile profile;
   final bool tikTokAvailable;
   final ValueChanged<ExportProfile>? onProfileChanged;
@@ -100,31 +102,42 @@ class ExportDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Material(
-      color: theme.surfacePrimary,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _toolbar(context),
-          Expanded(
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context)
-                  .copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                primary: false,
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _profileCard(context),
-                    const SizedBox(height: 12),
-                    child,
-                  ],
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            ?onClose,
+      },
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        label: context.l10n.exportTitle,
+        child: Material(
+          color: theme.surfacePrimary,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _toolbar(context),
+              Expanded(
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(scrollbars: false),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _profileCard(context),
+                        const SizedBox(height: 12),
+                        child,
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -182,7 +195,7 @@ class ExportDrawer extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _clipPreview(theme),
+          _clipPreview(context, theme),
           const Divider(height: 24),
           Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
           const SizedBox(height: 8),
@@ -192,26 +205,38 @@ class ExportDrawer extends StatelessWidget {
     );
   }
 
-  Widget _clipPreview(ThemeData theme) {
+  Widget _clipPreview(BuildContext context, ThemeData theme) {
     final frame = _thumbnail;
     final name = File(video.path).uri.pathSegments.last;
     return Row(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: SizedBox(
-            width: 80,
-            height: 45,
-            child: ColoredBox(
-              color: theme.inputBackground,
-              child: frame == null
-                  ? const Center(child: PunkIcon(PunkGlyph.videoCamera))
-                  : Image.memory(
-                      frame,
-                      fit: BoxFit.contain,
-                      gaplessPlayback: true,
-                    ),
-            ),
+        SizedBox(
+          width: 80,
+          child: Column(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  width: 80,
+                  height: 45,
+                  child: ColoredBox(
+                    color: theme.inputBackground,
+                    child: frame == null
+                        ? const Center(child: PunkIcon(PunkGlyph.videoCamera))
+                        : Image.memory(
+                            frame,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                  ),
+                ),
+              ),
+              Text(
+                context.l10n.sourceThumbnail,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall,
+              ),
+            ],
           ),
         ),
         const SizedBox(width: 10),
@@ -233,6 +258,10 @@ class ExportDrawer extends StatelessWidget {
                   fontSize: 12,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
+              ),
+              Text(
+                '${context.l10n.exportEditedDuration} · ${timecode(outputDuration ?? end - start)}',
+                style: theme.textTheme.bodySmall,
               ),
             ],
           ),

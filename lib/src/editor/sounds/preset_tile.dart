@@ -38,6 +38,17 @@ class PresetTile extends StatelessWidget {
       color: theme.textColorSecondary,
     );
     final glyphs = preset.layers.map(layerGlyph).toSet();
+    final contents = glyphs
+        .map(
+          (glyph) => switch (glyph) {
+            PunkGlyph.speedTime => l10n.timeTitle,
+            PunkGlyph.soundFx => l10n.soundTitle,
+            PunkGlyph.effects => l10n.effectTitle,
+            PunkGlyph.sticker => l10n.stickerTitle,
+            _ => l10n.captionTitle,
+          },
+        )
+        .join(', ');
     final stickerId = preset.layers
         .where((l) => l.isSticker)
         .firstOrNull
@@ -50,7 +61,7 @@ class PresetTile extends StatelessWidget {
       theme.accentColor,
       theme.colorScheme.secondary,
       theme.positiveColor,
-      theme.colorScheme.error,
+      theme.textColorSecondary,
     ][preset.id.codeUnits.fold<int>(0, (sum, value) => sum + value) % 4];
     return Material(
       clipBehavior: Clip.antiAlias,
@@ -66,7 +77,7 @@ class PresetTile extends StatelessWidget {
         children: [
           Semantics(
             button: true,
-            label: '${l10n.funAdd} · ${preset.name} · $timing',
+            label: '${l10n.funAdd} · ${preset.name} · $timing · $contents',
             child: InkWell(
               hoverColor: tint.withValues(alpha: .14),
               focusColor: tint.withValues(alpha: .24),

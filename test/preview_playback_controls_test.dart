@@ -118,7 +118,7 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('Play hides after two seconds and returns on pointer movement', (
+  testWidgets('Play remains reachable by keyboard and pointer while paused', (
     tester,
   ) async {
     var videoTaps = 0;
@@ -128,47 +128,26 @@ void main() {
     expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
     expect(find.byType(Tooltip), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 1999));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(_fade);
+    expect(play.hitTestable(), findsOneWidget);
     expect(_buttonOpacity(tester), 1);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(play.hitTestable(), findsNothing);
+    expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(Focus.of(tester.element(play)).hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
     await tester.pump(_fade);
     expect(_buttonOpacity(tester), 0);
-
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    final surface = find.byKey(_surfaceKey);
-    final inside = tester.getTopLeft(surface) + const Offset(20, 20);
-    await mouse.addPointer(location: inside);
+    expect(videoTaps, 0);
+    await tester.tapAt(tester.getCenter(find.byKey(_surfaceKey)));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
     await tester.pump(_fade);
-    expect(_buttonOpacity(tester), 1);
-
-    await tester.pump(const Duration(milliseconds: 850));
-    await mouse.moveBy(const Offset(10, 0));
-    await tester.pump(const Duration(seconds: 1));
-    expect(_buttonOpacity(tester), 1);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(_halfFade);
-    expect(_buttonOpacity(tester), allOf(greaterThan(0), lessThan(1)));
-
-    await tester.tapAt(tester.getCenter(surface));
-    await tester.pump();
     expect(videoTaps, 1);
-    final pause = findPunkGlyph(PunkGlyph.pause);
-    expect(pause, findsOneWidget);
-    await tester.tapAt(inside);
-    await tester.pump();
-    expect(play, findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pump(_fade);
-    expect(_buttonOpacity(tester), 0);
-
-    await mouse.moveBy(const Offset(10, 0));
-    await tester.pump();
-    await tester.pump(_fade);
-    expect(_buttonOpacity(tester), 1);
-    await mouse.removePointer();
-    await tester.pumpWidget(const SizedBox.shrink());
+    expect(play.hitTestable(), findsOneWidget);
+    expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
   });
 
   testWidgets('starting playback outside the preview fades out Play', (
@@ -199,7 +178,7 @@ void main() {
     final surface = find.byKey(_surfaceKey);
     await tester.pump(const Duration(seconds: 2));
     await tester.pump(_fade);
-    expect(_buttonOpacity(tester), 0);
+    expect(_buttonOpacity(tester), 1);
     expect(copy.hitTestable(), findsOneWidget);
 
     await tester.tap(copy);

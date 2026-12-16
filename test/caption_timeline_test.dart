@@ -278,6 +278,34 @@ void main() {
     },
   );
 
+  testWidgets('a rejected group drag identifies the occupied source interval', (
+    tester,
+  ) async {
+    await show(tester, height: 240);
+    final title = controller.selected!;
+    addTiming(4, 5);
+    final timing = controller.selected!;
+    expect(
+      controller.addPreset('Reaction', [
+        timing.copyWith(
+          start: const Duration(seconds: 2),
+          end: const Duration(seconds: 3),
+        ),
+        title.copyWith(text: 'Headline', end: const Duration(seconds: 3)),
+      ]),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    final group = find.bySemanticsLabel('Move group · Reaction');
+    final drag = await tester.startGesture(tester.getCenter(group));
+    await drag.moveBy(const Offset(100, 0));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(controller.groupStart, const Duration(seconds: 2));
+    expect(find.textContaining('00:04.000 – 00:05.000'), findsOneWidget);
+    await controller.flush();
+  });
+
   testWidgets(
     'a collapsed group moves as one interval and undo restores all offsets',
     (tester) async {

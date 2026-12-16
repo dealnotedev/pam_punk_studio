@@ -6,6 +6,17 @@ import 'dart:typed_data';
 /// clock. Rounding absolute timestamps once keeps edits aligned across trims.
 int audioFrame(Duration t) => (t.inMicroseconds * 48000 / 1000000).round();
 
+/// Sample-accurate controls can cross an isolate boundary without the PCM.
+typedef CueParameters = ({
+  int first,
+  int last,
+  int offset,
+  int fadeIn,
+  int fadeOut,
+  double gain,
+  double duck,
+});
+
 final class SoundCue {
   SoundCue({
     required this.samples,
@@ -28,6 +39,25 @@ final class SoundCue {
   final Int16List samples;
   final int first, last, offset, fadeIn, fadeOut;
   final double gain, duck;
+
+  CueParameters get parameters => (
+    first: first,
+    last: last,
+    offset: offset,
+    fadeIn: fadeIn,
+    fadeOut: fadeOut,
+    gain: gain,
+    duck: duck,
+  );
+
+  SoundCue.fromParameters(this.samples, CueParameters p)
+    : first = p.first,
+      last = math.min(p.last, p.first + samples.length ~/ 2 - p.offset),
+      offset = p.offset,
+      fadeIn = p.fadeIn,
+      fadeOut = p.fadeOut,
+      gain = p.gain,
+      duck = p.duck;
 
   double level(double at) {
     final attack = fadeIn > 0 ? math.min(1.0, (at - first) / fadeIn) : 1.0;

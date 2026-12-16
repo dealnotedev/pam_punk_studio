@@ -21,6 +21,9 @@ class SoundDrawer extends StatefulWidget {
     required this.fun,
     required this.onFunChanged,
     required this.sources,
+    this.catalog,
+    this.muted = false,
+    this.onRemoveImport,
     required this.presets,
     required this.importing,
     required this.onImport,
@@ -42,6 +45,9 @@ class SoundDrawer extends StatefulWidget {
   final bool fun;
   final ValueChanged<bool> onFunChanged;
   final Map<String, SoundSource> sources;
+  final Map<String, SoundSource>? catalog;
+  final bool muted;
+  final ValueChanged<String>? onRemoveImport;
   final List<FunPreset> presets;
   final bool importing;
   final VoidCallback onImport;
@@ -194,7 +200,9 @@ class _SoundDrawerState extends State<SoundDrawer> {
                 SoundBrowser(
                   key: const ValueKey('sound-browser'),
                   standalone: widget.mode == LayerToolMode.insert,
-                  sources: widget.sources,
+                  sources: widget.catalog ?? widget.sources,
+                  muted: widget.muted,
+                  onRemoveImport: widget.onRemoveImport,
                   importing: widget.importing,
                   onImport: widget.onImport,
                   onAdd: widget.onAdd,
