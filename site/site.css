@@ -138,17 +138,19 @@ h1 em { color: var(--lime) }
 .system { color: #a6a5c1; font-size: .89rem; margin-top: 16px }
 .system span { color: var(--violet); padding: 0 6px }
 .system a { text-decoration: underline; text-underline-offset: 4px }
-.showcase { position: relative; min-width: 0 }
+.showcase { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0 }
+/* Reserve the taller editor's space so the switch stays put below either screenshot. */
+.showcase::before { content: ''; grid-area: 1 / 1; width: 100%; aspect-ratio: 1980 / 1278 }
+.showcase .screen { grid-area: 1 / 1; align-self: end }
 .screen {
   display: block;
-  aspect-ratio: 1980 / 1278;
   background: #101126;
   overflow: hidden;
   border-radius: 9px;
   box-shadow: 0 25px 60px #03031499, 0 0 0 1px #a493df91, 0 0 45px #7140f544;
   cursor: zoom-in;
 }
-.screen img, dialog > img { width: 100%; height: 100%; display: block; object-fit: contain }
+.screen img, dialog > img { width: 100%; height: auto; display: block }
 .screen:hover { box-shadow: 0 25px 60px #03031499, 0 0 0 1px var(--violet), 0 0 45px #7140f566 }
 figcaption { justify-content: center; position: relative; margin-top: 17px; color: var(--muted) }
 .switch { gap: 5px }
@@ -171,7 +173,7 @@ dialog form button {
   background: var(--ink);
   border: 1px solid var(--violet);
 }
-dialog > img { height: auto; max-height: 90vh }
+dialog > img { max-height: 90vh; object-fit: contain }
 body:has(dialog[open]) { overflow: hidden }
 .ruler {
   height: 17px;
