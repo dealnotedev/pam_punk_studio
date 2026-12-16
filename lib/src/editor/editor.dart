@@ -2758,7 +2758,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
               ),
             ),
-            if (_player.edited)
+            if (_editing && _player.edited)
               PositionedDirectional(
                 top: headingInset,
                 end: 10,
