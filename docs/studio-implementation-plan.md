@@ -1,6 +1,8 @@
 # Bringing Text, Stickers and Fun into the clip editor
 
-December 15, 2026 · Proposed implementation based on the [experiments](studio-research.md)
+December 15, 2026 · Original proposal based on the [experiments](studio-research.md)
+
+The file storage design below predates the move to SQLite. See [Save and reopen an edit](../README.md#save-and-reopen-an-edit) for current behavior.
 
 The first useful release lets someone trim a single recording, add a punchline, drag a sticker, trigger a reaction at the playhead, reopen the edit, and save the result from either existing export profile. The unchanged trim flow stays available. Multi-clip editing, automatic subtitles, tracking, posting to additional services and a general-purpose audio timeline are outside this project.
 

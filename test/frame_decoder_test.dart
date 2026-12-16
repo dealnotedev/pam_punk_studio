@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/catalog/catalog_database.dart';
 import 'package:pam_punk_studio/src/editor/editor_view_model.dart';
 import 'package:pam_punk_studio/src/editor/source_player.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -160,7 +161,11 @@ void _cases() {
   test(
     'gallery autoplay uses saved slow motion from the first frame',
     () async {
-      final store = CaptionStore(directory: work);
+      final database = CatalogDatabase(
+        databasePath: File.fromUri(work.uri.resolve('catalog.sqlite')).path,
+      );
+      addTearDown(database.close);
+      final store = CaptionStore(database: database);
       final project = CaptionController(store: store);
       addTearDown(project.dispose);
       await project.open(source);

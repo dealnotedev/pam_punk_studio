@@ -19,7 +19,7 @@ class TimelineHeader extends StatelessWidget {
     required this.trimControls,
     this.crop,
     this.position,
-    this.recovery = false,
+    this.loadFailed = false,
   });
 
   final VoidCallback? onEdit;
@@ -29,16 +29,16 @@ class TimelineHeader extends StatelessWidget {
   final TrimControls trimControls;
   final CropControls? crop;
   final Widget? position;
-  final bool recovery;
+  final bool loadFailed;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final hasLayers = !loading && layerCount > 0;
-    final edit = recovery && !hasLayers
+    final edit = loadFailed && !hasLayers
         ? CustomButton(
-            text: l10n.projectRecovery,
+            text: l10n.projectLoadError,
             prefixIcon: PunkGlyph.warning,
             style: CustomButtonStyle.secondary,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

@@ -170,7 +170,7 @@ class _ClipEditorState extends State<ClipEditor> {
   List<Caption> _soundLayers = const [];
   Map<String, SoundSource> get _sources => _sounds?.playable ?? const {};
   Set<String> _activeStickers = const {};
-  final _projectStore = CaptionStore();
+  late final _projectStore = CaptionStore(database: _catalogStore.database);
   ProjectLoadState _lastLoad = ProjectLoadState.closed;
   late final _captions =
       CaptionController(
@@ -406,6 +406,7 @@ class _ClipEditorState extends State<ClipEditor> {
   Future<void> _closeCatalogStore() async {
     try {
       await _catalog.pendingWrite;
+      await _captions.pendingWrite;
       await _catalogStore.close();
     } catch (error) {
       debugPrint('Could not close the clip catalog database: $error');
@@ -591,15 +592,24 @@ class _ClipEditorState extends State<ClipEditor> {
       }
       await _captions.flush();
       if (!mounted || _exiting || _captions.dirty) return;
-      await _projectStore.relink(clip.key, source.fileKey, () async {
-        if (await _projectStore.identify(source.video) != source.fileKey) {
-          throw FileSystemException(
-            'Recording changed during relink',
-            source.path,
+      await _catalogStore.relink(
+        clip,
+        source,
+        relinkProject: (txn) async {
+          await _projectStore.relink(
+            txn,
+            clip.key,
+            source.fileKey,
+            video: source.video,
           );
-        }
-        await _catalogStore.relink(clip, source);
-      }, video: source.video);
+          if (await _projectStore.identify(source.video) != source.fileKey) {
+            throw FileSystemException(
+              'Recording changed during relink',
+              source.path,
+            );
+          }
+        },
+      );
       if (!mounted || _exiting) return;
       if (_captions.sourceKey == source.fileKey &&
           _captions.loadState == ProjectLoadState.newProject) {
@@ -1493,20 +1503,20 @@ class _ClipEditorState extends State<ClipEditor> {
   void _captionFailure(Object error) {
     debugPrint('Layer storage failed: $error');
     if (!mounted || _exiting) return;
-    _notify(
-      error is CaptionReadFailure
-          ? projectProblem(context, _captions.loadState)
-          : context.l10n.captionSaveFailed,
-    );
+    _notify(switch (error) {
+      CaptionReadFailure() => projectProblem(context, _captions.loadState),
+      ProjectConflictException() => context.l10n.projectSaveConflict,
+      _ => context.l10n.captionSaveFailed,
+    });
   }
 
-  Future<void> _recoverProject() async {
+  Future<void> _handleProjectLoadError() async {
     if (!_canEdit) return;
     try {
-      await showProjectRecovery(context, _captions, _projectStore);
+      await showProjectLoadError(context, _captions, _projectStore);
     } catch (error) {
-      debugPrint('Project recovery failed: $error');
-      if (mounted && !_exiting) _notify(context.l10n.projectRecoveryFailed);
+      debugPrint('Project reset failed: $error');
+      if (mounted && !_exiting) _notify(context.l10n.projectResetFailed);
     }
   }
 
@@ -3009,11 +3019,11 @@ class _ClipEditorState extends State<ClipEditor> {
         ListenableBuilder(
           listenable: _captions,
           builder: (context, _) => TimelineHeader(
-            recovery: _captions.loadState.failed,
+            loadFailed: _captions.loadState.failed,
             onEdit: !_canEdit
                 ? null
                 : _captions.loadState.failed
-                ? _recoverProject
+                ? _handleProjectLoadError
                 : _enterEditing,
             crop: _cropControls(video),
             loading: _captions.loading,

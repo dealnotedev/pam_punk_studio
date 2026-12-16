@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
@@ -32,10 +31,9 @@ enum ProjectLoadState {
   newProject,
   loaded,
   unavailable,
-  damaged,
-  newer;
+  damaged;
 
-  bool get failed => this == unavailable || this == damaged || this == newer;
+  bool get failed => this == unavailable || this == damaged;
 }
 
 /// A previous clip may still be saving while its replacement is loading.
@@ -63,11 +61,11 @@ final class CaptionController extends ChangeNotifier {
   final _undo = <_Snapshot>[];
   final _redo = <_Snapshot>[];
   final _unsaved = <ClipFileKey, CaptionProject>{};
+  final _conflicts = <ClipFileKey>{};
   Future<void> _writes = Future.value();
   Timer? _debounce;
   bool _disposed = false;
   int _generation = 0;
-  ClipFileKey? _key;
   VideoInfo? _video;
   _Snapshot _current = _empty(Duration.zero);
   String? _projectId;
@@ -85,7 +83,13 @@ final class CaptionController extends ChangeNotifier {
       !_disposed && _sourceKey != null && _loadState.failed;
   ClipFileKey? get sourceKey => _sourceKey;
   VideoInfo? get source => _video;
-  bool get ready => _key != null && !_disposed;
+  bool get ready =>
+      !_disposed &&
+      (_loadState == ProjectLoadState.newProject ||
+          _loadState == ProjectLoadState.loaded);
+  Future<void> get pendingWrite => _writes;
+  Set<ClipFileKey> get conflictedKeys => Set.unmodifiable(_conflicts);
+  bool get hasRetryableWrites => _unsaved.length > _conflicts.length;
   bool get dirty =>
       _unsaved.isNotEmpty || _gesture != null && _gesture != _current;
   ProjectFraming get framing => _current.framing;
@@ -183,7 +187,6 @@ final class CaptionController extends ChangeNotifier {
     // not commit the transient position of a pointer still held down.
     _gesture = null;
     final saved = _save();
-    _key = null;
     _sourceKey = null;
     _video = video;
     _projectId = null;
@@ -210,28 +213,8 @@ final class CaptionController extends ChangeNotifier {
       if (project != null && !project.fits(video)) {
         throw const FormatException('Project does not fit this recording');
       }
-      for (final layer in restored) {
-        if (layer.id >= _nextId) _nextId = layer.id + 1;
-        final group = layer.groupId;
-        if (group != null && group >= _nextGroupId) _nextGroupId = group + 1;
-      }
-      final sources = restored
-          .map((layer) => layer.stickerId)
-          .whereType<String>()
-          .toSet();
-      if (sources.isNotEmpty) {
-        await loadStickers?.call(sources);
-        if (generation != _generation) return;
-      }
-      final sounds = restored
-          .map((layer) => layer.soundId)
-          .whereType<String>()
-          .toSet();
-      if (sounds.isNotEmpty) {
-        await loadSounds?.call(sounds);
-        if (generation != _generation) return;
-      }
-      _key = key;
+      await _prepareLayers(restored, generation);
+      if (generation != _generation) return;
       _projectId = project?.projectId;
       _loadState = project == null
           ? ProjectLoadState.newProject
@@ -245,7 +228,6 @@ final class CaptionController extends ChangeNotifier {
       // Do not overwrite a project that we failed to read.
       if (generation == _generation) {
         _loadState = switch (error) {
-          NewerProjectException() => ProjectLoadState.newer,
           FormatException() || TypeError() => ProjectLoadState.damaged,
           _ => ProjectLoadState.unavailable,
         };
@@ -256,6 +238,23 @@ final class CaptionController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  Future<void> _prepareLayers(List<Caption> restored, int generation) async {
+    final stickers = <String>{};
+    final sounds = <String>{};
+    for (final layer in restored) {
+      if (layer.id >= _nextId) _nextId = layer.id + 1;
+      final group = layer.groupId;
+      if (group != null && group >= _nextGroupId) _nextGroupId = group + 1;
+      if (layer.stickerId case final id?) stickers.add(id);
+      if (layer.soundId case final id?) sounds.add(id);
+    }
+    if (stickers.isNotEmpty) {
+      await loadStickers?.call(stickers);
+      if (generation != _generation) return;
+    }
+    if (sounds.isNotEmpty) await loadSounds?.call(sounds);
   }
 
   void select(int? id) {
@@ -686,7 +685,8 @@ final class CaptionController extends ChangeNotifier {
       crop: framing.crop,
     );
     _projectId = project.projectId;
-    _unsaved[_key!] = project;
+    _conflicts.remove(_sourceKey);
+    _unsaved[_sourceKey!] = project;
   }
 
   void _scheduleWrite() {
@@ -702,14 +702,17 @@ final class CaptionController extends ChangeNotifier {
     if (_unsaved.isEmpty) return _writes;
     final pending = Map.of(_unsaved);
     return _writes = _writes.then((_) async {
-      for (final entry in pending.entries) {
-        if (!identical(_unsaved[entry.key], entry.value)) continue;
+      for (final MapEntry(:key, value: project) in pending.entries) {
+        if (!identical(_unsaved[key], project)) continue;
+        _conflicts.remove(key);
         try {
-          await _store.writeProject(entry.key, entry.value);
-          if (identical(_unsaved[entry.key], entry.value)) {
-            _unsaved.remove(entry.key);
-          }
+          await _store.writeProject(key, project);
+          if (identical(_unsaved[key], project)) _unsaved.remove(key);
         } catch (error) {
+          if (error is ProjectConflictException &&
+              identical(_unsaved[key], project)) {
+            _conflicts.add(key);
+          }
           if (!_disposed) onFailure?.call(error);
         }
       }
@@ -721,12 +724,10 @@ final class CaptionController extends ChangeNotifier {
     return _save();
   }
 
-  /// Include failed writes from previously opened clips. A copy outside the
-  /// project directory never marks the original as successfully saved.
-  Future<void> saveCopies(Directory directory) async {
-    await _writes;
-    for (final entry in Map.of(_unsaved).entries) {
-      await _store.saveCopy(entry.key, entry.value, directory);
+  /// Used only when the user confirms closing with conflicting local edits.
+  void discardConflicts(Set<ClipFileKey> keys) {
+    for (final key in keys) {
+      if (_conflicts.remove(key)) _unsaved.remove(key);
     }
   }
 

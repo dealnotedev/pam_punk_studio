@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/project_export.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -15,6 +16,7 @@ import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
   late Directory folder;
+  late ClipRatingStore catalog;
   late CaptionStore store;
   late VideoInfo first, second;
   final errors = <Object>[];
@@ -41,12 +43,26 @@ void main() {
     errors.clear();
     folder = await Directory.systemTemp.createTemp('pam-captions-');
     addTearDown(() => folder.delete(recursive: true));
-    store = CaptionStore(
-      directory: Directory.fromUri(folder.uri.resolve('text/')),
+    catalog = ClipRatingStore(
+      databasePath: File.fromUri(folder.uri.resolve('catalog.sqlite')).path,
     );
+    addTearDown(catalog.close);
+    store = CaptionStore(database: catalog.database);
     first = await video('A%20clip.mp4');
     second = await video('other.mp4');
   });
+
+  Future<void> setProjectStart(ClipFileKey key, int startUs) async {
+    final count = await catalog.database.use(
+      (db) => db.update(
+        'projects',
+        {'start_us': startUs},
+        where: 'path_key = ? AND size_bytes = ? AND modified_at_us = ?',
+        whereArgs: [key.pathKey, key.sizeBytes, key.modifiedAtUs],
+      ),
+    );
+    expect(count, 1);
+  }
 
   void insert(CaptionController c) => c.add(
     start: const Duration(microseconds: 1256789),
@@ -181,9 +197,8 @@ void main() {
       c.undo();
       expect(c.layers, [earlier, later, text]);
       await c.open(null);
-      final file = await store.directory!.list().single as File;
-      expect(jsonDecode(await file.readAsString())['version'], 6);
       await c.open(first);
+      expect(c.loadState, ProjectLoadState.loaded);
       expect(c.layers, [earlier, later, text]);
       expect(errors, isEmpty);
     },
@@ -325,9 +340,8 @@ void main() {
       final saved = [effect, adjusted, copy, text];
       expect(c.layers, saved);
       await c.open(null);
-      final file = await store.directory!.list().single as File;
-      expect(jsonDecode(await file.readAsString())['version'], 6);
       await c.open(first);
+      expect(c.loadState, ProjectLoadState.loaded);
       expect(c.layers, saved);
       expect(loaded, [
         {'pop'},
@@ -582,21 +596,20 @@ void main() {
     await c.flush();
   });
 
-  test('grouped and ungrouped text retain the project schema', () async {
+  test('grouped and ungrouped text survive reopening the project', () async {
     final c = controller();
     await c.open(first);
     insert(c);
     c.addPreset('Words', [c.selected!]);
     final layer = c.selected!;
     await c.open(null);
-    final file = await store.directory!.list().single as File;
-    expect(jsonDecode(await file.readAsString())['version'], 6);
     await c.open(first);
     c.select(layer.id);
     expect(c.selectedGroup, [layer]);
     c.ungroup();
-    await c.flush();
-    expect(jsonDecode(await file.readAsString())['version'], 6);
+    await c.open(null);
+    await c.open(first);
+    expect(c.layers.last, layer.copyWith(clearGroup: true));
   });
 
   test('all 19 effect kinds preserve settings without drawing their names', () {
@@ -694,10 +707,7 @@ void main() {
       final saved = [zoom, copy, heart, text];
       expect(c.layers, saved);
       await c.open(null);
-      final file = (await store.directory!.list().single) as File;
-      Future<int> version() async =>
-          jsonDecode(await file.readAsString())['version'];
-      expect(await version(), 6);
+      final key = await store.identify(first);
       await c.open(first);
       expect(c.layers, saved);
       c.select(copy.id);
@@ -709,11 +719,11 @@ void main() {
       c.remove();
       expect(c.selected, isNull);
       await c.flush();
-      expect(await version(), 6);
+      expect((await store.readProject(key))!.layers, [heart, text]);
       c.select(heart.id);
       c.remove();
       await c.flush();
-      expect(await version(), 6);
+      expect((await store.readProject(key))!.layers, [text]);
       expect(errors, isEmpty);
     },
   );
@@ -904,35 +914,26 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  test(
-    'read failure keeps the project intact and offers a local recovery path',
-    () async {
-      final c = controller();
-      await c.open(first);
-      expect(c.loadState, ProjectLoadState.newProject);
-      insert(c);
-      await c.open(null);
-      final file = await store.directory!
-          .list()
-          .where((e) => e is File)
-          .cast<File>()
-          .single;
-      final original = await file.readAsString();
-      const newer = '{"version":99,"layers":[]}';
-      await file.writeAsString(newer);
-      await c.open(first);
-      expect(c.loadState, ProjectLoadState.newer);
-      expect(c.canExportWithoutLayers, isTrue);
-      expect(c.ready, isFalse);
-      await c.flush();
-      expect(await file.readAsString(), newer);
-      await file.writeAsString(original);
-      await c.open(first);
-      expect(c.loadState, ProjectLoadState.loaded);
-      expect(c.canExportWithoutLayers, isFalse);
-      expect(c.layers.single.text, 'My caption');
-    },
-  );
+  test('a failed read blocks editing and still allows local export', () async {
+    final c = controller();
+    await c.open(first);
+    expect(c.loadState, ProjectLoadState.newProject);
+    insert(c);
+    final key = c.sourceKey!;
+    await c.open(null);
+    await setProjectStart(key, -1);
+    await c.open(first);
+    expect(c.loadState, ProjectLoadState.damaged);
+    expect(c.canExportWithoutLayers, isTrue);
+    expect(c.ready, isFalse);
+    await c.flush();
+    await expectLater(store.readProject(key), throwsFormatException);
+    await setProjectStart(key, 0);
+    await c.open(first);
+    expect(c.loadState, ProjectLoadState.loaded);
+    expect(c.canExportWithoutLayers, isFalse);
+    expect(c.layers.single.text, 'My caption');
+  });
 
   test(
     'trim, crop and layers share history, including an empty reopened edit',
@@ -1009,11 +1010,20 @@ void main() {
       expect(layers, hasLength(5));
       await c.open(null);
       final id = (await store.readProject(oldKey))!.projectId;
+      await catalog.toggleRating(await ClipRatingSource.fromVideo(first), 8);
+      final clip = catalog.annotatedClips.value.single;
       final renamed = await File(first.path)
           .rename('${folder.path}/renamed.mp4');
       final target = rotated(renamed.path);
-      final key = await store.identify(target);
-      await store.relink(oldKey, key, () async {}, video: target);
+      final source = await ClipRatingSource.fromVideo(target);
+      final key = source.fileKey;
+      await catalog.relink(
+        clip,
+        source,
+        relinkProject: (txn) => store.relink(txn, oldKey, key, video: target),
+      );
+      expect(catalog.ratings.value, {key: 8});
+      expect(await store.readProject(oldKey), isNull);
       final restored = controller();
       await restored.open(target);
       expect(restored.framing, frame);
@@ -1056,69 +1066,93 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  test(
-    'a newer project or damaged layer never gets replaced by an empty one',
-    () async {
+  final shake = Caption(
+    id: 3,
+    text: 'Shake',
+    start: seconds(1),
+    end: seconds(2),
+    effect: EffectKind.shake,
+  );
+  final invalidIntensity = shake.toJson()
+    ..remove('id')
+    ..remove('startUs')
+    ..remove('endUs')
+    ..['intensity'] = -1;
+  for (final (problem, layerId, damage) in [
+    ('overlapping time edits', 1, {'end_us': 5000000}),
+    ('duplicate layer positions', 2, {'position': 0}),
+    ('unreadable parameters', 2, {'params_json': '{'}),
+    ('mismatched layer kind', 2, {'kind': 'effect'}),
+    ('unknown layer kind', 3, {'kind': 'unknown'}),
+    ('out-of-range layer', 3, {'end_us': 999999999}),
+    ('invalid intensity', 3, {'params_json': jsonEncode(invalidIntensity)}),
+  ]) {
+    test('a project with $problem is protected from autosave', () async {
       final c = controller();
+      final key = await store.identify(first);
+      final project = CaptionProject(
+        layers: [timed(1, 3), timed(4, 6, id: 2), shake],
+      );
+      await store.writeProject(key, project);
+      final count = await catalog.database.use(
+        (db) => db.update(
+          'layers',
+          damage,
+          where: 'project_id = ? AND layer_id = ?',
+          whereArgs: [project.projectId, layerId],
+        ),
+      );
+      expect(count, 1);
       await c.open(first);
+      expect(c.loadState, ProjectLoadState.damaged);
+      expect(c.ready, isFalse);
       insert(c);
-      final layer = c.selected!.toJson();
-      final effect = c.selected!.copyWith(effect: EffectKind.shake).toJson();
-      await c.open(null);
-      final file = await store.directory!
-          .list()
-          .where((e) => e is File)
-          .cast<File>()
-          .single;
-      for (final data in [
-        {'version': 7, 'layers': []},
-        {
-          'version': 5,
-          'layers': [timed(1, 4).toJson(), timed(2, 3, id: 2).toJson()],
-        },
-        {
-          'version': 4,
-          'layers': [timed(1, 4).toJson()],
-        },
-        {
-          'version': 2,
-          'layers': [effect],
-        },
-        {
-          'version': 3,
-          'layers': [
-            {...effect, 'intensity': -1},
-          ],
-        },
-        {
-          'version': 1,
-          'layers': [layer, layer],
-        },
-        {
-          'version': 1,
-          'layers': [
-            {...layer, 'endUs': 999999999},
-          ],
-        },
-      ]) {
-        final json = jsonEncode(data);
-        await file.writeAsString(json);
-        await c.open(first);
-        expect(c.ready, isFalse);
-        expect(c.loading, isFalse);
-        insert(c);
-        await c.flush();
-        expect(await file.readAsString(), json);
-      }
-      expect(errors, hasLength(7));
+      await c.flush();
+      expect(c.dirty, isFalse);
+      final reopened = controller();
+      await reopened.open(first);
+      expect(reopened.loadState, ProjectLoadState.damaged);
+      expect(errors, hasLength(2));
       expect(errors, everyElement(isA<CaptionReadFailure>()));
+    });
+  }
+
+  test(
+    'discarding a stale edit leaves the other window’s save intact',
+    () async {
+      final firstWindow = controller();
+      await firstWindow.open(first);
+      insert(firstWindow);
+      await firstWindow.flush();
+      final key = firstWindow.sourceKey!;
+      final other = ClipRatingStore(databasePath: await catalog.database.path);
+      addTearDown(other.close);
+      final secondWindow = controller(CaptionStore(database: other.database));
+      await secondWindow.open(first);
+      firstWindow.update(
+        firstWindow.selected!.copyWith(text: 'Saved elsewhere'),
+      );
+      await firstWindow.flush();
+      insert(secondWindow);
+      await secondWindow.flush();
+      expect(secondWindow.dirty, isTrue);
+      expect(secondWindow.conflictedKeys, {key});
+      expect(secondWindow.hasRetryableWrites, isFalse);
+      expect(errors.single, isA<ProjectConflictException>());
+
+      secondWindow.discardConflicts({key});
+      await secondWindow.flush();
+      expect(secondWindow.dirty, isFalse);
+      await secondWindow.open(first, reload: true);
+      expect(secondWindow.layers.single.text, 'Saved elsewhere');
+      expect(errors, hasLength(1));
     },
   );
 
   test(
     'a slow read cannot replace another clip, and write failures retry',
     () async {
-      final delayed = _DelayedStore(store.directory!);
+      final delayed = _DelayedStore(database: catalog.database);
       final c = controller(delayed);
       final read = c.open(first);
       await delayed.entered.future;
@@ -1149,9 +1183,8 @@ void main() {
       await c.open(second);
       insert(c);
       final key = await store.identify(first);
-      final file = store.projectFile(key);
-      await file.parent.create(recursive: true);
-      await file.writeAsString('{"version":7}');
+      await store.writeProject(key, CaptionProject(layers: [sound]));
+      await setProjectStart(key, -1);
       await c.open(first);
       const frame = (
         start: Duration(microseconds: 123456),
@@ -1180,38 +1213,41 @@ void main() {
       expect(capture(), isNull);
       await File(first.path).writeAsBytes([5]);
       expect(await snapshot.verifySource(store), isFalse);
-      expect(await file.readAsString(), '{"version":7}');
+      await expectLater(store.readProject(key), throwsFormatException);
     },
   );
 
-  test('an in-flight save and a later edit finish in source order', () async {
-    final delayed = _DelayedWriteStore(store.directory!);
-    final c = controller(delayed);
-    await c.open(first);
-    insert(c);
-    final writing = c.flush();
-    await delayed.entered.future;
-    c.update(c.selected!.copyWith(text: 'Later edit'));
-    final opening = c.open(second);
-    expect(c.loading, isTrue);
-    expect(c.layers, isEmpty);
-    delayed.resume.complete();
-    await Future.wait([writing, opening]);
-    await c.open(first);
-    expect(c.layers.single.text, 'Later edit');
-    expect(
-      await store.directory!
-          .list()
-          .where((f) => f.path.endsWith('.json'))
-          .toList(),
-      hasLength(1),
-    );
-    expect(errors, isEmpty);
-  });
+  test(
+    'an in-flight autosave and a later edit finish in source order',
+    () async {
+      final delayed = _DelayedWriteStore(database: catalog.database);
+      final c = controller(delayed);
+      await c.open(first);
+      insert(c);
+      await delayed.entered.future.timeout(const Duration(seconds: 5));
+      c.update(c.selected!.copyWith(text: 'Later edit'));
+      final opening = c.open(second);
+      expect(c.loading, isTrue);
+      expect(c.layers, isEmpty);
+      delayed.resume.complete();
+      await opening;
+      await c.open(first);
+      expect(c.layers.single.text, 'Later edit');
+      expect(await store.readProject(await store.identify(second)), isNull);
+      expect(
+        await folder
+            .list(recursive: true)
+            .where((file) => file.path.endsWith('.json'))
+            .toList(),
+        isEmpty,
+      );
+      expect(errors, isEmpty);
+    },
+  );
 }
 
 class _DelayedWriteStore extends CaptionStore {
-  _DelayedWriteStore(Directory folder) : super(directory: folder);
+  _DelayedWriteStore({required super.database});
 
   final entered = Completer<void>();
   final resume = Completer<void>();
@@ -1227,7 +1263,7 @@ class _DelayedWriteStore extends CaptionStore {
 }
 
 class _DelayedStore extends CaptionStore {
-  _DelayedStore(Directory folder) : super(directory: folder);
+  _DelayedStore({required super.database});
 
   bool writable = false;
   final entered = Completer<void>();

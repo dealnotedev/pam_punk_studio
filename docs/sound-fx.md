@@ -12,7 +12,7 @@ Volume ranges from 0 to 200%. The two fades are linear. **Ducking** controls how
 
 Import MP3 or WAV files up to 16 MiB and 15 seconds each. The [library](../lib/src/editor/sounds/sound_library.dart) accepts up to 128 imports totaling five minutes. It keeps a decoded local copy under `%LOCALAPPDATA%\Pam Punk Studio\sounds`. Moving the original is safe. Reimporting the same bytes restores a missing sound. Export pauses for an unresolved audible sound inside the trim until you relink, mute or remove it.
 
-The Imported view shows both limits. **Remove from library** moves the app's own sound cache to `sounds\archive` and returns the slot and duration to the library. Projects, undo history, recovery copies and presets still resolve that sound by content ID. Back up the entire sounds folder, including the archive. Reimport the same bytes to make a sound visible again. The archive can grow beyond the visible library quota. Removing a sticker likewise preserves its local artwork.
+The Imported view shows both limits. **Remove from library** moves the app's own sound cache to `sounds\archive` and returns the slot and duration to the library. Projects, undo history and presets still resolve that sound by content ID. Back up the entire sounds folder, including the archive. Reimport the same bytes to make a sound visible again. The archive can grow beyond the visible library quota. Removing a sticker likewise preserves its local artwork.
 
 If an index or a cached sound cannot be read, built-in media remains available. Retry after restoring folder access or repairing the file. Open newer library formats in a compatible version of the editor.
 
@@ -24,7 +24,9 @@ The [Time tab](speed-and-time.md) adds 16 recipes. These combine a speed change,
 
 Choose **+ → Fun Presets** and click a tile to insert the group and preview it. Click **Undo** above the filmstrip once to remove the entire preset. To revisit a reaction, select the group on the timeline and choose **Group → Edit group**. **Group start** moves the members together. Choose a member to open its editor. **Group → Ungroup** leaves the individual layers in place.
 
-**Create preset** can save individual layers or a combination from the current project. Choose a name of up to 40 characters. The earliest selected start becomes time zero. Relative offsets, trims and individual settings are preserved. The [library](../lib/src/editor/fun/fun_library.dart) keeps custom recipes in `%LOCALAPPDATA%\Pam Punk Studio\fun\library.json`. A saved preset references local sound and sticker assets. Deleting a recipe has no effect on existing clips. Version 4 introduced sound and group metadata. Version 5 added time edits. [Version 6](../README.md#save-and-recover-an-edit) reads earlier projects. Saved recipes containing time edits use library version 2.
+**Create preset** can save individual layers or a combination from the current project. Choose a name of up to 40 characters. The earliest selected start becomes time zero. Relative offsets, trims and individual settings are preserved. The [library](../lib/src/editor/fun/fun_library.dart) keeps custom recipes in `%LOCALAPPDATA%\Pam Punk Studio\fun\library.json`. A saved preset references local sound and sticker assets. Saved recipes containing time edits use library version 2.
+
+When you insert a preset, the editor [saves its layers and group settings](../README.md#save-and-reopen-an-edit) in the SQLite catalog. Deleting the recipe leaves those layers intact.
 
 ## Playback and export
 

@@ -157,8 +157,8 @@ final class SoundLibrary {
     return next;
   }
 
-  // Archive just the app-owned PCM. Even a recovery copy outside the catalog
-  // can still resolve the original content ID without consuming an import slot.
+  // Keep the app-owned PCM available to saved projects and presets
+  // without consuming an import slot.
   Future<void> removeImport(String id) => _serial(() async {
     await _open();
     if (!_stored.hasMatch('$id.sfx') || sources[id]?.imported != true) {

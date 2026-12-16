@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -60,7 +62,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 4);
+      expect(await database.getVersion(), 5);
       final row = (await database.query('clips')).single;
       expect(row, {
         'id': isA<int>(),
@@ -253,6 +255,42 @@ void main() {
     ]);
   });
 
+  test('the catalog holds only the current edit for each source', () async {
+    final store = openStore();
+    await store.database.use((db) async {
+      final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND (name LIKE 'project%' OR name = 'layers')",
+      );
+      expect(
+        tables.map((row) => row['name']),
+        unorderedEquals(['projects', 'layers']),
+      );
+      final columns = await db.rawQuery('PRAGMA table_info(projects)');
+      expect(columns.map((row) => row['name']), isNot(contains('version')));
+    });
+  });
+
+  test('a newer catalog cannot be downgraded by the editor', () async {
+    final original = openStore();
+    await original.database.use((db) => db.setVersion(99));
+    await original.close();
+    final editor = CaptionStore(database: openStore().database);
+    const key = (pathKey: 'recording', sizeBytes: 42, modifiedAtUs: 1);
+    await expectLater(editor.readProject(key), throwsUnsupportedError);
+    await expectLater(
+      editor.writeProject(key, CaptionProject(layers: const [])),
+      throwsUnsupportedError,
+    );
+    final db = await databaseFactoryFfi.openDatabase(
+      databasePath,
+      options: OpenDatabaseOptions(readOnly: true),
+    );
+    addTearDown(db.close);
+    expect(await db.getVersion(), 99);
+    expect(await db.query('projects'), isEmpty);
+  });
+
   test(
     'upgrading a version one catalog preserves the original rated clip',
     () async {
@@ -296,7 +334,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 4);
+      expect(await upgraded.getVersion(), 5);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
@@ -307,14 +345,15 @@ void main() {
     },
   );
 
-  for (final version in [2, 3]) {
+  for (final version in [2, 3, 4]) {
     test(
-      'upgrading a version $version catalog preserves its annotations',
+      'a version $version catalog keeps annotations when opening the editor first',
       () async {
         final source = await ClipRatingSource.fromVideo(
           await createVideo('legacy.mp4'),
         );
-        final recycledAt = version == 3 ? DateTime.utc(2026, 12, 10) : null;
+        final recycledAt = version >= 3 ? DateTime.utc(2026, 12, 10) : null;
+        final createdAtUs = source.createdAt.microsecondsSinceEpoch;
         sqfliteFfiInit();
         final legacy = await databaseFactoryFfi.openDatabase(
           databasePath,
@@ -336,9 +375,14 @@ void main() {
               PRIMARY KEY (clip_id, tag_id), UNIQUE (clip_id, position)
             )
           ''');
-              if (version == 3) {
+              if (version >= 3) {
                 await db.execute(
                   'ALTER TABLE clips ADD COLUMN recycled_at_us INTEGER',
+                );
+              }
+              if (version >= 4) {
+                await db.execute(
+                  'ALTER TABLE clips ADD COLUMN created_at_us INTEGER',
                 );
               }
             },
@@ -354,6 +398,7 @@ void main() {
             'rating': 8,
             if (recycledAt != null)
               'recycled_at_us': recycledAt.microsecondsSinceEpoch,
+            if (version >= 4) 'created_at_us': createdAtUs,
             'duration_us': 26000025,
             'has_audio': 1,
             'rotation_degrees': 90,
@@ -373,6 +418,15 @@ void main() {
         }
 
         final store = openStore();
+        const layer = Caption(
+          id: 1,
+          text: 'First edit',
+          start: Duration.zero,
+          end: Duration(seconds: 1),
+        );
+        final project = CaptionProject(layers: const [layer]);
+        await CaptionStore(database: store.database)
+            .writeProject(source.fileKey, project);
         await store.ensureOpen();
         final migrated = store.annotatedClips.value.single;
         expect(migrated, (
@@ -382,17 +436,20 @@ void main() {
           rating: 8,
           tags: store.tags.value[source.fileKey]!,
           recycledAt: recycledAt,
-          createdAtUs: null,
+          createdAtUs: version >= 4 ? createdAtUs : null,
         ));
         expect(store.tags.value[source.fileKey], ['Archive']);
 
-        final createdAtUs = source.createdAt.microsecondsSinceEpoch;
         await store.backfillCreationTimes({migrated: createdAtUs});
         expect(store.annotatedClips.value.single.createdAtUs, createdAtUs);
         await store.close();
 
         final reopened = openStore();
         await reopened.ensureOpen();
+        final edit = await CaptionStore(database: reopened.database)
+            .readProject(source.fileKey);
+        expect(edit!.projectId, project.projectId);
+        expect(edit.layers, [layer]);
         final saved = reopened.annotatedClips.value.single;
         expect(saved.createdAtUs, createdAtUs);
         expect(saved.rating, migrated.rating);
@@ -486,13 +543,19 @@ void main() {
     expect((await store.readMetadata(newFile)).tags, ['Existing']);
   });
 
-  test('removing a catalog entry retains the file and reusable tags', () async {
+  test('removing a catalog entry retains the file, edits and tags', () async {
     final source = await ClipRatingSource.fromVideo(
       await createVideo('clip.mp4'),
     );
     final store = openStore();
     await store.toggleRating(source, 7);
     await store.saveTags(source, ['Archive']);
+    final projects = CaptionStore(database: store.database);
+    final edit = CaptionProject(
+      layers: const [],
+      start: const Duration(seconds: 2),
+    );
+    await projects.writeProject(source.fileKey, edit);
 
     await store.removeFromCatalog(store.annotatedClips.value.single);
     expect(store.annotatedClips.value, isEmpty);
@@ -501,6 +564,9 @@ void main() {
     final metadata = await store.readMetadata(source);
     expect(metadata.rating, isNull);
     expect(metadata.tags, isEmpty);
+    final restored = await projects.readProject(source.fileKey);
+    expect(restored!.projectId, edit.projectId);
+    expect(restored.start, edit.start);
     expect(await File(source.path).exists(), isTrue);
     expect(await store.readTagSuggestions(), [
       (name: 'Archive', usageCount: 0),

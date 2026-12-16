@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../media/video_engine.dart';
+import 'catalog_database.dart';
 import 'clip_file_key.dart';
 import 'clip_tags.dart';
 
@@ -61,20 +62,17 @@ class ClipRatingSource {
 
 /// Stores ratings, tags and the probed properties of annotated clips.
 class ClipRatingStore {
-  ClipRatingStore({this._factory, this._databasePath});
+  ClipRatingStore({DatabaseFactory? factory, String? databasePath})
+    : database = CatalogDatabase(factory: factory, databasePath: databasePath);
 
-  final DatabaseFactory? _factory;
-  final String? _databasePath;
+  final CatalogDatabase database;
   final _ratings = ValueNotifier<Map<ClipFileKey, int>>(const {});
   Map<ClipFileKey, String> _catalogClipPaths = const {};
   final _tags = ValueNotifier<Map<ClipFileKey, List<String>>>(const {});
   final _annotatedClips = ValueNotifier<List<CatalogClip>>(const []);
   final _clipsByKey = <ClipFileKey, CatalogClip>{};
-  Database? _database;
-  Future<void> _pending = Future<void>.value();
+  bool _annotationsLoaded = false;
   Future<void>? _closing;
-
-  static final _defaultFactory = _initializeFactory();
 
   /// A snapshot of the persisted ratings, keyed by file version.
   ValueListenable<Map<ClipFileKey, int>> get ratings => _ratings;
@@ -88,14 +86,9 @@ class ClipRatingStore {
   /// Rated or tagged clips, including those sent to the Recycle Bin.
   ValueListenable<List<CatalogClip>> get annotatedClips => _annotatedClips;
 
-  Future<void> get pendingWrite => _pending;
+  Future<void> get pendingWrite => database.pendingWrite;
 
   Future<void> ensureOpen() => _useDatabase((_) async {});
-
-  static DatabaseFactory _initializeFactory() {
-    sqfliteFfiInit();
-    return databaseFactoryFfi;
-  }
 
   Future<ClipCatalogMetadata> readMetadata(ClipRatingSource source) =>
       _useDatabase((db) async {
@@ -259,27 +252,32 @@ class ClipRatingStore {
   });
 
   /// Attaches this clip's annotations to a replacement file version.
-  Future<void> relink(CatalogClip clip, ClipRatingSource source) =>
-      _useDatabase((db) async {
-        final relinked = await db.transaction((txn) async {
-          final destination = await _findClip(txn, source.fileKey);
-          if (destination case {'id': final int id} when id != clip.id) {
-            if (await _readAnnotation(txn, id) != null) {
-              throw CatalogRelinkConflict(source.path);
-            }
-            await txn.delete('clips', where: 'id = ?', whereArgs: [id]);
-          }
-          final count = await txn.update(
-            'clips',
-            _videoProperties(source)..['recycled_at_us'] = null,
-            where: _clipMatch(clip),
-            whereArgs: _clipArguments(clip),
-          );
-          if (count == 0) throw StateError('The catalog entry has changed.');
-          return _readAnnotation(txn, clip.id);
-        });
-        _replaceAnnotation(clip.key, relinked);
-      });
+  /// [relinkProject] moves any edits in the same transaction as the tags.
+  Future<void> relink(
+    CatalogClip clip,
+    ClipRatingSource source, {
+    Future<void> Function(Transaction txn)? relinkProject,
+  }) => _useDatabase((db) async {
+    final relinked = await db.transaction((txn) async {
+      final destination = await _findClip(txn, source.fileKey);
+      if (destination case {'id': final int id} when id != clip.id) {
+        if (await _readAnnotation(txn, id) != null) {
+          throw CatalogRelinkConflict(source.path);
+        }
+        await txn.delete('clips', where: 'id = ?', whereArgs: [id]);
+      }
+      await relinkProject?.call(txn);
+      final count = await txn.update(
+        'clips',
+        _videoProperties(source)..['recycled_at_us'] = null,
+        where: _clipMatch(clip),
+        whereArgs: _clipArguments(clip),
+      );
+      if (count == 0) throw StateError('The catalog entry has changed.');
+      return _readAnnotation(txn, clip.id);
+    });
+    _replaceAnnotation(clip.key, relinked);
+  });
 
   /// Removes the catalog record and its tag links.
   Future<void> removeFromCatalog(CatalogClip clip) => _useDatabase((db) async {
@@ -445,130 +443,21 @@ class ClipRatingStore {
     return rows.firstOrNull;
   }
 
-  Future<T> _useDatabase<T>(Future<T> Function(Database) operation) {
-    if (_closing != null) {
-      return Future.error(StateError('The catalog is closed.'));
-    }
-    final result = _pending.then((_) async {
-      final database = _database ??= await _open();
-      return operation(database);
-    });
-    // Complete pending work in order and allow retries after a failed write.
-    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return result;
-  }
+  Future<T> _useDatabase<T>(Future<T> Function(Database) operation) =>
+      database.use((db) async {
+        if (!_annotationsLoaded) {
+          for (final clip in await _readAnnotations(db)) {
+            _clipsByKey[clip.key] = clip;
+          }
+          _publishAnnotations();
+          _annotationsLoaded = true;
+        }
+        return operation(db);
+      });
 
-  Future<void> close() => _closing ??= _pending.then((_) async {
-    try {
-      await _database?.close();
-    } finally {
-      _database = null;
-      _ratings.dispose();
-      _tags.dispose();
-      _annotatedClips.dispose();
-    }
+  Future<void> close() => _closing ??= database.close().whenComplete(() {
+    _ratings.dispose();
+    _tags.dispose();
+    _annotatedClips.dispose();
   });
-
-  Future<Database> _open() async {
-    final path = _databasePath ?? await _defaultDatabasePath();
-    final database = await (_factory ?? _defaultFactory).openDatabase(
-      path,
-      options: OpenDatabaseOptions(
-        version: 4,
-        singleInstance: false,
-        onConfigure: (db) async {
-          await db.execute('PRAGMA foreign_keys = ON');
-          await db.rawQuery('PRAGMA busy_timeout = 2000');
-        },
-        onDowngrade: (_, current, supported) => throw UnsupportedError(
-          'Catalog version $current is newer than version $supported supported by this app.',
-        ),
-        onUpgrade: (db, oldVersion, _) async {
-          if (oldVersion < 2) await _createTagsSchema(db);
-          if (oldVersion < 3) {
-            await db.execute(
-              'ALTER TABLE clips ADD COLUMN recycled_at_us INTEGER',
-            );
-          }
-          if (oldVersion < 4) {
-            await db.execute(
-              'ALTER TABLE clips ADD COLUMN created_at_us INTEGER',
-            );
-          }
-        },
-        onCreate: (db, _) async {
-          await db.execute('''
-          CREATE TABLE clips (
-            id INTEGER PRIMARY KEY,
-            path TEXT NOT NULL,
-            path_key TEXT NOT NULL,
-            size_bytes INTEGER NOT NULL,
-            modified_at_us INTEGER NOT NULL,
-            rating INTEGER CHECK (
-              rating IS NULL OR (typeof(rating) = 'integer' AND rating BETWEEN 1 AND 10)
-            ),
-            duration_us INTEGER NOT NULL,
-            display_width INTEGER,
-            display_height INTEGER,
-            coded_width INTEGER,
-            coded_height INTEGER,
-            average_fps REAL,
-            video_bitrate_bps INTEGER,
-            video_codec TEXT,
-            has_audio INTEGER NOT NULL CHECK (has_audio IN (0, 1)),
-            rotation_degrees INTEGER NOT NULL,
-            recycled_at_us INTEGER,
-            created_at_us INTEGER,
-            UNIQUE (path_key, size_bytes, modified_at_us)
-          )
-          ''');
-          await _createTagsSchema(db);
-        },
-      ),
-    );
-    try {
-      for (final clip in await _readAnnotations(database)) {
-        _clipsByKey[clip.key] = clip;
-      }
-      _publishAnnotations();
-      return database;
-    } catch (_) {
-      await database.close();
-      rethrow;
-    }
-  }
-
-  static Future<void> _createTagsSchema(Database db) async {
-    await db.execute('''
-      CREATE TABLE tags (
-        id INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        name_key TEXT NOT NULL UNIQUE
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE clip_tags (
-        clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
-        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-        position INTEGER NOT NULL,
-        PRIMARY KEY (clip_id, tag_id),
-        UNIQUE (clip_id, position)
-      )
-    ''');
-    await db.execute('CREATE INDEX clip_tags_by_tag ON clip_tags (tag_id)');
-  }
-
-  static Future<String> _defaultDatabasePath() async {
-    final localAppData = Platform.environment['LOCALAPPDATA'];
-    if (localAppData == null || localAppData.isEmpty) {
-      throw const FileSystemException(
-        'Local application data folder unavailable',
-      );
-    }
-    final folder = Directory.fromUri(
-      Directory(localAppData).absolute.uri.resolve('Pam%20Punk%20Studio/'),
-    );
-    await folder.create(recursive: true);
-    return File.fromUri(folder.uri.resolve('catalog.sqlite')).path;
-  }
 }

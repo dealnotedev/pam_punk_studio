@@ -3,19 +3,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   const ClipFileKey key = (pathKey: 'clip.mp4', sizeBytes: 4, modifiedAtUs: 7);
-  const ClipFileKey moved = (
-    pathKey: 'renamed.mp4',
-    sizeBytes: 4,
-    modifiedAtUs: 7,
-  );
   const video = VideoInfo(
     path: 'clip.mp4',
     duration: Duration(seconds: 5),
@@ -30,68 +27,32 @@ void main() {
   );
   late Directory folder;
   late CaptionStore store;
+  late ClipRatingStore catalog;
 
   setUp(() async {
     folder = await Directory.systemTemp.createTemp('pam-projects-');
     addTearDown(() => folder.delete(recursive: true));
-    store = CaptionStore(directory: folder);
-  });
-
-  test('an older editor cannot overwrite a future project', () async {
-    await store.write(key, [layer]);
-    final file = await folder.list().single as File;
-    final future = jsonEncode({'version': 99, 'layers': []});
-    await file.writeAsString(future);
-    await expectLater(store.write(key, []), throwsFormatException);
-    final newer = throwsA(isA<NewerProjectException>());
-    await expectLater(store.recover(key, video), newer);
-    await expectLater(store.startFresh(key), newer);
-    expect(await file.readAsString(), future);
+    catalog = ClipRatingStore(
+      databasePath: File.fromUri(folder.uri.resolve('catalog.sqlite')).path,
+    );
+    addTearDown(catalog.close);
+    store = CaptionStore(database: catalog.database);
   });
 
   test(
-    'unreadable JSON can be reviewed from the last complete backup',
+    'autosave uses the catalog and ignores standalone JSON projects',
     () async {
-      await store.write(key, [layer]);
-      await store.write(key, [layer.copyWith(text: 'Newer edit')]);
-      final file = store.projectFile(key);
-      await file.writeAsString('{"version":6,');
-      final preview = await store.recover(key, video);
-      expect(preview.fromBackup, isTrue);
-      expect(preview.project.layers, [layer]);
-      expect(await file.readAsString(), '{"version":6,');
-      await store.restore(key, preview);
-      expect(await store.read(key), [layer]);
-      await file.writeAsString('{"version":7,"layers":[]}');
-      await expectLater(
-        store.recover(key, video),
-        throwsA(isA<NewerProjectException>()),
+      final legacy = File.fromUri(folder.uri.resolve('old.json'));
+      await legacy.writeAsString('{"version":6}');
+      await store.writeProject(key, CaptionProject(layers: [layer]));
+      final database = File.fromUri(folder.uri.resolve('catalog.sqlite'));
+      expect(await database.exists(), isTrue);
+      expect((await store.readProject(key))!.layers, [layer]);
+      expect(await legacy.readAsString(), '{"version":6}');
+      expect(
+        await folder.list().where((f) => f.path.endsWith('.json')).length,
+        1,
       );
-    },
-  );
-
-  test('starting fresh preserves a malformed original', () async {
-    final file = store.projectFile(key);
-    await file.writeAsBytes([0xff, 0xfe, 0x61]);
-    await expectLater(store.recover(key, video), throwsFormatException);
-    await store.startFresh(key);
-    expect(await store.readProject(key), isNull);
-    final backup = await folder.list().single as File;
-    expect(await backup.readAsBytes(), [0xff, 0xfe, 0x61]);
-    await store.write(key, [layer]);
-    expect(await store.read(key), [layer]);
-    expect(await backup.readAsBytes(), [0xff, 0xfe, 0x61]);
-  });
-
-  test(
-    'starting fresh cannot discard a project fixed before confirmation',
-    () async {
-      await store.write(key, [layer]);
-      await expectLater(
-        store.startFresh(key, video: video),
-        throwsA(isA<ProjectConflictException>()),
-      );
-      expect(await store.read(key), [layer]);
     },
   );
 
@@ -104,246 +65,319 @@ void main() {
       layers: const [],
     );
     await store.writeProject(key, project);
-    final reopened = await CaptionStore(directory: folder).readProject(key);
+    final path = await catalog.database.path;
+    await catalog.close();
+    final fresh = ClipRatingStore(databasePath: path);
+    addTearDown(fresh.close);
+    store = CaptionStore(database: fresh.database);
+    final reopened = await store.readProject(key);
     expect(reopened!.layers, isEmpty);
     expect(reopened.projectId, project.projectId);
     expect(reopened.start, project.start);
     expect(reopened.end, project.end);
     expect(reopened.crop, project.crop);
     expect(
-      await store.read((pathKey: key.pathKey, sizeBytes: 4, modifiedAtUs: 77)),
-      isEmpty,
+      await store.readProject((
+        pathKey: key.pathKey,
+        sizeBytes: 4,
+        modifiedAtUs: 77,
+      )),
+      isNull,
     );
   });
 
-  test('a user-chosen recovery folder keeps separate usable copies', () async {
-    await store.write(key, [layer]);
-    final draft = CaptionProject(layers: [layer.copyWith(text: 'Draft')]);
-    final one = await store.saveCopy(key, draft, folder);
-    final two = await store.saveCopy(key, draft, folder);
-    expect(one.path, isNot(two.path));
-    for (final file in [one, two]) {
-      final copies = CaptionStore(directory: file.parent);
-      final saved = await copies.readProject(key);
-      expect(saved!.projectId, draft.projectId);
-      expect(saved.layers.single.text, 'Draft');
+  group('catalog relink', () {
+    late ClipRatingSource destination;
+    late CatalogClip original;
+
+    ClipRatingSource source(String name, {int seconds = 5}) => ClipRatingSource(
+      video: VideoInfo(
+        path: name,
+        duration: Duration(seconds: seconds),
+        hasAudio: false,
+      ),
+      sizeBytes: 4,
+      modifiedAt: DateTime.fromMicrosecondsSinceEpoch(7),
+      createdAt: DateTime.utc(2026),
+    );
+
+    setUp(() async {
+      final clip = source('clip.mp4');
+      destination = source('renamed.mp4');
+      await catalog.toggleRating(clip, 5);
+      await catalog.saveTags(clip, ['Favorite']);
+      original = catalog.annotatedClips.value.single;
+    });
+
+    Future<void> move() => catalog.relink(
+      original,
+      destination,
+      relinkProject: (txn) => store.relink(
+        txn,
+        original.key,
+        destination.fileKey,
+        video: destination.video,
+      ),
+    );
+
+    test(
+      'moves trim, layers, rating and tags in a single transaction',
+      () async {
+        final project = CaptionProject(
+          layers: [layer],
+          crop: VideoCrop.wide,
+          start: const Duration(microseconds: 111111),
+        );
+        await store.writeProject(original.key, project);
+        await move();
+        expect(await store.readProject(original.key), isNull);
+        final saved = (await store.readProject(destination.fileKey))!;
+        expect(saved.projectId, project.projectId);
+        expect(saved.start, project.start);
+        expect(saved.crop, project.crop);
+        expect(saved.layers, [layer]);
+        expect(catalog.ratings.value, {destination.fileKey: 5});
+        expect((await catalog.readMetadata(destination)).tags, ['Favorite']);
+      },
+    );
+
+    test('a stale catalog entry rolls back the project move', () async {
+      await store.writeProject(original.key, CaptionProject(layers: [layer]));
+      await catalog.markRecycled(original.key);
+      await expectLater(move(), throwsStateError);
+      expect(await store.readProject(destination.fileKey), isNull);
+      expect((await store.readProject(original.key))!.layers, [layer]);
+      expect(catalog.ratings.value, {original.key: 5});
+    });
+
+    test('refuses an incompatible replacement', () async {
+      await store.writeProject(original.key, CaptionProject(layers: [layer]));
+      destination = source('short.mp4', seconds: 1);
+      await expectLater(move(), throwsFormatException);
+      expect((await store.readProject(original.key))!.layers, [layer]);
+      expect(catalog.ratings.value, {original.key: 5});
+    });
+
+    test('protects a destination project without annotations', () async {
+      final other = layer.copyWith(text: 'Other');
+      await store.writeProject(
+        destination.fileKey,
+        CaptionProject(layers: [layer]),
+      );
+      await store.writeProject(original.key, CaptionProject(layers: [other]));
+      await expectLater(move(), throwsA(isA<ProjectConflictException>()));
+      expect((await store.readProject(destination.fileKey))!.layers, [layer]);
+      expect((await store.readProject(original.key))!.layers, [other]);
+      expect(catalog.ratings.value, {original.key: 5});
+    });
+  });
+
+  Future<void> damage(String sql) =>
+      catalog.database.use((db) => db.execute(sql));
+
+  test('time layers require common settings and store IDs and times only in columns', () async {
+    final reverse = layer.copyWith(
+      timing: const TimeEdit(kind: TimeKind.reverse),
+    );
+    await store.writeProject(key, CaptionProject(layers: [reverse]));
+    final row = await catalog.database.use(
+      (db) async => (await db.query('layers')).single,
+    );
+    expect(row['layer_id'], 1);
+    expect(row['start_us'], 1000000);
+    expect(row['end_us'], 2000000);
+    final params =
+        jsonDecode(row['params_json'] as String) as Map<String, dynamic>;
+    expect(params.keys, containsAll(['x', 'font', 'opacity', 'timing']));
+    for (final field in ['id', 'startUs', 'endUs']) {
+      expect(params.containsKey(field), isFalse, reason: field);
     }
-    expect(await store.read(key), [layer]);
+    expect((await store.readProject(key))!.layers, [reverse]);
+
+    params.remove('font');
+    await catalog.database.use(
+      (db) => db.update('layers', {'params_json': jsonEncode(params)}),
+    );
+    await expectLater(store.readProject(key), throwsFormatException);
+  });
+
+  test('a failed layer replacement rolls back all rows and framing', () async {
+    final other = layer.copyWith(id: 2, text: 'Other');
+    final project = CaptionProject(layers: [layer, other]);
+    await store.writeProject(key, project);
+    await damage('''
+      CREATE TRIGGER fail_second_layer BEFORE INSERT ON layers
+      WHEN NEW.position = 1
+        AND (SELECT count(*) FROM layers WHERE project_id = NEW.project_id) = 1
+      BEGIN SELECT RAISE(ABORT, 'write failed'); END
+    ''');
+    final edit = CaptionProject(
+      projectId: project.projectId,
+      crop: VideoCrop.square,
+      start: const Duration(milliseconds: 300),
+      layers: [
+        layer.copyWith(text: 'Edited'),
+        other,
+      ],
+    );
+    await expectLater(
+      store.writeProject(key, edit),
+      throwsA(isA<DatabaseException>()),
+    );
+    final saved = (await store.readProject(key))!;
+    expect(saved.layers, [layer, other]);
+    expect(saved.start, Duration.zero);
+    expect(saved.crop, isNull);
+    await damage('DROP TRIGGER fail_second_layer');
+    await store.writeProject(key, edit);
+    expect((await store.readProject(key))!.layers, edit.layers);
   });
 
   test(
-    'explicit recovery salvages independent records in a separate copy',
+    'replacing the layer list preserves order and only changes this project',
     () async {
-      final reverse = layer.copyWith(
-        id: 2,
-        timing: const TimeEdit(kind: TimeKind.reverse),
+      const another = (pathKey: 'other.mp4', sizeBytes: 4, modifiedAtUs: 7);
+      final second = layer.copyWith(id: 2, text: 'Second');
+      final third = layer.copyWith(id: 3, text: 'Third');
+      final original = CaptionProject(layers: [layer, second]);
+      await store.writeProject(key, original);
+      await store.writeProject(another, CaptionProject(layers: [layer]));
+      final edit = CaptionProject(
+        projectId: original.projectId,
+        layers: [third, second],
       );
-      final grouped = layer.copyWith(id: 3, groupId: 1, groupName: 'Text');
-      final original = jsonEncode({
-        'version': 5,
-        'layers': [
-          layer,
-          layer.copyWith(text: 'Duplicate ID'),
-          reverse,
-          reverse.copyWith(id: 4, bypassed: true),
-          grouped,
-          grouped.copyWith(id: 5, groupName: 'Name collision'),
-          {'invalid': true},
-          layer.copyWith(id: 6, end: const Duration(milliseconds: 5020)),
-          layer.copyWith(id: 7, end: const Duration(milliseconds: 5021)),
-          layer.copyWith(
-            id: 8,
-            start: video.duration,
-            end: const Duration(milliseconds: 5010),
-          ),
-        ],
-      });
-      final file = store.projectFile(key);
-      await file.writeAsString(original);
-      await expectLater(store.readProject(key), throwsFormatException);
-      final recovery = await store.recover(key, video);
-      expect(recovery.omitted, [2, 4, 6, 7, 9, 10]);
-      expect(recovery.adjusted, [8]);
-      expect(recovery.project.layers, [
-        reverse,
-        layer,
-        grouped,
-        layer.copyWith(id: 6, end: video.duration),
-      ]);
-      expect(
-        await CaptionStore(directory: recovery.file.parent).read(key),
-        recovery.project.layers,
-      );
-      expect(await file.readAsString(), original);
-    },
-  );
+      await store.writeProject(key, edit);
+      expect((await store.readProject(key))!.layers, [third, second]);
 
-  test(
-    'restoring verifies both files and backs up the original bytes',
-    () async {
-      final file = store.projectFile(key);
-      final damaged = jsonEncode({
-        'version': 1,
-        'layers': [layer, null],
-      });
-      await file.writeAsString(damaged);
-      final recovery = await store.recover(key, video);
-      final copy = await recovery.file.readAsBytes();
-      await recovery.file.writeAsString('{}');
-      final conflict = throwsA(isA<ProjectConflictException>());
-      await expectLater(store.restore(key, recovery), conflict);
-      expect(await file.readAsString(), damaged);
-      await recovery.file.writeAsBytes(copy);
-      await file.writeAsString('changed');
-      await expectLater(store.restore(key, recovery), conflict);
-      expect(await file.readAsString(), 'changed');
-      await file.writeAsString(damaged);
-      await store.restore(key, recovery);
-      expect(await store.read(key), [layer]);
-      final backup = await folder
-          .list()
-          .where((f) => f.path.endsWith('.bak'))
-          .single;
-      expect(await (backup as File).readAsString(), damaged);
-    },
-  );
-
-  test(
-    'recovery reports invalid framing and refuses a foreign source',
-    () async {
-      final file = store.projectFile(key);
       await store.writeProject(
         key,
         CaptionProject(
-          layers: [layer],
-          start: const Duration(seconds: 6),
-          end: const Duration(seconds: 8),
+          projectId: original.projectId,
+          layers: [],
           crop: VideoCrop.square,
         ),
       );
-      final recovery = await store.recover(key, video);
-      expect(recovery.framingReset, isTrue);
-      expect(recovery.project.layers, [layer]);
-      expect(recovery.project.start, Duration.zero);
-      expect(recovery.project.end, isNull);
-      expect(recovery.project.crop, isNull);
-      final foreign = jsonDecode(await file.readAsString());
-      foreign['source']['modifiedAtUs'] = 8;
-      await file.writeAsString(jsonEncode(foreign));
-      await expectLater(store.recover(key, video), throwsFormatException);
+      final saved = (await store.readProject(key))!;
+      expect(saved.layers, isEmpty);
+      expect(saved.crop, VideoCrop.square);
+      expect((await store.readProject(another))!.layers, [layer]);
     },
   );
 
+  test('starting fresh deletes a damaged project and its layers', () async {
+    final original = CaptionProject(layers: [layer, layer.copyWith(id: 2)]);
+    await store.writeProject(key, original);
+    await damage(
+      "UPDATE layers SET params_json = 'malformed' WHERE layer_id = 2",
+    );
+    await expectLater(store.readProject(key), throwsFormatException);
+    await store.startFresh(key, video: video);
+    expect(await store.readProject(key), isNull);
+    final dangling = await catalog.database.use(
+      (db) => db.query(
+        'layers',
+        where: 'project_id = ?',
+        whereArgs: [original.projectId],
+      ),
+    );
+    expect(dangling, isEmpty);
+
+    final fresh = CaptionProject(layers: [layer]);
+    await store.writeProject(key, fresh);
+    expect((await store.readProject(key))!.projectId, fresh.projectId);
+  });
+
+  test('starting fresh rechecks the project after confirmation', () async {
+    await store.writeProject(key, CaptionProject(layers: [layer]));
+    await damage('UPDATE projects SET start_us = -1');
+    await expectLater(store.readProject(key), throwsFormatException);
+    await damage('UPDATE projects SET start_us = 0');
+    await expectLater(
+      store.startFresh(key, video: video),
+      throwsA(isA<ProjectConflictException>()),
+    );
+    expect((await store.readProject(key))!.layers, [layer]);
+  });
+
   test(
-    'explicit relink keeps the original until the catalog commits',
+    'starting fresh can clear a saved range outside the recording',
     () async {
-      final project = CaptionProject(layers: [layer], crop: VideoCrop.wide);
-      await store.writeProject(key, project);
-      final source = await store.projectFile(key).readAsBytes();
-      var calls = 0;
-      await store.relink(key, moved, () async {
-        calls++;
-        expect(await store.projectFile(key).readAsBytes(), source);
-        expect((await store.readProject(moved))!.projectId, project.projectId);
-      });
-      expect(calls, 1);
+      await store.writeProject(key, CaptionProject(layers: [layer]));
+      await damage('UPDATE projects SET start_us = 6000000');
+      expect((await store.readProject(key))!.fits(video), isFalse);
+      await store.startFresh(key, video: video);
       expect(await store.readProject(key), isNull);
-      expect((await store.readProject(moved))!.crop, project.crop);
-      final backup = await folder
-          .list()
-          .where((f) => f.path.endsWith('.relinked.bak'))
-          .single;
-      expect(await (backup as File).readAsBytes(), source);
-      await store.relink(moved, key, () async {});
-      expect((await store.readProject(key))!.projectId, project.projectId);
     },
   );
 
-  test('an incompatible replacement cannot strand the original edit', () async {
-    await store.write(key, [layer]);
-    const short = VideoInfo(
-      path: 'renamed.mp4',
-      duration: Duration(seconds: 1),
-      hasAudio: false,
+  test('overlapping time edits make the whole project unreadable', () async {
+    final reverse = layer.copyWith(
+      timing: const TimeEdit(kind: TimeKind.reverse),
     );
-    var calls = 0;
-    await expectLater(
-      store.relink(key, moved, () async {
-        calls++;
-      }, video: short),
-      throwsFormatException,
+    final next = reverse.copyWith(
+      id: 2,
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 3),
     );
-    expect(calls, 0);
-    expect(await store.read(key), [layer]);
-    expect(await store.readProject(moved), isNull);
+    await store.writeProject(key, CaptionProject(layers: [reverse, next]));
+    await damage('UPDATE layers SET start_us = 1500000 WHERE layer_id = 2');
+    await expectLater(store.readProject(key), throwsFormatException);
   });
 
-  test('a failed catalog update rolls back only our staged binding', () async {
-    await store.write(key, [layer]);
-    final source = await store.projectFile(key).readAsBytes();
-    await expectLater(
-      store.relink(key, moved, () async => throw StateError('Catalog changed')),
-      throwsStateError,
+  test('inconsistent group names make the whole project unreadable', () async {
+    final grouped = layer.copyWith(groupId: 1, groupName: 'Intro');
+    await store.writeProject(
+      key,
+      CaptionProject(layers: [grouped, grouped.copyWith(id: 2)]),
     );
-    expect(await store.readProject(moved), isNull);
-    expect(await store.projectFile(key).readAsBytes(), source);
-    await expectLater(
-      store.relink(key, moved, () async {
-        await store.projectFile(moved).writeAsString('Concurrent change');
-        throw StateError('Catalog changed');
-      }),
-      throwsStateError,
+    await damage(
+      "UPDATE layers SET params_json = replace(params_json, 'Intro', 'Other') WHERE layer_id = 2",
     );
-    expect(await store.projectFile(moved).readAsString(), 'Concurrent change');
-    expect(await store.projectFile(key).readAsBytes(), source);
+    await expectLater(store.readProject(key), throwsFormatException);
   });
 
   test(
-    'existing destination is protected even without rating or tags',
+    'a different project cannot replace the same recording’s edits',
     () async {
-      await store.write(moved, [layer]);
-      final destination = await store.projectFile(moved).readAsBytes();
-      var calls = 0;
-      Future<void> commit() async {
-        calls++;
-      }
-
-      await store.relink(key, moved, commit);
-      expect(calls, 1);
-      await store.write(key, [layer.copyWith(text: 'Other')]);
+      final original = CaptionProject(layers: [layer]);
+      await store.writeProject(key, original);
       await expectLater(
-        store.relink(key, moved, commit),
+        store.writeProject(key, CaptionProject(layers: [])),
         throwsA(isA<ProjectConflictException>()),
       );
-      expect(calls, 1);
-      expect(await store.projectFile(moved).readAsBytes(), destination);
-      expect((await store.read(key)).single.text, 'Other');
+      final saved = (await store.readProject(key))!;
+      expect(saved.projectId, original.projectId);
+      expect(saved.layers, [layer]);
     },
   );
 
-  for (var version = 1; version <= 5; version++) {
-    test('v$version remains untouched until the first verified edit', () async {
-      final file = store.projectFile(key);
-      final original = jsonEncode({
-        'version': version,
-        'layers': [layer],
-      });
-      await file.writeAsString(original);
-      final legacy = (await store.readProject(key))!;
-      expect(legacy.start, Duration.zero);
-      expect(legacy.end, isNull);
-      expect(legacy.crop, isNull);
-      expect(legacy.layers, [layer]);
-      expect(await file.readAsString(), original);
-      await store.write(key, [layer.copyWith(text: 'Updated')]);
-      final migrated = (await store.readProject(key))!;
-      expect(migrated.projectId, legacy.projectId);
-      expect(migrated.layers.single.text, 'Updated');
-      final first = await file.readAsString();
-      expect(jsonDecode(first)['version'], 6);
-      await store.write(key, []);
-      expect(await File('${file.path}.legacy.bak').readAsString(), original);
-      expect(await File('${file.path}.bak').readAsString(), first);
-    });
-  }
+  test(
+    'a second editor cannot silently overwrite edits made after it opened',
+    () async {
+      final project = CaptionProject(layers: [layer]);
+      await store.writeProject(key, project);
+      final otherCatalog = ClipRatingStore(
+        databasePath: await catalog.database.path,
+      );
+      addTearDown(otherCatalog.close);
+      final other = CaptionStore(database: otherCatalog.database);
+      final opened = (await other.readProject(key))!;
+      final edited = layer.copyWith(text: 'First editor');
+      await store.writeProject(
+        key,
+        CaptionProject(projectId: project.projectId, layers: [edited]),
+      );
+      await expectLater(
+        other.writeProject(
+          key,
+          CaptionProject(
+            projectId: opened.projectId,
+            layers: [layer.copyWith(text: 'Second editor')],
+          ),
+        ),
+        throwsA(isA<ProjectConflictException>()),
+      );
+      expect((await other.readProject(key))!.layers, [edited]);
+    },
+  );
 }

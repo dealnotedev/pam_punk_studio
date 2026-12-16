@@ -121,15 +121,15 @@ Near the end of a selection, review the proposed earlier start to keep the whole
 
 [Watch the six-second demo](docs/images/sound-demo.mp4) with Critical Hit, Big boom and Victory. The editor exported HEVC with stereo AAC. This browser copy uses H.264 and preserves the exported audio. See [audio, preset and export details](docs/sound-fx.md).
 
-### Save and recover an edit
+### Save and reopen an edit
 
-Edits save automatically under `%LOCALAPPDATA%\Pam Punk Studio\captions`. Reopen the same recording to continue, including files opened outside the gallery. Replacing a recording creates a separate edit when its size or modification time changes. Use **Missing clips** to reconnect a moved catalog entry. Imported artwork and audio live in the adjacent `stickers` and `sounds` folders. Reimport the exact same file to reconnect missing media.
+Pam Punk Studio saves the trim, crop and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a cataloged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
 
-- If loading fails, open **Project recovery** above the timeline. Retry the read or locate the file in Explorer. For a damaged project, **Recover edits** creates a separate copy and lists skipped or shortened layers. If the JSON cannot be parsed and a previous backup exists, the editor offers that snapshot for review. **Start fresh** archives the damaged file first. Projects from newer versions stay protected.
+- If loading fails, open **Project load error** above the timeline and choose **Retry**. You can cancel and leave the saved edits untouched.
+- For a damaged project, **Start fresh** asks you to confirm **Delete saved edits**. This permanently deletes the trim, crop and layers for that recording. The original video stays intact.
 - **Export without layers** lets you confirm the current trim and crop and save a local MP4 with the original soundtrack. The export excludes time edits, added sounds and all visual layers. It leaves the project untouched and cannot post to TikTok.
-- If saving fails on close, retry, cancel closing or choose **Save copies and exit**. Each unsaved recording gets a separate `Pam-project-…` folder. To restore a copy, close the app, keep a backup of any existing file, then copy the JSON into the captions folder under its original filename.
-
-Version 6 stores a project ID, recording identity, trim, crop and layers. Versions 1–5 open at full length with the original framing. The first successful edit keeps the old file as `.json.legacy.bak`. To return to an older app version, close the app, move the v6 file to a safe location and copy that backup to its original `.json` name. Later v6 changes remain in the file you set aside. Subsequent saves keep the previous v6 snapshot in `.json.bak`.
+- If saving fails when you close the app, choose **Retry** or **Cancel** to keep editing. Unsaved edits stay in memory.
+- If another window saved the same project, closing the app lets you **Discard conflicting edits** or **Cancel**. Discarding loses your unsaved changes to the affected clips and keeps the other window’s edits. The app saves changes to unrelated clips first.
 
 <details>
 <summary>Keyboard controls</summary>
@@ -158,7 +158,16 @@ You can also drag a video into the window or choose **Open video**.
 
 The gallery lists folders with recordings, newest first, and skips the export folder. Click the video count to open a folder in File Explorer.
 
-Pam Punk Studio stores ratings and tags in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. It caches JPEG thumbnails up to 480 pixels tall in `highlights-thumbnails` beside the executable. The default thumbnail comes from the 20-second mark or near the end of a shorter recording.
+Pam Punk Studio stores ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 5. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+
+| Table | What it stores |
+| --- | --- |
+| `projects` | A stable project ID, recording path, size, modification time, trim, crop and last save time. Removing a clip from the catalog leaves its project intact. |
+| `layers` | [One row per layer](lib/src/editor/text/layer_record.dart) with its project and layer IDs, order, type, start and end in source microseconds, and settings in `params_json`. |
+
+Imported artwork and audio live in the adjacent `stickers` and `sounds` folders. Reimport the exact same file to reconnect missing media. [Saved Fun Presets](docs/sound-fx.md#fun-presets) live in `fun\library.json`.
+
+The gallery caches JPEG thumbnails up to 480 pixels tall in `highlights-thumbnails` beside the executable. The default thumbnail comes from the 20-second mark or near the end of a shorter recording.
 
 </details>
 
