@@ -728,8 +728,29 @@ void main() {
     },
   );
 
+  test('old sticker layers retain their original playback behavior', () {
+    const sticker = Caption(
+      id: 1,
+      stickerId: 'gg',
+      text: 'GG!',
+      start: Duration.zero,
+      end: Duration(seconds: 2),
+    );
+    final old = sticker.toJson()..remove('animateSticker');
+    expect(Caption.fromJson(old).animateSticker, isFalse);
+    for (final id in ['pam', 'pressf', 'file:${'a' * 64}']) {
+      final layer = Caption.fromJson({...old, 'stickerId': id});
+      expect(layer.animateSticker, isTrue, reason: id);
+    }
+    expect(Caption.fromJson(sticker.toJson()).animateSticker, isTrue);
+    expect(
+      () => Caption.fromJson({...old, 'animateSticker': 'no'}),
+      throwsFormatException,
+    );
+  });
+
   test(
-    'mixed layers keep their order, flips and source through undo and reopen',
+    'mixed layers keep their order, flips and playback through undo and reopen',
     () async {
       final loaded = <Set<String>>[];
       final c = CaptionController(
@@ -751,6 +772,7 @@ void main() {
           width: .05,
           flipX: true,
           flipY: true,
+          animateSticker: false,
           angle: -.3,
           entrance: CaptionMotion.bounce,
           exit: CaptionMotion.spin,
@@ -767,6 +789,12 @@ void main() {
       expect(copy.id, isNot(pointer.id));
       expect(copy.stickerId, pointer.stickerId);
       expect(copy.flipY, isTrue);
+      expect(copy.animateSticker, isFalse);
+      c.update(copy.copyWith(animateSticker: true));
+      expect(c.selected!.animateSticker, isTrue);
+      expect(c.layers.first.animateSticker, isFalse);
+      c.undo();
+      expect(c.selected!.animateSticker, isFalse);
       final saved = c.layers;
       expect(saved, [pointer, text, copy]);
       await c.open(second);

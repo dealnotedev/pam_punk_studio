@@ -46,9 +46,7 @@ class StickerBrowser extends StatefulWidget {
 }
 
 class _StickerBrowserState extends State<StickerBrowser> {
-  static const _pageSize = 16;
   var _shelf = _Shelf.studio;
-  var _page = 0;
   var _expanded = false;
   StickerLibrary get _library => widget.library;
 
@@ -61,33 +59,34 @@ class _StickerBrowserState extends State<StickerBrowser> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _library,
-    builder: (context, _) {
-      final l10n = context.l10n;
-      final id = widget.stickerId;
-      return ExportCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 10,
-          children: [
-            _header(context),
-            if (widget.importing)
-              Semantics(liveRegion: true, child: Text(l10n.stickerImporting))
-            else if (id != null && !_library.sources.containsKey(id))
-              Text(
-                l10n.stickerMissing,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            if (widget.selection == null || _expanded) ...[
-              if (!widget.standalone) _tabs(context),
-              _stickers(context),
-            ],
-          ],
-        ),
-      );
-    },
+    builder: (context, _) =>
+        ExportCard(child: LayoutBuilder(builder: _content)),
   );
 
-  Widget _header(BuildContext context) {
+  Widget _content(BuildContext context, BoxConstraints box) {
+    final l10n = context.l10n;
+    final id = widget.stickerId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        _header(context, box.maxWidth),
+        if (widget.importing)
+          Semantics(liveRegion: true, child: Text(l10n.stickerImporting))
+        else if (id != null && !_library.sources.containsKey(id))
+          Text(
+            l10n.stickerMissing,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (widget.selection == null || _expanded) ...[
+          if (!widget.standalone) _tabs(context),
+          _stickers(context, box.maxWidth),
+        ],
+      ],
+    );
+  }
+
+  Widget _header(BuildContext context, double width) {
     final l10n = context.l10n;
     final importButton = CustomButton(
       text: l10n.stickerImport,
@@ -120,24 +119,20 @@ class _StickerBrowserState extends State<StickerBrowser> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             ),
           );
-    return LayoutBuilder(
-      builder: (context, constraints) =>
-          constraints.maxWidth <
-              100 +
-                  MediaQuery.textScalerOf(context)
-                      .scale(widget.standalone ? 188 : 138)
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [add, importButton],
-            )
-          : Row(
-              spacing: 8,
-              children: [
-                Expanded(child: add),
-                importButton,
-              ],
-            ),
+    final scale = MediaQuery.textScalerOf(context);
+    if (width < 100 + scale.scale(widget.standalone ? 188 : 138)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [add, importButton],
+      );
+    }
+    return Row(
+      spacing: 8,
+      children: [
+        Expanded(child: add),
+        importButton,
+      ],
     );
   }
 
@@ -163,10 +158,7 @@ class _StickerBrowserState extends State<StickerBrowser> {
                 tooltip: compact ? title : null,
                 compact: compact,
                 dense: true,
-                onTap: () => setState(() {
-                  _shelf = shelf;
-                  _page = 0;
-                }),
+                onTap: () => setState(() => _shelf = shelf),
               ),
           ],
         );
@@ -174,11 +166,11 @@ class _StickerBrowserState extends State<StickerBrowser> {
     );
   }
 
-  Widget _stickers(BuildContext context) {
+  Widget _stickers(BuildContext context, double maxWidth) {
     final l10n = context.l10n;
+    final sources = _library.sources;
     final ids = switch (_shelf) {
-      _Shelf.studio =>
-        _library.sources.keys.where((id) => !id.startsWith('file:')).toList(),
+      _Shelf.studio => sources.keys.where((id) => !id.startsWith('file:')),
       _Shelf.imports => _library.imports,
       _Shelf.favorites => _library.favorites,
       _Shelf.recent => _library.recent,
@@ -190,77 +182,39 @@ class _StickerBrowserState extends State<StickerBrowser> {
         _ => l10n.stickerNoImports,
       }, style: TextStyle(color: Theme.of(context).textColorSecondary));
     }
-    final count = (ids.length / _pageSize).ceil();
-    final page = math.min(_page, count - 1);
-    final visible = ids.skip(page * _pageSize).take(_pageSize);
-    final labels = MaterialLocalizations.of(context);
     final add = widget.onSticker;
     final toggle = widget.onFavorite;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
+    final favorites = _library.favorites.toSet();
+    final removable =
+        widget.importing ||
+            widget.onRemoveImport == null ||
+            _shelf == _Shelf.studio
+        ? const <String>{}
+        : _library.imports.toSet();
+    const gap = 6.0;
+    final minimum = MediaQuery.textScalerOf(context).scale(70);
+    final columns = ((maxWidth + gap) / (minimum + gap)).floor().clamp(1, 8);
+    final width = (maxWidth - gap * (columns - 1)) / columns;
+    return Wrap(
+      spacing: gap,
+      runSpacing: gap,
       children: [
-        if (count > 1)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              RippleIcon(
-                tooltip: labels.previousPageTooltip,
-                size: 16,
-                iconWidget: const PunkIcon(PunkGlyph.arrowBack, size: 16),
-                onTap: page == 0
-                    ? null
-                    : () => setState(() => _page = page - 1),
-              ),
-              Text('${page + 1} / $count'),
-              RippleIcon(
-                tooltip: labels.nextPageTooltip,
-                size: 16,
-                iconWidget: const PunkIcon(PunkGlyph.arrowForward, size: 16),
-                onTap: page == count - 1
-                    ? null
-                    : () => setState(() => _page = page + 1),
-              ),
-            ],
+        for (final id in ids)
+          SizedBox(
+            key: ValueKey(id),
+            width: width,
+            child: _StickerTile(
+              label: _library.labelFor(id),
+              thumbnail: _library.thumbnailFor(id),
+              source: sources[id],
+              favorite: favorites.contains(id),
+              onTap: widget.importing || add == null ? null : () => add(id),
+              onFavorite: toggle == null ? null : () => toggle(id),
+              onRemove: removable.contains(id)
+                  ? () => widget.onRemoveImport!(id)
+                  : null,
+            ),
           ),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            const gap = 6.0;
-            final minimum = MediaQuery.textScalerOf(context).scale(70);
-            final columns = ((constraints.maxWidth + gap) / (minimum + gap))
-                .floor()
-                .clamp(1, 8);
-            final width =
-                (constraints.maxWidth - gap * (columns - 1)) / columns;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                for (final id in visible)
-                  SizedBox(
-                    key: ValueKey(id),
-                    width: width,
-                    child: _StickerTile(
-                      label: _library.labelFor(id),
-                      thumbnail: _library.thumbnailFor(id),
-                      source: _library.sources[id],
-                      favorite: _library.favorites.contains(id),
-                      onTap: widget.importing || add == null
-                          ? null
-                          : () => add(id),
-                      onFavorite: toggle == null ? null : () => toggle(id),
-                      onRemove:
-                          !widget.importing &&
-                              widget.onRemoveImport != null &&
-                              _library.imports.contains(id)
-                          ? () => widget.onRemoveImport!(id)
-                          : null,
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
       ],
     );
   }

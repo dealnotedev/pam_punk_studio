@@ -59,6 +59,14 @@ class _CaptionInspectorState extends State<CaptionInspector> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
+          if (widget.animated)
+            PunkSwitch(
+              label: l10n.stickerAnimate,
+              padding: EdgeInsets.zero,
+              value: _layer.animateSticker,
+              onChanged: (value) =>
+                  _controller.update(_layer.copyWith(animateSticker: value)),
+            ),
           LayoutBuilder(
             builder: (context, constraints) {
               final stacked =
@@ -398,6 +406,9 @@ class _CaptionInspectorState extends State<CaptionInspector> {
     final enabled =
         _layer.entrance != CaptionMotion.none ||
         _layer.exit != CaptionMotion.none;
+    final canPreview =
+        (widget.animated && _layer.animateSticker) ||
+        (enabled && _layer.motionMicroseconds > 0);
     final max = ((_layer.end - _layer.start).inMilliseconds ~/ 2).clamp(
       1,
       5000,
@@ -472,9 +483,7 @@ class _CaptionInspectorState extends State<CaptionInspector> {
           style: CustomButtonStyle.primary,
           text: l10n.captionPreview,
           prefixIcon: PunkGlyph.play,
-          onTap: widget.animated || enabled && _layer.motionMicroseconds > 0
-              ? widget.onPreview
-              : null,
+          onTap: canPreview ? widget.onPreview : null,
         ),
       ],
     );

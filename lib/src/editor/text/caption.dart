@@ -44,6 +44,7 @@ final class Caption {
     required this.start,
     required this.end,
     this.stickerId,
+    this.animateSticker = true,
     this.effect,
     this.timing,
     this.intensity = 1,
@@ -90,6 +91,7 @@ final class Caption {
   final int id;
   final String text;
   final String? stickerId;
+  final bool animateSticker;
   final EffectKind? effect;
   final TimeEdit? timing;
   final double intensity;
@@ -154,6 +156,10 @@ final class Caption {
   final TextAlign alignment;
 
   bool visibleAt(Duration position) => position >= start && position < end;
+
+  // Freezing the artwork leaves entrance and exit motion on the layer clock.
+  Duration stickerTimeAt(Duration position) =>
+      animateSticker ? position - start : Duration.zero;
 
   Duration selectionPosition(Duration playhead) =>
       visibleAt(playhead) ? playhead : start;
@@ -336,6 +342,7 @@ final class Caption {
     bool clearGroup = false,
     bool? flipX,
     bool? flipY,
+    bool? animateSticker,
     Duration? start,
     Duration? end,
     double? x,
@@ -361,6 +368,7 @@ final class Caption {
     id: id ?? this.id,
     text: text ?? timing?.kind.label ?? effect?.label ?? this.text,
     stickerId: stickerId,
+    animateSticker: animateSticker ?? this.animateSticker,
     effect: effect ?? this.effect,
     timing: timing ?? this.timing,
     intensity: intensity ?? this.intensity,
@@ -403,7 +411,12 @@ final class Caption {
   Map<String, dynamic> toJson() => {
     'id': id,
     'text': text,
-    if (isSticker) ...{'stickerId': stickerId, 'flipX': flipX, 'flipY': flipY},
+    if (isSticker) ...{
+      'stickerId': stickerId,
+      'animateSticker': animateSticker,
+      'flipX': flipX,
+      'flipY': flipY,
+    },
     if (effect case final kind?) ...{
       'effect': kind.name,
       'intensity': intensity,
@@ -470,6 +483,25 @@ final class Caption {
     final sticker = json.containsKey('stickerId')
         ? field<String>('stickerId')
         : null;
+    // Existing projects and custom presets used stills for these designs.
+    // Other stickers, including imported animations, already played on a loop.
+    const formerlyStatic = {
+      'gg',
+      'nope',
+      'bruh',
+      'huh',
+      'swoop',
+      'bolt',
+      'comet',
+      'laugh',
+      'panic',
+      'crown',
+      'ghost',
+      'gamepad',
+    };
+    if (sticker == null && json.containsKey('animateSticker')) {
+      invalid('animateSticker');
+    }
     final effect = json.containsKey('effect')
         ? choice('effect', EffectKind.values)
         : null;
@@ -513,6 +545,9 @@ final class Caption {
       id: field<int>('id'),
       text: text,
       stickerId: sticker,
+      animateSticker: json.containsKey('animateSticker')
+          ? field<bool>('animateSticker')
+          : !formerlyStatic.contains(sticker),
       effect: effect,
       timing: timing,
       intensity: effect == null ? 1 : number('intensity', 0, 1),
@@ -565,6 +600,7 @@ final class Caption {
   // Used to decide when the retained drawing must be recreated.
   Record get artwork => (
     stickerId,
+    animateSticker,
     text,
     width,
     font,

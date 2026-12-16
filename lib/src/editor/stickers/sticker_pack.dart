@@ -5,6 +5,10 @@ import 'sticker_source.dart';
 
 part 'comic_art.dart';
 part 'character_art.dart';
+part 'arcade_art.dart';
+part 'reaction_art.dart';
+part 'cat_art.dart';
+part 'mood_art.dart';
 
 /// IDs are stored with the project. All artwork is drawn in local coordinates.
 final List<StickerSource> stickerPack = const [
@@ -12,28 +16,40 @@ final List<StickerSource> stickerPack = const [
   _Sticker('nope', 'Nope', _nope, width: 320),
   _Sticker('bruh', 'Bruh', _bruh, width: 320),
   _Sticker('huh', 'Wait, what?', _huh),
-  _Sticker('pointer', 'Look here', _pointer, width: 320, loop: true),
+  _Sticker('pointer', 'Look here', _pointer, width: 320),
   _Sticker('swoop', 'This way', _swoop),
   _Sticker('bolt', 'High voltage', _bolt),
   _Sticker('comet', 'Shooting star', _comet, width: 320),
-  _Sticker('pam', 'Pam winks', _pam, loop: true),
+  _Sticker('pam', 'Pam winks', _pam),
   _Sticker('laugh', 'Cracking up', _laugh),
   _Sticker('panic', 'Panic mode', _panic),
-  _Sticker('heart', 'Heartbeat', _heart, loop: true),
+  _Sticker('heart', 'Heartbeat', _heart),
   _Sticker('crown', 'Champion', _crown),
-  _Sticker('alien', 'Space hopper', _alien, loop: true),
+  _Sticker('alien', 'Space hopper', _alien),
   _Sticker('ghost', 'Boo!', _ghost),
   _Sticker('gamepad', 'Player one', _gamepad, width: 320),
+  _Sticker('critical', '1 HP', _critical),
+  _Sticker('lag', 'Lag spike', _lag, width: 320),
+  _Sticker('pressf', 'Press F', _pressF),
+  _Sticker('rage', 'Rage quit', _rage),
+  _Sticker('loot', 'Epic loot', _loot),
+  _Sticker('extralife', '1UP', _extraLife),
+  _Sticker('clutch', 'Clutch!', _clutch, width: 320),
+  _Sticker('buffering', 'Buffering', _buffering),
+  _Sticker('keyboardcat', 'Key smash', _keyboardCat),
+  _Sticker('popcat', 'Pop cat', _popCat),
+  _Sticker('suscat', 'Side eye', _susCat),
+  _Sticker('vibecat', 'Vibing', _vibeCat),
+  _Sticker('dumpster', 'This is fine', _dumpster),
+  _Sticker('tea', 'Spill the tea', _tea),
+  _Sticker('popcorn', 'Popcorn', _popcorn),
+  _Sticker('meltdown', 'Meltdown', _meltdown),
 ];
 
+const _framesPerLoop = 12;
+
 class _Sticker implements StickerSource {
-  const _Sticker(
-    this.id,
-    this.label,
-    this._draw, {
-    this.width = 240,
-    this.loop = false,
-  });
+  const _Sticker(this.id, this.label, this._draw, {this.width = 240});
 
   @override
   final String id;
@@ -41,20 +57,18 @@ class _Sticker implements StickerSource {
   final String label;
   final void Function(Canvas, int) _draw;
   final double width;
-  final bool loop;
 
   @override
   double get aspectRatio => width / 240;
 
   @override
-  Duration get period => loop ? const Duration(seconds: 1) : Duration.zero;
+  Duration get period => const Duration(seconds: 1);
 
   @override
-  int frameAt(Duration elapsed) => loop
-      ? (elapsed.inMicroseconds % period.inMicroseconds) *
-            12 ~/
-            period.inMicroseconds
-      : 0;
+  int frameAt(Duration elapsed) =>
+      (elapsed.inMicroseconds % period.inMicroseconds) *
+      _framesPerLoop ~/
+      period.inMicroseconds;
 
   @override
   void paint(Canvas canvas, Size size, Duration elapsed) {
@@ -80,8 +94,24 @@ const _red = Color(0xffcc255a);
 const _gold = Color(0xffffd145);
 const _orange = Color(0xffff823b);
 
+double _phase(int frame) => frame * 2 * math.pi / _framesPerLoop;
+
 Path _poly(List<(double, double)> points) =>
     Path()..addPolygon([for (final p in points) Offset(p.$1, p.$2)], true);
+
+Path _round(
+  double left,
+  double top,
+  double width,
+  double height,
+  double radius,
+) => Path()
+  ..addRRect(
+    RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, top, width, height),
+      Radius.circular(radius),
+    ),
+  );
 
 Path _oval(double x, double y, double rx, [double? ry]) => Path()
   ..addOval(

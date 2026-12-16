@@ -105,8 +105,11 @@ List<VideoOverlay> captionOverlays({
         top: top,
         first: first,
         end: last,
-        loopFrame: sticker != null && sticker.period > Duration.zero
-            ? (frame) => sticker.frameAt(time(frame) - layer.start)
+        loopFrame:
+            layer.animateSticker &&
+                sticker != null &&
+                sticker.period > Duration.zero
+            ? (frame) => sticker.frameAt(layer.stickerTimeAt(time(frame)))
             : null,
         stillStart:
             representative != null || layer.entrance == CaptionMotion.none

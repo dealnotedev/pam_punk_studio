@@ -70,8 +70,10 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 
 ![The sticker collection, preview handles and selected interval in Pam Punk Studio](docs/images/editor-stickers.png)
 
-- Choose **+ → Stickers** and click one of the 16 original designs. Four animate in a loop. Hover over a moving sticker to preview it. Click its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
-- Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images repeat throughout the selected interval, keeping their frame delays when you seek, trim or export.
+- Choose **+ → Stickers** to browse 32 original animated designs. Hover over one to preview its loop.
+- Scroll through **Studio** to find **1 HP** for a close call, **Key smash** for a frantic play or **This is fine** when everything goes wrong. Click a sticker to add it or its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
+- Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images keep their frame delays when you seek, trim or export.
+- Turn off **Animate sticker** in the selected sticker's settings to show its first frame for the entire interval. This also works for animated GIF and WebP imports. Each copy has its own switch. **In** and **Out** motion still applies. Existing projects and saved presets keep their original playback.
 - **Remove from library** hides an imported sticker from Imported, Recent and Favorites. The editor keeps its local copy for existing projects, presets and undo. Reimport the same file to list it again.
 - Drag a sticker on the paused video, resize it from the corner or turn it with the top handle. **Position** includes horizontal and vertical flips and opacity. Use the same timing strip, layer order, motion presets and undo history as text.
 

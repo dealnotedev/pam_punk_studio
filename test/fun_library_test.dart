@@ -310,6 +310,7 @@ void main() {
         text: 'My sticker',
         stickerId: 'file:${'a' * 64}',
         flipX: true,
+        animateSticker: false,
         start: const Duration(milliseconds: 2770),
         end: const Duration(seconds: 3),
       );
@@ -352,6 +353,7 @@ void main() {
       expect(saved.layers[1].fadeOut, sound.fadeOut);
       expect(saved.layers[1].duck, sound.duck);
       expect(saved.layers.last.flipX, isTrue);
+      expect(saved.layers.last.animateSticker, isFalse);
       expect(saved.layers.clear, throwsUnsupportedError);
       expect(store.presets.clear, throwsUnsupportedError);
       final restored = create();

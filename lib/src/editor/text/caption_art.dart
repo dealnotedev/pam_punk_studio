@@ -44,7 +44,7 @@ class CaptionArt {
   int? _stickerFrame;
 
   int frameAt(Caption caption, Duration position) =>
-      source?.frameAt(position - caption.start) ?? 0;
+      source?.frameAt(caption.stickerTimeAt(position)) ?? 0;
 
   static Rect bounds(
     Caption caption,
@@ -120,7 +120,7 @@ class CaptionArt {
     if (!caption.visibleAt(position) || !caption.hasContent) return;
     final motion = caption.motionAt(position);
     if (source case final sticker?) {
-      final elapsed = position - caption.start;
+      final elapsed = caption.stickerTimeAt(position);
       final index = sticker.frameAt(elapsed);
       if (index != _stickerFrame) {
         final recorder = ui.PictureRecorder();

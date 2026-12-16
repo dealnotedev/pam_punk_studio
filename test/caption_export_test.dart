@@ -159,6 +159,46 @@ void main() {
     },
   );
 
+  test(
+    'a frozen sticker exports frame zero even inside a trimmed loop',
+    () async {
+      final source = stickerPack.firstWhere((s) => s.id == 'pam');
+      const moving = Caption(
+        id: 1,
+        stickerId: 'pam',
+        text: 'Pam',
+        start: Duration(milliseconds: 500),
+        end: _end,
+      );
+      final frozen = moving.copyWith(id: 2, animateSticker: false);
+      final overlays = captionOverlays(
+        layers: [
+          moving,
+          frozen,
+          frozen.copyWith(id: 3, exit: CaptionMotion.fade),
+        ],
+        stickers: {source.id: source},
+        start: _start,
+        end: _end,
+        plan: _plan,
+      );
+      final loop = overlays[0];
+      final still = overlays[1];
+      final fading = overlays[2];
+      expect(loop.loopFrame!(0), 6);
+      expect(loop.loopFrame!(15), 0);
+      expect(still.loopFrame, isNull);
+      expect(still.frames, [0]);
+      final first = await loop.render([15]).single;
+      final wink = await loop.render([0]).single;
+      expect(wink, isNot(first));
+      expect(await still.render(still.frames).single, first);
+      expect(fading.loopFrame, isNull);
+      expect(fading.frames.length, greaterThan(1));
+      expect(await fading.render([59]).single, isNot(first));
+    },
+  );
+
   test('only disjoint visible layers sharing an output sample conflict', () {
     List<VisualFrameAdjustment> adjustments(List<Caption> layers) =>
         visualFrameAdjustments(

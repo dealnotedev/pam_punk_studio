@@ -158,6 +158,7 @@ void main() {
     tester,
   ) async {
     await load(tester, height: 340, mode: LayerToolMode.inspect);
+    expect(find.text('Animate sticker'), findsNothing);
     expect(find.text('Add text'), findsNothing);
     expect(find.byTooltip('Text layers'), findsNothing);
     expect(findPunkGlyph(PunkGlyph.undo), findsNothing);
@@ -428,24 +429,50 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('a wide sticker palette fits a full page without scrolling', (
-    tester,
-  ) async {
-    await load(
-      tester,
-      library: _Library(),
-      mode: LayerToolMode.insert,
-      width: 664,
-      height: 300,
-    );
-    final sticker = stickerPack.take(16).last;
-    expect(find.byTooltip(stickerPack.first.label), findsNothing);
-    expect(find.text(sticker.label).hitTestable(), findsOneWidget);
-    await tester.tap(find.text(sticker.label));
+  Future<Finder> scrollToLastSticker(WidgetTester tester, String id) async {
+    expect(findPunkGlyph(PunkGlyph.arrowBack), findsNothing);
+    expect(findPunkGlyph(PunkGlyph.arrowForward), findsNothing);
+    expect(find.byType(Scrollable), findsOneWidget);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    final tile = find.byKey(ValueKey(id));
+    expect(tile.hitTestable(), findsNothing);
+    await tester.ensureVisible(tile);
     await tester.pumpAndSettle();
-    expect(controller.selected!.stickerId, sticker.id);
-    await controller.flush();
-  });
+    expect(scroll.position.pixels, greaterThan(0));
+    expect(tile.hitTestable(), findsOneWidget);
+    return tile;
+  }
+
+  testWidgets(
+    'Studio scrolls in the drawer to preview and insert the last sticker',
+    (tester) async {
+      await load(
+        tester,
+        library: _Library(),
+        mode: LayerToolMode.insert,
+        width: 664,
+        height: 300,
+      );
+      expect(find.byTooltip(stickerPack.first.label), findsNothing);
+      expect(find.text(stickerPack.first.label).hitTestable(), findsOneWidget);
+      expect(findPunkGlyph(PunkGlyph.play), findsNWidgets(stickerPack.length));
+      final last = stickerPack.last;
+      final tile = await scrollToLastSticker(tester, last.id);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(tile));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.hasRunningAnimations, isTrue);
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(controller.selected!.stickerId, last.id);
+      expect(controller.selected!.text, last.label);
+      await controller.flush();
+    },
+  );
 
   testWidgets('the sticker palette reveals timing after adding a sticker', (
     tester,
@@ -459,7 +486,7 @@ void main() {
     );
     expect(find.text('Content'), findsNothing);
     expect(find.text('Add sticker'), findsNothing);
-    final sticker = stickerPack.take(16).last;
+    final sticker = stickerPack.last;
     await tap(tester, find.text(sticker.label));
     expect(controller.selected!.stickerId, sticker.id);
     expect(find.text('Studio'), findsNothing);
@@ -496,6 +523,38 @@ void main() {
     await tap(tester, find.text(first.label));
     expect(controller.layers.length, 2);
     expect(find.text('Recent'), findsNothing);
+    await controller.flush();
+  });
+
+  testWidgets('sticker animation is independent of layer motion and undoable', (
+    tester,
+  ) async {
+    await load(tester, library: _Library(), empty: true);
+    final loop = stickerPack.firstWhere((s) => s.period > Duration.zero);
+    await tap(tester, find.text(loop.label));
+    final toggle = find.bySemanticsLabel('Animate sticker');
+    expect(tester.getSemantics(toggle), isSemantics(isToggled: true));
+    await tap(tester, find.text('Animate sticker'));
+    expect(controller.selected!.animateSticker, isTrue);
+    await tap(tester, toggle);
+    expect(controller.selected!.animateSticker, isFalse);
+
+    await tap(tester, find.text('Motion'));
+    expect(tester.getSemantics(toggle), isSemantics(isToggled: false));
+    final preview = find.text('Preview animation');
+    expect(tester.getSemantics(preview), isSemantics(isEnabled: false));
+    await tap(tester, findPunkGlyph(PunkGlyph.undo));
+    expect(tester.getSemantics(toggle), isSemantics(isToggled: true));
+    await tap(tester, preview);
+    expect(previews, 1);
+
+    await tap(tester, toggle);
+    await tap(tester, find.text('None').last);
+    await tap(tester, find.text('Fade'));
+    await tap(tester, preview);
+    expect(previews, 2);
+    expect(controller.selected!.animateSticker, isFalse);
+    expect(controller.selected!.exit, CaptionMotion.fade);
     await controller.flush();
   });
 
@@ -558,11 +617,14 @@ void main() {
         empty: true,
       );
       await tap(tester, findPunkGlyph(PunkGlyph.folderOpen));
-      expect(find.text('1 / 2'), findsOneWidget);
       expect(find.byTooltip(longName), findsOneWidget);
-      await tap(tester, findPunkGlyph(PunkGlyph.arrowForward));
-      await tap(tester, find.text('file:16'));
+      final last = library.imports.last;
+      final tile = await scrollToLastSticker(tester, last);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(controller.selected!.stickerId, last);
       expect(find.textContaining('A sticker is missing'), findsOneWidget);
+      expect(find.text('Animate sticker'), findsNothing);
       await tap(tester, find.text('Import'));
       expect(imports, 1);
       await controller.flush();

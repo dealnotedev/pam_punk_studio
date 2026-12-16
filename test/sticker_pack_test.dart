@@ -10,14 +10,15 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'sticker IDs remain unique and all drawings fit inside their artboards',
+    'every built-in sticker has a unique ID and loops inside its artboard',
     () async {
       final ids = <String>{};
       for (final sticker in stickerPack) {
         expect(sticker.id, matches(RegExp(r'^[a-z]+$')));
         expect(ids.add(sticker.id), isTrue, reason: sticker.id);
         expect(sticker.label, isNotEmpty);
-        final frames = sticker.period == Duration.zero ? 1 : 12;
+        expect(sticker.period, const Duration(seconds: 1), reason: sticker.id);
+        const frames = 12;
         final first = await _pixels(sticker, Duration.zero);
         final repeated = await _pixels(sticker, const Duration(seconds: 1));
         expect(listEquals(first, repeated), isTrue, reason: sticker.id);
@@ -53,7 +54,7 @@ void main() {
             reason: reason,
           );
         }
-        expect(moved, frames > 1, reason: sticker.id);
+        expect(moved, isTrue, reason: sticker.id);
       }
     },
   );

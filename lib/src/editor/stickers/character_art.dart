@@ -97,12 +97,20 @@ void _pam(Canvas c, int frame) {
   );
   _fill(c, _oval(-56, 21, 11, 5), _pink);
   _fill(c, _oval(51, 21, 11, 5), _pink);
-  final glow = 12 + 8 * math.sin(frame * math.pi / 6);
+  final glow = 12 + 8 * math.sin(_phase(frame));
   _spark(c, 85, -75, glow + 7, _paper);
   _spark(c, 85, -75, glow, _lime);
 }
 
 void _laugh(Canvas c, int frame) {
+  final angle = _phase(frame);
+  final rock = math.sin(angle);
+  final squeeze = .5 - .5 * math.cos(2 * angle);
+  if (frame != 0) {
+    c.translate(120, 121 - 10 * squeeze);
+    c.rotate(.14 * rock);
+    c.translate(-120, -121);
+  }
   _cut(c, _oval(120, 121, 92), _gold);
   _fill(
     c,
@@ -127,11 +135,12 @@ void _laugh(Canvas c, int frame) {
     _line(
       c,
       Path()
-        ..moveTo(58, 78)
+        ..moveTo(58, 78 + 6 * squeeze)
         ..lineTo(23, 96)
-        ..lineTo(57, 104),
+        ..lineTo(57, 104 - 4 * squeeze),
       10,
     );
+    c.translate(3 * squeeze, 13 * squeeze + 5 * sign * rock);
     final tear = Path()
       ..moveTo(71, 109)
       ..cubicTo(136, 131, 81, 189, 70, 138)
@@ -140,6 +149,11 @@ void _laugh(Canvas c, int frame) {
     _piece(c, tear, _cyan);
     _fill(c, _oval(81, 128, 4), _paper);
     c.restore();
+  }
+  if (frame != 0) {
+    c.translate(0, 120);
+    c.scale(1, 1 - .43 * squeeze);
+    c.translate(0, -120);
   }
   _piece(
     c,
@@ -170,6 +184,10 @@ void _laugh(Canvas c, int frame) {
 }
 
 void _panic(Canvas c, int frame) {
+  const glance = [6, 11, 12, 12, 9, -5, -13, -13, -12, -10, -3, 3];
+  final angle = _phase(frame);
+  final gasp = math.sin(2 * angle);
+  c.translate(5 * math.sin(5 * angle), 2 * gasp);
   final puff = Path()
     ..moveTo(29, 141)
     ..cubicTo(16, 66, 109, 25, 164, 59)
@@ -186,42 +204,22 @@ void _panic(Canvas c, int frame) {
   );
   for (final x in [79.0, 152.0]) {
     _piece(c, _oval(x, 112, 32, 35), _paper);
-    _fill(c, _oval(x + 6, 108, 6, 9), _ink);
+    _fill(c, _oval(x + glance[frame], 108 - 6 * gasp, 6, 9), _ink);
   }
-  _piece(c, _oval(120, 173, 23, 18), _ink);
-  _fill(c, _oval(120, 181, 13, 5), _coral);
-  _line(
-    c,
+  _piece(c, _oval(120, 173, 23 - 6 * gasp, 18 + 5 * gasp), _ink);
+  _fill(c, _oval(120, 181 + 5 * gasp, 13 - 4 * gasp, 5), _coral);
+  for (final alert in [
     Path()
       ..moveTo(194, 61)
-      ..lineTo(214, 35),
-    16,
-    _paper,
-  );
-  _line(
-    c,
-    Path()
-      ..moveTo(194, 61)
-      ..lineTo(214, 35),
-    8,
-    _coral,
-  );
-  _line(
-    c,
+      ..lineTo(214 + 6 * gasp, 35 - 7 * gasp),
     Path()
       ..moveTo(172, 42)
-      ..lineTo(174, 19),
-    16,
-    _paper,
-  );
-  _line(
-    c,
-    Path()
-      ..moveTo(172, 42)
-      ..lineTo(174, 19),
-    8,
-    _coral,
-  );
+      ..lineTo(174, 19 - 8 * gasp),
+  ]) {
+    _line(c, alert, 16, _paper);
+    _line(c, alert, 8, _coral);
+  }
+  c.translate(0, 17 * (1 - math.cos(angle)));
   _cut(
     c,
     Path()
@@ -266,8 +264,9 @@ void _heart(Canvas c, int frame) {
 }
 
 void _crown(Canvas c, int frame) {
-  c.translate(120, 120);
-  c.rotate(-.13);
+  final tilt = math.cos(_phase(frame));
+  c.translate(120, 115 + 5 * tilt);
+  c.rotate(-.13 * tilt);
   final body = _poly([
     (-93, -44),
     (-45, -13),
@@ -309,15 +308,32 @@ void _crown(Canvas c, int frame) {
     6,
     _paper,
   );
-  for (final x in [-89.0, 0.0, 89.0]) {
+  if (frame != 0) {
+    c.save();
+    c.clipPath(body);
+    c.translate(32.0 * (frame - 6), 0);
+    c.skew(-.4, 0);
+    _line(
+      c,
+      Path()
+        ..moveTo(0, -80)
+        ..lineTo(0, 80),
+      24,
+      const Color(0x99ffffff),
+    );
+    c.restore();
+  }
+  for (final (index, x) in const [-89.0, 0.0, 89.0].indexed) {
     final y = x == 0 ? -77.0 : -44.0;
     _line(c, _oval(x, y, 12), 16, _paper);
     _piece(c, _oval(x, y, 12), _gold);
+    final glint = 24.0 - 10 * (frame - 3 * (index + 1)).abs();
+    if (glint > 0) _spark(c, x, y, glint, _paper);
   }
 }
 
 void _alien(Canvas c, int frame) {
-  final lift = 9 * (math.cos(frame * math.pi / 6) - 1);
+  final lift = 9 * (math.cos(_phase(frame)) - 1);
   _fill(c, _oval(120, 212, 69 + lift, 9), _paper);
   _fill(c, _oval(120, 212, 61 + lift, 5), _grape);
   c.translate(0, lift);
@@ -381,14 +397,18 @@ void _alien(Canvas c, int frame) {
 }
 
 void _ghost(Canvas c, int frame) {
+  final angle = _phase(frame);
+  final wave = 12 * math.sin(angle);
+  final lift = 5 * (1 - math.cos(angle));
+  c.translate(wave * .4, -lift);
   final body = Path()
     ..moveTo(26, 179)
     ..lineTo(38, 96)
     ..cubicTo(52, -4, 196, -1, 202, 98)
-    ..quadraticBezierTo(201, 148, 219, 160)
-    ..cubicTo(212, 202, 175, 181, 168, 167)
-    ..cubicTo(159, 216, 125, 209, 108, 185)
-    ..cubicTo(83, 241, 18, 218, 26, 179);
+    ..quadraticBezierTo(201, 148, 219, 160 + wave)
+    ..cubicTo(212, 202 + wave, 175, 181, 168, 167)
+    ..cubicTo(159, 216 - wave, 125, 209 - wave, 108, 185)
+    ..cubicTo(83, 241 + wave, 18, 218, 26, 179);
   _cut(c, body, _violet);
   _fill(
     c,
@@ -396,20 +416,32 @@ void _ghost(Canvas c, int frame) {
       ..moveTo(37, 168)
       ..lineTo(46, 94)
       ..cubicTo(52, 27, 145, 4, 184, 66)
-      ..cubicTo(208, 144, 151, 144, 147, 123)
-      ..cubicTo(107, 190, 109, 126, 91, 155)
+      ..cubicTo(208, 144 + wave, 151, 144, 147, 123)
+      ..cubicTo(107, 190 - wave, 109, 126, 91, 155)
       ..quadraticBezierTo(54, 207, 37, 168),
     _paper,
   );
-  _fill(c, _oval(91, 92, 12, 21), _ink);
-  _fill(c, _oval(154, 86, 12, 21), _ink);
-  _fill(c, _oval(126, 126, 14, 18), _ink);
+  final eye = switch (frame) {
+    5 || 7 => 13.0,
+    6 => 3.0,
+    _ => 21.0,
+  };
+  _fill(c, _oval(91, 92, 12, eye), _ink);
+  _fill(c, _oval(154, 86, 12, eye), _ink);
+  _fill(c, _oval(126, 126, 14 + lift * .6, 18 + lift), _ink);
   _fill(c, _oval(72, 123, 12, 6), _pink);
   _fill(c, _oval(172, 114, 12, 6), _pink);
-  _spark(c, 68, 72, 12, _violet);
+  _spark(c, 68, 72, 12 + wave * .5, _violet);
 }
 
 void _gamepad(Canvas c, int frame) {
+  final tilt = math.sin(_phase(frame));
+  if (frame != 0) {
+    c.translate(160, 126 - 14 * tilt.abs());
+    c.rotate(.07 * tilt);
+    c.scale(1 - .03 * tilt.abs());
+    c.translate(-160, -126);
+  }
   final body = Path()
     ..moveTo(18, 169)
     ..lineTo(40, 91)
@@ -447,6 +479,8 @@ void _gamepad(Canvas c, int frame) {
     6,
     _paper,
   );
+  c.save();
+  c.translate(6 * tilt, 0);
   _piece(
     c,
     _poly([
@@ -465,13 +499,16 @@ void _gamepad(Canvas c, int frame) {
     ]),
     _paper,
   );
-  for (final (x, y, color) in [
+  c.restore();
+  for (final (index, (x, y, color)) in const [
     (223.0, 86.0, _gold),
     (249.0, 111.0, _coral),
     (223.0, 136.0, _lime),
     (197.0, 111.0, _cyan),
-  ]) {
-    _piece(c, _oval(x, y, 12), color, border: 6);
+  ].indexed) {
+    final pressed = index == frame ~/ 3 && frame % 3 != 0;
+    if (pressed) _fill(c, _oval(x, y, 17), _paper);
+    _piece(c, _oval(x, y, pressed ? 9 : 12), color, border: 6);
   }
   _line(
     c,
@@ -480,8 +517,8 @@ void _gamepad(Canvas c, int frame) {
       ..lineTo(169, 88),
     9,
   );
-  _fill(c, _oval(143, 119, 5, 7), _ink);
-  _fill(c, _oval(172, 119, 5, 7), _ink);
+  _fill(c, _oval(143 + 4 * tilt, 119, 5, 7), _ink);
+  _fill(c, _oval(172 + 4 * tilt, 119, 5, 7), _ink);
   _line(
     c,
     Path()

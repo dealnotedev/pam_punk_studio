@@ -254,6 +254,7 @@
   "effectTimingHint": "Drag the center to move the effect or either end to change when it plays. Use the arrow keys to move by one frame.",
   "effectPreviewUnavailable": "Full effects preview is unavailable on this renderer. Export still applies all effects.",
   "stickerTitle": "Stickers",
+  "stickerAnimate": "Animate sticker",
   "stickerFlipX": "Flip horizontally",
   "stickerFlipY": "Flip vertically",
   "stickerTimingStart": "Sticker start",
