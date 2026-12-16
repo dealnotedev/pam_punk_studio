@@ -1,6 +1,6 @@
 # Preview quality
 
-Open **Preview quality** beside the speed control. The menu changes the video texture during ordinary playback and all eight Speed & Time edits. A fixed setting lists the maximum number of pixels on the long edge. The button shows the resulting playback dimensions for the recording. For example, **High** limits a 3440 × 1440 recording to 1920 × 804. The choice leaves the edit, audio, timeline position and export resolution unchanged. If saving the preference fails, the player keeps the choice for this session and offers **Retry**.
+Open **Preview quality** beside the speed control. The menu changes the video texture during ordinary playback and all eight Speed & Time edits. The preset labels assume a 16:9 recording. For example, **High · 1080p** appears as **1080p** on the button and scales a 3440 × 1440 recording to 1920 × 804. The choice leaves the edit, audio, timeline position and export resolution unchanged. If saving the preference fails, the player keeps the choice for this session and offers **Retry**.
 
 | Setting | Landscape 16:9 playback | Portrait 9:16 playback |
 | --- | --- | --- |

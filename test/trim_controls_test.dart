@@ -1,11 +1,15 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/crop_controls.dart';
 import 'package:pam_punk_studio/src/editor/timeline_header.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+
+import 'punk_glyph_finder.dart';
 
 void main() {
   testWidgets('the simple timeline changes framing beside trim in one click', (
@@ -63,89 +67,63 @@ void main() {
     }
   });
 
-  testWidgets(
-    'only a second click opens repositioning and preserves the offset',
-    (tester) async {
-      final framing = CropController();
-      addTearDown(framing.dispose);
-      await tester.pumpWidget(
-        _host(
-          ListenableBuilder(
-            listenable: framing,
-            builder: (context, _) => Column(
-              children: [
-                CropControls(controller: framing, enabled: true),
-                if (framing.editing)
-                  CropAdjustmentActions(controller: framing, enabled: true),
-              ],
-            ),
-          ),
+  testWidgets('the selected ratio opens and applies repositioning in place', (
+    tester,
+  ) async {
+    final framing = CropController();
+    addTearDown(framing.dispose);
+    await tester.pumpWidget(
+      _host(
+        ListenableBuilder(
+          listenable: framing,
+          builder: (context, _) =>
+              CropControls(controller: framing, enabled: true),
         ),
-      );
-      Future<void> click(Finder target) async {
-        await tester.tap(target);
-        await tester.pumpAndSettle();
-      }
+        textScaler: const TextScaler.linear(2),
+      ),
+    );
+    Future<void> click(String label) async {
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pumpAndSettle();
+    }
 
-      final square = find.bySemanticsLabel('Square · 1:1');
-      final center = find.byTooltip('Center crop');
-      await click(square);
-      expect(center, findsNothing);
-      final hint = tester.widget<Tooltip>(
-        find.descendant(of: square, matching: find.byType(Tooltip)),
-      );
-      expect(hint.message, contains('Click again to reposition'));
-      await click(square);
-      expect(
-        find.text('Drag or use arrow keys · Enter to apply · Esc to discard'),
-        findsOneWidget,
-      );
-      final offset = VideoCrop.square.positioned(.8, .5);
+    List<Rect> icons() => [
+      for (final glyph in [
+        PunkGlyph.frameOriginal,
+        PunkGlyph.frameSquare,
+        PunkGlyph.frameWide,
+        PunkGlyph.frameVertical,
+      ])
+        tester.getRect(findPunkGlyph(glyph)),
+    ];
+
+    final initial = icons();
+    for (final (label, crop) in [
+      ('Square · 1:1', VideoCrop.square),
+      ('Landscape · 16:9', VideoCrop.wide),
+      ('Portrait · 9:16', VideoCrop.vertical),
+    ]) {
+      await click(label);
+      expect(framing.applied, crop);
+      expect(framing.editing, isFalse);
+      expect(_tooltip('$label\nClick again to reposition'), findsOneWidget);
+      await click(label);
+      expect(framing.draft.value, crop);
+      expect(icons(), initial);
+      expect(_tooltip('$label\nApply crop'), findsOneWidget);
+      final offset = crop.positioned(.8, .5);
       framing.move(offset);
-      await click(find.byTooltip('Apply crop (Enter)'));
+      await click(label);
       expect(framing.applied, offset);
-      await click(square);
+      expect(framing.editing, isFalse);
+      expect(icons(), initial);
+      await click(label);
       expect(framing.draft.value, offset);
-      await click(center);
-      expect(framing.draft.value, VideoCrop.square);
-      await click(find.byTooltip('Discard move (Esc)'));
-      expect(framing.applied, offset);
-      await click(square);
-      await click(center);
-      await click(square);
-      expect(framing.applied, VideoCrop.square);
-      expect(center, findsNothing);
-      await click(square);
-      await click(find.bySemanticsLabel('Original'));
+      await click('Original');
       expect(framing.applied, isNull);
       expect(framing.editing, isFalse);
-    },
-  );
-
-  testWidgets(
-    'the crop instructions wrap without hiding actions at large text sizes',
-    (tester) async {
-      final framing = CropController();
-      addTearDown(framing.dispose);
-      await tester.pumpWidget(
-        _host(
-          CropAdjustmentActions(controller: framing, enabled: true),
-          maxWidth: 296,
-          textScaler: const TextScaler.linear(2),
-        ),
-      );
-      expect(find.textContaining('Enter to apply'), findsOneWidget);
-      expect(
-        find.byTooltip('Discard move (Esc)').hitTestable(),
-        findsOneWidget,
-      );
-      expect(
-        find.byTooltip('Apply crop (Enter)').hitTestable(),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+    }
+  });
 
   testWidgets('crop and trim stay adjacent with narrow or enlarged controls', (
     tester,
@@ -214,6 +192,53 @@ void main() {
       }
       await tester.tap(edit);
       expect(edits, 1);
+    },
+  );
+
+  testWidgets(
+    'Edit video keeps its shape, height and arrow with or without layers',
+    (tester) async {
+      const fonts = 'packages/pam_punk_ui/assets/fonts/chakra_petch';
+      await (FontLoader(
+        Themes.fontFamily,
+      )..addFont(rootBundle.load('$fonts/ChakraPetch-Bold.ttf'))).load();
+      for (final theme in [Themes.dark, Themes.light]) {
+        double? height;
+        for (final count in [6, 0]) {
+          await tester.pumpWidget(
+            _host(
+              TimelineHeader(
+                loading: false,
+                layerCount: count,
+                onEdit: () {},
+                trimControls: const TrimControls(
+                  onSetStart: null,
+                  onSetEnd: null,
+                  onReset: null,
+                ),
+              ),
+              maxWidth: 740,
+              theme: theme,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final edit = find.text('Edit video');
+          final surface = find
+              .ancestor(of: edit, matching: find.byType(Material))
+              .first;
+          final material = tester.widget<Material>(surface);
+          expect(material.shape, isA<BeveledRectangleBorder>());
+          expect(material.color, theme.accentSubtle);
+          height ??= tester.getSize(surface).height;
+          expect(tester.getSize(surface).height, height);
+          expect(findPunkGlyph(PunkGlyph.arrowForward), findsOneWidget);
+          expect(
+            findPunkGlyph(count == 0 ? PunkGlyph.edit : PunkGlyph.layers),
+            findsOneWidget,
+          );
+          expect(find.text('0 layers'), findsNothing);
+        }
+      }
     },
   );
 
@@ -388,10 +413,12 @@ Finder _tooltip(String message) => find.byWidgetPredicate(
 
 Widget _host(
   Widget controls, {
+  ThemeData? theme,
   TextScaler textScaler = TextScaler.noScaling,
   double maxWidth = 428,
 }) {
   return MaterialApp(
+    theme: theme,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(

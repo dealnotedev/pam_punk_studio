@@ -3,8 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
-import '../app/ui/ripple_icon.dart';
-import '../app/ui/themes.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_toggle.dart';
 
@@ -44,8 +42,6 @@ class CropController extends ChangeNotifier {
   void move(VideoCrop crop) {
     if (editing) _draft.value = crop;
   }
-
-  void center() => _draft.value = _draft.value?.positioned(.5, .5);
 
   void apply() {
     if (!editing) return;
@@ -112,83 +108,6 @@ class CropControls extends StatelessWidget {
             l10n.cropPortrait,
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Only visible over the preview while moving an existing crop.
-class CropAdjustmentActions extends StatelessWidget {
-  const CropAdjustmentActions({
-    super.key,
-    required this.controller,
-    required this.enabled,
-  });
-
-  final CropController controller;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
-    return Align(
-      alignment: AlignmentDirectional.topEnd,
-      heightFactor: 1,
-      child: Material(
-        color: theme.surfacePrimary,
-        elevation: 4,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: theme.border),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            runSpacing: 4,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                child: Text(
-                  l10n.cropMoveHint,
-                  style: TextStyle(color: theme.textColorPrimary, fontSize: 12),
-                ),
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 4,
-                children: [
-                  RippleIcon(
-                    tooltip: l10n.cropCenter,
-                    iconWidget: const PunkIcon(PunkGlyph.centerFrame, size: 16),
-                    size: 16,
-                    onTap: enabled ? controller.center : null,
-                  ),
-                  RippleIcon(
-                    tooltip: l10n.cropCancel,
-                    iconWidget: const PunkIcon(PunkGlyph.close, size: 16),
-                    size: 16,
-                    onTap: enabled ? controller.cancel : null,
-                  ),
-                  RippleIcon(
-                    tooltip: l10n.cropApplyHint,
-                    iconWidget: PunkIcon(
-                      PunkGlyph.check,
-                      size: 16,
-                      color: theme.buttonTextColorPrimary,
-                    ),
-                    size: 16,
-                    background: theme.buttonColorPrimary,
-                    borderRadius: BorderRadius.circular(5),
-                    onTap: enabled ? controller.apply : null,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

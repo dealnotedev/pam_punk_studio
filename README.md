@@ -34,9 +34,9 @@ In the simple clip view, choose **Export** above the preview to open the panel o
 
 In either editor, hover over the four frame icons near the trim controls to see their names. Click **Square · 1:1**, **Landscape · 16:9** or **Portrait · 9:16** to apply that crop immediately. **Original** restores the full frame.
 
-To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. The controls over the preview let you center the frame, keep the new position with the checkmark or cancel with **×** or **Esc**.
+To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. Click the same icon again to keep the new position. Press **Esc** to cancel.
 
-Repositioning puts keyboard focus on the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. Press **Enter** to apply or **Esc** to discard the move. The preview, **Copy frame** and both Discord and TikTok exports share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
+For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
 
 ### Edit video in the current window
 
@@ -88,7 +88,7 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 
 ### Choose preview quality
 
-Open **Preview quality** next to the speed control. **Auto** adapts to the player and available resources. **Performance**, **Balanced**, **High** and **Ultra** limit the longest side of the playback image. The button shows the resulting dimensions. Choose **Original** for full resolution during playback, or pause to inspect a full-resolution frame. The setting applies to normal playback and Speed & Time and leaves export settings unchanged. If saving fails, the choice still applies for this session and you can retry. [See preview settings and Windows measurements](docs/preview-quality.md).
+Open **Preview quality** next to the speed control. **Auto** adapts to the player and available resources. **Performance**, **Balanced**, **High** and **Ultra** limit the longest side of the playback image. The button shows the selected preset, such as **1080p** for **High**. Choose **Original** for full resolution during playback, or pause to inspect a full-resolution frame. The setting applies to normal playback and Speed & Time and leaves export settings unchanged. If saving fails, the choice still applies for this session and you can retry. [See preview settings and Windows measurements](docs/preview-quality.md).
 
 ### Change video speed and time
 

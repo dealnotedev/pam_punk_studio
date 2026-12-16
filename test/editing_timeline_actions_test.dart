@@ -1,4 +1,6 @@
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerScrollEvent;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -268,6 +270,44 @@ void main() {
     );
   }
 
+  testWidgets('Add layer returns to its idle appearance after a mouse click', (
+    tester,
+  ) async {
+    await show(tester, width: 1240);
+    await tester.pumpAndSettle();
+    final add = find.bySemanticsLabel('Add layer');
+    final boundary = tester
+        .element(add)
+        .findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
+    final rect = tester.getRect(add);
+    final region = boundary.globalToLocal(rect.topLeft) & rect.size;
+    final layer = boundary.debugLayer! as OffsetLayer;
+    final idle = layer.toImageSync(region);
+    addTearDown(idle.dispose);
+
+    for (final select in [false, true]) {
+      await tester.tap(add, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      final stickers = find.text('Stickers');
+      expect(stickers, findsOneWidget);
+      if (select) {
+        await tester.tap(stickers, kind: PointerDeviceKind.mouse);
+      } else {
+        await tester.tapAt(
+          const Offset(1000, 20),
+          kind: PointerDeviceKind.mouse,
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(stickers, findsNothing);
+      expect(tester.getSemantics(add), isSemantics(isFocused: false));
+      final closed = layer.toImageSync(region);
+      addTearDown(closed.dispose);
+      await expectLater(closed, matchesReferenceImage(idle));
+    }
+    expect(tools, [EditorTool.stickers]);
+  });
+
   testWidgets('only the precise trim button opens timing controls', (
     tester,
   ) async {
@@ -467,6 +507,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tools, [EditorTool.stickers]);
       expect(find.text('Stickers'), findsNothing);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Add layer')),
+        isSemantics(isFocused: true),
+      );
     },
   );
 

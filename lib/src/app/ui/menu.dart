@@ -142,7 +142,6 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
   };
 
   final _controller = MenuController();
-  final _focus = FocusNode();
   final _states = WidgetStatesController();
 
   bool get _enabled => widget.onSelected != null && widget.items.isNotEmpty;
@@ -155,7 +154,6 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
 
   @override
   void dispose() {
-    _focus.dispose();
     _states.dispose();
     super.dispose();
   }
@@ -187,11 +185,12 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
       },
       child: Shortcuts(
         shortcuts: _activationShortcuts,
+        // Let the menu restore the previous focus. A childFocusNode would
+        // focus the trigger even when the menu was opened with the mouse.
         child: MenuAnchor(
           controller: _controller,
           onOpen: widget.onOpen,
           onClose: widget.onClose,
-          childFocusNode: _focus,
           consumeOutsideTap: true,
           crossAxisUnconstrained: false,
           clipBehavior: Clip.antiAlias,
@@ -271,7 +270,6 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
         shape: widget.triggerShape ?? _bevel(builder == null ? 5 : 0),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          focusNode: _focus,
           statesController: _states,
           hoverColor: theme.accentColor.withValues(alpha: .10),
           focusColor: theme.accentColor.withValues(alpha: .22),

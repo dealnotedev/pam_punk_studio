@@ -277,6 +277,7 @@ class _TimeSettings extends StatelessWidget {
     final theme = Theme.of(context);
     final input = layer.end - layer.start;
     final output = layer.bypassed ? input : _edit.outputDuration(input);
+    final showMute = _edit.kind != TimeKind.freezeFrame;
     return Column(
       spacing: 8,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -313,9 +314,9 @@ class _TimeSettings extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ..._controls(context),
-              if (_edit.kind != TimeKind.freezeFrame)
+              if (showMute)
                 PunkSwitch(
-                  dense: true,
+                  padding: const EdgeInsets.fromLTRB(2, 8, 2, 2),
                   label: l10n.timeMute,
                   value: _edit.muteAudio,
                   onChanged: (value) =>
@@ -325,7 +326,7 @@ class _TimeSettings extends StatelessWidget {
           ),
         ),
         PunkSwitch(
-          dense: true,
+          padding: EdgeInsets.fromLTRB(2, showMute ? 2 : 8, 2, 8),
           label: l10n.timeBypass,
           value: layer.bypassed,
           onChanged: (value) =>

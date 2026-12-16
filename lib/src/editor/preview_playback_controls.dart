@@ -97,7 +97,8 @@ class PreviewPlaybackControls extends StatefulWidget {
   const PreviewPlaybackControls({
     super.key,
     required this.playing,
-    this.showCenterButton = true,
+    required this.layerEditor,
+    required this.hasLayers,
     required this.onTogglePlayback,
     required this.iconSize,
     required this.padding,
@@ -107,7 +108,8 @@ class PreviewPlaybackControls extends StatefulWidget {
   });
 
   final bool playing;
-  final bool showCenterButton;
+  final bool layerEditor;
+  final bool hasLayers;
   final VoidCallback? onTogglePlayback;
   final double iconSize;
   final double padding;
@@ -127,14 +129,25 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
   Timer? _hideTimer;
   bool _mouseOverPreview = false;
   bool _buttonTimedOut = false;
+  bool _focused = false;
   // Keep the current icon while it fades out.
   bool _buttonShowsPause = false;
 
   @override
+  void initState() {
+    super.initState();
+    _restartHideTimer();
+  }
+
+  @override
   void didUpdateWidget(covariant PreviewPlaybackControls oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.playing == widget.playing) return;
-    _buttonShowsPause = widget.playing && _mouseOverPreview;
+    if (oldWidget.playing == widget.playing &&
+        oldWidget.layerEditor == widget.layerEditor) {
+      return;
+    }
+    if (oldWidget.layerEditor != widget.layerEditor) _focused = false;
+    _buttonShowsPause = widget.playing && (_mouseOverPreview || _focused);
     _buttonTimedOut = false;
     _restartHideTimer();
   }
@@ -147,7 +160,8 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
 
   void _restartHideTimer() {
     _hideTimer?.cancel();
-    if (!widget.playing || !_mouseOverPreview) return;
+    if (widget.playing && !_mouseOverPreview) return;
+    if (!widget.playing && widget.layerEditor) return;
     _hideTimer = Timer(
       _hideDelay,
       () => setState(() => _buttonTimedOut = true),
@@ -162,7 +176,8 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final showButton = !widget.playing || _mouseOverPreview && !_buttonTimedOut;
+    final showButton =
+        _focused || !_buttonTimedOut && (!widget.playing || _mouseOverPreview);
     final playbackButton = RippleIcon(
       size: widget.iconSize,
       padding: widget.padding,
@@ -174,9 +189,21 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
         _buttonShowsPause ? PunkGlyph.pause : PunkGlyph.play,
         color: widget.foreground,
         size: widget.iconSize,
-        semanticLabel: _buttonShowsPause
+        semanticLabel: widget.playing
             ? l10n.pausePlaybackShortcut
             : l10n.playSegmentShortcut,
+      ),
+    );
+    final button = IgnorePointer(
+      ignoring: !showButton,
+      child: AnimatedOpacity(
+        opacity: showButton ? 1 : 0,
+        alwaysIncludeSemantics: true,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : _fadeDuration,
+        curve: Curves.easeInOut,
+        child: playbackButton,
       ),
     );
     return MouseRegion(
@@ -196,25 +223,29 @@ class _PreviewPlaybackControlsState extends State<PreviewPlaybackControls> {
         fit: StackFit.expand,
         children: [
           widget.child,
-          if (widget.showCenterButton)
+          if (!widget.layerEditor || !widget.hasLayers)
             Center(
-              child: IgnorePointer(
-                ignoring: !showButton,
-                child: ExcludeFocus(
-                  excluding: !showButton,
-                  child: ExcludeSemantics(
-                    excluding: !showButton,
-                    child: AnimatedOpacity(
-                      opacity: showButton ? 1 : 0,
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : _fadeDuration,
-                      curve: Curves.easeInOut,
-                      child: playbackButton,
+              child: widget.layerEditor
+                  ? ExcludeFocus(
+                      excluding: !showButton,
+                      child: ExcludeSemantics(
+                        excluding: !showButton,
+                        child: button,
+                      ),
+                    )
+                  : Focus(
+                      canRequestFocus: false,
+                      onFocusChange: (focused) => setState(() {
+                        _focused = focused;
+                        if (focused) _buttonShowsPause = widget.playing;
+                      }),
+                      // The small editor has no other playback button.
+                      // IgnorePointer drops the tap action while faded.
+                      child: Semantics(
+                        onTap: showButton ? null : widget.onTogglePlayback,
+                        child: button,
+                      ),
                     ),
-                  ),
-                ),
-              ),
             ),
         ],
       ),

@@ -2675,19 +2675,8 @@ class _ClipEditorState extends State<ClipEditor> {
                         source: size,
                         crop: draft,
                         onChanged: _framing.move,
-                        onApply: _canEdit ? _framing.apply : null,
-                        onCancel: _canEdit ? _framing.cancel : null,
                         label: l10n.cropFrame,
                       ),
-              ),
-              PositionedDirectional(
-                top: 8,
-                start: 8,
-                end: 8,
-                child: CropAdjustmentActions(
-                  controller: _framing,
-                  enabled: _canEdit,
-                ),
               ),
             ],
           );
@@ -2802,23 +2791,25 @@ class _ClipEditorState extends State<ClipEditor> {
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      RippleIcon(
-                        size: 16,
-                        padding: 6,
-                        borderRadius: BorderRadius.circular(6),
-                        background: overlay,
-                        hoverColor: foreground.withValues(alpha: .16),
-                        tooltip: playing
-                            ? l10n.pausePlaybackShortcut
-                            : l10n.playSegmentShortcut,
-                        onTap: _canEdit ? _togglePlayback : null,
-                        iconWidget: PunkIcon(
-                          playing ? PunkGlyph.pause : PunkGlyph.play,
+                      if (_editing) ...[
+                        RippleIcon(
                           size: 16,
-                          color: foreground,
+                          padding: 6,
+                          borderRadius: BorderRadius.circular(6),
+                          background: overlay,
+                          hoverColor: foreground.withValues(alpha: .16),
+                          tooltip: playing
+                              ? l10n.pausePlaybackShortcut
+                              : l10n.playSegmentShortcut,
+                          onTap: _canEdit ? _togglePlayback : null,
+                          iconWidget: PunkIcon(
+                            playing ? PunkGlyph.pause : PunkGlyph.play,
+                            size: 16,
+                            color: foreground,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
+                        const SizedBox(width: 6),
+                      ],
                       PreviewVolumeControl(
                         value: volume,
                         onChanged: _canEdit ? _changePreviewVolume : null,
@@ -2857,7 +2848,8 @@ class _ClipEditorState extends State<ClipEditor> {
           initialData: _isPlaying,
           builder: (context, snapshot) => PreviewPlaybackControls(
             playing: snapshot.data ?? false,
-            showCenterButton: _visibleLayers.isEmpty,
+            layerEditor: _editing,
+            hasLayers: _visibleLayers.isNotEmpty,
             onTogglePlayback: _canEdit ? _togglePlayback : null,
             iconSize: playbackIconSize,
             padding: playbackPadding,

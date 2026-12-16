@@ -183,6 +183,142 @@ void main() {
     await mouse.removePointer();
   });
 
+  testWidgets(
+    'Simple editor hides Play after two seconds until the pointer moves',
+    (tester) async {
+      var videoTaps = 0;
+      await _mountPreview(
+        tester,
+        playing: false,
+        layerEditor: false,
+        onVideoTap: () => videoTaps++,
+      );
+      final play = findPunkGlyph(PunkGlyph.play);
+      expect(play, findsOneWidget);
+      expect(tester.getCenter(play), tester.getCenter(find.byKey(_surfaceKey)));
+      expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
+      expect(find.byType(Tooltip), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 1999));
+      expect(_buttonOpacity(tester), 1);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(play.hitTestable(), findsNothing);
+      await tester.pump(_fade);
+      expect(_buttonOpacity(tester), 0);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final surface = find.byKey(_surfaceKey);
+      final inside = tester.getTopLeft(surface) + const Offset(20, 20);
+      await mouse.addPointer(location: inside);
+      await tester.pump();
+      await tester.pump(_fade);
+      expect(_buttonOpacity(tester), 1);
+
+      await tester.pump(const Duration(milliseconds: 850));
+      await mouse.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(seconds: 1));
+      expect(_buttonOpacity(tester), 1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(_halfFade);
+      expect(_buttonOpacity(tester), allOf(greaterThan(0), lessThan(1)));
+
+      await tester.tapAt(tester.getCenter(surface));
+      await tester.pump();
+      expect(videoTaps, 1);
+      final pause = findPunkGlyph(PunkGlyph.pause);
+      expect(pause, findsOneWidget);
+      await tester.tapAt(inside);
+      await tester.pump();
+      expect(play, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(_fade);
+      expect(_buttonOpacity(tester), 0);
+
+      await mouse.moveBy(const Offset(10, 0));
+      await tester.pump();
+      await tester.pump(_fade);
+      expect(_buttonOpacity(tester), 1);
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Mouse clicks in the simple editor do not pin the button on screen',
+    (tester) async {
+      await _mountPreview(tester, playing: false, layerEditor: false);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final center = tester.getCenter(find.byKey(_surfaceKey));
+      await mouse.addPointer(location: center);
+      await tester.pump();
+      for (final icon in [PunkGlyph.pause, PunkGlyph.play]) {
+        await mouse.down(center);
+        await mouse.up();
+        await tester.pump();
+        expect(findPunkGlyph(icon).hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(_fade);
+        expect(_buttonOpacity(tester), 0);
+        await mouse.moveBy(const Offset(1, 0));
+        await tester.pumpAndSettle();
+      }
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Tab reveals the simple editor control after it fades over saved layers',
+    (tester) async {
+      await _mountPreview(
+        tester,
+        playing: false,
+        layerEditor: false,
+        hasLayers: true,
+      );
+      final play = findPunkGlyph(PunkGlyph.play);
+      expect(tester.getCenter(play), tester.getCenter(find.byKey(_surfaceKey)));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(_fade);
+      expect(play.hitTestable(), findsNothing);
+      final label = find.bySemanticsLabel('Play selection (Space)');
+      expect(find.semantics.byLabel('Play selection (Space)'), findsOneWidget);
+      expect(
+        tester.getSemantics(label),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(play.hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(findPunkGlyph(PunkGlyph.pause).hitTestable(), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'The layer editor keeps the center clear with layers, even after switching modes',
+    (tester) async {
+      await _mountPreview(
+        tester,
+        playing: false,
+        layerEditor: false,
+        hasLayers: true,
+      );
+      final play = findPunkGlyph(PunkGlyph.play);
+      expect(play.hitTestable(), findsOneWidget);
+      await _mountPreview(tester, playing: false, hasLayers: true);
+      expect(play, findsNothing);
+      await _mountPreview(tester, playing: false);
+      await tester.pump(const Duration(seconds: 3));
+      expect(play.hitTestable(), findsOneWidget);
+      await _mountPreview(tester, playing: false, layerEditor: false);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(_fade);
+      expect(play.hitTestable(), findsNothing);
+    },
+  );
+
   testWidgets('Play remains reachable by keyboard and pointer while paused', (
     tester,
   ) async {
@@ -236,6 +372,7 @@ void main() {
     await _mountPreview(
       tester,
       playing: false,
+      layerEditor: false,
       onCopyFrame: () => copiedFrames++,
     );
 
@@ -243,7 +380,7 @@ void main() {
     final surface = find.byKey(_surfaceKey);
     await tester.pump(const Duration(seconds: 2));
     await tester.pump(_fade);
-    expect(_buttonOpacity(tester), 1);
+    expect(_buttonOpacity(tester), 0);
     expect(copy.hitTestable(), findsOneWidget);
 
     await tester.tap(copy);
@@ -263,6 +400,7 @@ void main() {
     await tester.tapAt(tester.getCenter(surface));
     await tester.pump();
     expect(copy.hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
 
@@ -277,6 +415,8 @@ double _buttonOpacity(WidgetTester tester) {
 Future<void> _mountPreview(
   WidgetTester tester, {
   required bool playing,
+  bool layerEditor = true,
+  bool hasLayers = false,
   VoidCallback? onVideoTap,
   VoidCallback? onCopyFrame,
   Widget? overlay,
@@ -303,6 +443,8 @@ Future<void> _mountPreview(
                 },
                 child: PreviewPlaybackControls(
                   playing: value,
+                  layerEditor: layerEditor,
+                  hasLayers: hasLayers,
                   onTogglePlayback: togglePlayback,
                   iconSize: 26,
                   padding: 12,

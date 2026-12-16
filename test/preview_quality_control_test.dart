@@ -32,26 +32,26 @@ void main() {
     expect(find.text('Preview quality'), findsOneWidget);
     expect(find.byType(MenuItemButton), findsNWidgets(6));
     for (final option in [
-      'Performance · 960 px max long edge',
-      'Balanced · 1280 px max long edge',
-      'High · 1920 px max long edge',
-      'Ultra · 2560 px max long edge',
+      'Performance · 540p',
+      'Balanced · 720p',
+      'High · 1080p',
+      'Ultra · 1440p',
       'Original',
     ]) {
       expect(find.text(option).hitTestable(), findsOneWidget);
     }
-    await tester.tap(find.text('High · 1920 px max long edge'));
+    await tester.tap(find.text('High · 1080p'));
     await tester.pumpAndSettle();
     expect(changes, [PreviewQuality.high]);
     await tester.pumpWidget(
       _app(onChanged: changes.add, quality: changes.single),
     );
-    expect(find.text('1920 px max'), findsOneWidget);
+    expect(find.text('1080p'), findsOneWidget);
     expect(find.text('Auto 1080p'), findsNothing);
   });
 
   testWidgets(
-    'fixed playback sizes respect the recording shape and original pixels',
+    'short preset labels keep actual playback dimensions accessible',
     (tester) async {
       for (final (source, expected) in [
         ((width: 3440, height: 1440), '1920 × 804'),
@@ -61,12 +61,12 @@ void main() {
         await tester.pumpWidget(
           _app(quality: PreviewQuality.high, source: source, onChanged: (_) {}),
         );
-        expect(find.text(expected), findsOneWidget);
+        expect(find.text('1080p'), findsOneWidget);
         expect(
-          tester.getSemantics(find.text(expected)),
+          tester.getSemantics(find.text('1080p')),
           isSemantics(
             label: 'Preview quality',
-            value: 'High · 1920 px max long edge · $expected',
+            value: 'High · 1080p · $expected',
             isButton: true,
           ),
         );

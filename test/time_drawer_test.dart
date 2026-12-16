@@ -178,10 +178,16 @@ void main() {
         expect(layer.end - layer.start, kind.duration);
         expect(find.text('Time edit start'), findsOneWidget);
         expect(find.text('Time edit end'), findsOneWidget);
-        expect(
-          find.text('Mute source audio'),
-          kind == TimeKind.freezeFrame ? findsNothing : findsOneWidget,
-        );
+        final mute = find.bySemanticsLabel('Mute source audio');
+        final bypass = find.bySemanticsLabel('Bypass time edit');
+        expect(bypass, findsOneWidget);
+        if (kind == TimeKind.freezeFrame) {
+          expect(mute, findsNothing);
+        } else {
+          final gap =
+              tester.getTopLeft(bypass).dy - tester.getBottomLeft(mute).dy;
+          expect(gap, 12, reason: kind.name);
+        }
         expect(findPunkGlyph(PunkGlyph.layerUp), findsNothing);
         await tap(tester, findPunkGlyph(PunkGlyph.delete));
         expect(controller.layers, isEmpty);

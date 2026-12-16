@@ -57,6 +57,7 @@ class PunkSwitch extends _PunkToggle {
     required super.value,
     required super.onChanged,
     super.dense,
+    super.padding,
   }) : super(isSwitch: true);
 
   @override
@@ -130,6 +131,7 @@ sealed class _PunkToggle extends StatelessWidget {
     required this.onChanged,
     required this.isSwitch,
     this.dense = false,
+    this.padding,
     this.iconOnly = false,
   });
 
@@ -138,6 +140,7 @@ sealed class _PunkToggle extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   final bool isSwitch;
   final bool dense;
+  final EdgeInsetsGeometry? padding;
   final bool iconOnly;
 
   Widget _indicator(ThemeData theme, Duration duration);
@@ -195,7 +198,9 @@ sealed class _PunkToggle extends StatelessWidget {
     return Opacity(
       opacity: change == null ? .55 : 1,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 2, vertical: dense ? 8 : 12),
+        padding:
+            padding ??
+            EdgeInsets.symmetric(horizontal: 2, vertical: dense ? 8 : 12),
         child: Row(
           spacing: 11,
           children: [

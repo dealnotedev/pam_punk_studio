@@ -50,10 +50,7 @@ class PreviewQualityControl extends StatelessWidget {
     final label = switch (quality) {
       PreviewQuality.auto => compact ? l10n.previewQualityAuto : automatic,
       PreviewQuality.original => l10n.previewQualityOriginal,
-      _ =>
-        size == null
-            ? l10n.previewQualityEdge(edge!)
-            : l10n.previewQualitySize(size.width, size.height),
+      _ => l10n.previewQualityHeight(edge! * 9 ~/ 16),
     };
     final height = PreviewSpeedControl.heightFor(
       MediaQuery.textScalerOf(context),
@@ -68,13 +65,7 @@ class PreviewQualityControl extends StatelessWidget {
       onSelected: onChanged,
       items: [
         for (final entry in labels.entries)
-          PunkMenuItem(
-            value: entry.key,
-            label: switch (entry.key.longEdge) {
-              final limit? => l10n.previewQualityLimit(entry.value, limit),
-              null => entry.value,
-            },
-          ),
+          PunkMenuItem(value: entry.key, label: entry.value),
       ],
       triggerShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
@@ -83,7 +74,9 @@ class PreviewQualityControl extends StatelessWidget {
       triggerBuilder: (context, selected, open, _) => Semantics(
         excludeSemantics: true,
         label: l10n.previewQuality,
-        value: size == null ? selected?.label : '${selected?.label} · $label',
+        value: size == null
+            ? selected?.label
+            : '${selected?.label} · ${l10n.previewQualitySize(size.width, size.height)}',
         child: Ink(
           height: height,
           color: open ? foreground.withValues(alpha: .24) : null,

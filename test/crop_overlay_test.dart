@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
-import 'package:pam_punk_studio/src/editor/crop_controls.dart';
 import 'package:pam_punk_studio/src/editor/crop_overlay.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 
@@ -41,69 +40,23 @@ void main() {
     );
   }
 
-  testWidgets(
-    'repositioning takes focus and Enter or Escape resolves the draft',
-    (tester) async {
-      final framing = CropController()..select(VideoCrop.square);
-      final trigger = FocusNode();
-      addTearDown(framing.dispose);
-      addTearDown(trigger.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: Themes.dark,
-          home: Scaffold(
-            body: Column(
-              children: [
-                TextButton(
-                  autofocus: true,
-                  focusNode: trigger,
-                  onPressed: () => framing.select(VideoCrop.square),
-                  child: const Text('Reposition'),
-                ),
-                Expanded(
-                  child: ValueListenableBuilder(
-                    valueListenable: framing.draft,
-                    builder: (context, draft, _) => draft == null
-                        ? const SizedBox.shrink()
-                        : CropOverlay(
-                            source: landscape,
-                            crop: draft,
-                            onChanged: framing.move,
-                            onApply: framing.apply,
-                            onCancel: framing.cancel,
-                            label: 'Crop frame',
-                          ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      Future<void> press(LogicalKeyboardKey key) async {
-        await tester.sendKeyEvent(key);
-        await tester.pumpAndSettle();
-      }
-
-      expect(trigger.hasFocus, isTrue);
-      await press(LogicalKeyboardKey.enter);
-      expect(tester.getSemantics(frame), isSemantics(isFocused: true));
-      await press(LogicalKeyboardKey.arrowRight);
-      expect(framing.draft.value!.origin(landscape).x, 351);
-      await press(LogicalKeyboardKey.enter);
-      expect(framing.applied!.origin(landscape).x, 351);
-      expect(frame, findsNothing);
-      expect(trigger.hasFocus, isTrue);
-      await press(LogicalKeyboardKey.enter);
-      await press(LogicalKeyboardKey.arrowLeft);
-      expect(framing.draft.value!.origin(landscape).x, 350);
-      await press(LogicalKeyboardKey.escape);
-      expect(framing.applied!.origin(landscape).x, 351);
-      expect(frame, findsNothing);
-      expect(trigger.hasFocus, isTrue);
-    },
-  );
+  testWidgets('the contrast frame appears without taking keyboard focus', (
+    tester,
+  ) async {
+    await show(tester);
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(frame), isSemantics(isFocused: false));
+    expect(
+      find.byType(CropOverlay),
+      paints
+        ..rect(color: Themes.dark.buttonColorPrimary)
+        ..rect(color: Colors.black)
+        ..rect(color: Colors.white),
+    );
+    await tester.tap(frame);
+    await tester.pump();
+    expect(tester.getSemantics(frame), isSemantics(isFocused: true));
+  });
 
   testWidgets('the crop moves with the pointer inside the fitted video', (
     tester,

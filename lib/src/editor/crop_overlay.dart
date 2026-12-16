@@ -16,33 +16,20 @@ class CropOverlay extends StatefulWidget {
     required this.crop,
     required this.onChanged,
     required this.label,
-    this.onApply,
-    this.onCancel,
   });
 
   final ({int width, int height}) source;
   final VideoCrop crop;
   final ValueChanged<VideoCrop> onChanged;
   final String label;
-  final VoidCallback? onApply;
-  final VoidCallback? onCancel;
 
   @override
   State<CropOverlay> createState() => _CropOverlayState();
 }
 
 class _CropOverlayState extends State<CropOverlay> {
-  // The format button already owns focus when opened from the keyboard.
-  // Request the frame explicitly once, without stealing focus on each move.
-  final _focus = FocusNode(debugLabel: 'Crop frame')..requestFocus();
   ({int pointer, Offset start, VideoCrop crop})? _drag;
   VideoCrop? _last;
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
 
   @override
   void didUpdateWidget(CropOverlay oldWidget) {
@@ -93,8 +80,6 @@ class _CropOverlayState extends State<CropOverlay> {
     final horizontal = room.width > 0;
     final vertical = room.height > 0;
     final movable = horizontal || vertical;
-    final interactive =
-        movable || widget.onApply != null || widget.onCancel != null;
     final origin = widget.crop.origin(widget.source);
     void nudge(int dx, int dy) {
       if (_drag != null) return;
@@ -110,8 +95,7 @@ class _CropOverlayState extends State<CropOverlay> {
     }
 
     return Focus(
-      focusNode: _focus,
-      canRequestFocus: interactive,
+      canRequestFocus: movable,
       includeSemantics: false,
       onKeyEvent: (_, event) {
         final keyboard = HardwareKeyboard.instance;
@@ -123,20 +107,8 @@ class _CropOverlayState extends State<CropOverlay> {
         }
         final step = keyboard.isShiftPressed ? 10 : 1;
         switch (event.logicalKey) {
-          case LogicalKeyboardKey.escape:
-            if (event is KeyDownEvent) {
-              if (_drag != null) {
-                _cancel();
-              } else if (widget.onCancel != null) {
-                widget.onCancel!();
-              } else {
-                return KeyEventResult.ignored;
-              }
-            }
-          case LogicalKeyboardKey.enter:
-          case LogicalKeyboardKey.numpadEnter:
-            if (widget.onApply == null) return KeyEventResult.ignored;
-            if (event is KeyDownEvent && _drag == null) widget.onApply!();
+          case LogicalKeyboardKey.escape when _drag != null:
+            _cancel();
           case LogicalKeyboardKey.home when _drag == null:
             widget.onChanged(widget.crop.positioned(.5, .5));
           case LogicalKeyboardKey.arrowLeft:
@@ -159,10 +131,10 @@ class _CropOverlayState extends State<CropOverlay> {
             container: true,
             label: widget.label,
             value: 'X ${origin.x}, Y ${origin.y}',
-            enabled: interactive,
-            focusable: interactive,
+            enabled: movable,
+            focusable: movable,
             focused: focus.hasFocus,
-            onFocus: interactive ? focus.requestFocus : null,
+            onFocus: movable ? focus.requestFocus : null,
             onScrollLeft: horizontal && origin.x > 0
                 ? () => nudge(-1, 0)
                 : null,
@@ -232,16 +204,12 @@ class _CropOverlayState extends State<CropOverlay> {
               fit: StackFit.expand,
               children: [
                 IgnorePointer(
-                  child: ListenableBuilder(
-                    listenable: _focus,
-                    builder: (context, _) => CustomPaint(
-                      painter: _CropGuide(
-                        frame,
-                        theme.buttonColorPrimary,
-                        focused: _focus.hasFocus,
-                        vertical: room.width > 0 && widget.crop.x == .5,
-                        horizontal: room.height > 0 && widget.crop.y == .5,
-                      ),
+                  child: CustomPaint(
+                    painter: _CropGuide(
+                      frame,
+                      theme.buttonColorPrimary,
+                      vertical: room.width > 0 && widget.crop.x == .5,
+                      horizontal: room.height > 0 && widget.crop.y == .5,
                     ),
                   ),
                 ),
@@ -259,14 +227,12 @@ class _CropGuide extends CustomPainter {
   const _CropGuide(
     this.frame,
     this.color, {
-    required this.focused,
     required this.vertical,
     required this.horizontal,
   });
 
   final Rect frame;
   final Color color;
-  final bool focused;
   final bool vertical;
   final bool horizontal;
 
@@ -318,8 +284,8 @@ class _CropGuide extends CustomPainter {
     stroke.strokeWidth = 1.5;
     if (frame.shortestSide < 4) return;
     canvas.drawRect(frame.deflate(.75), stroke..color = color);
-    // Keep focus visible against both bright and dark video content.
-    if (focused && frame.shortestSide >= 10) {
+    // Keep the guide visible against both bright and dark video content.
+    if (frame.shortestSide >= 10) {
       canvas.drawRect(frame.deflate(2.25), stroke..color = Colors.black);
       canvas.drawRect(frame.deflate(3.75), stroke..color = Colors.white);
       stroke.color = color;
@@ -342,7 +308,6 @@ class _CropGuide extends CustomPainter {
   bool shouldRepaint(_CropGuide oldDelegate) =>
       frame != oldDelegate.frame ||
       color != oldDelegate.color ||
-      focused != oldDelegate.focused ||
       vertical != oldDelegate.vertical ||
       horizontal != oldDelegate.horizontal;
 }
