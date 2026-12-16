@@ -11,7 +11,7 @@ import 'preview_quality.dart';
 final class AppSettings {
   AppSettings.inMemory() : this._(true);
 
-  AppSettings._(this._foldersReady);
+  AppSettings._(this._foldersReady) : _choicesReady = _foldersReady;
 
   static const _exportSpeedKey = 'export_speed';
   static const _previewQualityKey = 'preview_quality';
@@ -35,8 +35,10 @@ final class AppSettings {
   List<String> _recordingFolders = const [];
   Set<String> _hiddenRecordingFolders = const {};
   bool _foldersReady;
+  bool _choicesReady;
   Future<bool>? _reading;
   Future<void> _pendingWrite = Future.value();
+  Future<void>? _restoringQuality;
 
   ValueListenable<ExportSpeed> get exportSpeed => _exportSpeed;
   ValueListenable<PreviewQuality> get previewQuality => _previewQuality;
@@ -72,6 +74,7 @@ final class AppSettings {
           _hiddenFoldersKey,
         },
       );
+      if (!_choicesReady) _loadChoices(values);
       final hidden = _stringList(values[_hiddenFoldersKey]);
       if (hidden == null) {
         throw const FormatException('Invalid hidden recording folders.');
@@ -97,30 +100,38 @@ final class AppSettings {
         );
       }
 
-      void loadChoice<T extends Enum>(
-        String key,
-        ValueNotifier<T> choice,
-        List<T> options,
-      ) {
-        if (_chosenBeforeLoad.remove(key)) {
-          unawaited(
-            _saveChoice(key, choice.value).catchError((Object error) {
-              debugPrint('Could not save $key: $error');
-            }),
-          );
-        } else {
-          choice.value = options.asNameMap()[values[key]] ?? choice.value;
-        }
-      }
-
-      loadChoice(_exportSpeedKey, _exportSpeed, ExportSpeed.values);
-      loadChoice(_previewQualityKey, _previewQuality, PreviewQuality.values);
-      loadChoice(_themeModeKey, _themeMode, ThemeMode.values);
       return true;
     } catch (error) {
       debugPrint('Could not load settings: $error');
       return false;
     }
+  }
+
+  // A broken folder list must still protect the gallery, but cannot invalidate
+  // independent choices or restore an old value on a later folder rescan.
+  void _loadChoices(Map<String, Object?> values) {
+    _choicesReady = true;
+    void loadChoice<T extends Enum>(
+      String key,
+      ValueNotifier<T> choice,
+      List<T> options,
+    ) {
+      if (_chosenBeforeLoad.remove(key)) {
+        final save = _saveChoice(key, choice.value);
+        if (key == _previewQualityKey) _restoringQuality = save;
+        unawaited(
+          save.catchError((Object error) {
+            debugPrint('Could not save $key: $error');
+          }),
+        );
+      } else {
+        choice.value = options.asNameMap()[values[key]] ?? choice.value;
+      }
+    }
+
+    loadChoice(_exportSpeedKey, _exportSpeed, ExportSpeed.values);
+    loadChoice(_previewQualityKey, _previewQuality, PreviewQuality.values);
+    loadChoice(_themeModeKey, _themeMode, ThemeMode.values);
   }
 
   static List<String>? _stringList(Object? value) {
@@ -134,8 +145,18 @@ final class AppSettings {
   Future<void> setExportSpeed(ExportSpeed speed) =>
       _setChoice(_exportSpeedKey, _exportSpeed, speed);
 
-  Future<void> setPreviewQuality(PreviewQuality quality) =>
-      _setChoice(_previewQualityKey, _previewQuality, quality);
+  Future<void> setPreviewQuality(PreviewQuality quality) async {
+    final deferred = !_choicesReady;
+    await _setChoice(_previewQualityKey, _previewQuality, quality);
+    if (!deferred) return;
+    // Keep the session choice visible while recovery reads the stored value.
+    // The load already queues the latest choice, so never write it twice.
+    await retryLoad();
+    if (!_choicesReady) {
+      throw StateError('Could not load preview quality preferences.');
+    }
+    await _restoringQuality;
+  }
 
   Future<void> setThemeMode(ThemeMode mode) =>
       _setChoice(_themeModeKey, _themeMode, mode);
@@ -158,7 +179,7 @@ final class AppSettings {
     ValueNotifier<T> choice,
     T value,
   ) {
-    if (!_foldersReady) {
+    if (!_choicesReady) {
       _chosenBeforeLoad.add(key);
       choice.value = value;
       return Future.value();
@@ -171,7 +192,7 @@ final class AppSettings {
 
   Future<void> _saveChoice(String key, Enum value) => _write(() async {
     await _preferences?.setString(key, value.name);
-  });
+  }, requiresFolders: false);
 
   Future<void> setRecordingFolders(List<String> folders) {
     final saved = List<String>.unmodifiable(folders);
@@ -189,8 +210,11 @@ final class AppSettings {
     });
   }
 
-  Future<void> _write(Future<void> Function() save) {
-    if (!_foldersReady) {
+  Future<void> _write(
+    Future<void> Function() save, {
+    bool requiresFolders = true,
+  }) {
+    if (requiresFolders && !_foldersReady) {
       return Future.error(
         StateError('Recording folder settings are not loaded.'),
       );

@@ -16,10 +16,11 @@ Stream<Uint8List> readTimelineFrames(
   ThumbnailCancellation cancellation, {
   required String ffmpeg,
 }) async* {
-  if (positions.isEmpty ||
-      cancellation.isCancelled ||
-      video.frameSize == null) {
-    return;
+  if (positions.isEmpty || cancellation.isCancelled) return;
+  if (video.frameSize == null) {
+    throw StateError(
+      'Cannot decode timeline thumbnails without video dimensions',
+    );
   }
   final format = PreviewFormat(video, longEdge: 160, cacheBytes: 1 << 20);
   final clock = PlaybackClock(
@@ -38,7 +39,10 @@ Stream<Uint8List> readTimelineFrames(
       final data = await decoder.frame(clock.indexAt(position), reverse: false);
       if (cancellation.isCancelled) return;
       final bytes = await encodePreviewPng(await previewImage(format, data));
-      if (bytes == null || cancellation.isCancelled) return;
+      if (cancellation.isCancelled) return;
+      if (bytes == null) {
+        throw StateError('Failed to encode the timeline PNG at $position');
+      }
       yield bytes;
     }
   } finally {

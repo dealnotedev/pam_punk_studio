@@ -161,6 +161,7 @@ class _ClipEditorState extends State<ClipEditor> {
   late final SoundPreview _audio;
   List<Caption> _previousTiming = const [];
   Stream<Duration> get _positions => _player.displayPositions;
+  late final _sourcePositions = _positions.map(_sourcePosition);
   Duration get _monitorPosition => _player.position;
   bool get _isPlaying => _player.isPlaying;
   List<Caption> get _visibleLayers =>
@@ -484,7 +485,19 @@ class _ClipEditorState extends State<ClipEditor> {
     try {
       await _settings.setPreviewQuality(quality);
     } catch (_) {
-      if (mounted && !_exiting) _notify(context.l10n.previewQualitySaveFailed);
+      if (!mounted || _exiting || _settings.previewQuality.value != quality) {
+        return;
+      }
+      _notify(
+        context.l10n.previewQualitySaveFailed,
+        retry: () {
+          if (mounted &&
+              !_exiting &&
+              _settings.previewQuality.value == quality) {
+            unawaited(_setPreviewQuality(quality));
+          }
+        },
+      );
     }
   }
 
@@ -967,7 +980,9 @@ class _ClipEditorState extends State<ClipEditor> {
           StickerImportFailure.imageTooLarge => l10n.stickerImageTooLarge,
           StickerImportFailure.animationTooLarge =>
             l10n.stickerAnimationTooLarge,
-          StickerImportFailure.fileTooLarge => l10n.stickerFileTooLarge,
+          StickerImportFailure.fileTooLarge => l10n.stickerFileTooLarge(
+            StickerLibrary.maxFileBytes >> 20,
+          ),
           StickerImportFailure.memoryLimit => l10n.stickerMemoryLimit,
           StickerImportFailure.missing => l10n.stickerMissing,
           _ => l10n.stickerFailed,
@@ -1104,7 +1119,10 @@ class _ClipEditorState extends State<ClipEditor> {
       if (mounted && !_exiting) {
         _notify(switch (error) {
           SoundImportFailure.size ||
-          SoundImportFailure.duration => l10n.soundTooLarge,
+          SoundImportFailure.duration => l10n.soundTooLarge(
+            SoundLibrary.maxDuration.inSeconds,
+            SoundLibrary.maxFileBytes >> 20,
+          ),
           SoundImportFailure.capacity => l10n.soundLimit,
           NewerLibraryException() => l10n.libraryNewer,
           _ => l10n.soundImportFailed,
@@ -1563,6 +1581,15 @@ class _ClipEditorState extends State<ClipEditor> {
     _viewModel.seekPrecisely(layer.selectionPosition(_position));
   }
 
+  void _selectPreviewLayer(int id) {
+    if (!_canEdit || !_editing || !_player.edited || _isPlaying) return;
+    // Projected passes preserve source IDs but have different timestamps.
+    // Keep the sampled frame, including on reverse passes and grouped edits.
+    _returnToSource();
+    if (_tool != null && !_inspecting) _dismissTool();
+    _captions.select(id);
+  }
+
   void _inspectLayer(Caption layer) {
     if (!_canEdit) return;
     _selectLayer(layer);
@@ -1736,7 +1763,7 @@ class _ClipEditorState extends State<ClipEditor> {
               onSeek: _seekSource,
               onClose: _dismissTool,
               position: _position,
-              positions: _positions.map(_sourcePosition),
+              positions: _sourcePositions,
             ),
           )
         : _tool == EditorTool.effects
@@ -2107,6 +2134,21 @@ class _ClipEditorState extends State<ClipEditor> {
     final path = openingPath ?? video!.path;
     final filename = File(path).uri.pathSegments.last;
     if (_editing && openingPath == null && video != null) {
+      final timeline = EditingTimeline(
+        controller: _captions,
+        crop: _cropControls(video),
+        onTool: _openTool,
+        trimOpen: _tool == EditorTool.trim,
+        filmstrip: _filmstrip(
+          video,
+          _displayPosition(_position, video.duration),
+        ),
+        soundPeaks: _peaks,
+        onSeek: _seekLayer,
+        onSelect: _selectLayer,
+        onInspect: _inspectLayer,
+        onInspectGroup: () => _showTool(EditorTool.fun, inspect: true),
+      );
       return EditingWorkspace(
         filename: filename,
         controller: _captions,
@@ -2115,18 +2157,7 @@ class _ClipEditorState extends State<ClipEditor> {
         previewAspectRatio: _canvasSize(video).aspectRatio,
         timeline: _positionBuilder(
           video,
-          (position) => EditingTimeline(
-            controller: _captions,
-            crop: _cropControls(video),
-            onTool: _openTool,
-            trimOpen: _tool == EditorTool.trim,
-            filmstrip: _filmstrip(video, position),
-            soundPeaks: _peaks,
-            onSeek: _seekLayer,
-            onSelect: _selectLayer,
-            onInspect: _inspectLayer,
-            onInspectGroup: () => _showTool(EditorTool.fun, inspect: true),
-          ),
+          (position) => TimelinePlayhead(position: position, child: timeline),
         ),
         tool: _tool,
         inspecting: _inspecting,
@@ -2502,6 +2533,10 @@ class _ClipEditorState extends State<ClipEditor> {
               canvasSize: size,
               selectedId: _captions.selected?.id,
               editing: _editing && _canEdit && !playing && !_player.edited,
+              onPreviewSelect:
+                  _editing && _canEdit && !playing && _player.edited
+                  ? _selectPreviewLayer
+                  : null,
               onSelect: _captions.select,
               onChanged: (layer) {
                 // Undo can end the gesture before the pointer is released.
@@ -2564,6 +2599,24 @@ class _ClipEditorState extends State<ClipEditor> {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: label,
         ),
+      ),
+    );
+    final clock = chip(
+      StreamBuilder<Duration>(
+        stream: _positions,
+        initialData: _monitorPosition,
+        builder: (context, snapshot) {
+          final duration = _player.editMap?.duration ?? video.duration;
+          return PreviewPosition(
+            position: _displayPosition(
+              _textPosition(snapshot.data ?? _monitorPosition),
+              duration,
+            ),
+            duration: duration,
+            edited: _player.edited,
+            style: chipStyle,
+          );
+        },
       ),
     );
     return LayoutBuilder(
@@ -2683,6 +2736,7 @@ class _ClipEditorState extends State<ClipEditor> {
                         listenable: _monitor,
                         builder: (context, _) => PreviewQualityControl(
                           quality: _monitor.quality,
+                          source: video.frameSize,
                           activeHeight: _monitor.activeHeight(playing),
                           compact: settingsWidth < 285,
                           onChanged: _canEdit ? _setPreviewQuality : null,
@@ -2705,26 +2759,8 @@ class _ClipEditorState extends State<ClipEditor> {
                   ),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        chip(Text(l10n.timeMonitor, style: chipStyle)),
-                        const SizedBox(width: 6),
-                        RippleIcon(
-                          size: 16,
-                          padding: 6,
-                          borderRadius: BorderRadius.circular(6),
-                          background: overlay,
-                          hoverColor: foreground.withValues(alpha: .16),
-                          tooltip: l10n.timeBack,
-                          onTap: _returnToSource,
-                          iconWidget: const PunkIcon(
-                            PunkGlyph.close,
-                            size: 16,
-                            color: foreground,
-                          ),
-                        ),
-                      ],
+                    child: PreviewSourceButton(
+                      onReturn: _canEdit ? _returnToSource : null,
                     ),
                   ),
                 ),
@@ -2751,31 +2787,9 @@ class _ClipEditorState extends State<ClipEditor> {
                   ),
                 ),
               ),
-            if (constraints.maxHeight >= textScaler.scale(14) + 24)
-              PositionedDirectional(
-                end: 16,
-                bottom: 10,
-                child: chip(
-                  StreamBuilder<Duration>(
-                    stream: _positions,
-                    initialData: _monitorPosition,
-                    builder: (context, snapshot) => Text(
-                      l10n.playbackPosition(
-                        timecode(
-                          _displayPosition(
-                            _textPosition(snapshot.data ?? Duration.zero),
-                            _player.editMap?.duration ?? video.duration,
-                          ),
-                        ),
-                        timecode(_player.editMap?.duration ?? video.duration),
-                      ),
-                      style: chipStyle,
-                    ),
-                  ),
-                ),
-              ),
             PositionedDirectional(
               start: 10,
+              end: 16,
               bottom: compact ? 4 : 10,
               child: StreamBuilder<double>(
                 stream: _player.volumes,
@@ -2819,6 +2833,17 @@ class _ClipEditorState extends State<ClipEditor> {
                           background: overlay,
                           foreground: foreground,
                         ),
+                      if (constraints.maxHeight >= textScaler.scale(14) + 24)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(start: 6),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: clock,
+                            ),
+                          ),
+                        ),
                     ],
                   );
                 },
@@ -2857,7 +2882,8 @@ class _ClipEditorState extends State<ClipEditor> {
       end: state.end,
       position: position,
       thumbnails: state.frames,
-      onThumbnailCountChanged: _viewModel.setThumbnailCount,
+      frameWindow: state.frameWindow,
+      onThumbnailsRequested: _viewModel.setThumbnailCount,
       enabled: _canEdit,
       onTrimBegin: _captions.beginGesture,
       onTrimEnd: _captions.endGesture,
@@ -2942,6 +2968,25 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  (List<Caption>, Duration, Duration)? _countedSelection;
+  int _excludedLayers = 0;
+
+  // The simple timeline rebuilds on every playback tick. Count only when
+  // the immutable layer list or the half-open trim interval changes.
+  int _outsideCount(EditorState state) {
+    final layers = _captions.layers;
+    final selection = (layers, state.start, state.end);
+    if (selection != _countedSelection) {
+      _countedSelection = selection;
+      _excludedLayers = layers
+          .where(
+            (layer) => layer.end <= state.start || layer.start >= state.end,
+          )
+          .length;
+    }
+    return _excludedLayers;
+  }
+
   Widget _timeline(VideoInfo video, Duration position) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -2961,6 +3006,7 @@ class _ClipEditorState extends State<ClipEditor> {
             crop: _cropControls(video),
             loading: _captions.loading,
             layerCount: _captions.layers.length,
+            outsideCount: _outsideCount(state),
             trimControls: _trimControls(position),
             position: state.previewError == null
                 ? null
@@ -3020,10 +3066,13 @@ class _ClipEditorState extends State<ClipEditor> {
     final recovery = _captions.loadState.failed;
     return ExportDrawer(
       video: video,
-      frames: state.frames,
+      frames: state.frameWindow == (start: Duration.zero, end: video.duration)
+          ? state.frames
+          : const [],
       start: state.start,
       end: state.end,
       outputDuration: duration,
+      outsideCount: recovery ? 0 : _outsideCount(state),
       profile: _profile,
       tikTokAvailable: client != null && !recovery,
       onProfileChanged: _canEdit

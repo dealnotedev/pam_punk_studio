@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
+import '../app/ui/units.dart';
 
 class PreviewSpeedControl extends StatelessWidget {
   const PreviewSpeedControl({
@@ -34,7 +34,6 @@ class PreviewSpeedControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final format = NumberFormat('0.##', l10n.localeName);
     final onChanged = this.onChanged;
     final radius = BorderRadius.circular(6);
 
@@ -80,9 +79,7 @@ class PreviewSpeedControl extends StatelessWidget {
                     horizontal: 6,
                     vertical: _verticalPadding,
                   ),
-                  child: Text(
-                    l10n.previewPlaybackSpeedMultiplier(format.format(option)),
-                  ),
+                  child: Text(formatRate(l10n, option)),
                 ),
             ],
           ),

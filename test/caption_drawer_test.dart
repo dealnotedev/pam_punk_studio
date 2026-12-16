@@ -193,7 +193,7 @@ void main() {
     await tester.pumpAndSettle();
     final source = controller.selected!;
     expect(source.text, 'First line\nSecond line');
-    await tap(tester, findPunkGlyph(PunkGlyph.copy));
+    await tap(tester, findPunkGlyph(PunkGlyph.duplicate));
     expect(controller.layers.length, 2);
     final copy = controller.selected!;
     expect(copy.id, isNot(source.id));

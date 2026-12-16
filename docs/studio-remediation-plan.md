@@ -2,7 +2,7 @@
 
 16 December 2026 · `feature/studio-creative-tools` · `fceef1d...7315a61` · 30 commits, 233 changed files
 
-**Keep this branch in internal testing.** P0 rows 1–3 landed in `a17d964`. P1 covers rows 5–6. Row 4 remains deferred, including changes to FFmpeg packaging and licensing.
+**Keep this branch in internal testing.** P0 rows 1–3 landed in `a17d964` and P1 rows 5–6 in `d94613b`. P2 work covers row 7. Row 4 remains deferred, including changes to FFmpeg packaging and licensing.
 
 [All 277 audit IDs and their disposition](studio-audit-triage.md) · [Evidence](#evidence) · [Delivery order](#delivery-order) · [Release checks](#release-checks)
 
@@ -49,6 +49,19 @@ The native run used Windows 10.0.26300, FFmpeg 9.1 and a test copy of the runtim
 $runtime = 'build/preview-p1-04152/ffmpeg.exe'
 flutter test --no-pub --reporter expanded --dart-define=PAM_TEST_TIME_EXPORT=true --dart-define=PAM_TEST_GPU_PREVIEW=true --dart-define=PAM_TEST_CAPTION_EXPORT=true --dart-define=PAM_TEST_EFFECT_EXPORT=true --dart-define=PAM_TEST_SOUND_EXPORT=true --dart-define=PAM_TEST_PREVIEW_RECOVERY=true "--dart-define=SOUND_TEST_FFMPEG=$runtime" --dart-define=SOUND_TEST_GENERATOR=ffmpeg
 ```
+
+## P2 implementation check · 16 December
+
+The default Flutter suite passed **790 tests** and skipped **48**. The P1 native command and test runtime above passed **864 tests** and skipped **2**. The time benchmark and real Windows credential vault test stayed disabled. H.264 corruption fixtures produced decoder warnings. Static analysis and `git diff --check` passed.
+
+| Area | Change and evidence | Still to verify |
+| --- | --- | --- |
+| J · Timeline | [Editing tests](../test/editing_timeline_actions_test.dart) use a 15 s selection in a 5 minute recording at 1280 × 720 and 1600 × 900 in both themes. After **Fit selection**, the filmstrip and an empty track both seek to 127.500 s at the center. A one-second drag updates the interval label, undo restores the layer and returning to the full view preserves redo. Ctrl+wheel anchors the source under the pointer. Shift+wheel pans. [Window tests](../test/timeline_window_test.dart) cover microseconds, clamping and tick alignment. The simple view and export drawer report fully excluded layers. | Check pointer targets at high Windows display scaling, especially by the scrollbar. Test scrubbing while the thumbnail reader is busy on a long recording. |
+| J · Selection | [Canvas tests](../test/caption_overlay_test.dart) check selection after one 16 ms test pump, double-click editing and movement of the selected layer beneath overlapping artwork. The recording and result clocks have distinct labels. The [preview button](../lib/src/editor/preview_playback_controls.dart) explains the edit lock and returns to the paused source. | Exercise real pointer timing and entry animations in the desktop editor. |
+| K · Presentation | [Time fields](../test/timeline_timecodes_test.dart) preserve the full timestamp across focus changes. Import limits come from the libraries. Numbered foreground layers expose stacking order across groups. [Quality tests](../test/preview_quality_control_test.dart) cover portrait, wide and small recordings. [Settings tests](../test/app_settings_test.dart) exercise retry after a storage failure. | Check screen reader output, enlarged text and first-use comprehension on Windows. |
+| L · Playback and diagnostics | With ten layers and 60 simulated position updates, the [playback test](../test/editing_timeline_actions_test.dart) counted 60 replacements each of the Undo tooltip widget and filmstrip row before isolating the playhead. Both counts fell to zero while the marker and clock advanced. [Thumbnail tests](../test/timeline_thumbnails_test.dart) verify one report per failed batch, partial reuse, cancellation and bounded caching. [Three conversion runs](preview-quality.md#timeline-thumbnail-conversion) measured a median 55.59 ms of sequential PNG conversion per 64 tiles. | Measure delivered frames, UI and raster p95, audio gaps, memory and seeks in matched release runs with 0, 2, 10 and 30 layers. Widget identity counts and serial conversion timings cannot establish playback frame rate. |
+
+This pass keeps the full recording as the initial view. Zoom is local to the layer editor. Snapping, docking, replacing assets in place and previewing presets before insertion remain design work. Release profiling of the gallery, sound mix, animated grids and export filters remains open. No interactive desktop session, physical audio check, live post or release build was performed.
 
 ## Evidence
 

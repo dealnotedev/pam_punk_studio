@@ -188,6 +188,11 @@ void main() {
     tester,
   ) async {
     await load(tester, mode: LayerToolMode.insert, width: 620, height: 360);
+    expect(
+      find.byTooltip('Import MP3 or WAV, up to 15 seconds and 16 MiB'),
+      findsOneWidget,
+    );
+    expect(find.text('1 s'), findsWidgets);
     expect(find.text('Add sound'), findsNothing);
     expect(find.text('Fun Presets'), findsNothing);
     await tap(tester, find.text('Big boom'));
@@ -386,16 +391,37 @@ void main() {
       expect(seeks.last, delta);
       controller.select(null);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Fun Presets'), findsNothing);
+      expect(find.text('Groups in this clip'), findsOneWidget);
       await tap(tester, find.text('Critical Hit'));
-      await tap(tester, find.byTooltip('Fun Presets'));
-      await tap(tester, find.textContaining('Bruh · #'));
+      await tap(tester, find.byTooltip('Select a group'));
+      await tap(tester, find.text('Bruh · 00:02.175'));
       expect(controller.groupStart, delta);
       expect(find.text('Preview group'), findsOneWidget);
       expect(selected, isEmpty);
       await controller.flush();
     },
   );
+
+  testWidgets('same-name groups sharing a timestamp remain selectable', (
+    tester,
+  ) async {
+    await load(tester, preset: true);
+    expect(findPunkGlyph(PunkGlyph.savedPreset), findsOneWidget);
+    final tile = find.byKey(const ValueKey('bruh'));
+    await tap(tester, tile);
+    final first = controller.selected!.groupId;
+    await tap(tester, tile);
+    final second = controller.selected!.groupId;
+    expect(second, isNot(first));
+    controller.select(null);
+    await tester.pumpAndSettle();
+    await tap(tester, find.byTooltip('Select a group'));
+    expect(find.text('Bruh · 00:00.000'), findsOneWidget);
+    await tap(tester, find.text('Bruh · 00:00.000 (2)'));
+    expect(controller.selected!.groupId, second);
+    expect(findPunkGlyph(PunkGlyph.ungroup), findsOneWidget);
+    await controller.flush();
+  });
 
   testWidgets(
     'the live cursor follows source trims and clears at the exclusive end',
@@ -421,6 +447,37 @@ void main() {
       await controller.flush();
     },
   );
+
+  testWidgets('the waveform cursor matches source trim and move regions', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('Big boom'));
+    await enterTime(tester, 2, '0.25');
+    await enterTime(tester, 3, '0.75');
+    final wave = find.byWidgetPredicate((w) => w is Waveform && w.trim);
+    final box = tester.getRect(wave);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    for (final fraction in [.1, .25, .5, .75, .9]) {
+      await mouse.moveTo(box.centerLeft + Offset(box.width * fraction, 0));
+      await tester.pump();
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        fraction == .5
+            ? SystemMouseCursors.move
+            : SystemMouseCursors.resizeLeftRight,
+        reason: 'Cursor at $fraction',
+      );
+    }
+    await tester.dragFrom(box.center, Offset(box.width / 8, 0));
+    await tester.pumpAndSettle();
+    final layer = controller.selected!;
+    expect(layer.end - layer.start, const Duration(milliseconds: 500));
+    expect(layer.soundOffset.inMilliseconds, closeTo(375, 1));
+    await controller.flush();
+  });
 
   for (final waveform in [true, false]) {
     final control = waveform ? 'waveform' : 'volume';
@@ -533,7 +590,7 @@ void main() {
       await tap(tester, find.text('Time'));
       expect(find.text('Bruh'), findsNothing);
       final card = find.byKey(const ValueKey('directed-by'));
-      for (final length in ['2.45 s', '3.10 s']) {
+      for (final length in ['2.45 s', '3.1 s']) {
         expect(
           find.descendant(of: card, matching: find.text(length)),
           findsOneWidget,

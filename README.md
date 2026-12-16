@@ -43,8 +43,10 @@ Repositioning puts keyboard focus on the frame. Use the arrow keys to move one p
 Choose **Edit video** above the simple timeline. If a clip already has layers, you can also click the layer count beside it. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible.
 
 - **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. The menu offers **Text**, **Stickers**, **Effects**, **Speed & Time**, **Sound FX** and **Fun Presets**. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Once you add a layer, the number beside the button shows the layer count. Drag the title bar of a library or its settings to uncover the video.
-- **Edit an existing layer.** Each layer has its own timeline row, even when several overlap. Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration.
-- **Adjust timing.** Click **Precise trim** at the right end of the toolbar to set the start, playhead and end times or reset the selection. Click the same icon again to close the panel. The timecode beside the filmstrip shows the current position.
+- **Edit an existing layer.** Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration. The start and end times follow the pointer. Text and stickers are numbered from the back of the stack, starting at **#1**.
+- **Zoom in on an edit.** Choose **Fit selection** beside the filmstrip to see the selected interval with a little context. In a narrow window, use **Timeline zoom**. Over the filmstrip, use **Ctrl+wheel** to zoom around the pointer and **Shift+wheel** to pan. You can also drag the time labels above the strip to pan. **Show full recording** restores the original view. Zooming and panning leave the edit and undo history intact.
+- **Adjust timing.** Click **Precise trim** at the right end of the toolbar to set the start, playhead and end times or reset the selection. Focus a time field to see any additional digits down to microseconds. The time beside the filmstrip always follows the source recording.
+- **Check the selection.** The shaded portions of layer bars fall outside the export. Hover over a warning to see whether the selection cuts off part or all of a layer. The simple timeline and export panel count fully excluded layers. Widening the selection brings them back.
 - **Make room.** Scroll through the layers below the fixed video strip. Drag the divider above the timeline to resize it, or double-click the divider to reset its height.
 - **Finish editing.** Use **Undo** and **Redo** above the filmstrip to review changes. Choose **Done** in the window title bar to return to the clip, then **Export** when you’re ready. **Esc** closes the active tool first. With no tool open, **Esc** finishes editing.
 
@@ -86,7 +88,7 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 
 ### Choose preview quality
 
-Open **Preview quality** next to the speed control. **Auto** adapts to the player and available resources. Pick **540p**, **720p**, **1080p**, **1440p** or **Original** to set a fixed playback limit. Pause to inspect the source at full resolution. The choice applies to normal playback and Speed & Time, persists between sessions and leaves export settings unchanged. [See preview settings and Windows measurements](docs/preview-quality.md).
+Open **Preview quality** next to the speed control. **Auto** adapts to the player and available resources. **Performance**, **Balanced**, **High** and **Ultra** limit the longest side of the playback image. The button shows the resulting dimensions. Choose **Original** for full resolution during playback, or pause to inspect a full-resolution frame. The setting applies to normal playback and Speed & Time and leaves export settings unchanged. If saving fails, the choice still applies for this session and you can retry. [See preview settings and Windows measurements](docs/preview-quality.md).
 
 ### Change video speed and time
 
@@ -94,7 +96,7 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 1. Pause at the action and choose **+ → Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
 2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed during playback. The preview updates as you drag. It uses hardware decoding and scaling when supported, with automatic software fallback. **Source** shows the original length and **Result** shows the length after editing.
-3. Use **Preview edit** to play the section. Close **Edited preview** to return to the source. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
+3. Use **Preview edit** to play the section. **Result** shows elapsed time in the edited sequence. Click **Edited preview · Layers locked** to return to the corresponding paused source frame. You can also pause and click a visible caption or sticker to return and select it. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
 
 [Watch a ramp and freeze in one clip](docs/images/time-demo.mp4) · [Read about timing, audio and performance](docs/speed-and-time.md)
 

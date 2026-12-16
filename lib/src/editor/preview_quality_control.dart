@@ -4,6 +4,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/preview_quality.dart';
 import '../app/ui/menu.dart';
+import 'preview_resolution.dart';
 import 'preview_speed_control.dart';
 
 /// The selected setting stays on Auto when playback changes resolution.
@@ -15,6 +16,7 @@ class PreviewQualityControl extends StatelessWidget {
     required this.background,
     required this.foreground,
     this.activeHeight,
+    this.source,
     this.compact = false,
   });
 
@@ -23,6 +25,7 @@ class PreviewQualityControl extends StatelessWidget {
   final Color background;
   final Color foreground;
   final int? activeHeight;
+  final PreviewSize? source;
   final bool compact;
 
   @override
@@ -39,10 +42,18 @@ class PreviewQualityControl extends StatelessWidget {
       PreviewQuality.ultra: l10n.previewQualityUltra,
       PreviewQuality.original: l10n.previewQualityOriginal,
     };
+    final edge = quality.longEdge;
+    final frame = source;
+    final size = frame != null && edge != null
+        ? previewSize(frame, edge)
+        : null;
     final label = switch (quality) {
       PreviewQuality.auto => compact ? l10n.previewQualityAuto : automatic,
       PreviewQuality.original => l10n.previewQualityOriginal,
-      _ => l10n.previewQualityHeight(quality.longEdge! * 9 ~/ 16),
+      _ =>
+        size == null
+            ? l10n.previewQualityEdge(edge!)
+            : l10n.previewQualitySize(size.width, size.height),
     };
     final height = PreviewSpeedControl.heightFor(
       MediaQuery.textScalerOf(context),
@@ -57,7 +68,13 @@ class PreviewQualityControl extends StatelessWidget {
       onSelected: onChanged,
       items: [
         for (final entry in labels.entries)
-          PunkMenuItem(value: entry.key, label: entry.value),
+          PunkMenuItem(
+            value: entry.key,
+            label: switch (entry.key.longEdge) {
+              final limit? => l10n.previewQualityLimit(entry.value, limit),
+              null => entry.value,
+            },
+          ),
       ],
       triggerShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
@@ -66,7 +83,7 @@ class PreviewQualityControl extends StatelessWidget {
       triggerBuilder: (context, selected, open, _) => Semantics(
         excludeSemantics: true,
         label: l10n.previewQuality,
-        value: selected?.label,
+        value: size == null ? selected?.label : '${selected?.label} · $label',
         child: Ink(
           height: height,
           color: open ? foreground.withValues(alpha: .24) : null,

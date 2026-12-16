@@ -523,6 +523,35 @@ void main() {
   );
 
   test(
+    'zoom changes thumbnail timestamps without changing the slot count',
+    () async {
+      final thumbnails = _ThumbnailReader();
+      final model = _editor(_FakePlayback(), thumbnails: thumbnails);
+      await model.loadClip('clip.mp4');
+      model.setThumbnailCount(8);
+      final old = thumbnails.reads.single;
+      const focus = (start: Duration(seconds: 3), end: Duration(seconds: 5));
+      model.setThumbnailCount(8, focus);
+      expect(old.cancellation.isCancelled, isTrue);
+      expect(
+        thumbnails.reads.last.position,
+        const Duration(milliseconds: 3125),
+      );
+      expect(model.state.current.frameWindow, focus);
+      await old.complete(Uint8List.fromList([1]));
+      expect(model.state.current.frames.whereType<Uint8List>(), isEmpty);
+      await thumbnails.reads.last.complete(Uint8List.fromList([2]));
+      expect(model.state.current.frames.first, [2]);
+      model.setThumbnailCount(8);
+      expect(model.state.current.frameWindow, (
+        start: Duration.zero,
+        end: const Duration(seconds: 10),
+      ));
+      expect(model.state.current.frames.first, isNull);
+    },
+  );
+
+  test(
     'resizing reuses cached thumbnails and ignores obsolete reads',
     () async {
       final thumbnails = _ThumbnailReader();

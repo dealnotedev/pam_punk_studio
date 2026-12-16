@@ -1,3 +1,6 @@
+import 'package:flutter/gestures.dart'
+    show PointerScrollEvent, PointerSignalEvent;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -14,6 +17,7 @@ import 'text/caption.dart';
 import 'text/caption_controller.dart';
 import 'text/caption_drawer.dart';
 import 'text/caption_timeline.dart';
+import 'timeline_window.dart';
 
 /// The filmstrip owns the time scale. Layer selection and the set being
 /// grouped are independent so that inspecting a layer never loses a check.
@@ -53,6 +57,42 @@ class _EditingTimelineState extends State<EditingTimeline> {
   Set<int> _checked = const {};
   CaptionController get _controller => widget.controller;
   ClipTimeline get _clip => widget.filmstrip;
+  TimelineWindow? _view;
+  TimelineWindow get _window => _view ?? fullTimeline(_clip.duration);
+
+  void _show(TimelineWindow window) {
+    if (!_clip.enabled || _controller.gestureActive || window == _window) {
+      return;
+    }
+    setState(() => _view = window);
+  }
+
+  void _zoom(double factor, [double? anchor]) {
+    final position =
+        context.getInheritedWidgetOfExactType<TimelinePlayhead>()?.position ??
+        _clip.position;
+    final pivot =
+        anchor ??
+        (_window.containsTime(position) ? _window.fraction(position) : .5);
+    _show(_window.zoom(factor, pivot, _clip.duration));
+  }
+
+  void _scroll(PointerSignalEvent event, double width) {
+    if (event is! PointerScrollEvent || width <= 0) return;
+    final keys = HardwareKeyboard.instance;
+    final delta = event.scrollDelta;
+    if (keys.isControlPressed && delta.dy != 0) {
+      final anchor =
+          ((event.localPosition.dx - ClipTimeline.trackInset) / width).clamp(
+            0.0,
+            1.0,
+          );
+      _zoom(delta.dy < 0 ? .8 : 1.25, anchor);
+    } else if (keys.isShiftPressed || delta.dx != 0) {
+      final pixels = delta.dx != 0 ? delta.dx : delta.dy;
+      _show(_window.pan(_window.span * (pixels / width), _clip.duration));
+    }
+  }
 
   @override
   void initState() {
@@ -63,6 +103,11 @@ class _EditingTimelineState extends State<EditingTimeline> {
   @override
   void didUpdateWidget(EditingTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.filmstrip.key != _clip.key ||
+        oldWidget.filmstrip.duration != _clip.duration ||
+        oldWidget.controller != _controller) {
+      _view = null;
+    }
     if (oldWidget.controller != _controller) {
       oldWidget.controller.removeListener(_prune);
       _checked = const {};
@@ -95,11 +140,14 @@ class _EditingTimelineState extends State<EditingTimeline> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: theme.cardDecoration,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: LayoutBuilder(builder: _timeline),
+    return TimelineViewport(
+      window: _window,
+      child: DecoratedBox(
+        decoration: theme.cardDecoration,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: LayoutBuilder(builder: _timeline),
+        ),
       ),
     );
   }
@@ -139,19 +187,22 @@ class _EditingTimelineState extends State<EditingTimeline> {
             SizedBox(height: gap),
             divider,
             Expanded(
-              child: CaptionTimeline(
-                padding: EdgeInsets.only(top: gap, bottom: _verticalInset),
-                controller: _controller,
-                duration: _clip.duration,
-                position: _clip.position,
-                frameRate: _clip.frameRate,
-                enabled: _clip.enabled,
-                onSeek: widget.onSeek,
-                onSelect: widget.onSelect,
-                onInspect: widget.onInspect,
-                checked: _checked,
-                onCheck: _check,
-                soundPeaks: widget.soundPeaks,
+              child: Builder(
+                builder: (context) => CaptionTimeline(
+                  padding: EdgeInsets.only(top: gap, bottom: _verticalInset),
+                  controller: _controller,
+                  duration: _clip.duration,
+                  selection: (start: _clip.start, end: _clip.end),
+                  position: TimelinePlayhead.of(context, _clip.position),
+                  frameRate: _clip.frameRate,
+                  enabled: _clip.enabled,
+                  onSeek: widget.onSeek,
+                  onSelect: widget.onSelect,
+                  onInspect: widget.onInspect,
+                  checked: _checked,
+                  onCheck: _check,
+                  soundPeaks: widget.soundPeaks,
+                ),
               ),
             ),
           ],
@@ -297,7 +348,11 @@ class _EditingTimelineState extends State<EditingTimeline> {
             ),
           ),
         if (selected != null && _checked.isEmpty)
-          LayerActions(controller: _controller, reorder: selected.isForeground),
+          LayerActions(
+            controller: _controller,
+            reorder: selected.isForeground,
+            reserveOrder: true,
+          ),
         Expanded(
           child: Text(
             _checked.length > 1
@@ -351,7 +406,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
 
   Widget _playhead(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
-    final time = timecode(_clip.position);
+    final time = timecode(TimelinePlayhead.of(context, _clip.position));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: FittedBox(
@@ -362,7 +417,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
           children: [
             if (!compact)
               Text(
-                context.l10n.timelinePlayheadTime,
+                context.l10n.timeSource,
                 style: TextStyle(
                   color: theme.textColorSecondary,
                   fontSize: 12,
@@ -372,7 +427,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
             Text(
               time,
               semanticsLabel: compact
-                  ? '${context.l10n.timelinePlayheadTime} $time'
+                  ? '${context.l10n.timeSource} $time'
                   : null,
               style: TextStyle(
                 color: theme.colorScheme.secondary,
@@ -387,8 +442,66 @@ class _EditingTimelineState extends State<EditingTimeline> {
     );
   }
 
+  Widget _scaleControls(BuildContext context, {required bool compact}) {
+    final l10n = context.l10n;
+    final full = fullTimeline(_clip.duration);
+    final fitted = fitTimeline(_clip.duration, _clip.start, _clip.end);
+    final view = _window;
+    final actions = [
+      (PunkGlyph.zoomOut, l10n.timelineZoomOut, view != full, () => _zoom(2)),
+      (
+        PunkGlyph.fitSelection,
+        l10n.timelineFit,
+        view != fitted,
+        () => _show(fitted),
+      ),
+      (
+        PunkGlyph.showAll,
+        l10n.timelineShowAll,
+        view != full,
+        () => _show(full),
+      ),
+      (
+        PunkGlyph.zoomIn,
+        l10n.timelineZoomIn,
+        view.span > const Duration(milliseconds: 100),
+        () => _zoom(.5),
+      ),
+    ];
+    if (compact) {
+      return PunkMenu<int>(
+        icon: PunkGlyph.fitSelection,
+        tooltip: l10n.timelineZoom,
+        inline: true,
+        items: [
+          for (final (i, item) in actions.indexed)
+            PunkMenuItem(
+              value: i,
+              icon: item.$1,
+              label: item.$2,
+              enabled: item.$3,
+            ),
+        ],
+        onSelected: _clip.enabled ? (i) => actions[i].$4() : null,
+      );
+    }
+    return Row(
+      spacing: 6,
+      children: [
+        for (final (icon, label, enabled, action) in actions)
+          RippleIcon(
+            size: 17,
+            padding: 7,
+            tooltip: label,
+            borderRadius: BorderRadius.circular(5),
+            iconWidget: PunkIcon(icon, size: 17),
+            onTap: _clip.enabled && enabled ? action : null,
+          ),
+      ],
+    );
+  }
+
   Widget _video(BuildContext context, CropControls? crop) {
-    final theme = Theme.of(context);
     return Row(
       children: [
         SizedBox(
@@ -399,56 +512,140 @@ class _EditingTimelineState extends State<EditingTimeline> {
             children: [
               ?crop,
               Expanded(
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: _playhead(context, compact: crop != null),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Builder(
+                          builder: (context) =>
+                              _playhead(context, compact: crop != null),
+                        ),
+                      ),
+                    ),
+                    if (crop != null) _scaleControls(context, compact: true),
+                  ],
                 ),
               ),
+              if (crop == null) _scaleControls(context, compact: false),
             ],
           ),
         ),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 16,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: ClipTimeline.trackInset,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      for (final t in [
-                        Duration.zero,
-                        _clip.duration ~/ 2,
-                        _clip.duration,
-                      ])
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              timecode(
-                                t,
-                                showMilliseconds: _clip.duration.inSeconds < 3,
-                              ),
-                              style: TextStyle(
-                                color: theme.textColorSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final width = box.maxWidth - 2 * ClipTimeline.trackInset;
+              return Listener(
+                onPointerSignal: (event) => _scroll(event, width),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ClipTimeline.trackInset,
+                      ),
+                      child: _TimelineLabels(
+                        window: _window,
+                        width: width,
+                        duration: _clip.duration,
+                        onPan: _clip.enabled
+                            ? (fraction) => _show(
+                                _window.pan(
+                                  _window.span * fraction,
+                                  _clip.duration,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                    _clip,
+                  ],
                 ),
-              ),
-              _clip,
-            ],
+              );
+            },
           ),
         ),
       ],
+    );
+  }
+}
+
+class _TimelineLabels extends StatelessWidget {
+  const _TimelineLabels({
+    required this.window,
+    required this.width,
+    required this.duration,
+    required this.onPan,
+  });
+
+  final TimelineWindow window;
+  final double width;
+  final Duration duration;
+  final ValueChanged<double>? onPan;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (width <= 0) return const SizedBox(height: 16);
+    final step = window.tickStep(width);
+    final ms = step < const Duration(seconds: 1);
+    final labelWidth = (ms ? 80.0 : 58.0).clamp(0.0, width);
+    final zoomed = window.span < duration;
+    final scale = fullTimeline(duration);
+    Widget label(Duration time) {
+      final x = window.fraction(time) * width;
+      final left = (x - labelWidth / 2).clamp(0.0, width - labelWidth);
+      final alignment = (2 * (x - left) / labelWidth - 1).clamp(-1.0, 1.0);
+      return Positioned(
+        left: left,
+        width: labelWidth,
+        top: 0,
+        bottom: 0,
+        child: Align(
+          alignment: Alignment(alignment, 0),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              timecode(time, showMilliseconds: ms),
+              style: TextStyle(
+                color: theme.textColorSecondary,
+                fontSize: 11,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final labels = SizedBox(
+      height: 16,
+      child: Stack(
+        children: [
+          if (zoomed)
+            Positioned(
+              left: scale.fraction(window.start) * width,
+              width:
+                  width * window.span.inMicroseconds / duration.inMicroseconds,
+              height: 2,
+              bottom: 0,
+              child: ColoredBox(color: theme.accentColor),
+            ),
+          for (final t in window.ticks(step)) label(t),
+        ],
+      ),
+    );
+    if (!zoomed || onPan == null) return labels;
+    return Tooltip(
+      message: context.l10n.timelinePan,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragUpdate: (e) => onPan!(-e.delta.dx / width),
+          child: labels,
+        ),
+      ),
     );
   }
 }

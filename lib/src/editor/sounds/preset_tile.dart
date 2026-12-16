@@ -6,6 +6,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../../l10n/l10n.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
+import '../../app/ui/units.dart';
 import '../fun/fun_preset.dart';
 import '../stickers/sticker_pack.dart';
 import '../stickers/sticker_source.dart';
@@ -27,10 +28,8 @@ class PresetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    String seconds(Duration value) =>
-        '${(value.inMicroseconds / 1000000).toStringAsFixed(2)} s';
-    final length = seconds(preset.duration);
-    final edited = seconds(preset.outputDuration);
+    final length = formatSeconds(l10n, preset.duration);
+    final edited = formatSeconds(l10n, preset.outputDuration);
     final timing = preset.hasTime
         ? '${l10n.funSourceLength} $length · ${l10n.funOutputLength} $edited'
         : length;

@@ -6,6 +6,7 @@ import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
 import 'timeline_position.dart';
+import 'timeline_window.dart';
 
 abstract interface class EditorPlayback {
   Duration get sourcePosition;
@@ -37,6 +38,7 @@ final class EditorState {
     this.error,
     this.previewError,
     this.frames = const [],
+    this.frameWindow,
     this.start = Duration.zero,
     this.end = Duration.zero,
     this.precisePosition,
@@ -49,6 +51,7 @@ final class EditorState {
   final Object? error;
   final Object? previewError;
   final List<Uint8List?> frames;
+  final TimelineWindow? frameWindow;
   final Duration start;
   final Duration end;
   final Duration? precisePosition;
@@ -105,6 +108,7 @@ final class EditorViewModel {
   int? _retrying;
   TimelineThumbnails? _thumbnails;
   int _thumbnailCount = 0;
+  TimelineWindow? _frameWindow;
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
@@ -315,6 +319,7 @@ final class EditorViewModel {
     _previewError = null;
     _thumbnails = video == null ? null : TimelineThumbnails(video.duration);
     _thumbnailCount = 0;
+    _frameWindow = null;
     _frames = const [];
     _start = Duration.zero;
     _end = video?.duration ?? Duration.zero;
@@ -323,9 +328,13 @@ final class EditorViewModel {
     _previewEnd = null;
   }
 
-  void setThumbnailCount(int count) {
+  void setThumbnailCount(int count, [TimelineWindow? window]) {
     final video = _video;
-    if (_disposed || video == null || count == _thumbnailCount) return;
+    if (_disposed || video == null) return;
+    window ??= fullTimeline(video.duration);
+    if (count == _thumbnailCount && window == _frameWindow) return;
+    if (window != _frameWindow) _frames = const [];
+    _frameWindow = window;
     _thumbnailCount = count;
     if (!_loading) _startFrameLoad(video);
   }
@@ -359,6 +368,8 @@ final class EditorViewModel {
     try {
       await _thumbnails!.load(
         count: _thumbnailCount,
+        start: _frameWindow?.start ?? Duration.zero,
+        end: _frameWindow?.end,
         cancellation: cancellation,
         readBatch: _readThumbnailBatch == null
             ? null
@@ -659,6 +670,7 @@ final class EditorViewModel {
         error: _error,
         previewError: _previewError,
         frames: _frames,
+        frameWindow: _frameWindow,
         start: _start,
         end: _end,
         precisePosition: _precisePosition,

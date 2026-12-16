@@ -91,7 +91,7 @@ class _StickerBrowserState extends State<StickerBrowser> {
     final l10n = context.l10n;
     final importButton = CustomButton(
       text: l10n.stickerImport,
-      tooltip: l10n.stickerImportHint,
+      tooltip: l10n.stickerImportHint(StickerLibrary.maxFileBytes >> 20),
       prefixIcon: PunkGlyph.upload,
       style: CustomButtonStyle.secondary,
       loading: widget.importing,

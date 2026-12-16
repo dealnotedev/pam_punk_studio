@@ -11,9 +11,11 @@ import '../../app/ui/punk_toggle.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
+import '../../app/ui/units.dart';
 import '../clip_timeline.dart';
 import '../timeline_position.dart';
 import '../timeline_timecodes.dart';
+import '../timeline_window.dart';
 import 'caption.dart';
 import 'caption_controller.dart';
 import 'layer_label.dart';
@@ -183,6 +185,7 @@ class CaptionTimeline extends StatefulWidget {
     required this.enabled,
     required this.onSeek,
     this.padding = EdgeInsets.zero,
+    this.selection,
     this.onSelect,
     this.soundPeaks,
     this.checked = const {},
@@ -197,6 +200,7 @@ class CaptionTimeline extends StatefulWidget {
   final bool enabled;
   final ValueChanged<Duration> onSeek;
   final EdgeInsets padding;
+  final TimelineWindow? selection;
   final ValueChanged<Caption>? onSelect;
   final List<double>? Function(String soundId)? soundPeaks;
   final Set<int> checked;
@@ -208,9 +212,11 @@ class CaptionTimeline extends StatefulWidget {
 }
 
 class _CaptionTimelineState extends State<CaptionTimeline> {
+  late TimelineWindow _window;
   PointerDownEvent? _touch;
   ({int pointer, _Part part, _TrackRow row, double x, bool seekOnTap})? _drag;
   bool _moved = false;
+  Offset _dragPoint = Offset.zero;
   Caption? _blockedBy;
 
   Caption _adjust(_TrackRow row, _Part part, Duration delta) {
@@ -305,32 +311,58 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final dx = event.position.dx - drag.x;
     // On long videos even a one-pixel wobble can mean multiple seconds.
     if (!_moved && dx.abs() < 3) return;
-    final fraction = dx / trackWidth;
-    final next = _adjust(
-      drag.row,
-      drag.part,
-      Duration(
-        microseconds: (fraction * widget.duration.inMicroseconds).round(),
-      ),
+    // Keep a grip on the bar while dragging outside a zoomed viewport.
+    final origin = drag.row.layer.start;
+    final requested = _window.span * (dx / trackWidth);
+    const us = Duration(microseconds: 1);
+    final delta = clampTimelinePosition(
+      requested,
+      drag.part == _Part.start
+          ? _window.start - origin
+          : _window.start - drag.row.end + us,
+      drag.part == _Part.end
+          ? _window.end - drag.row.end
+          : _window.end - origin - us,
     );
+    final next = _adjust(drag.row, drag.part, delta);
     _blockedBy = null;
     if (current == next) return;
     _moved = true;
+    _dragPoint = (context.findRenderObject() as RenderBox).globalToLocal(
+      event.position,
+    );
     _apply(next, drag.part);
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (context, _) {
-      if (widget.duration <= Duration.zero) return const SizedBox.shrink();
-      return _LayerTracks(
-        timeline: widget,
-        onSelect: _selectLayer,
-        track: _track,
-      );
-    },
-  );
+  Widget build(BuildContext context) {
+    _window = TimelineViewport.of(context, widget.duration);
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        if (widget.duration <= Duration.zero) return const SizedBox.shrink();
+        final controller = widget.controller;
+        final current = _drag != null && _moved && controller.gestureActive
+            ? controller.selected
+            : null;
+        final group = _drag?.part == _Part.group;
+        return _LayerTracks(
+          timeline: widget,
+          onSelect: _selectLayer,
+          track: _track,
+          readout: current != null
+              ? (
+                  point: _dragPoint,
+                  start: group
+                      ? controller.groupStart ?? current.start
+                      : current.start,
+                  end: group ? controller.groupEnd ?? current.end : current.end,
+                )
+              : null,
+        );
+      },
+    );
+  }
 
   Widget _track(_TrackRow row, double Function(Duration) x, double width) {
     final layer = row.layer;
@@ -339,6 +371,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final right = x(row.end);
     final theme = Theme.of(context);
     final accent = row.color(theme, widget.enabled);
+    final visible = _window.intersects(layer.start, row.end);
+    final trim = widget.selection ?? fullTimeline(widget.duration);
+    final before = x(trim.start) - inset;
+    final after = width + inset - x(trim.end);
     // Keep a grabbable center between the handles on hour-long recordings.
     final body = math.min(
       width,
@@ -361,31 +397,47 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             bottom: 3,
             child: _trackBackground(theme, width),
           ),
-          if (row.isGroup)
+          if (visible && row.isGroup)
             _control(row, _Part.group, start, body, width, accent)
-          else ...[
-            _control(
-              row,
-              _Part.start,
-              start - inset,
-              inset + grip,
-              width,
-              accent,
-            ),
+          else if (visible) ...[
+            if (_window.containsTime(layer.start))
+              _control(
+                row,
+                _Part.start,
+                start - inset,
+                inset + grip,
+                width,
+                accent,
+              ),
             _control(
               row,
               _Part.span,
-              start + grip,
-              body - 2 * grip,
+              start + (_window.containsTime(layer.start) ? grip : 0),
+              body -
+                  (_window.containsTime(layer.start) ? grip : 0) -
+                  (_window.containsTime(row.end) ? grip : 0),
               width,
               accent,
             ),
-            _control(row, _Part.end, end - grip, inset + grip, width, accent),
+            if (_window.containsTime(row.end))
+              _control(row, _Part.end, end - grip, inset + grip, width, accent),
           ],
+          if (before > 0) _excluded(left: inset, width: before),
+          if (after > 0) _excluded(right: inset, width: after),
         ],
       ),
     );
   }
+
+  Widget _excluded({double? left, double? right, required double width}) =>
+      Positioned(
+        left: left,
+        right: right,
+        width: width,
+        top: 3,
+        bottom: 3,
+        child: const IgnorePointer(child: ColoredBox(color: Colors.black54)),
+      );
 
   Widget _trackBackground(ThemeData theme, double width) {
     final background = DecoratedBox(
@@ -398,7 +450,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     if (!widget.enabled) return background;
     void seek(Offset point) {
       if (!mounted || !widget.enabled || _drag != null) return;
-      widget.onSeek(widget.duration * (point.dx / width).clamp(0.0, 1.0));
+      widget.onSeek(_window.timeAt(point.dx / width));
     }
 
     // Only the exposed track can start scrubbing. Dragging across the bar
@@ -472,6 +524,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         : timecode(part == _Part.end ? layer.end : layer.start);
 
     return Positioned(
+      key: ValueKey(part),
       left: left,
       width: width,
       top: 0,
@@ -582,7 +635,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                     _move(event, trackWidth);
                     final drag = _drag;
                     if (drag == null) return;
-                    _drag = null;
+                    // A drag back to its origin commits no change and sends
+                    // no controller notification. Hide the readout anyway.
+                    setState(() => _drag = null);
                     widget.controller.endGesture();
                     if (_blockedBy case final other?) _showConflict(other);
                     if (!_moved && drag.seekOnTap) _seek(layer, part);
@@ -613,7 +668,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     return SizedBox.expand(
       child: CustomPaint(
         key: ValueKey(('sound-waveform', layer.id)),
-        painter: _SoundWaveform(layer, peaks, color),
+        painter: _SoundWaveform(layer, peaks, color, _window),
         child: child,
       ),
     );
@@ -632,26 +687,43 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final group = part == _Part.group;
     const radius = Radius.circular(4);
     final duration = row.duration;
-    final showMillis =
-        duration.inMicroseconds % Duration.microsecondsPerSecond != 0;
-    final minWidth = showMillis ? 70 : 42;
+    final selected = widget.controller.selected;
+    final active = group
+        ? layer.groupId == selected?.groupId
+        : layer.id == selected?.id;
+    final minWidth = group ? 85 : 52;
     final label = Center(
       child: width <= minWidth
           ? null
           : ExcludeSemantics(
-              child: Text(
-                timecode(duration, showMilliseconds: showMillis),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.1,
-                  fontWeight: FontWeight.w700,
-                  color: theme.textColorPrimary,
-                  decoration: !group && (layer.bypassed || layer.muted)
-                      ? TextDecoration.lineThrough
-                      : null,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (group) ...[
+                    PunkIcon(
+                      PunkGlyph.layers,
+                      size: 14,
+                      color: theme.textColorPrimary,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      formatSeconds(context.l10n, duration),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.1,
+                        fontWeight: FontWeight.w700,
+                        color: theme.textColorPrimary,
+                        decoration: !group && (layer.bypassed || layer.muted)
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
     );
@@ -659,12 +731,17 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       margin: const EdgeInsets.symmetric(vertical: 3),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: span || group ? accent.withValues(alpha: .25) : accent,
+        color: span || group
+            ? accent.withValues(alpha: active ? .45 : .2)
+            : accent,
         borderRadius: BorderRadius.horizontal(
           left: group || part == _Part.start ? radius : Radius.zero,
           right: group || part == _Part.end ? radius : Radius.zero,
         ),
-        border: Border.all(color: focused ? theme.textColorPrimary : accent),
+        border: Border.all(
+          color: focused || active ? theme.textColorPrimary : accent,
+          width: active && (span || group) ? 2 : 1,
+        ),
       ),
       child: group
           ? label
@@ -678,20 +755,29 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
 /// Sample just the audible slice of the shared source, including the current
 /// gain and fades. Preserve short peaks when zoomed out on a long recording.
 class _SoundWaveform extends CustomPainter {
-  const _SoundWaveform(this.layer, this.peaks, this.color);
+  const _SoundWaveform(this.layer, this.peaks, this.color, this.window);
 
   final Caption layer;
   final List<double> peaks;
   final Color color;
+  final TimelineWindow window;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 2 || size.height < 4) return;
     final width = math.max(1, (size.width / 3).floor());
     final binsPerUs = peaks.length / layer.soundDuration.inMicroseconds;
-    final offset = layer.soundOffset.inMicroseconds * binsPerUs;
+    final clipped =
+        (window.start > layer.start
+                ? window.start - layer.start
+                : Duration.zero)
+            .inMicroseconds;
+    final offset = (layer.soundOffset.inMicroseconds + clipped) * binsPerUs;
     final length = (layer.end - layer.start).inMicroseconds;
-    final usPerBar = length / width;
+    final tail =
+        (layer.end > window.end ? layer.end - window.end : Duration.zero)
+            .inMicroseconds;
+    final usPerBar = (length - clipped - tail) / width;
     final binsPerBar = usPerBar * binsPerUs;
     final mid = size.height / 2;
     final bars = Path();
@@ -705,7 +791,7 @@ class _SoundWaveform extends CustomPainter {
       for (var j = from; j < to; j++) {
         peak = math.max(peak, peaks[j]);
       }
-      final time = (i + .5) * usPerBar;
+      final time = clipped + (i + .5) * usPerBar;
       var level = peak * layer.gain;
       if (time < layer.fadeIn.inMicroseconds) {
         level *= time / layer.fadeIn.inMicroseconds;
@@ -729,6 +815,7 @@ class _SoundWaveform extends CustomPainter {
 
   @override
   bool shouldRepaint(_SoundWaveform oldDelegate) =>
+      window != oldDelegate.window ||
       layer != oldDelegate.layer ||
       peaks != oldDelegate.peaks ||
       color != oldDelegate.color;

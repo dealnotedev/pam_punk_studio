@@ -20,6 +20,74 @@ const _center = Offset(400, 300);
 
 void main() {
   testWidgets(
+    'dragging a selected layer through a covering sticker leaves the sticker in place',
+    (tester) async {
+      const sticker = Caption(
+        id: 2,
+        text: 'Pam',
+        stickerId: 'pam',
+        width: .4,
+        start: Duration.zero,
+        end: Duration(seconds: 1),
+      );
+      final video = _Video()
+        ..layers = [_layer, sticker]
+        ..selected = 1
+        ..onDoubleTap = (_) {};
+      await video.mount(tester);
+      final mouse = await tester.startGesture(
+        _center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(30, 20));
+      await tester.pump();
+      await mouse.moveBy(const Offset(30, 20));
+      await mouse.up();
+      await tester.pump(kDoubleTapMinTime);
+      expect(video.selected, 1);
+      expect(video.layers.first.x, closeTo(.6, .001));
+      expect(video.layers.last, sticker);
+      expect(video.starts, 1);
+      expect(video.ends, 1);
+      await tester.tapAt(_center);
+      await tester.pump(kDoubleTapMinTime);
+      expect(video.selected, 2);
+    },
+  );
+
+  testWidgets(
+    'paused result layers return to their source without playing or moving',
+    (tester) async {
+      final opened = <int>[];
+      final video = _Video()
+        ..editing = false
+        ..onPreviewSelect = opened.add
+        ..layers = [
+          _layer,
+          const Caption(
+            id: 7,
+            text: 'Pam',
+            stickerId: 'pam',
+            width: .3,
+            start: Duration.zero,
+            end: Duration(seconds: 1),
+          ),
+        ];
+      await video.mount(tester);
+      expect(find.byKey(const ValueKey('caption-scale')), findsNothing);
+      await tester.tapAt(_center);
+      expect(opened, [7]);
+      await tester.tapAt(_center + const Offset(142, 0));
+      expect(opened, [7, 1]);
+      expect(video.taps, 0);
+      expect(video.starts, 0);
+      expect(video.selected, isNull);
+      await tester.tapAt(_center + const Offset(0, 154));
+      expect(video.taps, 1);
+    },
+  );
+
+  testWidgets(
     'a sticker scales proportionally and its rotation handle follows motion',
     (tester) async {
       final video = _Video()
@@ -103,6 +171,13 @@ void main() {
     final video = _Video()..onDoubleTap = (id) => focus = id;
     await video.mount(tester);
     await tester.tapAt(_center);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(
+      video.selected,
+      1,
+      reason: 'Selection should be ready on the first frame',
+    );
+    expect(focus, isNull);
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tapAt(_center);
     await tester.pump(kDoubleTapMinTime);
@@ -191,6 +266,7 @@ class _Video {
   var position = Duration.zero;
   int? selected;
   ValueChanged<int>? onDoubleTap;
+  ValueChanged<int>? onPreviewSelect;
   var taps = 0;
   var starts = 0;
   var ends = 0;
@@ -223,8 +299,14 @@ class _Video {
                   selectedId: selected,
                   editing: editing,
                   onSelect: (id) => setState(() => selected = id),
-                  onChanged: (value) => setState(() => layers = [value]),
+                  onChanged: (value) => setState(
+                    () => layers = [
+                      for (final layer in layers)
+                        layer.id == value.id ? value : layer,
+                    ],
+                  ),
                   onDoubleTap: onDoubleTap,
+                  onPreviewSelect: onPreviewSelect,
                   onEditStart: () => starts++,
                   onEditEnd: () => ends++,
                   onEditCancel: () => cancels++,

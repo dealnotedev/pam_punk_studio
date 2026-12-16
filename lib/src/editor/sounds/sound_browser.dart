@@ -9,9 +9,11 @@ import '../../app/ui/menu.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
+import '../../app/ui/units.dart';
 import '../../export/export_card.dart';
 import '../text/caption_drawer.dart' show LayerTileGrid;
 import 'library_text_field.dart';
+import 'sound_library.dart';
 import 'sound_source.dart';
 import 'waveform.dart';
 
@@ -29,7 +31,10 @@ class SoundImportButton extends StatelessWidget {
   Widget build(BuildContext context) => CustomButton(
     text: context.l10n.soundImport,
     prefixIcon: PunkGlyph.upload,
-    tooltip: context.l10n.soundImportHint,
+    tooltip: context.l10n.soundImportHint(
+      SoundLibrary.maxDuration.inSeconds,
+      SoundLibrary.maxFileBytes >> 20,
+    ),
     loading: importing,
     style: CustomButtonStyle.secondary,
     onTap: importing ? null : onImport,
@@ -205,7 +210,7 @@ class _SoundBrowserState extends State<SoundBrowser> {
                                 'Impacts' => PunkGlyph.lightning,
                                 'Moves' => PunkGlyph.speed,
                                 'Game' => PunkGlyph.diamond,
-                                'Comedy' => PunkGlyph.fun,
+                                'Comedy' => PunkGlyph.comedy,
                                 'Reactions' => PunkGlyph.emoji,
                                 'Voices' => PunkGlyph.chat,
                                 'Imported' => PunkGlyph.folderOpen,
@@ -314,8 +319,7 @@ class _SoundTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final length =
-        '${(source.duration.inMilliseconds / 1000).toStringAsFixed(2)} s';
+    final length = formatSeconds(context.l10n, source.duration);
     final animate = active && !MediaQuery.disableAnimationsOf(context);
     return Semantics(
       button: true,

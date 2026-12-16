@@ -19,7 +19,7 @@ Choose **Edit video** and pause at the event. Open **+ → Speed & Time** above 
 
 **Mute source audio** silences the recording inside the edit. Speed adjustments change its pitch. Added sounds keep their original pitch and length, subject to the final cut. Independent sound cues can fire again on repeated passes. Slow motion repeats available frames. It does not synthesize intermediate movement.
 
-The source timeline keeps its original scale. **Selection** shows the input duration and **Result** shows the duration used for the export budget and posting checks. The small speed control on the video changes monitoring speed only. **Preview edit** plays just that interval. Close **Edited preview** to return to the recording. Space plays the edited selection from the playhead. Seeking into a repeated section selects its first pass.
+The timeline uses source timestamps at every zoom level. **Selection** shows the input duration and **Result** shows the duration used for the export budget and posting checks. The small speed control on the video changes monitoring speed only. **Preview edit** plays just that interval. The preview clock follows the edited result, including repeats and reverse passes. Layers use source time, so click **Edited preview · Layers locked** to return to the corresponding paused source frame. Clicking a visible caption or sticker while paused also returns to the source and selects the layer. Space plays the edited selection from the playhead. Seeking into a repeated section selects its first pass.
 
 ## Time presets
 

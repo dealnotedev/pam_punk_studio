@@ -74,6 +74,7 @@ class ExportDrawer extends StatelessWidget {
     required this.start,
     required this.end,
     this.outputDuration,
+    this.outsideCount = 0,
     required this.profile,
     required this.tikTokAvailable,
     required this.onProfileChanged,
@@ -86,6 +87,7 @@ class ExportDrawer extends StatelessWidget {
   final Duration start;
   final Duration end;
   final Duration? outputDuration;
+  final int outsideCount;
   final ExportProfile profile;
   final bool tikTokAvailable;
   final ValueChanged<ExportProfile>? onProfileChanged;
@@ -196,6 +198,16 @@ class ExportDrawer extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _clipPreview(context, theme),
+          if (outsideCount > 0) ...[
+            const SizedBox(height: 8),
+            Row(
+              spacing: 6,
+              children: [
+                PunkIcon(PunkGlyph.warning, size: 16, color: theme.accentColor),
+                Expanded(child: Text(l10n.timelineOutsideCount(outsideCount))),
+              ],
+            ),
+          ],
           const Divider(height: 24),
           Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
           const SizedBox(height: 8),

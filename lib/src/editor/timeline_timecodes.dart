@@ -139,7 +139,7 @@ class _TimecodeFieldState extends State<TimecodeField> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: editableTimecode(widget.value));
+    _controller = TextEditingController(text: timecode(widget.value));
     _focus.addListener(_focusChanged);
   }
 
@@ -166,14 +166,23 @@ class _TimecodeFieldState extends State<TimecodeField> {
 
   void _focusChanged() {
     if (_focus.hasFocus) {
-      _textAtFocus = _controller.text;
+      // Show the full frame timestamp only for editing. An unchanged field
+      // must never write its shorter idle label back to the timeline.
+      final exact = editableTimecode(widget.value);
+      _textAtFocus = exact;
+      if (_controller.text != exact) {
+        _controller.value = TextEditingValue(
+          text: exact,
+          selection: TextSelection(baseOffset: 0, extentOffset: exact.length),
+        );
+      }
     } else {
       _apply(showError: false);
     }
   }
 
   void _display(Duration value) {
-    final text = editableTimecode(value);
+    final text = timecode(value);
     if (_controller.text == text) return;
     _controller.value = TextEditingValue(
       text: text,

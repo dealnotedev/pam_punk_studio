@@ -3,7 +3,7 @@
   "editVideo": "Edit video",
   "editLayersHint": "Open the video editor to see and edit all layers",
   "editDone": "Done",
-  "editExit": "Finish editing (Esc)",
+  "editExit": "Back to the clip. Edits save automatically.",
   "editAdd": "Add layer",
   "editResize": "Drag to resize the timeline. Double-click to reset.",
   "editMove": "Drag to move",
@@ -99,11 +99,111 @@
   "mediaNeeded": "Missing media for “{layer}”. Import the original file to reconnect it.",
   "soundQuota": "{count} of 128 sounds · {duration} of 5:00 used",
   "@soundQuota": {"placeholders": {"count": {"type": "int"}, "duration": {"type": "String"}}},
+  "@soundImportHint": {
+    "placeholders": {
+      "maxSeconds": {
+        "type": "int"
+      },
+      "maxMiB": {
+        "type": "int"
+      }
+    }
+  },
+  "@soundTooLarge": {
+    "placeholders": {
+      "maxSeconds": {
+        "type": "int"
+      },
+      "maxMiB": {
+        "type": "int"
+      }
+    }
+  },
+  "@stickerImportHint": {
+    "placeholders": {
+      "maxMiB": {
+        "type": "int"
+      }
+    }
+  },
+  "@stickerFileTooLarge": {
+    "placeholders": {
+      "maxMiB": {
+        "type": "int"
+      }
+    }
+  },
+  "previewQualityLimit": "{name} · {edge} px max long edge",
+  "@previewQualityLimit": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "edge": {
+        "type": "int"
+      }
+    }
+  },
+  "previewQualitySize": "{width} × {height}",
+  "@previewQualitySize": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      },
+      "height": {
+        "type": "int"
+      }
+    }
+  },
+  "previewQualityEdge": "{edge} px max",
+  "@previewQualityEdge": {
+    "placeholders": {
+      "edge": {
+        "type": "int"
+      }
+    }
+  },
+  "durationSeconds": "{seconds} s",
+  "@durationSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "playCount": "{count} plays",
+  "@playCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "funGroupsInClip": "Groups in this clip",
+  "funSelectGroup": "Select a group",
+  "timelineFit": "Fit selection",
+  "timelineShowAll": "Show full recording",
+  "timelineZoomIn": "Zoom in (Ctrl+wheel)",
+  "timelineZoomOut": "Zoom out (Ctrl+wheel)",
+  "timelinePan": "Drag to move the visible range",
+  "timelineOutside": "Outside selection · Excluded from export",
+  "timelinePartial": "Partly outside selection · Only the selected part will export",
+  "timelineOutsideCount": "{count, plural, =1{1 layer outside selection} other{{count} layers outside selection}}",
+  "@timelineOutsideCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineStackOrder": "Stack order · #1 is at the back",
+  "timelineNoOrder": "Only text and stickers have a stacking order",
+  "timelineZoom": "Timeline zoom",
   "funTitle": "Fun Presets",
   "soundAndFun": "Sounds and presets",
   "soundAdd": "Add sound",
   "soundImport": "Import",
-  "soundImportHint": "Import MP3 or WAV, up to 15 seconds and 16 MiB",
+  "soundImportHint": "Import MP3 or WAV, up to {maxSeconds} seconds and {maxMiB} MiB",
   "soundChooseGroup": "Sound category",
   "soundHover": "Hover to listen. Click to add at the playhead.",
   "soundPreviewMuted": "Preview muted. Turn up the preview volume to listen. Click to add a sound.",
@@ -146,7 +246,7 @@
   "soundMissing": "A sound is missing. Import the same file again to restore it.",
   "soundLibraryFailed": "Could not open the sound library.",
   "soundImportFailed": "Could not read this MP3 or WAV file.",
-  "soundTooLarge": "Choose a sound up to 15 seconds long and 16 MiB in size.",
+  "soundTooLarge": "Choose a sound up to {maxSeconds} seconds long and {maxMiB} MiB in size.",
   "soundLimit": "Imported holds up to 128 sounds or five minutes of audio. Remove a sound from Imported to free space.",
   "funSaveFailed": "Could not save your preset. Check the name and selected layers.",
   "funDeleteFailed": "Could not delete this preset.",
@@ -183,7 +283,7 @@
   "stickerTimingMove": "Move sticker interval",
   "stickerTimingHint": "Drag the center to move the sticker or either end to change when it appears. Use the arrow keys to move by one frame.",
   "stickerImport": "Import",
-  "stickerImportHint": "Import a PNG, JPEG, GIF or WebP file",
+  "stickerImportHint": "Import a PNG, JPEG, GIF or WebP file up to {maxMiB} MiB",
   "stickerBuiltIns": "Studio",
   "stickerImports": "Imported",
   "stickerFavorites": "Favorites",
@@ -204,7 +304,7 @@
   "stickerMissing": "A sticker is missing. Import the same file again or delete its layer before exporting.",
   "stickerFailed": "Could not load the sticker. Check that the file is readable and try again.",
   "stickerUnsupported": "Choose a PNG, JPEG, GIF or WebP image.",
-  "stickerFileTooLarge": "Choose an image up to 16 MB.",
+  "stickerFileTooLarge": "Choose an image up to {maxMiB} MiB.",
   "stickerImageTooLarge": "This image is too large to open. Try a smaller version.",
   "stickerAnimationTooLarge": "This animation has too many frames or pixels. Try a shorter or smaller animation.",
   "stickerMemoryLimit": "There is not enough room for another image in this clip. Try a smaller file.",
@@ -222,8 +322,8 @@
   "captionRemove": "Delete layer",
   "captionMoveForward": "Bring forward",
   "captionMoveBackward": "Send backward",
-  "captionUndo": "Undo",
-  "captionRedo": "Redo",
+  "captionUndo": "Undo (Ctrl+Z)",
+  "captionRedo": "Redo (Ctrl+Y or Ctrl+Shift+Z)",
   "captionContent": "Content",
   "captionHint": "Type your text",
   "captionControls": "Text settings",
@@ -435,17 +535,11 @@
       "height": { "type": "int" }
     }
   },
-  "previewQualityPerformance": "Performance · 540p",
-  "previewQualityBalanced": "Balanced · 720p",
-  "previewQualityHigh": "High · 1080p",
-  "previewQualityUltra": "Ultra · 1440p",
+  "previewQualityPerformance": "Performance",
+  "previewQualityBalanced": "Balanced",
+  "previewQualityHigh": "High",
+  "previewQualityUltra": "Ultra",
   "previewQualityOriginal": "Original",
-  "previewQualityHeight": "{height}p",
-  "@previewQualityHeight": {
-    "placeholders": {
-      "height": { "type": "int" }
-    }
-  },
   "previewPlaybackSpeedMultiplier": "{rate}×",
   "@previewPlaybackSpeedMultiplier": {
     "placeholders": {
@@ -982,6 +1076,6 @@
   "timeTimingHint": "Drag the center to move the time edit or either end to trim it. Use the arrow keys to move by one frame.",
   "timeTimingChoose": "Select a time edit",
   "timeCollision": "Time edits cannot overlap. Move the playhead to an empty part of the time track.",
-  "timeBack": "Return to the source",
-  "timeMonitor": "Edited preview"
+  "timeBack": "Layers use source time. Return to the paused source frame to edit them.",
+  "timeMonitor": "Edited preview · Layers locked"
 }

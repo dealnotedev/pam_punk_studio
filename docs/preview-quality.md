@@ -1,6 +1,6 @@
 # Preview quality
 
-Open **Preview quality** beside the speed control. The menu changes the video texture during ordinary playback and all eight Speed & Time edits. The setting is saved with the app preferences. It leaves the edit, audio, timeline position and export resolution unchanged.
+Open **Preview quality** beside the speed control. The menu changes the video texture during ordinary playback and all eight Speed & Time edits. A fixed setting lists the maximum number of pixels on the long edge. The button shows the resulting playback dimensions for the recording. For example, **High** limits a 3440 × 1440 recording to 1920 × 804. The choice leaves the edit, audio, timeline position and export resolution unchanged. If saving the preference fails, the player keeps the choice for this session and offers **Retry**.
 
 | Setting | Landscape 16:9 playback | Portrait 9:16 playback |
 | --- | --- | --- |
@@ -53,3 +53,19 @@ Original delivered 59.7 updates/s in Reverse and 58.8 in Boomerang on the 4K sou
 In a separate editor run the source player switched between 540p and 1080p. Speed & Time switched from 1080p to 720p during playback, produced a 3840 × 2160 PNG on pause, resumed at 720p and switched to Original. A Speed Ramp combined with the Directed by... preset produced identical SHA-256 hashes for the two exports with Performance and Original selected. Both files contained 1920 × 1080 HEVC video at 60 fps and AAC audio. The test machine had no audio output device available for a listening check.
 
 To reproduce, follow the PowerShell example in the benchmark and set `PAM_PREVIEW_QUALITY` to `performance`, `balanced`, `high`, `ultra` or `original`. Use a separate report path for each combination. Rebuild the regular Windows app after running the benchmark.
+
+## Timeline thumbnail conversion
+
+On December 16, 2026, the [conversion test](../test/timeline_frame_reader_test.dart) ran in Flutter 3.47.1 debug test mode on Windows 10.0.26300 and an i7-13700K. FFmpeg 7.0.1 generated 64 frames of 1080p60 `testsrc2` and scaled them to 160 × 90 BGRA before timing began. One warm-up strip verified pixel equality after PNG conversion. Each measured run processed all 64 tiles in sequence.
+
+| Run | BGRA to image (ms) | PNG encode (ms) | PNG decode (ms) | PNG round trip per tile, p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 10.19 | 38.73 | 18.22 | 1.08 |
+| 2 | 9.97 | 38.05 | 17.53 | 0.99 |
+| 3 | 9.96 | 37.44 | 16.72 | 0.93 |
+
+The median combined encode and decode time was 55.59 ms per strip. The 64 PNGs occupied 379,867 bytes compared with 3,686,400 bytes of raw pixels. These are sequential elapsed times on one synthetic input. They exclude video decoding, seeking, caching, layout and painting. Measure real gallery and editor frame delivery in a release build before changing the thumbnail format.
+
+```powershell
+flutter test --no-pub --reporter expanded --dart-define=PAM_BENCH_THUMBNAILS=true test/timeline_frame_reader_test.dart
+```

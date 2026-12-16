@@ -8,6 +8,7 @@ import '../../app/ui/punk_toggle.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
+import '../../app/ui/units.dart';
 import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
 import '../fun/fun_library.dart';
@@ -110,11 +111,28 @@ class _FunPanelState extends State<FunPanel> {
         },
       );
     }
-    final groups = <int, Caption>{
-      if (widget.mode == LayerToolMode.combined)
-        for (final layer in _controller.layers)
-          if (layer.groupId != null) layer.groupId!: layer,
-    };
+    // Layer order follows compositing. A group's earliest member can be a
+    // different layer from its last member in the stack.
+    final groups = <int, Caption>{};
+    if (widget.mode == LayerToolMode.combined) {
+      for (final layer in _controller.layers) {
+        final id = layer.groupId;
+        if (id == null) continue;
+        final first = groups[id];
+        if (first == null || layer.start < first.start) groups[id] = layer;
+      }
+    }
+    final occurrences = <String, int>{};
+    String groupLabel(Caption first) {
+      final label = '${first.groupName} · ${timecode(first.start)}';
+      final index = occurrences.update(
+        label,
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
+      return index == 1 ? label : '$label ($index)';
+    }
+
     final presets = widget.presets.where(
       (preset) => switch (_collection) {
         _Collection.studio => !preset.custom && !preset.hasTime,
@@ -134,13 +152,13 @@ class _FunPanelState extends State<FunPanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 PunkMenu<int>.choice(
-                  tooltip: groupSettings == null ? null : l10n.funTitle,
-                  placeholder: l10n.funTitle,
+                  tooltip: l10n.funSelectGroup,
+                  placeholder: l10n.funGroupsInClip,
                   value: _controller.selected?.groupId,
                   items: [
                     for (final entry in groups.entries)
                       PunkMenuItem(
-                        label: '${entry.value.groupName} · #${entry.key}',
+                        label: groupLabel(entry.value),
                         value: entry.key,
                         icon: PunkGlyph.layers,
                       ),
@@ -177,7 +195,11 @@ class _FunPanelState extends State<FunPanel> {
                     for (final (collection, label, icon) in [
                       (_Collection.studio, l10n.funStudio, PunkGlyph.fun),
                       (_Collection.time, l10n.funTime, PunkGlyph.speedTime),
-                      (_Collection.saved, l10n.funCustom, PunkGlyph.favorite),
+                      (
+                        _Collection.saved,
+                        l10n.funCustom,
+                        PunkGlyph.savedPreset,
+                      ),
                     ])
                       ExportToggleOption(
                         selected: _collection == collection,
@@ -275,12 +297,12 @@ class _GroupSettings extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
             Text(
-              '${timed ? l10n.funSourceLength : l10n.effectDuration} · ${timecode(end - start)}',
+              '${timed ? l10n.funSourceLength : l10n.effectDuration} · ${formatSeconds(l10n, end - start)}',
               style: theme.textTheme.bodySmall,
             ),
             if (timed)
               Text(
-                '${l10n.funOutputLength} · ${timecode(FunPreset.editedLength(end - start, group))}',
+                '${l10n.funOutputLength} · ${formatSeconds(l10n, FunPreset.editedLength(end - start, group))}',
                 style: theme.textTheme.bodySmall,
               ),
           ],
@@ -317,7 +339,7 @@ class _GroupSettings extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '+${((layer.start - start).inMilliseconds / 1000).toStringAsFixed(2)} s',
+                        '+${formatSeconds(l10n, layer.start - start)}',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.textColorSecondary,
                         ),
@@ -342,7 +364,7 @@ class _GroupSettings extends StatelessWidget {
               Expanded(
                 child: CustomButton(
                   text: l10n.funUngroup,
-                  prefixIcon: PunkGlyph.layers,
+                  prefixIcon: PunkGlyph.ungroup,
                   style: CustomButtonStyle.secondary,
                   onTap: controller.ungroup,
                 ),
@@ -419,6 +441,7 @@ class _PresetEditorState extends State<_PresetEditor> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final layers = widget.controller.layers;
+    final order = layerStackOrder(layers);
     final chosen = layers.where((l) => _selected.contains(l.id)).toList();
     final all = chosen.length == layers.length;
     return ExportCard(
@@ -434,7 +457,7 @@ class _PresetEditorState extends State<_PresetEditor> {
           ),
           CustomButton(
             text: l10n.funSave,
-            prefixIcon: PunkGlyph.favorite,
+            prefixIcon: PunkGlyph.savedPreset,
             style: CustomButtonStyle.primary,
             loading: _saving,
             onTap: _saving || _name.text.trim().isEmpty || chosen.isEmpty
@@ -471,11 +494,11 @@ class _PresetEditorState extends State<_PresetEditor> {
               ),
             ],
           ),
-          for (final (index, layer) in layers.indexed)
+          for (final layer in layers)
             PunkCheckbox(
               key: ValueKey(layer.id),
               dense: true,
-              label: layerLabel(context, index, layer),
+              label: layerLabel(context, order[layer.id], layer),
               value: _selected.contains(layer.id),
               onChanged: _saving
                   ? null

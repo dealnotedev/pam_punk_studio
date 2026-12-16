@@ -226,20 +226,13 @@ class _SourceTrimState extends State<_SourceTrim> {
     if (_drag == null) widget.onSeek(next.start);
   }
 
-  void _start(double x, double width) {
-    final layer = widget.layer;
-    final duration = layer.soundDuration.inMicroseconds;
-    final left = width * layer.soundOffset.inMicroseconds / duration;
-    final right =
-        width *
-        (layer.soundOffset + layer.end - layer.start).inMicroseconds /
-        duration;
-    final handle = x > left + 12 && x < right - 12
+  void _start(double x, Rect body) {
+    final handle = body.contains(Offset(x, 0))
         ? _Handle.body
-        : x < (left + right) / 2
+        : x < body.center.dx
         ? _Handle.start
         : _Handle.end;
-    _drag = (handle: handle, x: x, before: layer);
+    _drag = (handle: handle, x: x, before: widget.layer);
     widget.controller.beginGesture();
   }
 
@@ -291,48 +284,68 @@ class _SourceTrimState extends State<_SourceTrim> {
               borderRadius: BorderRadius.circular(5),
             ),
             child: LayoutBuilder(
-              builder: (context, box) => MouseRegion(
-                cursor: SystemMouseCursors.resizeLeftRight,
-                child: GestureDetector(
-                  dragStartBehavior: DragStartBehavior.down,
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragStart: (e) => _start(
-                    e.localPosition.dx - inset,
-                    box.maxWidth - 2 * inset,
-                  ),
-                  onHorizontalDragUpdate: (e) => _move(
-                    e.localPosition.dx - inset,
-                    box.maxWidth - 2 * inset,
-                  ),
-                  onHorizontalDragEnd: (_) => _finish(),
-                  onHorizontalDragCancel: () => _finish(cancel: true),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 4,
-                      horizontal: inset,
+              builder: (context, box) {
+                const grip = 12.0;
+                final width = box.maxWidth - 2 * inset;
+                // Use one hit region for pointer feedback and the gesture.
+                // A selection narrower than both grips only has trim handles.
+                final body = Rect.fromLTRB(
+                  inset + width * from.inMicroseconds / duration + grip,
+                  0,
+                  inset + width * to.inMicroseconds / duration - grip,
+                  box.maxHeight,
+                );
+                return MouseRegion(
+                  cursor: SystemMouseCursors.resizeLeftRight,
+                  child: GestureDetector(
+                    dragStartBehavior: DragStartBehavior.down,
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: (e) =>
+                        _start(e.localPosition.dx, body),
+                    onHorizontalDragUpdate: (e) =>
+                        _move(e.localPosition.dx, width),
+                    onHorizontalDragEnd: (_) => _finish(),
+                    onHorizontalDragCancel: () => _finish(cancel: true),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 4,
+                            horizontal: inset,
+                          ),
+                          child: RepaintBoundary(
+                            child: StreamBuilder<Duration>(
+                              stream: widget.positions,
+                              builder: (_, snapshot) {
+                                final time = snapshot.data ?? widget.position;
+                                final position = time - layer.start + from;
+                                return Waveform(
+                                  peaks: peaks,
+                                  trim: true,
+                                  start: from.inMicroseconds / duration,
+                                  end: to.inMicroseconds / duration,
+                                  muted: layer.muted,
+                                  position: layer.visibleAt(time)
+                                      ? position.inMicroseconds / duration
+                                      : null,
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        if (!body.isEmpty)
+                          Positioned.fromRect(
+                            rect: body,
+                            child: const MouseRegion(
+                              cursor: SystemMouseCursors.move,
+                            ),
+                          ),
+                      ],
                     ),
-                    child: RepaintBoundary(
-                      child: StreamBuilder<Duration>(
-                        stream: widget.positions,
-                        builder: (_, snapshot) {
-                          final time = snapshot.data ?? widget.position;
-                          final position = time - layer.start + from;
-                          return Waveform(
-                            peaks: peaks,
-                            trim: true,
-                            start: from.inMicroseconds / duration,
-                            end: to.inMicroseconds / duration,
-                            muted: layer.muted,
-                            position: layer.visibleAt(time)
-                                ? position.inMicroseconds / duration
-                                : null,
-                          );
-                        },
-                      ),
-                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         LayoutBuilder(

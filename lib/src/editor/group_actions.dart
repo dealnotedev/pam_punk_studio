@@ -149,7 +149,7 @@ class GroupActions extends StatelessWidget {
         PunkMenuItem(
           value: _Action.ungroup,
           label: l10n.funUngroup,
-          icon: PunkGlyph.layers,
+          icon: PunkGlyph.ungroup,
         ),
         PunkMenuItem(
           value: _Action.remove,

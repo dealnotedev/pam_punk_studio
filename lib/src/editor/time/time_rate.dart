@@ -7,6 +7,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../../l10n/l10n.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
+import '../../app/ui/units.dart';
 import '../text/caption_controller.dart';
 import 'time_edit.dart';
 
@@ -14,8 +15,6 @@ import 'time_edit.dart';
 double _position(double speed) => (math.log(speed) / math.ln2 + 3) / 6;
 double _speed(double position) =>
     (math.pow(2, position.clamp(0.0, 1.0) * 6 - 3) * 1000).round() / 1000;
-String _rate(double speed) =>
-    '${speed.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '')}×';
 
 class TimeRate extends StatelessWidget {
   const TimeRate({
@@ -33,6 +32,7 @@ class TimeRate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     const stops = [.125, .25, .5, 1.0, 2.0, 4.0, 8.0];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -42,7 +42,7 @@ class TimeRate extends StatelessWidget {
           children: [
             Text(label, style: theme.textTheme.labelMedium),
             Text(
-              _rate(value),
+              formatRate(l10n, value),
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.w800,
                 color: theme.accentColor,
@@ -76,14 +76,14 @@ class TimeRate extends StatelessWidget {
                   if (controller.gestureActive) onChanged(_speed(position));
                 },
                 semanticFormatterCallback: (position) =>
-                    _rate(_speed(position)),
+                    formatRate(l10n, _speed(position)),
               ),
             ),
           ),
         ),
         TimeChoices(
           label: label,
-          choices: [for (final rate in stops) _rate(rate)],
+          choices: [for (final rate in stops) formatRate(l10n, rate)],
           selected: stops.indexOf(value),
           onSelected: (index) => onChanged(stops[index]),
         ),
@@ -257,7 +257,7 @@ class _RampGraphState extends State<RampGraph> {
                     TimeEdit.minSpeed,
                   ])
                     Text(
-                      _rate(rate),
+                      formatRate(l10n, rate),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: theme.textColorSecondary,
                       ),

@@ -14,6 +14,71 @@ const _halfFade = Duration(milliseconds: 75);
 const _fade = Duration(milliseconds: 150);
 
 void main() {
+  testWidgets(
+    'the preview clock distinguishes output from the source playhead',
+    (tester) async {
+      await _mountPreview(
+        tester,
+        playing: false,
+        overlay: const PreviewPosition(
+          position: Duration(milliseconds: 3200),
+          duration: Duration(milliseconds: 8400),
+          edited: true,
+        ),
+      );
+      expect(find.text('Result · 00:03.200 / 00:08.400'), findsOneWidget);
+      await _mountPreview(
+        tester,
+        playing: false,
+        overlay: const PreviewPosition(
+          position: Duration(milliseconds: 1600),
+          duration: Duration(seconds: 35),
+          edited: false,
+        ),
+      );
+      expect(find.text('Source · 00:01.600 / 00:35.000'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the locked result label returns to source with a click or Space',
+    (tester) async {
+      var returns = 0;
+      var plays = 0;
+      await _mountPreview(
+        tester,
+        playing: false,
+        onVideoTap: () => plays++,
+        overlay: PreviewSourceButton(onReturn: () => returns++),
+      );
+      final label = find.text('Edited preview · Layers locked');
+      expect(
+        find.byTooltip(
+          'Layers use source time. Return to the paused source frame to edit them.',
+        ),
+        findsOneWidget,
+      );
+      expect(label.hitTestable(), findsOneWidget);
+      await tester.tap(label);
+      await tester.pump();
+      expect(returns, 1);
+      Focus.of(tester.element(label)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(returns, 2);
+      expect(plays, 0);
+      expect(
+        tester
+            .widget<PreviewPlaybackControls>(
+              find.byType(PreviewPlaybackControls),
+            )
+            .playing,
+        isFalse,
+      );
+    },
+  );
+
   testWidgets('Playback speeds are directly selectable in the preview', (
     tester,
   ) async {

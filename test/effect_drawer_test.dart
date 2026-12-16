@@ -291,7 +291,7 @@ void main() {
       await tap(tester, find.text('VHS'));
       expect(find.byType(Slider), findsOneWidget);
       final first = controller.selected!;
-      await tap(tester, findPunkGlyph(PunkGlyph.copy));
+      await tap(tester, findPunkGlyph(PunkGlyph.duplicate));
       expect(controller.layers.length, 3);
       await tap(tester, findPunkGlyph(PunkGlyph.delete));
       expect(controller.selected, first);

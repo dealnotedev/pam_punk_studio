@@ -162,7 +162,7 @@ class CropAdjustmentActions extends StatelessWidget {
                 children: [
                   RippleIcon(
                     tooltip: l10n.cropCenter,
-                    iconWidget: const PunkIcon(PunkGlyph.crosshair, size: 16),
+                    iconWidget: const PunkIcon(PunkGlyph.centerFrame, size: 16),
                     size: 16,
                     onTap: enabled ? controller.center : null,
                   ),

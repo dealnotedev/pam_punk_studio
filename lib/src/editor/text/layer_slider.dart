@@ -31,13 +31,14 @@ class LayerSlider extends StatelessWidget {
     final theme = Theme.of(context);
     String format(double n) => '${n.round()}$suffix';
     final title = Text(label, style: theme.textTheme.labelMedium);
+    final valueStyle = theme.textTheme.labelMedium?.copyWith(
+      color: theme.accentColor,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     final number = Text(
       format(value),
       textAlign: TextAlign.end,
-      style: theme.textTheme.labelMedium?.copyWith(
-        color: theme.accentColor,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
+      style: valueStyle,
     );
     final track = Semantics(
       container: true,
@@ -74,25 +75,40 @@ class LayerSlider extends StatelessWidget {
       ),
     );
     return LayoutBuilder(
-      builder: (context, constraints) =>
-          constraints.maxWidth < MediaQuery.textScalerOf(context).scale(245)
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  children: [title, number],
-                ),
-                track,
-              ],
-            )
-          : Row(
-              children: [
-                SizedBox(width: 76, child: title),
-                Expanded(child: track),
-                SizedBox(width: suffix == ' ms' ? 65 : 42, child: number),
-              ],
-            ),
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context);
+        final titleWidth = scale.scale(76);
+        // Reserve space for both signed endpoints. The track stays in place
+        // while the displayed value changes its number of digits.
+        final valueWidth = TextPainter.computeWidth(
+          text: TextSpan(
+            text: '${format(min)}\n${format(max)}',
+            style: valueStyle,
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: scale,
+        ).ceilToDouble();
+        if (constraints.maxWidth < scale.scale(245) ||
+            constraints.maxWidth < titleWidth + valueWidth + 100) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                children: [title, number],
+              ),
+              track,
+            ],
+          );
+        }
+        return Row(
+          children: [
+            SizedBox(width: titleWidth, child: title),
+            Expanded(child: track),
+            SizedBox(width: valueWidth, child: number),
+          ],
+        );
+      },
     );
   }
 }

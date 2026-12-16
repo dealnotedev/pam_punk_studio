@@ -5,6 +5,15 @@ import '../../../l10n/l10n.dart';
 import '../../app/ui/timecode.dart';
 import 'caption.dart';
 
+/// The compositing order applies only to text and sticker layers.
+Map<int, int> layerStackOrder(List<Caption> layers) {
+  final order = <int, int>{};
+  for (final layer in layers) {
+    if (layer.isForeground) order[layer.id] = order.length + 1;
+  }
+  return order;
+}
+
 String timeConflictLabel(BuildContext context, Caption other) =>
     context.l10n.timeConflictRange(
       editableTimecode(other.start),

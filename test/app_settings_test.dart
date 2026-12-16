@@ -11,6 +11,53 @@ import 'package:shared_preferences_platform_interface/types.dart';
 
 void main() {
   test(
+    'a deferred quality write failure reaches the caller and can be retried',
+    () async {
+      final preferences = _Preferences({})..failRead = true;
+      _usePreferences(preferences);
+      final settings = await AppSettings.load();
+      preferences.failRead = false;
+      preferences.allowSpeedWrite.complete();
+      preferences.failWrite = true;
+      await expectLater(
+        settings.setPreviewQuality(PreviewQuality.ultra),
+        throwsStateError,
+      );
+      expect(settings.previewQuality.value, PreviewQuality.ultra);
+      preferences.failWrite = false;
+      await settings.setPreviewQuality(settings.previewQuality.value);
+      expect(
+        (await AppSettings.load()).previewQuality.value,
+        PreviewQuality.ultra,
+      );
+    },
+  );
+
+  test(
+    'a malformed folder list does not suppress preview preferences',
+    () async {
+      final preferences = _Preferences({
+        'preview_quality': 'high',
+        'hidden_recording_folders': 'invalid',
+      });
+      _usePreferences(preferences);
+      final settings = await AppSettings.load();
+      expect(settings.foldersReady, isFalse);
+      expect(settings.previewQuality.value, PreviewQuality.high);
+      preferences.allowSpeedWrite.complete();
+      await settings.setPreviewQuality(PreviewQuality.original);
+      expect(preferences.writes, ['preview_quality']);
+      final restored = await AppSettings.load();
+      expect(restored.foldersReady, isFalse);
+      expect(restored.previewQuality.value, PreviewQuality.original);
+      await expectLater(
+        restored.setHiddenRecordingFolders({'new'}),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
     'preview quality is immediate, persistent and independent of export speed',
     () async {
       _usePreferences(InMemorySharedPreferencesAsync.empty());
@@ -45,7 +92,10 @@ void main() {
       );
       preferences.failRead = true;
       final settings = await AppSettings.load();
-      await settings.setPreviewQuality(PreviewQuality.high);
+      await expectLater(
+        settings.setPreviewQuality(PreviewQuality.high),
+        throwsStateError,
+      );
       expect(settings.previewQuality.value, PreviewQuality.high);
       preferences.failRead = false;
       preferences.allowSpeedWrite.complete();
@@ -54,6 +104,30 @@ void main() {
       expect(
         (await AppSettings.load()).previewQuality.value,
         PreviewQuality.high,
+      );
+    },
+  );
+
+  test(
+    'a failed preferences read leaves quality retryable without restarting',
+    () async {
+      final preferences = _Preferences({'preview_quality': 'performance'})
+        ..failRead = true;
+      _usePreferences(preferences);
+      final settings = await AppSettings.load();
+      await expectLater(
+        settings.setPreviewQuality(PreviewQuality.original),
+        throwsStateError,
+      );
+      expect(settings.previewQuality.value, PreviewQuality.original);
+      expect(preferences.writes, isEmpty);
+      preferences.failRead = false;
+      preferences.allowSpeedWrite.complete();
+      await settings.setPreviewQuality(settings.previewQuality.value);
+      expect(preferences.writes, ['preview_quality']);
+      expect(
+        (await AppSettings.load()).previewQuality.value,
+        PreviewQuality.original,
       );
     },
   );
@@ -197,6 +271,7 @@ final class _Preferences extends InMemorySharedPreferencesAsync {
   _Preferences(super.data) : super.withData();
 
   bool failRead = false;
+  bool failWrite = false;
   int reads = 0;
   final writes = <String>[];
   final speedWriteStarted = Completer<void>();
@@ -219,6 +294,7 @@ final class _Preferences extends InMemorySharedPreferencesAsync {
     SharedPreferencesOptions options,
   ) async {
     writes.add(key);
+    if (failWrite) throw StateError('Could not save preferences.');
     speedWriteStarted.complete();
     await allowSpeedWrite.future;
     return super.setString(key, value, options);

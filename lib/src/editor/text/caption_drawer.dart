@@ -544,9 +544,11 @@ class LayerActions extends StatelessWidget {
     super.key,
     required this.controller,
     this.reorder = false,
+    this.reserveOrder = false,
   });
   final CaptionController controller;
   final bool reorder;
+  final bool reserveOrder;
 
   @override
   Widget build(BuildContext context) {
@@ -555,20 +557,24 @@ class LayerActions extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (reorder) ...[
+        if (reorder || reserveOrder) ...[
           _action(
             PunkGlyph.layerDown,
-            l10n.captionMoveBackward,
-            controller.canMoveBackward ? controller.moveBackward : null,
+            reorder ? l10n.captionMoveBackward : l10n.timelineNoOrder,
+            reorder && controller.canMoveBackward
+                ? controller.moveBackward
+                : null,
           ),
           _action(
             PunkGlyph.layerUp,
-            l10n.captionMoveForward,
-            controller.canMoveForward ? controller.moveForward : null,
+            reorder ? l10n.captionMoveForward : l10n.timelineNoOrder,
+            reorder && controller.canMoveForward
+                ? controller.moveForward
+                : null,
           ),
         ],
         _action(
-          PunkGlyph.copy,
+          PunkGlyph.duplicate,
           l10n.captionDuplicate,
           controller.canDuplicate ? controller.duplicate : null,
         ),
@@ -595,6 +601,7 @@ class LayerPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final order = layerStackOrder(controller.layers);
     return PunkMenu<int>.choice(
       tooltip: textOnly ? l10n.captionLayers : l10n.stickerLayers,
       placeholder:
@@ -603,22 +610,19 @@ class LayerPicker extends StatelessWidget {
       onSelected: (id) =>
           onSelect(controller.layers.firstWhere((layer) => layer.id == id)),
       items: [
-        for (final (index, layer)
-            in controller.layers.indexed.toList().reversed)
+        for (final layer in controller.layers.reversed)
           PunkMenuItem(
             value: layer.id,
             icon: layerGlyph(layer),
-            label: layerLabel(context, index, layer),
+            label: layerLabel(context, order[layer.id], layer),
           ),
       ],
     );
   }
 }
 
-String layerLabel(BuildContext context, int index, Caption layer) {
+String layerLabel(BuildContext context, int? order, Caption layer) {
   final label = layerName(context, layer);
   final start = timecode(layer.start);
-  return layer.isEffect || layer.isSound || layer.isTime
-      ? '${index + 1} · $label · $start'
-      : '${index + 1} · $start · $label';
+  return order == null ? '$label · $start' : '#$order · $label · $start';
 }

@@ -7,6 +7,7 @@ import '../../app/ui/punk_toggle.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/timecode.dart';
+import '../../app/ui/units.dart';
 import '../../export/export_card.dart';
 import '../text/caption.dart';
 import '../text/caption_controller.dart';
@@ -404,7 +405,12 @@ class _TimeSettings extends StatelessWidget {
           ),
         ];
       case TimeKind.freezeFrame:
-        const holds = [250, 500, 1000, 2000];
+        const holds = [
+          Duration(milliseconds: 250),
+          Duration(milliseconds: 500),
+          Duration(seconds: 1),
+          Duration(seconds: 2),
+        ];
         return [
           TimecodeField(
             label: l10n.timeHold,
@@ -415,12 +421,9 @@ class _TimeSettings extends StatelessWidget {
           ),
           TimeChoices(
             label: l10n.timeHold,
-            choices: const ['0.25 s', '0.5 s', '1 s', '2 s'],
-            selected: holds.indexWhere(
-              (ms) => edit.hold == Duration(milliseconds: ms),
-            ),
-            onSelected: (i) =>
-                _update(edit.copyWith(hold: Duration(milliseconds: holds[i]))),
+            choices: [for (final hold in holds) formatSeconds(l10n, hold)],
+            selected: holds.indexOf(edit.hold),
+            onSelected: (i) => _update(edit.copyWith(hold: holds[i])),
           ),
         ];
       case TimeKind.replay || TimeKind.stutter:
@@ -430,7 +433,7 @@ class _TimeSettings extends StatelessWidget {
             label: l10n.timeRepeat,
             choices: [
               for (int i = TimeEdit.minRepeats; i <= TimeEdit.maxRepeats; i++)
-                '$i×',
+                l10n.playCount(i),
             ],
             selected: edit.repeats - TimeEdit.minRepeats,
             onSelected: (i) =>

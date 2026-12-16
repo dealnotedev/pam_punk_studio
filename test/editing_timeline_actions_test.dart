@@ -34,9 +34,19 @@ void main() {
   final tools = <EditorTool>[];
   final inspected = <Caption>[];
 
-  Future<void> show(WidgetTester tester, {double width = 440}) async {
+  Future<void> show(
+    WidgetTester tester, {
+    double width = 440,
+    Duration duration = const Duration(seconds: 12),
+    Duration start = Duration.zero,
+    Duration? end,
+    ValueChanged<Duration>? seek,
+    ThemeData? theme,
+    ValueNotifier<Duration>? clock,
+    double height = 620,
+  }) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = Size(width, 620);
+    tester.view.physicalSize = Size(width, height);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     tools.clear();
@@ -46,15 +56,11 @@ void main() {
     framing = CropController();
     addTearDown(framing.dispose);
     await controller.open(
-      const VideoInfo(
-        path: 'clip.mp4',
-        duration: Duration(seconds: 12),
-        hasAudio: true,
-      ),
+      VideoInfo(path: 'clip.mp4', duration: duration, hasAudio: true),
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: Themes.dark,
+        theme: theme ?? Themes.dark,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: Scaffold(
           body: Align(
@@ -63,35 +69,202 @@ void main() {
               height: 280,
               child: ListenableBuilder(
                 listenable: framing,
-                builder: (context, _) => EditingTimeline(
-                  crop: CropControls(controller: framing, enabled: true),
-                  controller: controller,
-                  onTool: tools.add,
-                  trimOpen: false,
-                  onSelect: (layer) => controller.select(layer.id),
-                  onInspect: inspected.add,
-                  onInspectGroup: () {},
-                  onSeek: (_) {},
-                  filmstrip: ClipTimeline(
-                    duration: controller.duration,
-                    position: Duration.zero,
-                    start: Duration.zero,
-                    end: controller.duration,
-                    enabled: true,
-                    thumbnails: const [],
-                    onStart: (_) {},
-                    onEnd: (_) {},
-                    onSeek: (_) {},
-                    onStep: (_, _) {},
-                    onPreviewStart: () {},
-                    onPreviewEnd: () {},
-                  ),
-                ),
+                builder: (context, _) {
+                  final timeline = EditingTimeline(
+                    crop: CropControls(controller: framing, enabled: true),
+                    controller: controller,
+                    onTool: tools.add,
+                    trimOpen: false,
+                    onSelect: (layer) => controller.select(layer.id),
+                    onInspect: inspected.add,
+                    onInspectGroup: () {},
+                    onSeek: seek ?? (_) {},
+                    filmstrip: ClipTimeline(
+                      duration: controller.duration,
+                      position: start,
+                      start: start,
+                      end: end ?? controller.duration,
+                      enabled: true,
+                      thumbnails: const [],
+                      onStart: (_) {},
+                      onEnd: (_) {},
+                      onSeek: seek ?? (_) {},
+                      onStep: (_, _) {},
+                      onPreviewStart: () {},
+                      onPreviewEnd: () {},
+                    ),
+                  );
+                  if (clock == null) return timeline;
+                  return ValueListenableBuilder(
+                    valueListenable: clock,
+                    child: timeline,
+                    builder: (_, position, child) =>
+                        TimelinePlayhead(position: position, child: child!),
+                  );
+                },
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  testWidgets(
+    'playback advances the marker without rebuilding controls or tiles',
+    (tester) async {
+      final clock = ValueNotifier(Duration.zero);
+      addTearDown(clock.dispose);
+      await show(tester, width: 1280, clock: clock);
+      for (var i = 0; i < 10; i++) {
+        controller.add(
+          text: 'Layer $i',
+          start: Duration(seconds: i),
+          end: Duration(seconds: i + 1),
+        );
+      }
+      await tester.pumpAndSettle();
+      final action = find.byTooltip('Undo (Ctrl+Z)');
+      final tiles = find.descendant(
+        of: find.byType(ClipTimeline),
+        matching: find.byWidgetPredicate(
+          (w) => w is Row && w.children.length >= 8,
+        ),
+      );
+      var lastAction = tester.widget(action);
+      var lastTiles = tester.widget(tiles);
+      var actions = 0, rows = 0;
+      final marker = find.bySemanticsLabel('Playhead marker');
+      final original = tester.getCenter(marker);
+      for (var i = 1; i <= 60; i++) {
+        clock.value = Duration(microseconds: i * 1000000 ~/ 60);
+        await tester.pump(const Duration(milliseconds: 16));
+        if (!identical(lastAction, tester.widget(action))) actions++;
+        if (!identical(lastTiles, tester.widget(tiles))) rows++;
+        lastAction = tester.widget(action);
+        lastTiles = tester.widget(tiles);
+      }
+      expect(tester.getCenter(marker).dx, greaterThan(original.dx));
+      expect(find.text('00:01.000'), findsOneWidget);
+      expect((actions, rows), (0, 0));
+      await controller.flush();
+    },
+  );
+
+  testWidgets('wheel zoom holds the source under the mouse and shift pans', (
+    tester,
+  ) async {
+    final seeks = <Duration>[];
+    await show(tester, width: 1280, seek: seeks.add);
+    final strip = tester.getRect(find.byType(ClipTimeline));
+    final width = strip.width - 2 * ClipTimeline.trackInset;
+    final pointer = strip.center - Offset(width / 4, 0);
+    Future<void> scroll(LogicalKeyboardKey key, double dy) async {
+      await tester.sendKeyDownEvent(key);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: pointer, scrollDelta: Offset(0, dy)),
+      );
+      await tester.sendKeyUpEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    await scroll(LogicalKeyboardKey.controlLeft, -120);
+    final viewport = find.byType(TimelineViewport);
+    expect(tester.widget<TimelineViewport>(viewport).window, (
+      start: const Duration(milliseconds: 600),
+      end: const Duration(milliseconds: 10200),
+    ));
+    await tester.tapAt(pointer);
+    await scroll(LogicalKeyboardKey.shiftLeft, width / 8);
+    await tester.tapAt(pointer);
+    expect(seeks, [
+      const Duration(seconds: 3),
+      const Duration(milliseconds: 4200),
+    ]);
+    expect(controller.canUndo, isFalse);
+  });
+
+  for (final (width, height, light) in [
+    (1280.0, 720.0, false),
+    (1280.0, 720.0, true),
+    (1600.0, 900.0, false),
+    (1600.0, 900.0, true),
+  ]) {
+    testWidgets(
+      'fit keeps filmstrip and layer times aligned at $width in ${light ? "light" : "dark"} mode',
+      (tester) async {
+        final seeks = <Duration>[];
+        await show(
+          tester,
+          width: width,
+          height: height,
+          theme: light ? Themes.light : Themes.dark,
+          duration: const Duration(minutes: 5),
+          start: const Duration(seconds: 120),
+          end: const Duration(seconds: 135),
+          seek: seeks.add,
+        );
+        controller.add(
+          text: 'Outside',
+          start: const Duration(seconds: 119),
+          end: const Duration(seconds: 120),
+        );
+        controller.add(
+          text: 'Partial',
+          start: const Duration(seconds: 134),
+          end: const Duration(seconds: 136),
+        );
+        controller.add(
+          text: 'Action',
+          start: const Duration(seconds: 125),
+          end: const Duration(seconds: 126),
+        );
+        await tester.pumpAndSettle();
+        final before = controller.layers;
+        final strip = tester.getRect(find.byType(ClipTimeline));
+        final bar = find.bySemanticsLabel('Move text interval · Action');
+        expect(
+          find.byTooltip('Outside selection · Excluded from export'),
+          findsOneWidget,
+        );
+        expect(
+          find.byTooltip(
+            'Partly outside selection · Only the selected part will export',
+          ),
+          findsOneWidget,
+        );
+        final original = tester.getRect(bar);
+        await tester.tap(find.byTooltip('Fit selection'));
+        await tester.pumpAndSettle();
+        expect(controller.layers, same(before));
+        final enlarged = tester.getRect(bar);
+        expect(enlarged.width, greaterThan(original.width * 5));
+        await tester.tapAt(strip.center);
+        await tester.tapAt(Offset(strip.center.dx, enlarged.center.dy));
+        await tester.pumpAndSettle();
+        expect(seeks, [
+          const Duration(milliseconds: 127500),
+          const Duration(milliseconds: 127500),
+        ]);
+        final usable = strip.width - 2 * ClipTimeline.trackInset;
+        final drag = await tester.startGesture(enlarged.center);
+        await drag.moveBy(Offset(usable / 16.5, 0));
+        await tester.pump();
+        final readout = find.text('02:06.000 – 02:07.000');
+        expect(readout, findsOneWidget);
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(readout, findsNothing);
+        expect(controller.selected!.start, const Duration(seconds: 126));
+        expect(controller.selected!.end, const Duration(seconds: 127));
+        controller.undo();
+        expect(controller.layers, before);
+        await tester.tap(find.byTooltip('Show full recording'));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(bar), original);
+        expect(controller.canRedo, isTrue);
+        await controller.flush();
+      },
     );
   }
 
@@ -223,7 +396,7 @@ void main() {
     (tester) async {
       await show(tester, width: 1240);
       final trim = find.byTooltip('Precise trim');
-      final redo = find.byTooltip('Redo');
+      final redo = find.byTooltip('Redo (Ctrl+Y or Ctrl+Shift+Z)');
       final crop = find.byType(CropControls);
       final original = tester.getRect(crop);
       expect(original.center.dy, closeTo(tester.getCenter(trim).dy, 1));
@@ -310,8 +483,8 @@ void main() {
       }
       await tester.pumpAndSettle();
       final add = find.bySemanticsLabel('Add layer');
-      final undo = find.byTooltip('Undo');
-      final redo = find.byTooltip('Redo');
+      final undo = find.byTooltip('Undo (Ctrl+Z)');
+      final redo = find.byTooltip('Redo (Ctrl+Y or Ctrl+Shift+Z)');
       final origin = tester.getCenter(add);
       for (final name in ['First', 'Second']) {
         await tester.tap(find.bySemanticsLabel('Group layer · $name'));

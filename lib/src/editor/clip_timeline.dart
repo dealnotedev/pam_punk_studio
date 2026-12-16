@@ -8,6 +8,46 @@ import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import 'timeline_position.dart';
+import 'timeline_window.dart';
+
+/// The layer editor supplies one window for the filmstrip and all its tracks.
+/// A standalone filmstrip always shows the whole source.
+class TimelineViewport extends InheritedWidget {
+  const TimelineViewport({
+    super.key,
+    required this.window,
+    required super.child,
+  });
+  final TimelineWindow window;
+
+  static TimelineWindow of(BuildContext context, Duration duration) =>
+      context.dependOnInheritedWidgetOfExactType<TimelineViewport>()?.window ??
+      fullTimeline(duration);
+
+  @override
+  bool updateShouldNotify(TimelineViewport oldWidget) =>
+      window != oldWidget.window;
+}
+
+/// Only the source clock and the two marker tracks need every playback tick.
+class TimelinePlayhead extends InheritedWidget {
+  const TimelinePlayhead({
+    super.key,
+    required this.position,
+    required super.child,
+  });
+  final Duration position;
+
+  static Duration of(BuildContext context, Duration fallback) =>
+      context
+          .dependOnInheritedWidgetOfExactType<TimelinePlayhead>()
+          ?.position ??
+      fallback;
+
+  @override
+  bool updateShouldNotify(TimelinePlayhead oldWidget) =>
+      position != oldWidget.position;
+}
 
 class ClipTimeline extends StatefulWidget {
   /// Shared origin for the filmstrip, playhead and text timing row.
@@ -30,7 +70,8 @@ class ClipTimeline extends StatefulWidget {
     this.onTrimBegin,
     this.onTrimEnd,
     this.onTrimCancel,
-    this.onThumbnailCountChanged,
+    this.onThumbnailsRequested,
+    this.frameWindow,
     this.frameSize,
     this.frameRate,
     this.minimumRange = Duration.zero,
@@ -51,7 +92,8 @@ class ClipTimeline extends StatefulWidget {
   final VoidCallback? onTrimBegin;
   final VoidCallback? onTrimEnd;
   final VoidCallback? onTrimCancel;
-  final ValueChanged<int>? onThumbnailCountChanged;
+  final void Function(int count, TimelineWindow window)? onThumbnailsRequested;
+  final TimelineWindow? frameWindow;
   final ({int width, int height})? frameSize;
   final double? frameRate;
   final Duration minimumRange;
@@ -71,7 +113,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
   static const _previewDelay = Duration(milliseconds: 200);
   static const _resizeDelay = Duration(milliseconds: 200);
   final _focusOrder = OrderedTraversalPolicy();
-  int? _thumbnailCount;
+  (int, TimelineWindow)? _request;
+  late TimelineWindow _window;
+  late Duration _position;
+  (List<Uint8List?>, int, ThemeData)? _tileInputs;
+  Widget? _tiles;
   Timer? _resizeTimer;
   int? _pointer;
   double _pointerDownX = 0;
@@ -118,19 +164,20 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final fps = widget.frameRate;
     if (fps == null || !fps.isFinite || fps <= 0) return count;
     final frames =
-        widget.duration.inMicroseconds * fps / Duration.microsecondsPerSecond;
+        _window.span.inMicroseconds * fps / Duration.microsecondsPerSecond;
     return frames.round().clamp(1, count);
   }
 
   void _requestThumbnails(int count) {
-    if (widget.onThumbnailCountChanged == null || count == _thumbnailCount) {
+    final next = (count, _window);
+    if (widget.onThumbnailsRequested == null || next == _request) {
       return;
     }
-    final firstLayout = _thumbnailCount == null;
-    _thumbnailCount = count;
+    final firstLayout = _request == null;
+    _request = next;
     void request() {
-      if (mounted && _thumbnailCount == count) {
-        widget.onThumbnailCountChanged?.call(count);
+      if (mounted && _request == next) {
+        widget.onThumbnailsRequested?.call(count, next.$2);
       }
     }
 
@@ -143,17 +190,10 @@ class _ClipTimelineState extends State<ClipTimeline> {
     }
   }
 
-  double _fraction(Duration value) {
-    final duration = widget.duration.inMicroseconds;
-    return duration > 0 ? (value.inMicroseconds / duration).clamp(0.0, 1.0) : 0;
-  }
-
   void _update(double x, double trackWidth) {
     if (!widget.enabled) return;
     final portion = ((x - _edge - _pointerOffset) / trackWidth).clamp(0.0, 1.0);
-    final requestedPosition = Duration(
-      milliseconds: (portion * widget.duration.inMilliseconds).round(),
-    );
+    final requestedPosition = _window.timeAt(portion);
 
     if (_target == TimelineTarget.playhead) {
       widget.onSeek(requestedPosition);
@@ -240,7 +280,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final l10n = context.l10n;
     final (label, position) = switch (target) {
       TimelineTarget.start => (l10n.timelineStartMarker, widget.start),
-      TimelineTarget.playhead => (l10n.timelinePlayheadMarker, widget.position),
+      TimelineTarget.playhead => (l10n.timelinePlayheadMarker, _position),
       TimelineTarget.end => (l10n.timelineEndMarker, widget.end),
     };
     final bounds = _bounds(target);
@@ -310,6 +350,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
 
   @override
   Widget build(BuildContext context) {
+    _window = TimelineViewport.of(context, widget.duration);
+    _position = TimelinePlayhead.of(context, widget.position);
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final cyan = theme.colorScheme.secondary;
@@ -324,14 +366,17 @@ class _ClipTimelineState extends State<ClipTimeline> {
         );
         final thumbnailCount = _thumbnailCountFor(trackWidth);
         _requestThumbnails(thumbnailCount);
-        final left = _edge + _fraction(widget.start) * trackWidth;
-        final right = _edge + _fraction(widget.end) * trackWidth;
-        final playhead = _edge + _fraction(widget.position) * trackWidth;
+        final left = _edge + _window.fraction(widget.start) * trackWidth;
+        final right = _edge + _window.fraction(widget.end) * trackWidth;
+        final playhead = _edge + _window.fraction(_position) * trackWidth;
+        final showStart = _window.containsTime(widget.start);
+        final showEnd = _window.containsTime(widget.end);
+        final showPosition = _window.containsTime(_position);
         final focusedPosition = switch (_focusedMarker) {
-          TimelineTarget.start => left,
-          TimelineTarget.playhead => playhead,
-          TimelineTarget.end => right,
-          null => null,
+          TimelineTarget.start when showStart => left,
+          TimelineTarget.playhead when showPosition => playhead,
+          TimelineTarget.end when showEnd => right,
+          _ => null,
         };
         return Semantics(
           container: true,
@@ -354,8 +399,12 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 _pointer = event.pointer;
                 final x = event.localPosition.dx;
                 _pointerDownX = x;
-                final distanceToStart = (x - left).abs();
-                final distanceToEnd = (x - right).abs();
+                final distanceToStart = showStart
+                    ? (x - left).abs()
+                    : double.infinity;
+                final distanceToEnd = showEnd
+                    ? (x - right).abs()
+                    : double.infinity;
                 if (distanceToStart <= 11 && distanceToStart <= distanceToEnd) {
                   _target = TimelineTarget.start;
                   _pointerOffset = x - left;
@@ -397,24 +446,27 @@ class _ClipTimelineState extends State<ClipTimeline> {
                         child: CustomPaint(
                           painter: _TimelineRuler(
                             theme.textColorSecondary.withValues(alpha: 0.55),
+                            _window,
                           ),
                         ),
                       ),
                       _filmstrip(left, right, theme, accent, thumbnailCount),
                       if (widget.duration > Duration.zero) ...[
-                        _handle(
-                          TimelineTarget.start,
-                          left,
-                          accent,
-                          theme.textColorPrimaryInverted,
-                        ),
-                        _handle(
-                          TimelineTarget.end,
-                          right,
-                          accent,
-                          theme.textColorPrimaryInverted,
-                        ),
-                        _playhead(playhead, theme),
+                        if (showStart)
+                          _handle(
+                            TimelineTarget.start,
+                            left,
+                            accent,
+                            theme.textColorPrimaryInverted,
+                          ),
+                        if (showEnd)
+                          _handle(
+                            TimelineTarget.end,
+                            right,
+                            accent,
+                            theme.textColorPrimaryInverted,
+                          ),
+                        if (showPosition) _playhead(playhead, theme),
                         if (widget.enabled && focusedPosition != null)
                           _focusIndicator(focusedPosition),
                       ],
@@ -451,15 +503,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: List.generate(
-                widget.thumbnails.isEmpty
-                    ? thumbnailCount
-                    : widget.thumbnails.length,
-                (index) => _frame(index, theme),
-              ),
-            ),
+            _frameRow(thumbnailCount, theme),
             if (widget.duration > Duration.zero) ...[
               Positioned(
                 left: 0,
@@ -495,10 +539,32 @@ class _ClipTimelineState extends State<ClipTimeline> {
     );
   }
 
-  Widget _frame(int index, ThemeData theme) {
-    final thumbnail = widget.thumbnails.isEmpty
-        ? null
-        : widget.thumbnails[index];
+  List<Uint8List?> get _frames =>
+      (widget.frameWindow ?? fullTimeline(widget.duration)) == _window
+      ? widget.thumbnails
+      : const [];
+
+  Widget _frameRow(int count, ThemeData theme) {
+    final frames = _frames;
+    // A playhead tick leaves the immutable snapshot, layout and colors intact.
+    final inputs = (frames, count, theme);
+    if (_tileInputs != inputs) {
+      _tileInputs = inputs;
+      _tiles = RepaintBoundary(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: List.generate(
+            frames.isEmpty ? count : frames.length,
+            (index) =>
+                _frame(index, frames.isEmpty ? null : frames[index], theme),
+          ),
+        ),
+      );
+    }
+    return _tiles!;
+  }
+
+  Widget _frame(int index, Uint8List? thumbnail, ThemeData theme) {
     return Expanded(
       child: DecoratedBox(
         position: DecorationPosition.foreground,
@@ -626,18 +692,19 @@ class _ClipTimelineState extends State<ClipTimeline> {
 }
 
 class _TimelineRuler extends CustomPainter {
-  const _TimelineRuler(this.color);
+  const _TimelineRuler(this.color, this.window);
 
   final Color color;
+  final TimelineWindow window;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final divisions = (size.width / 80).ceil() * 4;
+    final step = window.tickStep(size.width);
     final paint = Paint()..color = color;
-    for (var tick = 0; tick <= divisions; tick++) {
-      final x = tick * size.width / divisions;
-      final height = tick % 4 == 0 ? 7.0 : 4.0;
+    for (final time in window.ticks(step ~/ 4)) {
+      final x = window.fraction(time) * size.width;
+      final height = time.inMicroseconds % step.inMicroseconds == 0 ? 7.0 : 4.0;
       canvas.drawLine(
         Offset(x, size.height - height - 1),
         Offset(x, size.height - 1),
@@ -647,5 +714,6 @@ class _TimelineRuler extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TimelineRuler oldDelegate) => oldDelegate.color != color;
+  bool shouldRepaint(_TimelineRuler oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.window != window;
 }

@@ -282,7 +282,8 @@ class _TimelineFixture {
                 duration: duration,
                 frameSize: frameSize,
                 frameRate: frameRate,
-                onThumbnailCountChanged: onThumbnailCountChanged,
+                onThumbnailsRequested: (count, _) =>
+                    onThumbnailCountChanged?.call(count),
                 start: start,
                 end: end,
                 position: Duration.zero,

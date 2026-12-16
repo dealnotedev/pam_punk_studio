@@ -27,6 +27,7 @@ class CaptionOverlay extends StatefulWidget {
     this.onEditEnd,
     this.onEditCancel,
     this.onDoubleTap,
+    this.onPreviewSelect,
   });
 
   final List<Caption> captions;
@@ -41,6 +42,9 @@ class CaptionOverlay extends StatefulWidget {
   final VoidCallback? onEditEnd;
   final VoidCallback? onEditCancel;
   final ValueChanged<int>? onDoubleTap;
+
+  /// A paused result can select the original layer without changing its pose.
+  final ValueChanged<int>? onPreviewSelect;
 
   @override
   State<CaptionOverlay> createState() => _CaptionOverlayState();
@@ -127,7 +131,7 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
-      ignoring: !widget.editing,
+      ignoring: !widget.editing && widget.onPreviewSelect == null,
       child: RepaintBoundary(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -147,40 +151,68 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
               final pose = _Pose(caption, art, size, widget.position);
               final active = widget.editing && caption.id == widget.selectedId;
               if (active) selected = pose;
+              final allowDoubleTap =
+                  widget.editing && widget.onDoubleTap != null;
+              final image = CustomPaint(painter: _Layer(pose));
+              void select() {
+                if (widget.editing) {
+                  widget.onSelect(caption.id);
+                } else {
+                  widget.onPreviewSelect?.call(caption.id);
+                }
+              }
+
               layers.add(
                 MouseRegion(
                   key: ValueKey(caption.id),
-                  cursor: SystemMouseCursors.move,
+                  cursor: widget.editing
+                      ? SystemMouseCursors.move
+                      : SystemMouseCursors.click,
                   hitTestBehavior: HitTestBehavior.deferToChild,
                   child: Semantics(
                     label: caption.text,
+                    hint: !widget.editing && widget.onPreviewSelect != null
+                        ? context.l10n.timeBack
+                        : null,
                     selected: active,
+                    onTap: select,
                     child: GestureDetector(
                       dragStartBehavior: DragStartBehavior.down,
-                      onTap: () => widget.onSelect(caption.id),
-                      onDoubleTap: widget.onDoubleTap == null
-                          ? null
-                          : () {
-                              widget.onSelect(caption.id);
-                              widget.onDoubleTap!(caption.id);
-                            },
-                      onPanStart: (event) => _start(pose, _Action.move, event),
-                      onPanUpdate: _update,
-                      onPanEnd: (_) => _finish(),
-                      onPanCancel: () => _finish(cancel: true),
-                      child: CustomPaint(painter: _Layer(pose, active)),
+                      excludeFromSemantics: true,
+                      onTap: allowDoubleTap ? null : select,
+                      onPanStart: (event) {
+                        if (!widget.editing) return select();
+                        // A click selects the top layer. A drag inside the
+                        // current selection moves it even under other artwork.
+                        final current = selected;
+                        final target =
+                            current != null &&
+                                current.contains(_local(event.globalPosition))
+                            ? current
+                            : pose;
+                        _start(target, _Action.move, event);
+                      },
+                      onPanUpdate: widget.editing ? _update : null,
+                      onPanEnd: widget.editing ? (_) => _finish() : null,
+                      onPanCancel: widget.editing
+                          ? () => _finish(cancel: true)
+                          : null,
+                      child: allowDoubleTap
+                          ? _serialTaps(caption.id, image)
+                          : image,
                     ),
                   ),
                 ),
               );
             }
-            if (selected != null) {
+            if (selected case final current?) {
+              layers.add(CustomPaint(painter: _Selection(current)));
               for (final action in [
-                if (!selected.caption.isSticker) _Action.width,
+                if (!current.caption.isSticker) _Action.width,
                 _Action.scale,
                 _Action.rotate,
               ]) {
-                layers.add(_handle(selected, action));
+                layers.add(_handle(current, action));
               }
             }
             return ClipRect(
@@ -196,6 +228,24 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
       ),
     );
   }
+
+  // A separate double-tap recognizer holds the first selection for the
+  // entire double-click timeout. Serial taps report each primary click.
+  Widget _serialTaps(int id, Widget child) => RawGestureDetector(
+    gestures: {
+      SerialTapGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<SerialTapGestureRecognizer>(
+            () => SerialTapGestureRecognizer(
+              allowedButtonsFilter: (buttons) => buttons == kPrimaryButton,
+            ),
+            (recognizer) => recognizer.onSerialTapUp = (tap) {
+              widget.onSelect(id);
+              if (tap.count == 2) widget.onDoubleTap?.call(id);
+            },
+          ),
+    },
+    child: child,
+  );
 
   Widget _handle(_Pose pose, _Action action) {
     final at = pose.handle(action);
@@ -304,6 +354,14 @@ class _Pose {
     );
   }
 
+  bool contains(Offset position) => rect.contains(fromView(position));
+
+  bool changedFrom(_Pose before) =>
+      art != before.art ||
+      caption != before.caption ||
+      frame != before.frame ||
+      motion != before.motion;
+
   static Offset _rotate(Offset v, double a) => Offset(
     math.cos(a) * v.dx - math.sin(a) * v.dy,
     math.sin(a) * v.dx + math.cos(a) * v.dy,
@@ -349,12 +407,11 @@ class _Drag {
 }
 
 class _Layer extends CustomPainter {
-  const _Layer(this.pose, this.selected);
+  const _Layer(this.pose);
   final _Pose pose;
-  final bool selected;
 
   @override
-  bool hitTest(Offset position) => pose.rect.contains(pose.fromView(position));
+  bool hitTest(Offset position) => pose.contains(position);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -362,7 +419,21 @@ class _Layer extends CustomPainter {
     canvas.scale(pose.sx, pose.sy);
     pose.art.draw(canvas, pose.caption, pose.position);
     canvas.restore();
-    if (!selected) return;
+  }
+
+  @override
+  bool shouldRepaint(_Layer oldDelegate) => pose.changedFrom(oldDelegate.pose);
+}
+
+class _Selection extends CustomPainter {
+  const _Selection(this.pose);
+  final _Pose pose;
+
+  @override
+  bool hitTest(Offset position) => false;
+
+  @override
+  void paint(Canvas canvas, Size size) {
     final r = pose.rect;
     final path = Path()
       ..addPolygon([
@@ -393,10 +464,6 @@ class _Layer extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Layer oldDelegate) =>
-      selected != oldDelegate.selected ||
-      pose.art != oldDelegate.pose.art ||
-      pose.caption != oldDelegate.pose.caption ||
-      pose.frame != oldDelegate.pose.frame ||
-      pose.motion != oldDelegate.pose.motion;
+  bool shouldRepaint(_Selection oldDelegate) =>
+      pose.changedFrom(oldDelegate.pose);
 }

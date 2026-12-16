@@ -6,6 +6,7 @@ import '../../app/ui/buttons.dart';
 import '../../app/ui/punk_toggle.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
+import '../../app/ui/units.dart';
 import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
 import '../text/caption.dart';
@@ -403,7 +404,7 @@ class _EffectControls extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text(
-                _seconds(duration),
+                formatSeconds(context.l10n, duration),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: !enabled
@@ -448,16 +449,6 @@ class _EffectControls extends StatelessWidget {
   }
 }
 
-String _seconds(Duration duration) {
-  final ms = duration.inMilliseconds;
-  final digits = ms % 1000 == 0
-      ? 0
-      : ms % 100 == 0
-      ? 1
-      : 2;
-  return '${(ms / 1000).toStringAsFixed(digits)} s';
-}
-
 class _EffectTile extends StatefulWidget {
   const _EffectTile({super.key, required this.effect, required this.onAdd});
 
@@ -480,7 +471,7 @@ class _EffectTileState extends State<_EffectTile> {
     return Semantics(
       button: true,
       label:
-          '${context.l10n.effectAdd} · ${effect.label} · ${_seconds(effect.duration)}',
+          '${context.l10n.effectAdd} · ${effect.label} · ${formatSeconds(context.l10n, effect.duration)}',
       child: Material(
         color: active ? theme.accentSubtle : theme.inputBackground,
         clipBehavior: Clip.antiAlias,
@@ -551,7 +542,7 @@ class _EffectTileState extends State<_EffectTile> {
                         ),
                       ),
                       Text(
-                        _seconds(effect.duration),
+                        formatSeconds(context.l10n, effect.duration),
                         style: TextStyle(
                           fontSize: 11,
                           color: theme.textColorSecondary,

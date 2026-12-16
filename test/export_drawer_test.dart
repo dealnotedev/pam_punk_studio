@@ -33,6 +33,7 @@ void main() {
     bool locked = false,
     double scale = 1,
     Duration? outputDuration,
+    int outsideCount = 0,
     ExportProfile initialProfile = ExportProfile.discord,
     VideoCrop? crop,
     VoidCallback? onExport,
@@ -103,6 +104,7 @@ void main() {
                   start: Duration.zero,
                   end: end,
                   outputDuration: outputDuration,
+                  outsideCount: outsideCount,
                   profile: profile,
                   tikTokAvailable: configured,
                   onProfileChanged: locked
@@ -156,6 +158,16 @@ void main() {
     expect(find.text('Source thumbnail'), findsOneWidget);
     expect(find.text('Edited length · 00:42.000'), findsOneWidget);
     expect(find.text('00:00.000 – 03:00.000'), findsOneWidget);
+    expect(find.textContaining('outside selection'), findsNothing);
+  });
+
+  testWidgets('export lists the number of layers outside the selection', (
+    tester,
+  ) async {
+    await load(tester, const Size(800, 720), outsideCount: 2, scale: 1.5);
+    await openDrawer(tester);
+    expect(find.text('2 layers outside selection'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('keyboard focus enters export and returns on Escape', (

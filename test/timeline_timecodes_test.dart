@@ -145,11 +145,20 @@ void main() {
       ),
     );
 
-    expect(_input(tester, 'Start').text, '00:02.000001');
+    expect(_input(tester, 'Start').text, '00:02.000');
     await tester.tap(_field('Start'));
     await tester.pump();
+    expect(_input(tester, 'Start').text, '00:02.000001');
+    expect(
+      _input(
+        tester,
+        'Start',
+      ).selection.textInside(_input(tester, 'Start').text),
+      '00:02.000001',
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
+    expect(_input(tester, 'Start').text, '00:02.000');
     expect(edits, isEmpty);
 
     await tester.enterText(_field('End'), '2.033367');
@@ -164,6 +173,33 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(edits, [const Duration(microseconds: 2033368)]);
+    expect(_input(tester, 'End').text, '00:02.033');
+  });
+
+  testWidgets('switching fields never writes a rounded frame time', (
+    tester,
+  ) async {
+    final edits = <Duration>[];
+    await tester.pumpWidget(
+      _host(
+        _timecodes(
+          start: const Duration(microseconds: 774060),
+          onStart: edits.add,
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(_input(tester, 'Start').text, '00:00.774060');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(_input(tester, 'Start').text, '00:00.774');
+    expect(edits, isEmpty);
+    await tester.enterText(_field('Start'), '0.774061');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(_input(tester, 'Start').text, '00:00.774');
+    expect(edits, isEmpty);
   });
 
   testWidgets('the selection duration aligns with the three time fields', (

@@ -5,6 +5,7 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/preview_quality.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/preview_quality_control.dart';
+import 'package:pam_punk_studio/src/editor/preview_resolution.dart';
 import 'package:pam_punk_studio/src/editor/preview_speed_control.dart';
 
 void main() {
@@ -31,23 +32,47 @@ void main() {
     expect(find.text('Preview quality'), findsOneWidget);
     expect(find.byType(MenuItemButton), findsNWidgets(6));
     for (final option in [
-      'Performance · 540p',
-      'Balanced · 720p',
-      'High · 1080p',
-      'Ultra · 1440p',
+      'Performance · 960 px max long edge',
+      'Balanced · 1280 px max long edge',
+      'High · 1920 px max long edge',
+      'Ultra · 2560 px max long edge',
       'Original',
     ]) {
       expect(find.text(option).hitTestable(), findsOneWidget);
     }
-    await tester.tap(find.text('High · 1080p'));
+    await tester.tap(find.text('High · 1920 px max long edge'));
     await tester.pumpAndSettle();
     expect(changes, [PreviewQuality.high]);
     await tester.pumpWidget(
       _app(onChanged: changes.add, quality: changes.single),
     );
-    expect(find.text('1080p'), findsOneWidget);
+    expect(find.text('1920 px max'), findsOneWidget);
     expect(find.text('Auto 1080p'), findsNothing);
   });
+
+  testWidgets(
+    'fixed playback sizes respect the recording shape and original pixels',
+    (tester) async {
+      for (final (source, expected) in [
+        ((width: 3440, height: 1440), '1920 × 804'),
+        ((width: 2160, height: 3840), '1080 × 1920'),
+        ((width: 640, height: 480), '640 × 480'),
+      ]) {
+        await tester.pumpWidget(
+          _app(quality: PreviewQuality.high, source: source, onChanged: (_) {}),
+        );
+        expect(find.text(expected), findsOneWidget);
+        expect(
+          tester.getSemantics(find.text(expected)),
+          isSemantics(
+            label: 'Preview quality',
+            value: 'High · 1920 px max long edge · $expected',
+            isButton: true,
+          ),
+        );
+      }
+    },
+  );
 
   testWidgets(
     'the compact trigger keeps the effective value available in the menu',
@@ -77,6 +102,7 @@ Widget _app({
   PreviewQuality quality = PreviewQuality.auto,
   ValueChanged<PreviewQuality>? onChanged,
   int activeHeight = 720,
+  PreviewSize? source,
   bool compact = false,
 }) => MaterialApp(
   theme: Themes.dark,
@@ -85,6 +111,7 @@ Widget _app({
   home: Scaffold(
     body: Center(
       child: PreviewQualityControl(
+        source: source,
         quality: quality,
         onChanged: onChanged,
         compact: compact,

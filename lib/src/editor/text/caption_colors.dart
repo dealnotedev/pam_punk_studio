@@ -86,15 +86,11 @@ class _CaptionColorsState extends State<CaptionColors> {
               options: [
                 for (final (target, label, icon) in [
                   (_PaintTarget.fill, l10n.captionFill, PunkGlyph.text),
-                  (
-                    _PaintTarget.outline,
-                    l10n.captionStroke,
-                    PunkGlyph.frameSquare,
-                  ),
+                  (_PaintTarget.outline, l10n.captionStroke, PunkGlyph.outline),
                   (
                     _PaintTarget.background,
                     l10n.captionBackground,
-                    PunkGlyph.layers,
+                    PunkGlyph.textBackground,
                   ),
                 ])
                   ExportToggleOption(

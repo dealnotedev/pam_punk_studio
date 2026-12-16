@@ -13,6 +13,7 @@ class TimelineHeader extends StatelessWidget {
     required this.onEdit,
     required this.loading,
     required this.layerCount,
+    this.outsideCount = 0,
     required this.trimControls,
     this.crop,
     this.position,
@@ -22,6 +23,7 @@ class TimelineHeader extends StatelessWidget {
   final VoidCallback? onEdit;
   final bool loading;
   final int layerCount;
+  final int outsideCount;
   final TrimControls trimControls;
   final CropControls? crop;
   final Widget? position;
@@ -33,7 +35,11 @@ class TimelineHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final hasLayers = !loading && layerCount > 0;
     final edit = hasLayers
-        ? _LayerEditButton(count: layerCount, onEdit: onEdit)
+        ? _LayerEditButton(
+            count: layerCount,
+            outsideCount: outsideCount,
+            onEdit: onEdit,
+          )
         : CustomButton(
             text: recovery ? l10n.projectRecovery : l10n.editVideo,
             prefixIcon: recovery ? PunkGlyph.warning : PunkGlyph.edit,
@@ -102,9 +108,14 @@ class TimelineHeader extends StatelessWidget {
 }
 
 class _LayerEditButton extends StatelessWidget {
-  const _LayerEditButton({required this.count, required this.onEdit});
+  const _LayerEditButton({
+    required this.count,
+    required this.outsideCount,
+    required this.onEdit,
+  });
 
   final int count;
+  final int outsideCount;
   final VoidCallback? onEdit;
 
   @override
@@ -114,7 +125,9 @@ class _LayerEditButton extends StatelessWidget {
     final accent = onEdit == null ? theme.textColorDisabled : theme.accentColor;
     final line = Color.lerp(theme.border, accent, 0.35)!;
     return Tooltip(
-      message: l10n.editLayersHint,
+      message: outsideCount == 0
+          ? l10n.editLayersHint
+          : '${l10n.timelineOutsideCount(outsideCount)}. ${l10n.editLayersHint}',
       child: TextButton(
         onPressed: onEdit,
         style: TextButton.styleFrom(
@@ -142,11 +155,31 @@ class _LayerEditButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           spacing: 8,
           children: [
-            PunkIcon(PunkGlyph.layers, size: 18, color: accent),
+            PunkIcon(
+              outsideCount > 0 ? PunkGlyph.warning : PunkGlyph.layers,
+              size: 18,
+              color: accent,
+            ),
             Flexible(
-              child: Text(
-                l10n.editLayerCount(count),
-                style: TextStyle(color: accent, fontWeight: FontWeight.w800),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.editLayerCount(count),
+                    style: TextStyle(
+                      color: accent,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (outsideCount > 0)
+                    Text(
+                      l10n.timelineOutsideCount(outsideCount),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall,
+                    ),
+                ],
               ),
             ),
             Padding(

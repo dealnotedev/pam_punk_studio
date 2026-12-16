@@ -340,7 +340,8 @@ void main() {
       );
       await tap(tester, findPunkGlyph(PunkGlyph.delete));
       await tap(tester, find.text('Stutter'));
-      await tap(tester, find.text('8×'));
+      expect(find.text('8×'), findsNothing);
+      await tap(tester, find.text('8 plays'));
       expect(controller.selected!.timing!.repeats, 8);
       expect(find.text('Result · 00:00.960'), findsOneWidget);
       await controller.flush();
@@ -362,14 +363,14 @@ void main() {
         end: controller.duration,
       );
       await tester.pumpAndSettle();
-      await tap(tester, findPunkGlyph(PunkGlyph.copy));
+      await tap(tester, findPunkGlyph(PunkGlyph.duplicate));
       expect(controller.layers.length, 2);
       await tap(tester, find.byTooltip('Layers'));
       await tap(tester, find.textContaining('Heading'));
       expect(find.byType(CaptionDrawer), findsOneWidget);
       await tap(tester, find.byTooltip('Speed & Time'));
       await tap(tester, find.byTooltip('Layers'));
-      await tap(tester, find.textContaining('· Reverse ·'));
+      await tap(tester, find.textContaining('Reverse · 00:'));
       expect(controller.selected!.isTime, isTrue);
       await controller.flush();
     },

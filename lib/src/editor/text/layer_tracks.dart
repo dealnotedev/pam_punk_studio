@@ -20,7 +20,7 @@ class _TrackRow {
 
   Color color(ThemeData theme, bool enabled) {
     if (!enabled) return theme.textColorDisabled;
-    if (isGroup) return theme.colorScheme.secondary;
+    if (isGroup) return theme.textColorSecondary;
     if (layer.bypassed || layer.muted) return theme.textColorDisabled;
     if (layer.isTime) return theme.colorScheme.secondary;
     if (layer.isEffect) return theme.positiveColor;
@@ -35,11 +35,13 @@ class _LayerTracks extends StatefulWidget {
     required this.timeline,
     required this.onSelect,
     required this.track,
+    required this.readout,
   });
 
   final CaptionTimeline timeline;
   final ValueChanged<Caption> onSelect;
   final Widget Function(_TrackRow, double Function(Duration), double) track;
+  final ({Offset point, Duration start, Duration end})? readout;
 
   @override
   State<_LayerTracks> createState() => _LayerTracksState();
@@ -53,7 +55,7 @@ class _LayerTracksState extends State<_LayerTracks> {
   CaptionController get _controller => _timeline.controller;
   final _collapsed = <int>{};
   final _rows = <_TrackRow>[];
-  final _stackOrder = <int, int>{};
+  Map<int, int> _stackOrder = const {};
   List<Caption>? _layers;
   Widget? _list;
   double? _width;
@@ -84,6 +86,7 @@ class _LayerTracksState extends State<_LayerTracks> {
         old.checked != _timeline.checked ||
         old.frameRate != _timeline.frameRate ||
         old.duration != _timeline.duration ||
+        old.selection != _timeline.selection ||
         old.onCheck != _timeline.onCheck ||
         old.onInspect != _timeline.onInspect ||
         old.soundPeaks != _timeline.soundPeaks) {
@@ -137,12 +140,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     }
     // Grouping can put nonadjacent objects next to each other in the list.
     // Keep their actual back-to-front order visible, including hidden members.
-    _stackOrder.clear();
-    if (groups.isNotEmpty) {
-      for (final layer in layers) {
-        if (layer.isForeground) _stackOrder[layer.id] = _stackOrder.length + 1;
-      }
-    }
+    _stackOrder = layerStackOrder(layers);
     _collapsed.retainAll(groups.keys);
     for (final layer in layers.reversed) {
       final id = layer.groupId;
@@ -164,6 +162,7 @@ class _LayerTracksState extends State<_LayerTracks> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final window = TimelineViewport.of(context, _timeline.duration);
     return LayoutBuilder(
       builder: (context, constraints) {
         const inset = ClipTimeline.trackInset;
@@ -175,28 +174,64 @@ class _LayerTracksState extends State<_LayerTracks> {
           _width = width;
           _list = null;
         }
-        double x(Duration time) =>
-            inset +
-            width *
-                (time.inMicroseconds / _timeline.duration.inMicroseconds).clamp(
-                  0.0,
-                  1.0,
-                );
+        double x(Duration time) => inset + width * window.fraction(time);
         return Stack(
           children: [
             _list ??= _viewport(width, x),
-            Positioned(
-              left: _labelWidth + x(_timeline.position) - 1,
-              width: 2,
-              top: 0,
-              bottom: 0,
-              child: IgnorePointer(
-                child: ColoredBox(color: theme.textColorPrimary),
+            if (window.containsTime(_timeline.position))
+              Positioned(
+                left: _labelWidth + x(_timeline.position) - 1,
+                width: 2,
+                top: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: ColoredBox(color: theme.textColorPrimary),
+                ),
               ),
-            ),
+            if (widget.readout case final info?)
+              _dragLabel(constraints.biggest, info.point, info.start, info.end),
           ],
         );
       },
+    );
+  }
+
+  Widget _dragLabel(Size size, Offset point, Duration start, Duration end) {
+    final theme = Theme.of(context);
+    final width = math.min(200.0, size.width);
+    final height = math.min(26.0, size.height);
+    final top = point.dy >= height + 12
+        ? point.dy - height - 12
+        : point.dy + 12;
+    return Positioned(
+      left: (point.dx - width / 2).clamp(0.0, size.width - width),
+      top: top.clamp(0.0, size.height - height),
+      width: width,
+      height: height,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            border: Border.all(color: theme.accentColor),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '${timecode(start)} – ${timecode(end)}',
+                style: TextStyle(
+                  color: theme.textColorPrimary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -320,6 +355,12 @@ class _LayerTracksState extends State<_LayerTracks> {
     final theme = Theme.of(context);
     final title = layerName(context, layer);
     final order = _stackOrder[layer.id];
+    final selection = _timeline.selection;
+    final outside =
+        selection != null && !selection.intersects(layer.start, layer.end);
+    final clipped =
+        selection != null &&
+        (layer.start < selection.start || layer.end > selection.end);
     final color = active ? theme.textColorPrimary : theme.textColorSecondary;
     final check = _timeline.onCheck;
     final inspect = _timeline.onInspect;
@@ -362,20 +403,36 @@ class _LayerTracksState extends State<_LayerTracks> {
           onTap: _timeline.enabled ? () => widget.onSelect(layer) : null,
         ),
         Expanded(
-          child: Text(
-            order == null ? title : '#$order · $title',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: color,
-              decoration: layer.muted || layer.bypassed
-                  ? TextDecoration.lineThrough
-                  : null,
+          child: Tooltip(
+            message: order == null ? title : context.l10n.timelineStackOrder,
+            child: Text(
+              order == null ? title : '#$order · $title',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+                decoration: layer.muted || layer.bypassed
+                    ? TextDecoration.lineThrough
+                    : null,
+              ),
             ),
           ),
         ),
+        if (clipped)
+          Tooltip(
+            message: outside
+                ? context.l10n.timelineOutside
+                : context.l10n.timelinePartial,
+            child: PunkIcon(
+              PunkGlyph.warning,
+              size: 15,
+              color: outside
+                  ? theme.textColorPrimary
+                  : theme.textColorSecondary,
+            ),
+          ),
         if (inspect != null)
           RippleIcon(
             iconWidget: PunkIcon(PunkGlyph.edit, size: 15, color: color),

@@ -13,6 +13,7 @@ enum PunkGlyph {
   arrowBack,
   arrowForward,
   bold,
+  centerFrame,
   chat,
   check,
   checkbox,
@@ -20,6 +21,7 @@ enum PunkGlyph {
   chevronDown,
   chevronRight,
   close,
+  comedy,
   copy,
   crosshair,
   delete,
@@ -27,6 +29,7 @@ enum PunkGlyph {
   document,
   download,
   downloading,
+  duplicate,
   edit,
   effects,
   emoji,
@@ -34,6 +37,7 @@ enum PunkGlyph {
   exitFullscreen,
   favorite,
   favoriteFilled,
+  fitSelection,
   flipX,
   flipY,
   folderOpen,
@@ -58,6 +62,7 @@ enum PunkGlyph {
   movie,
   musicNote,
   openVideo,
+  outline,
   package,
   pam,
   pamUpdater,
@@ -72,7 +77,9 @@ enum PunkGlyph {
   reset,
   restore,
   rotate,
+  savedPreset,
   search,
+  showAll,
   skipBack,
   skipForward,
   skull,
@@ -87,9 +94,11 @@ enum PunkGlyph {
   themeDark,
   themeLight,
   themeSystem,
+  textBackground,
   trimEnd,
   trimStart,
   undo,
+  ungroup,
   untagged,
   update,
   upload,
@@ -99,6 +108,8 @@ enum PunkGlyph {
   volumeOff,
   volumeOn,
   warning,
+  zoomIn,
+  zoomOut,
 }
 
 class PunkIcon extends StatelessWidget {
@@ -413,6 +424,70 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
     case PunkGlyph.close:
       draw.line([(6, 6), (18, 18)]);
       draw.line([(6, 18), (18, 6)]);
+    case PunkGlyph.centerFrame:
+      draw.line([(8, 4), (3, 4), (3, 9)]);
+      draw.line([(16, 20), (21, 20), (21, 15)]);
+      draw.line([(3, 15), (3, 20), (8, 20)]);
+      draw.line([(21, 9), (21, 4), (16, 4)]);
+      draw.fill([(12, 7.5), (16.5, 12), (12, 16.5), (7.5, 12)]);
+    case PunkGlyph.comedy:
+      draw.statusFrame();
+      draw.line([(6, 10), (8, 8), (10, 10)]);
+      draw.line([(14, 10), (16, 8), (18, 10)]);
+      draw.fill([(7, 13), (17, 13), (14, 17), (10, 17)]);
+    case PunkGlyph.duplicate:
+      draw.line([(3, 15), (3, 5), (5, 3), (15, 3)]);
+      draw.beveledBox(7, 7, 21, 21, 2);
+      draw.line([(11, 14), (17, 14)]);
+      draw.line([(14, 11), (14, 17)]);
+    case PunkGlyph.fitSelection:
+      draw.line([(6, 4), (3, 4), (3, 20), (6, 20)]);
+      draw.line([(18, 4), (21, 4), (21, 20), (18, 20)]);
+      draw.fill([(7, 9), (9, 7), (17, 7), (17, 15), (15, 17), (7, 17)]);
+    case PunkGlyph.showAll:
+      draw.beveledBox(2, 5, 22, 19, 2);
+      draw.line([(8, 9), (5, 12), (8, 15)]);
+      draw.line([(16, 9), (19, 12), (16, 15)]);
+      draw.bar(11, 9, 2, 6);
+    case PunkGlyph.zoomIn:
+    case PunkGlyph.zoomOut:
+      draw.outline([
+        (3, 7),
+        (7, 3),
+        (14, 3),
+        (18, 7),
+        (18, 14),
+        (14, 18),
+        (7, 18),
+        (3, 14),
+      ]);
+      draw.line([(16, 16), (21, 21)]);
+      draw.line([(7, 10.5), (14, 10.5)]);
+      if (glyph == PunkGlyph.zoomIn) draw.line([(10.5, 7), (10.5, 14)]);
+    case PunkGlyph.savedPreset:
+      draw.outline([(5, 3), (16, 3), (19, 6), (19, 21), (12, 17), (5, 21)]);
+      draw.fill([(11, 6), (16, 10), (11, 14)]);
+    case PunkGlyph.ungroup:
+      draw.beveledBox(3, 3, 11, 11, 2);
+      draw.beveledBox(13, 13, 21, 21, 2);
+      draw.line([(16, 3), (21, 3), (21, 8)]);
+      draw.line([(8, 21), (3, 21), (3, 16)]);
+    case PunkGlyph.outline:
+      draw.outline([
+        (3, 20),
+        (9, 4),
+        (15, 4),
+        (21, 20),
+        (16, 20),
+        (15, 17),
+        (9, 17),
+        (8, 20),
+      ]);
+      draw.fill([(10, 13), (12, 7.5), (14, 13)]);
+    case PunkGlyph.textBackground:
+      draw.beveledBox(3, 3, 21, 21, 3);
+      draw.bar(7, 7, 10, 2.5);
+      draw.bar(10.75, 9, 2.5, 8);
     case PunkGlyph.copy:
       draw.line([(4, 16), (4, 5), (6, 3), (15, 3)]);
       draw.beveledBox(8, 7, 20, 21, 2);

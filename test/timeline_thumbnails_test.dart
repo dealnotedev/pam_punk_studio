@@ -88,6 +88,8 @@ void main() {
   for (final throws in [false, true]) {
     final reason = throws ? 'an error' : 'early EOF';
     test('batch frames appear before $reason and only gaps retry', () async {
+      final failures = <(Object, StackTrace)>[];
+      final error = StateError('Batch interrupted');
       final centers = [for (final time in _centers) time ~/ 2];
       final frames = List.generate(8, (i) => Uint8List.fromList([i]));
       final batches = <List<Duration>>[];
@@ -104,8 +106,9 @@ void main() {
           paused.complete();
           await resume.future;
           yield frames[1];
-          if (throws) throw StateError('Batch interrupted');
+          if (throws) throw error;
         },
+        onBatchError: (issue, stack) => failures.add((issue, stack)),
         readFrame: (time) async {
           seeks.add(time);
           return frames[centers.indexOf(time)];
@@ -124,10 +127,78 @@ void main() {
       resume.complete();
       await loading;
       expect(seeks, centers.skip(2));
+      expect(failures, hasLength(1));
+      final (issue, stack) = failures.single;
+      expect(stack.toString(), isNotEmpty);
+      if (throws) {
+        expect(issue, same(error));
+      } else {
+        expect(issue.toString(), contains('2 of 8'));
+      }
       expect(snapshots.last, frames);
       expect(partial.skip(1), everyElement(isNull));
     });
   }
+
+  for (final throws in [false, true]) {
+    final completion = throws ? 'a decoder error' : 'early EOF';
+    test(
+      'cancellation followed by $completion needs no diagnostic or retry',
+      () async {
+        final cancellation = ThumbnailCancellation();
+        await TimelineThumbnails(_duration).load(
+          count: 8,
+          cancellation: cancellation,
+          readBatch: (_) async* {
+            yield Uint8List.fromList([1]);
+            cancellation.cancel();
+            if (throws) throw StateError('Decoder closed');
+          },
+          onBatchError: (issue, _) => fail('Logged cancellation: $issue'),
+          readFrame: (_) async => fail('Cancelled batches must not retry'),
+          onFrames: (_) {},
+        );
+      },
+    );
+  }
+
+  test('zoom reuses only samples inside the visible source interval', () async {
+    final thumbnails = TimelineThumbnails(_duration);
+    final reads = <Duration>[];
+    late List<Uint8List?> frames;
+    Future<void> load({int start = 0, int? end}) => thumbnails.load(
+      count: 8,
+      start: Duration(seconds: start),
+      end: end == null ? null : Duration(seconds: end),
+      cancellation: ThumbnailCancellation(),
+      readBatch: (positions) async* {
+        reads.addAll(positions);
+        for (final position in positions) {
+          yield Uint8List.fromList([position.inMilliseconds ~/ 250]);
+        }
+      },
+      readFrame: (_) async => fail('A complete batch needs no single reads'),
+      onFrames: (snapshot) => frames = snapshot,
+    );
+
+    await load();
+    final original = frames;
+    reads.clear();
+    await load(start: 3, end: 7);
+    expect(reads.map((t) => t.inMilliseconds), [
+      3750,
+      4250,
+      4750,
+      5750,
+      6250,
+      6750,
+    ]);
+    expect(frames.map((f) => f!.single), [12, 15, 17, 19, 20, 23, 25, 27]);
+    reads.clear();
+    await load();
+    expect(reads, isEmpty);
+    expect(frames, original);
+  });
 
   test('resizing batches only missing slots in chronological order', () async {
     final thumbnails = TimelineThumbnails(_denseDuration);
@@ -163,6 +234,40 @@ void main() {
         ],
     ]);
   });
+
+  test(
+    'panning retains the last three full strips and evicts older samples',
+    () async {
+      final thumbnails = TimelineThumbnails(const Duration(minutes: 5));
+      final reads = <Duration>[];
+      Future<void> show(int minute) => thumbnails.load(
+        count: 64,
+        start: Duration(minutes: minute),
+        end: Duration(minutes: minute + 1),
+        cancellation: ThumbnailCancellation(),
+        readFrame: (position) async {
+          reads.add(position);
+          return Uint8List.fromList([minute]);
+        },
+        onFrames: (_) {},
+      );
+
+      await show(0);
+      await show(1);
+      await show(2);
+      await show(0);
+      expect(reads, hasLength(192));
+      await show(3);
+      reads.clear();
+      await show(0);
+      await show(2);
+      await show(3);
+      expect(reads, isEmpty);
+      await show(1);
+      expect(reads, hasLength(64));
+      expect(reads.every((time) => time.inMinutes == 1), isTrue);
+    },
+  );
 
   test(
     'cancelling a batch ignores late frames and waits for cleanup',

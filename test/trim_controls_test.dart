@@ -253,6 +253,33 @@ void main() {
     expect(edits, 6);
   });
 
+  testWidgets('the simple timeline reports layers omitted from export', (
+    tester,
+  ) async {
+    for (final width in [428.0, 740.0]) {
+      await tester.pumpWidget(
+        _host(
+          TimelineHeader(
+            loading: false,
+            layerCount: 4,
+            outsideCount: 2,
+            onEdit: () {},
+            trimControls: const TrimControls(
+              onSetStart: null,
+              onSetEnd: null,
+              onReset: null,
+            ),
+          ),
+          textScaler: const TextScaler.linear(1.5),
+          maxWidth: width,
+        ),
+      );
+      expect(find.text('2 layers outside selection'), findsOneWidget);
+      expect(find.text('Edit video').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'loading layers blocks editing but keeps trim actions available',
     (tester) async {

@@ -868,7 +868,7 @@ void main() {
     expect(controller.selected!.start, const Duration(seconds: 2));
     controller.select(null);
     await tester.pump();
-    expect(find.text('Hello'), findsOneWidget);
+    expect(find.text('#1 · Hello'), findsOneWidget);
     await tester.dragFrom(at(tester, 3), const Offset(50, 0));
     expect(controller.selected, isNull);
     expect(seeks, isEmpty);
