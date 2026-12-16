@@ -367,6 +367,17 @@ void main() {
         expect(arguments, isNot(contains('-bufsize')));
       }
       // The fast first pass runs once. A size retry reuses its statistics.
+      expect(session.frameAttempt, 3);
+      expect(
+        progressEvents
+            .where((event) => event.fraction == .5)
+            .map((event) => event.attemptFraction),
+        [.5, .125, .625, .5],
+      );
+      expect(
+        progressEvents.firstWhere((e) => e.attempt == 3).attemptFraction,
+        0,
+      );
       expect(
         invocations
             .skip(1)
@@ -892,6 +903,7 @@ void main() {
     expect(invocations[3], contains('-hwaccel'));
     expect(progressEvents.last.plan?.encoder, HevcEncoder.x265);
     expect(session.progress?.attempt, 1);
+    expect(session.frameAttempt, 2);
     expect(await session.output!.readAsString(), 'final encode');
   });
 
@@ -1144,7 +1156,10 @@ void main() {
       (_, arguments, {workingDirectory}) async {
         invocations.add(arguments);
         if (invocations.length == 3) {
-          return _EncodeProcess(diagnostics: 'decoder lost\n')..finish(1);
+          return _EncodeProcess(
+            progress: 'out_time_us=5000000\nprogress=continue\n',
+            diagnostics: 'decoder lost\n',
+          )..finish(1);
         }
         _writeOutput(
           arguments,
@@ -1167,6 +1182,7 @@ void main() {
     await session.start();
 
     expect(session.status, ExportStatus.succeeded);
+    expect(session.frameAttempt, 3);
     String describe(List<String> arguments) =>
         '${arguments.contains('-hwaccel') ? 'gpu' : 'cpu'} '
         '${_argument(arguments, '-x265-params').split(':').first}';

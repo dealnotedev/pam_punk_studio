@@ -658,8 +658,8 @@
   "exportClip": "Export clip",
   "encodingVideo": "Encoding video",
   "conversionProgress": "Conversion progress",
-  "stoppingFfmpeg": "Stopping FFmpeg…",
-  "startingFfmpeg": "Starting FFmpeg…",
+  "exportStopping": "Stopping export…",
+  "exportStarting": "Starting encoding…",
   "estimatedExportPercentage": "~{percentage}%",
   "@estimatedExportPercentage": {
     "placeholders": {

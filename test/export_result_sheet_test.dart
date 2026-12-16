@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +10,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/desktop_header.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
+import 'package:pam_punk_studio/src/export/encoding_artwork.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/export/export_media_frame.dart';
 import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
 import 'package:pam_punk_studio/src/export/export_preview.dart';
 import 'package:pam_punk_studio/src/export/export_result_sheet.dart';
@@ -179,7 +183,7 @@ void main() {
     expect(find.text('Cancel'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('Stopping FFmpeg…'), findsOneWidget);
+    expect(find.text('Stopping export…'), findsOneWidget);
     expect(task.cancelCount, 1);
     expect(cancelled, isNull);
     reportProgress(const EncodeProgress(attempt: 2, pass: 2, fraction: 1));
@@ -192,6 +196,49 @@ void main() {
     expect(cancelled, isTrue);
     expect(disposed, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the first export frame leaves the dialog and Cancel in place', (
+    tester,
+  ) async {
+    final task = _TestEncodeTask();
+    final releaseFrame = Completer<void>();
+    final png = await _still(tester, 16, 9);
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: const ExportPlan(
+        width: 1920,
+        height: 1080,
+        frameRate: 60,
+        videoBitRate: 5200000,
+        audioBitRate: 128000,
+      ),
+      readFrame: (_, _) async {
+        await releaseFrame.future;
+        return png;
+      },
+      startEncoding: (_) => task,
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(_hostWithoutAnimations());
+    final context = tester.element(find.byType(Scaffold));
+    final dialog = showExportSheet(context, session: session);
+    unawaited(session.start());
+    await tester.pump();
+    final content = find.byType(SingleChildScrollView);
+    final cancel = find.widgetWithText(CustomButton, 'Cancel');
+    expect(find.byType(EncodingArtwork), findsNothing);
+    final height = tester.getSize(content).height;
+    final button = tester.getRect(cancel);
+
+    releaseFrame.complete();
+    await _waitForArtwork(tester);
+    expect(tester.getSize(content).height, height);
+    expect(tester.getRect(cancel), button);
+
+    task.completion.completeError(const EncodeCancelled());
+    await tester.pumpAndSettle();
+    expect(await dialog, isTrue);
   });
 
   testWidgets('a storage failure explains the fix before showing diagnostics', (
@@ -244,69 +291,77 @@ void main() {
     expect(await dialog, isNull);
   });
 
-  testWidgets('A short window fits the whole dialog to the square preview', (
-    tester,
-  ) async {
-    tester.view.physicalSize =
-        const Size(800, 720) * tester.view.devicePixelRatio;
-    addTearDown(tester.view.resetPhysicalSize);
-    final task = _TestEncodeTask()..completion.complete(File('square.mp4'));
-    final session = ExportSession(
-      sourceName: 'clip.mp4',
-      plan: const ExportPlan(
-        width: 1080,
-        height: 1080,
-        frameRate: 60,
-        videoBitRate: 5200000,
-        audioBitRate: 128000,
-      ),
-      startEncoding: (_) => task,
-    );
-    addTearDown(session.dispose);
-    await session.start();
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
-        ),
-        home: const Scaffold(),
-      ),
-    );
-    final context = tester.element(find.byType(Scaffold));
-    final dialog = showExportSheet(context, session: session);
-    // Measure the first layout before the native decoder opens the file.
-    await IOOverrides.runZoned(
-      () => tester.pump(),
-      createFile: (path) => throw FileSystemException('Unavailable', path),
-    );
-    final frame = tester.getRect(find.byType(ExportPreview));
-    final header = find.ancestor(
-      of: find.text('Export complete'),
-      matching: find.byType(Row),
-    );
-    expect(frame.width, frame.height);
-    expect(frame.width, lessThan(588));
-    expect(tester.getRect(header).left, frame.left);
-    expect(tester.getRect(header).right, frame.right);
+  for (final (format, height, window) in [
+    ('square', 1080, const Size(800, 720)),
+    ('portrait', 1920, const Size(480, 600)),
+  ]) {
+    testWidgets(
+      'the $format preview keeps the encoding backdrop and picture sizes',
+      (tester) async {
+        tester.view.physicalSize = window * tester.view.devicePixelRatio;
+        addTearDown(tester.view.resetPhysicalSize);
+        final task = _TestEncodeTask();
+        const width = 1080;
+        final png = await _still(tester, width ~/ 60, height ~/ 60);
+        final session = ExportSession(
+          sourceName: 'clip.mp4',
+          plan: ExportPlan(
+            width: width,
+            height: height,
+            frameRate: 60,
+            videoBitRate: 5200000,
+            audioBitRate: 128000,
+          ),
+          readFrame: (_, _) async => png,
+          startEncoding: (_) => task,
+        );
+        addTearDown(session.dispose);
+        await tester.pumpWidget(_hostWithoutAnimations());
+        final context = tester.element(find.byType(Scaffold));
+        final dialog = showExportSheet(context, session: session);
+        final encoding = session.start();
+        await tester.pump();
+        await _waitForArtwork(tester);
 
-    void checkFooter() {
-      final bounds = tester.getRect(header);
-      expect(tester.getRect(find.byType(ExportPlanSummary)).left, bounds.left);
-      expect(tester.getRect(find.byType(CustomButton)).right, bounds.right);
-    }
+        final backdrop = find.byType(ExportMediaFrame);
+        final artwork = find.byType(EncodingArtwork);
+        final area = tester.getSize(backdrop);
+        final picture = tester.getSize(artwork);
+        expect(
+          area.height,
+          closeTo(math.min(area.width * 9 / 16, window.height * .44), .01),
+        );
+        expect(picture.height, area.height);
+        expect(picture.width, closeTo(area.height * width / height, .01));
+        expect(tester.getCenter(artwork), tester.getCenter(backdrop));
 
-    checkFooter();
-    tester.view.physicalSize =
-        const Size(480, 420) * tester.view.devicePixelRatio;
-    await tester.pumpAndSettle();
-    checkFooter();
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(await dialog, isNull);
-  });
+        task.completion.complete(File('$format.mp4'));
+        await encoding;
+        // Measure the first preview layout before opening the native decoder.
+        await IOOverrides.runZoned(
+          () => tester.pump(),
+          createFile: (path) => throw FileSystemException('Unavailable', path),
+        );
+        final preview = tester.widget<ExportPreview>(
+          find.byType(ExportPreview),
+        );
+        final video = find.byWidget(preview.video);
+        expect(tester.getSize(backdrop), area);
+        expect(tester.getSize(video), picture);
+        expect(tester.getCenter(video), tester.getCenter(backdrop));
+
+        final bounds = tester.getRect(backdrop);
+        expect(
+          tester.getRect(find.byType(ExportPlanSummary)).left,
+          bounds.left,
+        );
+        expect(tester.getRect(find.byType(CustomButton)).right, bounds.right);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(await dialog, isNull);
+      },
+    );
+  }
 
   testWidgets('a failed preview keeps the completed export available', (
     tester,
@@ -360,6 +415,44 @@ void main() {
   _gpuProgressTest();
 }
 
+Future<Uint8List?> _still(WidgetTester tester, int width, int height) =>
+    tester.runAsync(() async {
+      final image = await createTestImage(
+        width: width,
+        height: height,
+        cache: false,
+      );
+      try {
+        return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
+            .asUint8List();
+      } finally {
+        image.dispose();
+      }
+    });
+
+Future<void> _waitForArtwork(WidgetTester tester) async {
+  // Native PNG decoding runs outside the widget test clock.
+  final artwork = find.byType(EncodingArtwork);
+  for (var i = 0; i < 100 && artwork.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  await tester.pumpAndSettle();
+  expect(artwork, findsOneWidget);
+}
+
+Widget _hostWithoutAnimations() => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: true),
+    child: child!,
+  ),
+  home: const Scaffold(),
+);
+
 void _gpuProgressTest() {
   testWidgets('GPU exports show retries and the CPU fallback', (tester) async {
     final task = _TestEncodeTask();
@@ -372,9 +465,14 @@ void _gpuProgressTest() {
       encoder: HevcEncoder.nvenc,
     );
     late ValueChanged<EncodeProgress> reportProgress;
+    final frames = <int>[];
     final session = ExportSession(
       sourceName: 'clip.mp4',
       plan: gpuPlan,
+      readFrame: (attempt, cancellation) async {
+        frames.add(attempt);
+        return null;
+      },
       startEncoding: (onProgress) {
         reportProgress = onProgress;
         return task;
@@ -388,11 +486,6 @@ void _gpuProgressTest() {
           ...GlobalMaterialLocalizations.delegates,
         ],
         supportedLocales: AppLocalizations.supportedLocales,
-        // The progress effect animates continuously unless motion is reduced.
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
-        ),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -409,6 +502,7 @@ void _gpuProgressTest() {
     await tester.tap(find.text('Open export'));
     await tester.pumpAndSettle();
     expect(find.textContaining('NVENC · 7 Mb/s target'), findsOneWidget);
+    expect(frames, [1]);
 
     reportProgress(
       const EncodeProgress(
@@ -422,6 +516,7 @@ void _gpuProgressTest() {
     );
     await tester.pumpAndSettle();
     expect(find.text('GPU encoding · Retry 1 · 3.1x'), findsOneWidget);
+    expect(frames, [1, 2]);
     expect(find.textContaining('uses the CPU'), findsNothing);
 
     reportProgress(
@@ -439,6 +534,16 @@ void _gpuProgressTest() {
       findsOneWidget,
     );
     expect(find.textContaining('x265 · 7 Mb/s target'), findsOneWidget);
+    reportProgress(
+      EncodeProgress(
+        attempt: 1,
+        pass: 2,
+        fraction: .5,
+        plan: gpuPlan.withEncoder(HevcEncoder.x265),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(frames, [1, 2, 3]);
     expect(tester.takeException(), isNull);
 
     task.completion.completeError(const EncodeCancelled());

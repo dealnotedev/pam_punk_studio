@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -10,6 +8,7 @@ import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import 'export_media_frame.dart';
 
 const _overlayInset = 12.0;
 const _controlsPadding = 9.0;
@@ -17,9 +16,6 @@ const _controlsPadding = 9.0;
 /// Playback controls for a completed local export.
 class ExportPreview extends StatelessWidget {
   static const minOverlayWidth = 416.0;
-
-  static double frameAspectRatio(double videoRatio) =>
-      math.max(1.0, videoRatio);
 
   const ExportPreview({
     super.key,
@@ -51,30 +47,13 @@ class ExportPreview extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
-        final height = width / frameAspectRatio(aspectRatio);
-        final frame = ClipPath(
-          clipper: const ShapeBorderClipper(
-            shape: BeveledRectangleBorder(
-              borderRadius: BorderRadius.only(
-                topRight: Radius.circular(9),
-                bottomLeft: Radius.circular(12),
-              ),
-            ),
-          ),
+        final height = ExportMediaFrame.heightFor(context, width);
+        final frame = ExportMediaFrame(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
             onTap: onTogglePlayback,
-            child: ColoredBox(
-              color: Themes.dark.surfacePrimary,
-              child: SizedBox(
-                width: width,
-                height: height,
-                child: Center(
-                  child: AspectRatio(aspectRatio: aspectRatio, child: video),
-                ),
-              ),
-            ),
+            child: ExportMediaContent(aspectRatio: aspectRatio, child: video),
           ),
         );
         final overlay = width >= minOverlayWidth && height >= 144;

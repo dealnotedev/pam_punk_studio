@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +19,7 @@ import '../media/video_engine.dart'
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
+import 'export_media_frame.dart';
 import 'export_plan_summary.dart';
 import 'export_preview.dart';
 import 'export_session.dart';
@@ -72,6 +72,7 @@ class _ExportSheetState extends State<_ExportSheet> {
     _ => false,
   };
   ExportPlan get _plan => _session.progress?.plan ?? _session.plan;
+  double get _aspectRatio => _plan.width / _plan.height;
 
   @override
   void initState() {
@@ -159,10 +160,7 @@ class _ExportSheetState extends State<_ExportSheet> {
     if (post != null) {
       media = post;
     } else if (output != null) {
-      media = _ExportPlayer(
-        output: output,
-        aspectRatio: _plan.width / _plan.height,
-      );
+      media = _ExportPlayer(output: output, aspectRatio: _aspectRatio);
     } else if (error != null) {
       final message = switch (error) {
         VideoFailure.fileSizeLimit ||
@@ -272,28 +270,11 @@ class _ExportSheetState extends State<_ExportSheet> {
               side: BorderSide(color: frameColor.withValues(alpha: 0.7)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: LayoutBuilder(
-              builder: (context, box) => SizedBox(
-                width: media is _ExportPlayer
-                    ? _previewDialogWidth(box.maxHeight, media.aspectRatio)
-                    : null,
-                child: content,
-              ),
-            ),
+            child: content,
           ),
         ),
       ),
     );
-  }
-
-  double _previewDialogWidth(double maxHeight, double aspectRatio) {
-    // Reserve the standard header and footer heights. If the window is very
-    // short or text wraps, the sheet scrolls to keep the controls usable.
-    const headerAndFooter = 48.0 + 40.0;
-    final height =
-        maxHeight - _padding.vertical - 2 * _sectionGap - headerAndFooter;
-    final width = height * ExportPreview.frameAspectRatio(aspectRatio);
-    return math.max(width, ExportPreview.minOverlayWidth) + _padding.horizontal;
   }
 
   Widget _header(AppLocalizations l10n, File? output) {
@@ -371,20 +352,18 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   Widget _encodingProgress(AppLocalizations l10n) {
-    final progress = _session.stage == EncodeStage.encoding
-        ? _session.progress
-        : null;
+    final progress = _session.progress;
     String status;
     if (_cancelling) {
-      status = l10n.stoppingFfmpeg;
-    } else if (progress == null) {
+      status = l10n.exportStopping;
+    } else if (progress == null || _session.stage != EncodeStage.encoding) {
       status = switch (_session.stage) {
         EncodeStage.preparing => l10n.exportPreparing,
         EncodeStage.detectingHardware => l10n.exportCheckingGpu,
         EncodeStage.checkingStorage => l10n.exportCheckingStorage,
         EncodeStage.preparingLayers => l10n.exportRenderingLayers,
         EncodeStage.finalizing => l10n.exportFinalizing,
-        EncodeStage.encoding => l10n.startingFfmpeg,
+        EncodeStage.encoding => l10n.exportStarting,
       };
     } else {
       final retries = progress.attempt - 1;
@@ -397,6 +376,10 @@ class _ExportSheetState extends State<_ExportSheet> {
     }
     return EncodingEffect(
       key: const ValueKey('progress'),
+      aspectRatio: _aspectRatio,
+      readFrame: _session.readFrame,
+      attempt: _session.frameAttempt,
+      attemptProgress: progress?.attemptFraction ?? 0,
       progress: progress?.overallFraction,
       percentage: progress == null
           ? null
@@ -603,8 +586,7 @@ class _ExportPlayerState extends State<_ExportPlayer> {
 
   Widget _preview(BuildContext context) {
     if (_previewFailed) {
-      return AspectRatio(
-        aspectRatio: ExportPreview.frameAspectRatio(widget.aspectRatio),
+      return ExportMediaFrame(
         child: Center(child: Text(context.l10n.exportPreviewUnavailable)),
       );
     }

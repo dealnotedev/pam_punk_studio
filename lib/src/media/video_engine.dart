@@ -148,27 +148,35 @@ final class EncodeProgress {
     required this.pass,
     required this.fraction,
     this.passCount = 2,
+    this.reusedFirstPass = false,
     this.plan,
     this.speed,
   });
 
   /// A fast first pass takes about a quarter of a two-pass attempt.
-  static const _firstPassShare = 0.25;
+  static const firstPassShare = 0.25;
 
   final int attempt;
   final int pass;
   final double fraction;
   final int passCount;
+  final bool reusedFirstPass;
   final ExportPlan? plan;
   final String? speed;
 
+  double get _passWeight => switch ((passCount, pass)) {
+    (1, _) => fraction,
+    (_, 1) => firstPassShare * fraction,
+    _ => firstPassShare + (1 - firstPassShare) * fraction,
+  };
+
+  /// A retry using saved statistics has only the output pass left to run.
+  double get attemptFraction =>
+      (reusedFirstPass ? fraction : _passWeight).clamp(0.0, 1.0);
+
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
-    final passWeight = switch ((passCount, pass)) {
-      (1, _) => fraction,
-      (_, 1) => _firstPassShare * fraction,
-      _ => _firstPassShare + (1 - _firstPassShare) * fraction,
-    };
+    final passWeight = _passWeight;
     // Each TikTok attempt starts a new progress bar.
     if (plan?.isTikTok ?? false) return passWeight.clamp(0.0, 0.99);
     // Hardware attempts are short and more often need a size correction.
@@ -726,6 +734,54 @@ final class VideoEngine {
     cancellation: cancellation,
   );
 
+  /// Reads one source still for the entire encoding attempt, including both
+  /// passes. [frameOffset] is a random fraction chosen once per export.
+  /// [attempt] counts from one across hardware and software retries.
+  Future<Uint8List?> encodingFrame({
+    required VideoInfo video,
+    required Duration start,
+    required Duration end,
+    required ExportPlan plan,
+    required double frameOffset,
+    required int attempt,
+    required ThumbnailCancellation cancellation,
+  }) async {
+    final first = start < video.videoDelay ? video.videoDelay : start;
+    if (first >= end || end > video.duration || cancellation.isCancelled) {
+      return null;
+    }
+
+    final frameUs = Duration.microsecondsPerSecond / video.samplingFrameRate;
+    final frames = math.max(
+      1,
+      ((end - first).inMicroseconds / frameUs).round(),
+    );
+    // Space retries apart. A stride coprime to the frame count visits all
+    // available frames before reusing one, even in a very short trim.
+    var stride = math.max(1, (frames * .4).round());
+    while (stride.gcd(frames) != 1) {
+      stride--;
+    }
+    final initial = (frames * frameOffset).floor();
+    final frame = (initial + (attempt - 1) * stride) % frames;
+    final position = first + Duration(microseconds: (frame * frameUs).floor());
+
+    final portrait = plan.height > plan.width;
+    final width = math.min(plan.width, portrait ? 540 : 960);
+    final height = math.min(plan.height, portrait ? 960 : 540);
+    return _readJpeg(
+      File(video.path).absolute.path,
+      position: position,
+      filter: [
+        if (plan.crop case final crop?) _cropFilter(crop, video),
+        'scale=$width:$height:force_original_aspect_ratio=decrease:'
+            'reset_sar=1:flags=bilinear',
+      ].join(','),
+      codec: video.videoCodec,
+      cancellation: cancellation,
+    );
+  }
+
   /// Reuses a cached cover until the source file changes.
   Future<File?> highlightCover(String path, {Directory? cacheDirectory}) async {
     try {
@@ -1245,6 +1301,7 @@ final class VideoEngine {
         attempt: attempt,
         pass: singlePass ? 1 : pass,
         passCount: singlePass ? 1 : 2,
+        reusedFirstPass: reuseFirstPass,
         plan: plan,
         onProgress: job.onProgress,
       );
@@ -1570,19 +1627,7 @@ final class VideoEngine {
         'setpts=PTS-STARTPTS+round(STARTPTS*TB*($rate))/(($rate)*TB),'
         'fps=$rate$origin,trim=start=0';
     if (plan.crop case final framing?) {
-      // FFmpeg autorotates before the filter chain. Map both the rectangle
-      // and its origin from display pixels to samples for anamorphic sources.
-      // exact=1 keeps odd offsets, such as x=1317 on UHD input.
-      final source = video.frameSize!;
-      final crop = framing.sourceSize(source);
-      final origin = framing.origin(source);
-      // Hardware decoders can return NV12 with interleaved U and V. Split
-      // the planes before an odd horizontal offset can swap the channels.
-      return '$timing,format=yuv420p,'
-          'crop=w=round(iw*${crop.width}/${source.width}):'
-          'h=round(ih*${crop.height}/${source.height}):'
-          'x=round(iw*${origin.x}/${source.width}):'
-          'y=round(ih*${origin.y}/${source.height}):exact=1,'
+      return '$timing,${_cropFilter(framing, video)},'
           'scale=${plan.width}:${plan.height}:flags=lanczos,setsar=1';
     }
     if (!gpu) return '$timing,${_fitAndPad(plan.width, plan.height)}';
@@ -1599,6 +1644,22 @@ final class VideoEngine {
     // aspect ratio. Restore square pixels, as the CPU chain does.
     return '$timing,$scale,${_pad(plan.width, plan.height, gpu: true)},'
         'setsar=1';
+  }
+
+  static String _cropFilter(VideoCrop framing, VideoInfo video) {
+    // FFmpeg autorotates before the filter chain. Map both the rectangle
+    // and its origin from display pixels to samples for anamorphic sources.
+    // exact=1 keeps odd offsets, such as x=1317 on UHD input.
+    final source = video.frameSize!;
+    final crop = framing.sourceSize(source);
+    final origin = framing.origin(source);
+    // Hardware decoders can return NV12 with interleaved U and V. Split
+    // the planes before an odd horizontal offset can swap the channels.
+    return 'format=yuv420p,'
+        'crop=w=round(iw*${crop.width}/${source.width}):'
+        'h=round(ih*${crop.height}/${source.height}):'
+        'x=round(iw*${origin.x}/${source.width}):'
+        'y=round(ih*${origin.y}/${source.height}):exact=1';
   }
 
   /// Matches the size that [_fitAndPad] scales to before padding.
@@ -1624,6 +1685,7 @@ final class VideoEngine {
     required int attempt,
     required int pass,
     required int passCount,
+    required bool reusedFirstPass,
     required ExportPlan plan,
     required void Function(EncodeProgress progress)? onProgress,
   }) async {
@@ -1635,6 +1697,7 @@ final class VideoEngine {
         pass: pass,
         fraction: fraction,
         passCount: passCount,
+        reusedFirstPass: reusedFirstPass,
         plan: plan,
         speed: speed,
       ),

@@ -170,6 +170,149 @@ void main() {
     },
   );
 
+  group('encoding frames', () {
+    const video = VideoInfo(
+      path: 'clip.mp4',
+      duration: Duration(seconds: 30),
+      videoDelay: Duration(seconds: 1),
+      hasAudio: true,
+      frameSize: (width: 3840, height: 2160),
+      averageFrameRate: 25,
+    );
+    const jpeg = [0xFF, 0xD8, 0xFF, 0xD9];
+    const start = Duration(seconds: 5);
+    const end = Duration(seconds: 13);
+    final plan = VideoEngine.planExport(video, end - start)!;
+
+    test(
+      'the starting frame varies by export and stays fixed within it',
+      () async {
+        final times = <String>[];
+        final engine = _engine((args) {
+          times.add(args[args.indexOf('-ss') + 1]);
+          return _Process(stdout: jpeg);
+        });
+        for (final offset in [.25, .25, .75]) {
+          await engine.encodingFrame(
+            video: video,
+            start: start,
+            end: end,
+            plan: plan,
+            frameOffset: offset,
+            attempt: 1,
+            cancellation: ThumbnailCancellation(),
+          );
+        }
+        expect(times, ['7.000000', '7.000000', '11.000000']);
+      },
+    );
+
+    test(
+      'hardware and software retries sample different trimmed frames',
+      () async {
+        final times = <double>[];
+        final engine = _engine((args) {
+          times.add(double.parse(args[args.indexOf('-ss') + 1]));
+          expect(args[args.indexOf('-frames:v') + 1], '1');
+          return _Process(stdout: jpeg);
+        });
+        const attempts = VideoEngine.maxAttempts * 2;
+        for (var attempt = 1; attempt <= attempts; attempt++) {
+          final still = await engine.encodingFrame(
+            video: video,
+            start: start,
+            end: end,
+            plan: plan,
+            frameOffset: .92,
+            attempt: attempt,
+            cancellation: ThumbnailCancellation(),
+          );
+          expect(still, jpeg);
+        }
+        expect(times.toSet(), hasLength(attempts));
+        expect(times, everyElement(inClosedOpenRange(5, 13)));
+        for (var i = 1; i < times.length; i++) {
+          expect((times[i] - times[i - 1]).abs(), greaterThan(2));
+        }
+      },
+    );
+
+    test(
+      'a short trim skips the leading audio gap and uses both frames',
+      () async {
+        final times = <String>{};
+        final engine = _engine((args) {
+          times.add(args[args.indexOf('-ss') + 1]);
+          return _Process(stdout: jpeg);
+        });
+        for (var attempt = 1; attempt <= 2; attempt++) {
+          await engine.encodingFrame(
+            video: video,
+            start: Duration.zero,
+            end: const Duration(milliseconds: 1080),
+            plan: plan,
+            frameOffset: .75,
+            attempt: attempt,
+            cancellation: ThumbnailCancellation(),
+          );
+        }
+        expect(times, {'1.000000', '1.040000'});
+      },
+    );
+
+    test('a positioned portrait crop precedes the preview downscale', () async {
+      late String filter;
+      final engine = _engine((args) {
+        filter = args[args.indexOf('-vf') + 1];
+        return _Process(stdout: jpeg);
+      });
+      await engine.encodingFrame(
+        video: video,
+        start: start,
+        end: end,
+        plan: VideoEngine.planExport(
+          video,
+          end - start,
+          crop: VideoCrop.vertical.positioned(.25, .5),
+        )!,
+        frameOffset: .5,
+        attempt: 1,
+        cancellation: ThumbnailCancellation(),
+      );
+      expect(
+        filter,
+        contains(
+          'crop=w=round(iw*1206/3840):h=round(ih*2144/2160):'
+          'x=round(iw*659/3840):y=round(ih*8/2160):exact=1,scale=540:960',
+        ),
+      );
+      expect(filter, contains('reset_sar=1'));
+    });
+
+    test('cancelling an outstanding read terminates its decoder', () async {
+      final running = Completer<void>();
+      final process = _Process.hung();
+      final engine = _engine((_) {
+        running.complete();
+        return process;
+      });
+      final cancellation = ThumbnailCancellation();
+      final still = engine.encodingFrame(
+        video: video,
+        start: start,
+        end: end,
+        plan: plan,
+        frameOffset: .5,
+        attempt: 1,
+        cancellation: cancellation,
+      );
+      await running.future;
+      cancellation.cancel();
+      expect(await still, isNull);
+      expect(process.killed, isTrue);
+    });
+  });
+
   test('frames of AV1 sources are read on the GPU first', () async {
     final invocations = <List<String>>[];
     final engine = VideoEngine.withTools(

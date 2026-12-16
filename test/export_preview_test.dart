@@ -20,34 +20,42 @@ final _seek = find.byWidgetPredicate(
 
 void main() {
   testWidgets(
-    'Portrait video keeps the same frame and controls as square video',
+    'Square and portrait video share the landscape backdrop and controls',
     (tester) async {
       tester.view.physicalSize =
           const Size(800, 988) * tester.view.devicePixelRatio;
       addTearDown(tester.view.resetPhysicalSize);
 
       await tester.pumpWidget(_preview(aspectRatio: 1));
-      final square = tester.getRect(_frame);
-      expect(tester.getRect(find.byKey(_video)), square);
-      expect(square.size, const Size.square(588));
-      expect(square.center, tester.getCenter(find.byType(ExportPreview)));
+      final backdrop = tester.getRect(_frame);
+      final square = tester.getRect(find.byKey(_video));
+      expect(backdrop.size, const Size(588, 330.75));
+      expect(square.size, Size.square(backdrop.height));
+      expect(square.center, backdrop.center);
       final overlay = find.ancestor(
         of: _seek,
         matching: find.byType(AnimatedOpacity),
       );
       final controls = tester.getRect(overlay);
       final track = tester.getRect(_seek);
-      expect(controls.left, closeTo(square.left + 12, 0.01));
-      expect(controls.right, closeTo(square.right - 12, 0.01));
+      expect(controls.left, closeTo(backdrop.left + 12, 0.01));
+      expect(controls.right, closeTo(backdrop.right - 12, 0.01));
 
       await tester.pumpWidget(_preview(aspectRatio: 9 / 16));
-      expect(tester.getRect(_frame), square);
+      expect(tester.getRect(_frame), backdrop);
       expect(tester.getRect(overlay), controls);
       expect(tester.getRect(_seek), track);
       final portrait = tester.getRect(find.byKey(_video));
-      expect(portrait.center, square.center);
-      expect(portrait.height, square.height);
-      expect(portrait.width, closeTo(square.width * 9 / 16, 0.01));
+      expect(portrait.center, backdrop.center);
+      expect(portrait.height, backdrop.height);
+      expect(portrait.width, closeTo(backdrop.height * 9 / 16, 0.01));
+
+      await tester.pumpWidget(_preview(aspectRatio: 21 / 9));
+      final wide = tester.getRect(find.byKey(_video));
+      expect(tester.getRect(_frame), backdrop);
+      expect(wide.center, backdrop.center);
+      expect(wide.width, backdrop.width);
+      expect(wide.height, closeTo(backdrop.width * 9 / 21, 0.01));
     },
   );
 
@@ -56,8 +64,8 @@ void main() {
   ) async {
     await tester.pumpWidget(_preview(width: 440, aspectRatio: 4 / 3));
     final video = tester.getRect(find.byKey(_video));
-    expect(tester.getRect(_frame), video);
-    expect(video.size, const Size(440, 330));
+    expect(tester.getRect(_frame).size, const Size(440, 247.5));
+    expect(video.size, const Size(330, 247.5));
     expect(tester.getRect(_seek).bottom, lessThan(video.bottom));
     expect(find.text('00:11 / 00:31'), findsOneWidget);
 
@@ -66,6 +74,21 @@ void main() {
       tester.getRect(_seek).top,
       greaterThan(tester.getRect(_frame).bottom),
     );
+  });
+
+  testWidgets('A short window caps the backdrop and moves controls below it', (
+    tester,
+  ) async {
+    tester.view.physicalSize =
+        const Size(800, 320) * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(_preview(aspectRatio: 1));
+    final frame = tester.getRect(_frame);
+    expect(frame.width, 588);
+    expect(frame.height, closeTo(320 * .44, .01));
+    expect(tester.getSize(find.byKey(_video)), Size.square(frame.height));
+    expect(tester.getRect(_seek).top, greaterThan(frame.bottom));
+    expect(_seek.hitTestable(), findsOneWidget);
   });
 
   testWidgets(
@@ -191,7 +214,7 @@ void main() {
     final frame = tester.getRect(_frame);
     final video = tester.getRect(find.byKey(_video));
     final track = tester.getRect(_seek);
-    expect(frame.size, const Size.square(280));
+    expect(frame.size, const Size(280, 157.5));
     expect(video.center, frame.center);
     expect(video.width / video.height, closeTo(9 / 16, 0.001));
     expect(track.top, greaterThanOrEqualTo(frame.bottom));

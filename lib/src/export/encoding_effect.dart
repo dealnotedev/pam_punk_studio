@@ -1,12 +1,15 @@
-import 'dart:math' as math;
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 
-const _violet = Color(0xFFA58AFF);
-const _cyan = Color(0xFF56E6FF);
-const _ink = Color(0xFF0D0D23);
+import '../media/timeline_thumbnails.dart';
+import 'encoding_artwork.dart';
+import 'export_media_frame.dart';
+import 'export_session.dart';
 
 class EncodingEffect extends StatefulWidget {
   const EncodingEffect({
@@ -16,6 +19,10 @@ class EncodingEffect extends StatefulWidget {
     required this.status,
     required this.semanticsLabel,
     required this.stopping,
+    required this.attempt,
+    required this.attemptProgress,
+    required this.aspectRatio,
+    required this.readFrame,
   });
 
   final double? progress;
@@ -23,44 +30,94 @@ class EncodingEffect extends StatefulWidget {
   final String status;
   final String semanticsLabel;
   final bool stopping;
+  final int attempt;
+  final double attemptProgress;
+  final double aspectRatio;
+  final EncodingFrameReader? readFrame;
 
   @override
   State<EncodingEffect> createState() => _EncodingEffectState();
 }
 
-class _EncodingEffectState extends State<EncodingEffect>
-    with SingleTickerProviderStateMixin {
-  late final _orbit = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 7),
-  );
+class _EncodingEffectState extends State<EncodingEffect> {
+  final _styles = EncodingStyle.values.toList()..shuffle();
+  EncodingStyle get _style => _styles[(widget.attempt - 1) % _styles.length];
+  ThumbnailCancellation? _pending;
+  ui.Image? _frame;
+  ui.Image? _previous;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _updateMotion();
+  void initState() {
+    super.initState();
+    _requestFrame();
+  }
+
+  void _requestFrame() {
+    final read = widget.readFrame;
+    if (read == null || widget.stopping) {
+      _previous?.dispose();
+      _previous = null;
+      return;
+    }
+    final token = _pending = ThumbnailCancellation();
+    unawaited(_load(read, token));
+  }
+
+  // The video preview is optional. A failed read must never fail the export.
+  Future<void> _load(
+    EncodingFrameReader read,
+    ThumbnailCancellation token,
+  ) async {
+    final attempt = widget.attempt;
+    ui.Image? image;
+    try {
+      final bytes = await read(attempt, token);
+      if (bytes != null && !token.isCancelled) image = await _decode(bytes);
+    } on Object {
+      // Keep the progress controls usable even if the preview is unavailable.
+    }
+    if (image == null) {
+      if (!token.isCancelled && _previous != null) {
+        _previous!.dispose();
+        setState(() => _previous = null);
+      }
+      return;
+    }
+    if (token.isCancelled) {
+      image.dispose();
+      return;
+    }
+    setState(() => _frame = image);
+  }
+
+  static Future<ui.Image> _decode(Uint8List bytes) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   @override
   void didUpdateWidget(covariant EncodingEffect oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.stopping != oldWidget.stopping) _updateMotion();
-  }
-
-  void _updateMotion() {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _orbit.stop();
-      _orbit.value = 0;
-    } else if (widget.stopping) {
-      _orbit.stop();
-    } else if (!_orbit.isAnimating) {
-      _orbit.repeat();
+    if (widget.stopping) _pending?.cancel();
+    if (widget.attempt != oldWidget.attempt ||
+        widget.readFrame != oldWidget.readFrame) {
+      _pending?.cancel();
+      _previous?.dispose();
+      _previous = _frame;
+      _frame = null;
+      _requestFrame();
     }
   }
 
   @override
   void dispose() {
-    _orbit.dispose();
+    _pending?.cancel();
+    _frame?.dispose();
+    _previous?.dispose();
     super.dispose();
   }
 
@@ -69,286 +126,128 @@ class _EncodingEffectState extends State<EncodingEffect>
     final theme = Theme.of(context);
     final progress = widget.progress ?? 0;
     final still = MediaQuery.disableAnimationsOf(context) || widget.stopping;
-    return TweenAnimationBuilder<double>(
-      key: ValueKey(still),
-      tween: Tween(begin: still ? progress : 0.0, end: progress),
-      duration: still ? Duration.zero : const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-      builder: (context, charge, readout) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.36,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ExportMediaFrame(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_frame case final frame?)
+                ExportMediaContent(
+                  aspectRatio: widget.aspectRatio,
+                  child: EncodingArtwork(
+                    key: ObjectKey(frame),
+                    frame: frame,
+                    style: _style,
+                    progress: widget.attemptProgress,
+                    motion: !still,
+                  ),
+                ),
+              if (_previous case final previous?)
+                if (_frame == null)
+                  RawImage(image: previous, fit: BoxFit.contain)
+                else
+                  _PreviousFrame(
+                    key: ObjectKey(previous),
+                    image: previous,
+                    motion: !still,
+                  ),
+            ],
+          ),
+        ),
+        const Gap(10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                widget.status,
+                style: TextStyle(
+                  color: theme.textColorPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
             ),
-            child: AspectRatio(
-              aspectRatio: 2,
-              child: ClipPath(
-                clipper: const ShapeBorderClipper(
-                  shape: BeveledRectangleBorder(
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(8),
-                      bottomRight: Radius.circular(12),
+            const Gap(12),
+            Semantics(
+              container: true,
+              label: widget.semanticsLabel,
+              value: widget.percentage,
+              excludeSemantics: true,
+              child: Text(
+                widget.percentage ?? '—',
+                style: TextStyle(
+                  color: theme.accentColor,
+                  fontSize: 25,
+                  fontWeight: FontWeight.w800,
+                  fontStyle: FontStyle.italic,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const Gap(6),
+        ExcludeSemantics(
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(still),
+            tween: Tween(begin: still ? progress : 0.0, end: progress),
+            duration: still ? Duration.zero : const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) => PunkProgressBar(value: value),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shrink the completed still into a print in the corner on retry.
+class _PreviousFrame extends StatelessWidget {
+  const _PreviousFrame({super.key, required this.image, required this.motion});
+
+  final ui.Image image;
+  final bool motion;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: TweenAnimationBuilder<double>(
+      tween: Tween(begin: motion ? 0.0 : 1.0, end: 1.0),
+      duration: motion ? const Duration(milliseconds: 460) : Duration.zero,
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Padding(
+        padding: EdgeInsets.all(10 * t),
+        child: Align(
+          alignment: Alignment(t, -t),
+          child: FractionallySizedBox(
+            widthFactor: 1 - .88 * t,
+            heightFactor: 1 - .88 * t,
+            child: Transform.rotate(
+              angle: .075 * t,
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: image.width / image.height,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF2EFFF),
+                      boxShadow: Theme.of(context).cardShadow,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.all(2 * t),
+                      child: child,
                     ),
                   ),
                 ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    const RepaintBoundary(
-                      child: CustomPaint(painter: _StagePainter()),
-                    ),
-                    Center(
-                      child: FractionallySizedBox(
-                        heightFactor: 0.94,
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: RepaintBoundary(
-                            child: CustomPaint(
-                              painter: _CrystalPainter(charge, _orbit),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const PositionedDirectional(
-                      start: 12,
-                      top: 10,
-                      child: Text(
-                        'FFmpeg',
-                        style: TextStyle(
-                          color: Color(0xFFC8C1E5),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.45,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
           ),
-          const Gap(10),
-          readout!,
-          const Gap(6),
-          ExcludeSemantics(child: PunkProgressBar(value: charge)),
-        ],
+        ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Text(
-              widget.status,
-              style: TextStyle(
-                color: theme.textColorPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-          const Gap(12),
-          Semantics(
-            container: true,
-            label: widget.semanticsLabel,
-            value: widget.percentage,
-            excludeSemantics: true,
-            child: Text(
-              widget.percentage ?? '—',
-              style: TextStyle(
-                color: theme.accentColor,
-                fontSize: 25,
-                fontWeight: FontWeight.w800,
-                fontStyle: FontStyle.italic,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StagePainter extends CustomPainter {
-  const _StagePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bounds = Offset.zero & size;
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..shader = const RadialGradient(
-          center: Alignment(0, -0.30),
-          radius: 0.65,
-          colors: [Color(0xFF292052), Color(0xFF171531), _ink],
-          stops: [0, 0.55, 1],
-        ).createShader(bounds),
-    );
-
-    final grid = Paint()..color = _violet.withValues(alpha: 0.13);
-    final offset = size.height * 0.42;
-    for (var x = -offset; x < size.width; x += 27) {
-      canvas.drawLine(Offset(x + offset, 0), Offset(x, size.height), grid);
-    }
-    for (var y = 14.0; y < size.height; y += 27) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-
-    final corner = Path()
-      ..moveTo(0, 0)
-      ..lineTo(size.width * 0.30, 0)
-      ..lineTo(0, size.height * 0.52)
-      ..close();
-    canvas.drawPath(corner, Paint()..color = _violet.withValues(alpha: 0.10));
-    canvas.save();
-    canvas.translate(size.width, size.height);
-    canvas.rotate(math.pi);
-    canvas.drawPath(corner, Paint()..color = _cyan.withValues(alpha: 0.06));
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _StagePainter oldDelegate) => false;
-}
-
-class _CrystalPainter extends CustomPainter {
-  _CrystalPainter(this.charge, this.orbit) : super(repaint: orbit);
-
-  final double charge;
-  final Animation<double> orbit;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.scale(size.shortestSide / 160 * (0.87 + charge * 0.14));
-    final phase = orbit.value * 2 * math.pi;
-
-    final glow = Rect.fromCircle(center: Offset.zero, radius: 67);
-    canvas.drawOval(
-      glow,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            _cyan.withValues(alpha: 0.20 + charge * 0.19),
-            _violet.withValues(alpha: 0.16),
-            _violet.withValues(alpha: 0),
-          ],
-        ).createShader(glow),
-    );
-
-    final orbitBounds = Rect.fromCenter(
-      center: Offset.zero,
-      width: 134,
-      height: 71,
-    );
-    final orbitStroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    canvas.save();
-    canvas.rotate(-0.46);
-    canvas.drawOval(
-      orbitBounds,
-      orbitStroke..color = _violet.withValues(alpha: 0.44),
-    );
-    canvas.drawArc(
-      orbitBounds,
-      phase,
-      0.9 + charge * 1.5,
-      false,
-      orbitStroke
-        ..strokeWidth = 1.8
-        ..strokeCap = StrokeCap.round
-        ..color = _cyan.withValues(alpha: 0.55 + charge * 0.35),
-    );
-    canvas.restore();
-
-    canvas.save();
-    canvas.rotate(0.5);
-    canvas.drawArc(
-      orbitBounds.deflate(6),
-      -phase - 0.32,
-      3.5,
-      false,
-      orbitStroke
-        ..strokeWidth = 1
-        ..color = _violet.withValues(alpha: 0.30 + charge * 0.24),
-    );
-    canvas.restore();
-
-    const points = [
-      Offset(0, -39),
-      Offset(27, 0),
-      Offset(0, 39),
-      Offset(-27, 0),
-    ];
-    const facets = [Color(0xFFC9FCFF), _cyan, _violet, Color(0xFFE6D8FF)];
-    final separation = 0.24 - charge * 0.17;
-    for (var i = 0; i < points.length; i++) {
-      final a = points[i];
-      final b = points[(i + 1) % points.length];
-      final shift = (a + b) * separation;
-      final facet = Path()
-        ..moveTo(shift.dx, shift.dy)
-        ..lineTo(a.dx + shift.dx, a.dy + shift.dy)
-        ..lineTo(b.dx + shift.dx, b.dy + shift.dy)
-        ..close();
-      final color = facets[i];
-      canvas.drawPath(
-        facet,
-        Paint()
-          ..shader = LinearGradient(
-            colors: [
-              color,
-              color.withValues(alpha: 0.24 + charge * 0.42),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ).createShader(facet.getBounds()),
-      );
-      canvas.drawPath(
-        facet,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.8
-          ..color = color.withValues(alpha: 0.85),
-      );
-    }
-
-    final spark = Paint()
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.2;
-    for (var i = 0; i < 9; i++) {
-      final angle = i * 2.4 + phase * (i.isEven ? 1 : -1);
-      final radius = 51.0 + i % 4 * 8;
-      final point = Offset(
-        math.cos(angle) * radius,
-        math.sin(angle) * radius * 0.83,
-      );
-      spark.color = (i.isEven ? _cyan : _violet).withValues(
-        alpha: 0.40 + 0.42 * charge,
-      );
-      final length = 1.2 + i % 3 + charge * 2;
-      canvas.drawLine(
-        point - Offset(length, 0),
-        point + Offset(length, 0),
-        spark,
-      );
-      canvas.drawLine(
-        point - Offset(0, length),
-        point + Offset(0, length),
-        spark,
-      );
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _CrystalPainter oldDelegate) =>
-      charge != oldDelegate.charge;
+      child: RawImage(image: image, fit: BoxFit.cover),
+    ),
+  );
 }

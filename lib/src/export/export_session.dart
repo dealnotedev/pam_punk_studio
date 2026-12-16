@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../media/audio_mix.dart';
 import '../media/time_plan.dart';
+import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import '../media/video_effects.dart';
 import '../media/video_overlay.dart';
@@ -14,6 +16,10 @@ import 'encoding_plan.dart';
 enum ExportStatus { ready, running, cancelling, cancelled, succeeded, failed }
 
 typedef _StartEncoding = EncodeTask Function(void Function(EncodeProgress));
+typedef EncodingFrameReader = Future<Uint8List?> Function(
+  int attempt,
+  ThumbnailCancellation cancellation,
+);
 
 /// Owns one export from preparation through publication or cancellation.
 final class ExportSession extends ChangeNotifier {
@@ -22,11 +28,13 @@ final class ExportSession extends ChangeNotifier {
     required ExportPlan plan,
     required EncodeTask Function(void Function(EncodeProgress)) startEncoding,
     Future<void> Function()? prepare,
+    EncodingFrameReader? readFrame,
   }) : this._(
          sourceName: sourceName,
          plan: plan,
          resolveEncoding: (_) => startEncoding,
          prepare: prepare,
+         readFrame: readFrame,
        );
 
   ExportSession._({
@@ -34,6 +42,7 @@ final class ExportSession extends ChangeNotifier {
     required this.plan,
     required this._resolveEncoding,
     required this._prepare,
+    required this.readFrame,
   });
 
   factory ExportSession.forClip({
@@ -50,10 +59,20 @@ final class ExportSession extends ChangeNotifier {
     Future<void> Function()? prepare,
   }) {
     final sourceName = File(video.path).uri.pathSegments.last;
+    final frameOffset = math.Random().nextDouble();
     return ExportSession._(
       sourceName: sourceName,
       plan: plan,
       prepare: prepare,
+      readFrame: (attempt, cancellation) => engine.encodingFrame(
+        video: video,
+        start: start,
+        end: end,
+        plan: plan,
+        frameOffset: frameOffset,
+        attempt: attempt,
+        cancellation: cancellation,
+      ),
       resolveEncoding: (onStage) async {
         final path = await _nextOutputPath(
           outputDirectory,
@@ -80,6 +99,7 @@ final class ExportSession extends ChangeNotifier {
 
   final String sourceName;
   final ExportPlan plan;
+  final EncodingFrameReader? readFrame;
   final FutureOr<_StartEncoding> Function(ValueChanged<EncodeStage>)
   _resolveEncoding;
   final Future<void> Function()? _prepare;
@@ -92,6 +112,12 @@ final class ExportSession extends ChangeNotifier {
   EncodeStage get stage => _stage;
   EncodeProgress? _progress;
   EncodeProgress? get progress => _progress;
+
+  // Software fallback resets the attempt counter. A decoder restart can
+  // also reset the work done without changing the encoder's attempt number.
+  int _frameAttempt = 1;
+  int get frameAttempt => _frameAttempt;
+
   File? _output;
   File? get output => _output;
   Object? _error;
@@ -160,6 +186,14 @@ final class ExportSession extends ChangeNotifier {
 
   void _report(EncodeProgress progress) {
     if (_status != ExportStatus.running) return;
+    final previous = _progress;
+    if (previous == null) {
+      _frameAttempt = progress.attempt;
+    } else if (previous.attempt != progress.attempt ||
+        (previous.plan ?? plan).encoder != (progress.plan ?? plan).encoder ||
+        progress.attemptFraction < previous.attemptFraction) {
+      _frameAttempt++;
+    }
     _stage = EncodeStage.encoding;
     _progress = progress;
     notifyListeners();
