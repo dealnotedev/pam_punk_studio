@@ -39,6 +39,7 @@ void main() {
       final file = await input('Sunset.PNG', data);
       final first = await lib.importFile(file);
       expect(first.id, 'file:${sha256.convert(data)}');
+      expect(first.collection, StickerCollection.imported);
       expect(first.period, Duration.zero);
       expect(first.aspectRatio, 2);
       expect(first.frameAt(const Duration(minutes: 5)), 0);
@@ -390,6 +391,8 @@ Future<List<int>> _pixel(StickerSource source, int ms) async {
 }
 
 class _BuiltIn implements StickerSource {
+  @override
+  final collection = StickerCollection.studio;
   @override
   final id = 'burst';
   @override

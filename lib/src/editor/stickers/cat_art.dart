@@ -316,3 +316,186 @@ void _vibeCat(Canvas c, int frame) {
     c.restore();
   }
 }
+
+void _yesCat(Canvas c, int frame) {
+  // A firm nod followed by a smaller one. From below, the muzzle travels
+  // farther than the ears as the head pitches down.
+  const nods = [0.0, .32, 1.0, .83, .30, .04, .12, .62, .91, .58, .16, -.04];
+  final nod = nods[frame];
+  const fur = Color(0xff9e794a);
+  const stripe = Color(0xff684122);
+  const chin = Color(0xff816948);
+  const cream = Color(0xffbea06f);
+  const russet = Color(0xff774223);
+  const shadow = Color(0xff432616);
+  const eye = Color(0xff1b120c);
+
+  c.translate(0, 6 * nod);
+  final bottom = 216 - 5 * nod;
+  final head = Path()
+    ..moveTo(31, 63)
+    ..quadraticBezierTo(29, 44, 36, 28)
+    ..quadraticBezierTo(39, 22, 47, 27)
+    ..lineTo(65, 38)
+    ..quadraticBezierTo(79, 31, 94, 29)
+    ..lineTo(101, 21)
+    ..lineTo(111, 26)
+    ..quadraticBezierTo(146, 15, 179, 29)
+    ..lineTo(198, 17)
+    ..quadraticBezierTo(206, 12, 209, 23)
+    ..quadraticBezierTo(214, 39, 211, 57)
+    ..cubicTo(227, 80, 226, 129, 221, 157)
+    ..cubicTo(215, 203, 175, bottom, 118, bottom)
+    ..cubicTo(48, bottom, 21, 190, 17, 152)
+    ..cubicTo(12, 118, 14, 85, 31, 63)
+    ..close();
+  _line(c, head, 22, _paper);
+  _fill(c, head, fur);
+  c.save();
+  c.clipPath(head);
+  final jaw = 134 + 18 * nod;
+  _fill(
+    c,
+    Path()
+      ..moveTo(14, jaw - 23)
+      ..cubicTo(65, jaw + 40, 184, jaw + 28, 227, jaw - 39)
+      ..lineTo(226, 220)
+      ..lineTo(14, 220),
+    chin,
+  );
+  _fill(
+    c,
+    Path()
+      ..moveTo(14, jaw - 7)
+      ..quadraticBezierTo(46, jaw + 29, 108, jaw + 42)
+      ..lineTo(96, jaw + 47)
+      ..quadraticBezierTo(154, jaw + 49, 211, jaw + 2)
+      ..quadraticBezierTo(182, jaw + 39, 147, jaw + 53)
+      ..lineTo(159, jaw + 55)
+      ..quadraticBezierTo(84, jaw + 89, 14, jaw + 12),
+    const Color(0xff59442f),
+  );
+  final brow = 46 + 10 * nod;
+  _fill(
+    c,
+    Path()
+      ..moveTo(79, 28)
+      ..lineTo(100, 21)
+      ..quadraticBezierTo(88, 33, 86, brow)
+      ..lineTo(80, brow - 5)
+      ..lineTo(75, brow + 4)
+      ..close()
+      ..moveTo(112, 20)
+      ..lineTo(144, 14)
+      ..lineTo(126, brow + 10)
+      ..lineTo(121, brow)
+      ..lineTo(111, brow + 9)
+      ..close()
+      ..moveTo(149, 18)
+      ..lineTo(173, 23)
+      ..lineTo(153, brow - 3)
+      ..lineTo(155, brow - 11)
+      ..lineTo(148, brow - 6),
+    stripe,
+  );
+  for (final side in [-1.0, 1.0]) {
+    c.save();
+    c.translate(120, 88 + 15 * nod - 4 * side);
+    c.scale(side, 1);
+    _fill(c, _poly([(108, -21), (70, 4), (110, -4)]), stripe);
+    _fill(c, _poly([(107, 5), (83, 14), (108, 15)]), stripe);
+    c.restore();
+  }
+  c.restore();
+  _line(c, head, 9);
+  _fill(c, _poly([(41, 51), (42, 35), (57, 44)]), shadow);
+  _fill(c, _poly([(188, 34), (201, 25), (204, 47)]), shadow);
+
+  // The far eye is smaller and lower in the tilted, wide-angle view.
+  for (final side in [-1.0, 1.0]) {
+    final x = 116 + side * (60 + 3 * nod);
+    final y = 63 - side * 5 + 13 * nod;
+    final r = 19 + 2 * side;
+    _fill(c, _oval(x, y, r + 1, r - 3 + 3 * nod), eye);
+    _fill(c, _oval(x - 6, y - 5, 3.5), _paper);
+  }
+
+  c.translate(111, 90 + 19 * nod);
+  c.rotate(-.055);
+  _fill(
+    c,
+    Path()
+      ..moveTo(-74, 46)
+      ..quadraticBezierTo(-8, 102, 89, 43)
+      ..quadraticBezierTo(20, 28, -74, 46),
+    eye,
+  );
+  final lip = Path()
+    ..moveTo(-74, 44)
+    ..cubicTo(-63, 59, -26, 66, 0, 54)
+    ..cubicTo(29, 65, 70, 60, 89, 42);
+  _fill(
+    c,
+    Path.from(lip)
+      ..cubicTo(112, 6, 43, -8, 0, -2)
+      ..cubicTo(-42, -7, -95, 10, -74, 44),
+    cream,
+  );
+  _line(
+    c,
+    Path()
+      ..moveTo(0, 54)
+      ..lineTo(0, 16),
+    6,
+    shadow,
+  );
+  _line(c, lip, 6, eye);
+  for (final side in [-1.0, 1.0]) {
+    c.save();
+    c.scale(side, 1);
+    _fill(c, _oval(37, 26, 3), stripe);
+    _fill(c, _oval(47, 34, 3), stripe);
+    _line(
+      c,
+      Path()
+        ..moveTo(55, 21)
+        ..lineTo(81, 16)
+        ..moveTo(58, 31)
+        ..lineTo(82, 32),
+      4,
+      shadow,
+    );
+    c.restore();
+  }
+
+  final nose = Path()
+    ..moveTo(-38, -6)
+    ..cubicTo(-38, -22, 36, -24, 38, -8)
+    ..cubicTo(39, 3, 14, 24, 0, 24)
+    ..cubicTo(-12, 24, -37, 4, -38, -6)
+    ..close();
+  _fill(c, nose, russet);
+  _line(c, nose, 6, shadow);
+  _line(
+    c,
+    Path()
+      ..moveTo(-19, -9)
+      ..quadraticBezierTo(-12, -12, -3, -12),
+    4,
+    fur,
+  );
+  for (final side in [-1.0, 1.0]) {
+    c.save();
+    c.scale(side, 1);
+    _fill(
+      c,
+      Path()
+        ..moveTo(11, 12)
+        ..cubicTo(16, -2, 28, -5, 33, 2)
+        ..lineTo(23, 12)
+        ..quadraticBezierTo(19, 9, 11, 12),
+      eye,
+    );
+    c.restore();
+  }
+}

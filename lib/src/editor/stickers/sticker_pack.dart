@@ -9,6 +9,7 @@ part 'arcade_art.dart';
 part 'reaction_art.dart';
 part 'cat_art.dart';
 part 'mood_art.dart';
+part 'streamer_art.dart';
 
 /// IDs are stored with the project. All artwork is drawn in local coordinates.
 final List<StickerSource> stickerPack = const [
@@ -44,17 +45,39 @@ final List<StickerSource> stickerPack = const [
   _Sticker('tea', 'Spill the tea', _tea),
   _Sticker('popcorn', 'Popcorn', _popcorn),
   _Sticker('meltdown', 'Meltdown', _meltdown),
+  _Sticker(
+    'facepalm',
+    'Facepalm',
+    _facepalm,
+    collection: StickerCollection.specials,
+    period: Duration(seconds: 2),
+  ),
+  _Sticker(
+    'yescat',
+    'Yes Cat',
+    _yesCat,
+    collection: StickerCollection.specials,
+  ),
 ];
 
-const _framesPerLoop = 12;
+const _framesPerSecond = 12;
 
 class _Sticker implements StickerSource {
-  const _Sticker(this.id, this.label, this._draw, {this.width = 240});
+  const _Sticker(
+    this.id,
+    this.label,
+    this._draw, {
+    this.collection = StickerCollection.studio,
+    this.width = 240,
+    this.period = const Duration(seconds: 1),
+  });
 
   @override
   final String id;
   @override
   final String label;
+  @override
+  final StickerCollection collection;
   final void Function(Canvas, int) _draw;
   final double width;
 
@@ -62,13 +85,13 @@ class _Sticker implements StickerSource {
   double get aspectRatio => width / 240;
 
   @override
-  Duration get period => const Duration(seconds: 1);
+  final Duration period;
 
   @override
   int frameAt(Duration elapsed) =>
       (elapsed.inMicroseconds % period.inMicroseconds) *
-      _framesPerLoop ~/
-      period.inMicroseconds;
+      _framesPerSecond ~/
+      Duration.microsecondsPerSecond;
 
   @override
   void paint(Canvas canvas, Size size, Duration elapsed) {
@@ -94,7 +117,7 @@ const _red = Color(0xffcc255a);
 const _gold = Color(0xffffd145);
 const _orange = Color(0xffff823b);
 
-double _phase(int frame) => frame * 2 * math.pi / _framesPerLoop;
+double _phase(int frame) => frame * 2 * math.pi / _framesPerSecond;
 
 Path _poly(List<(double, double)> points) =>
     Path()..addPolygon([for (final p in points) Offset(p.$1, p.$2)], true);

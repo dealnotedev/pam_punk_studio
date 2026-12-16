@@ -10,6 +10,7 @@ import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_library.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
+import 'package:pam_punk_studio/src/editor/stickers/sticker_source.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_art.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
@@ -429,6 +430,80 @@ void main() {
     await controller.flush();
   });
 
+  final studio = stickerPack.where(
+    (s) => s.collection == StickerCollection.studio,
+  );
+
+  for (final (width, scale) in [(240.0, 1.5), (664.0, 1.0)]) {
+    testWidgets('sticker tabs stay in one icon row at width $width', (
+      tester,
+    ) async {
+      await load(
+        tester,
+        library: _Library(),
+        mode: LayerToolMode.insert,
+        width: width,
+        height: 300,
+        scale: scale,
+      );
+      const tabs = ['Studio', 'Specials', 'Imported', 'Favorites', 'Recent'];
+      final first = find.bySemanticsLabel(tabs.first);
+      final size = tester.getSize(first);
+      final y = tester.getCenter(first).dy;
+      var previousX = 0.0;
+      for (final label in tabs) {
+        final tab = find.bySemanticsLabel(label);
+        expect(find.text(label), findsNothing);
+        expect(tab.hitTestable(), findsOneWidget);
+        expect(tester.getSize(tab), size);
+        final center = tester.getCenter(tab);
+        expect(center.dy, y);
+        expect(center.dx, greaterThan(previousX));
+        previousX = center.dx;
+        expect(
+          tester.getSemantics(tab),
+          isSemantics(
+            tooltip: label,
+            isSelected: label == 'Studio',
+            hasTapAction: true,
+          ),
+        );
+      }
+      final specials = find.bySemanticsLabel('Specials');
+      expect(
+        find.descendant(
+          of: specials,
+          matching: findPunkGlyph(PunkGlyph.diamond),
+        ),
+        findsOneWidget,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(specials));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Specials'), findsOneWidget);
+      expect(find.text('Facepalm'), findsNothing);
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      await tester.tap(specials);
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(specials), isSemantics(isSelected: true));
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Studio')),
+        isSemantics(isSelected: false),
+      );
+      expect(find.text('Facepalm').hitTestable(), findsOneWidget);
+      expect(find.text('Yes Cat'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Studio'));
+      await tester.pumpAndSettle();
+      expect(find.text('Facepalm'), findsNothing);
+      expect(find.text('Yes Cat'), findsNothing);
+      expect(find.text(studio.first.label).hitTestable(), findsOneWidget);
+      await controller.flush();
+    });
+  }
+
   Future<Finder> scrollToLastSticker(WidgetTester tester, String id) async {
     expect(findPunkGlyph(PunkGlyph.arrowBack), findsNothing);
     expect(findPunkGlyph(PunkGlyph.arrowForward), findsNothing);
@@ -453,10 +528,10 @@ void main() {
         width: 664,
         height: 300,
       );
-      expect(find.byTooltip(stickerPack.first.label), findsNothing);
-      expect(find.text(stickerPack.first.label).hitTestable(), findsOneWidget);
-      expect(findPunkGlyph(PunkGlyph.play), findsNWidgets(stickerPack.length));
-      final last = stickerPack.last;
+      expect(find.byTooltip(studio.first.label), findsNothing);
+      expect(find.text(studio.first.label).hitTestable(), findsOneWidget);
+      expect(findPunkGlyph(PunkGlyph.play), findsNWidgets(studio.length));
+      final last = studio.last;
       final tile = await scrollToLastSticker(tester, last.id);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -486,51 +561,68 @@ void main() {
     );
     expect(find.text('Content'), findsNothing);
     expect(find.text('Add sticker'), findsNothing);
-    final sticker = stickerPack.last;
+    final sticker = studio.last;
     await tap(tester, find.text(sticker.label));
     expect(controller.selected!.stickerId, sticker.id);
-    expect(find.text('Studio'), findsNothing);
+    expect(find.bySemanticsLabel('Studio'), findsNothing);
     expect(find.text('Sticker start').hitTestable(), findsOneWidget);
     await tap(tester, find.byTooltip('Flip horizontally'));
     expect(controller.selected!.flipX, isTrue);
     await controller.flush();
   });
 
-  testWidgets('a sticker star changes favorites without adding a layer', (
-    tester,
-  ) async {
-    final library = _Library();
-    await load(tester, library: library, empty: true);
-    final first = stickerPack.first;
-    await tap(tester, find.byTooltip('Add to favorites').first);
-    expect(library.favorites, [first.id]);
-    expect(controller.layers, isEmpty);
-    await tap(tester, find.text('Favorites'));
-    expect(find.text(first.label), findsOneWidget);
-    await tap(tester, find.byTooltip('Remove from favorites'));
-    expect(library.favorites, isEmpty);
-    expect(find.textContaining('Use the star'), findsOneWidget);
-    await tap(tester, find.text('Studio'));
-    await tap(tester, find.text(first.label));
-    expect(controller.selected!.stickerId, first.id);
-    expect(find.text('Content'), findsNothing);
-    expect(find.text('Style'), findsNothing);
-    expect(find.text('Sticker start'), findsOneWidget);
-    expect(find.text('Size'), findsOneWidget);
-    await tap(tester, find.text('Add sticker'));
-    await tap(tester, find.text('Recent'));
-    expect(find.text(first.label), findsOneWidget);
-    await tap(tester, find.text(first.label));
-    expect(controller.layers.length, 2);
-    expect(find.text('Recent'), findsNothing);
-    await controller.flush();
-  });
+  testWidgets(
+    'Facepalm is exclusive to Specials and supports favorites and recent',
+    (tester) async {
+      final library = _Library();
+      await load(tester, library: library, empty: true);
+      final facepalm = find.byKey(const ValueKey('facepalm'));
+      expect(facepalm, findsNothing);
+      await tap(tester, find.bySemanticsLabel('Specials'));
+      expect(facepalm, findsOneWidget);
+      expect(
+        find.descendant(of: facepalm, matching: findPunkGlyph(PunkGlyph.play)),
+        findsOneWidget,
+      );
+      expect(find.text(studio.first.label), findsNothing);
+      await tap(
+        tester,
+        find.descendant(
+          of: facepalm,
+          matching: find.byTooltip('Add to favorites'),
+        ),
+      );
+      expect(library.favorites, ['facepalm']);
+      expect(controller.layers, isEmpty);
+      await tap(tester, find.bySemanticsLabel('Favorites'));
+      expect(facepalm, findsOneWidget);
+      await tap(tester, find.byTooltip('Remove from favorites'));
+      expect(library.favorites, isEmpty);
+      expect(find.textContaining('Use the star'), findsOneWidget);
+      await tap(tester, find.bySemanticsLabel('Specials'));
+      await tap(tester, facepalm);
+      expect(controller.selected!.stickerId, 'facepalm');
+      expect(controller.selected!.text, 'Facepalm');
+      expect(library.recent, ['facepalm']);
+      expect(find.text('Content'), findsNothing);
+      expect(find.text('Style'), findsNothing);
+      expect(find.text('Sticker start'), findsOneWidget);
+      expect(find.text('Size'), findsOneWidget);
+      await tap(tester, find.text('Add sticker'));
+      await tap(tester, find.bySemanticsLabel('Recent'));
+      expect(facepalm, findsOneWidget);
+      await tap(tester, facepalm);
+      expect(controller.layers.length, 2);
+      expect(find.bySemanticsLabel('Recent'), findsNothing);
+      await controller.flush();
+    },
+  );
 
   testWidgets('sticker animation is independent of layer motion and undoable', (
     tester,
   ) async {
     await load(tester, library: _Library(), empty: true);
-    final loop = stickerPack.firstWhere((s) => s.period > Duration.zero);
+    final loop = studio.firstWhere((s) => s.period > Duration.zero);
     await tap(tester, find.text(loop.label));
     final toggle = find.bySemanticsLabel('Animate sticker');
     expect(tester.getSemantics(toggle), isSemantics(isToggled: true));
@@ -563,9 +655,7 @@ void main() {
   ) async {
     final library = _Library();
     await load(tester, library: library, empty: true);
-    final loop = stickerPack.firstWhere(
-      (source) => source.period > Duration.zero,
-    );
+    final loop = studio.firstWhere((source) => source.period > Duration.zero);
     await tap(tester, find.text(loop.label));
     await tap(tester, find.byTooltip('Flip horizontally'));
     await tap(tester, find.byTooltip('Flip vertically'));
@@ -646,9 +736,7 @@ void main() {
     tester,
   ) async {
     await load(tester, library: _Library(), empty: true);
-    final loop = stickerPack.firstWhere(
-      (source) => source.period > Duration.zero,
-    );
+    final loop = studio.firstWhere((source) => source.period > Duration.zero);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(tester.getCenter(find.byKey(ValueKey(loop.id))));

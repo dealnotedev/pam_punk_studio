@@ -70,7 +70,8 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 
 ![The sticker collection, preview handles and selected interval in Pam Punk Studio](docs/images/editor-stickers.png)
 
-- Choose **+ → Stickers** to browse 32 original animated designs. Hover over one to preview its loop.
+- Choose **+ → Stickers** to browse 34 original animated designs. Hover over a tab icon to see its name or a sticker to preview its loop.
+- Select the diamond tab, **Specials**, for **Facepalm** or a nod of agreement from **Yes Cat**.
 - Scroll through **Studio** to find **1 HP** for a close call, **Key smash** for a frantic play or **This is fine** when everything goes wrong. Click a sticker to add it or its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
 - Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images keep their frame delays when you seek, trim or export.
 - Turn off **Animate sticker** in the selected sticker's settings to show its first frame for the entire interval. This also works for animated GIF and WebP imports. Each copy has its own switch. **In** and **Out** motion still applies. Existing projects and saved presets keep their original playback.

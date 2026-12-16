@@ -17,14 +17,15 @@ void main() {
         expect(sticker.id, matches(RegExp(r'^[a-z]+$')));
         expect(ids.add(sticker.id), isTrue, reason: sticker.id);
         expect(sticker.label, isNotEmpty);
-        expect(sticker.period, const Duration(seconds: 1), reason: sticker.id);
-        const frames = 12;
+        final seconds = sticker.id == 'facepalm' ? 2 : 1;
+        expect(sticker.period, Duration(seconds: seconds), reason: sticker.id);
+        final frames = 12 * seconds;
         final first = await _pixels(sticker, Duration.zero);
-        final repeated = await _pixels(sticker, const Duration(seconds: 1));
+        final repeated = await _pixels(sticker, sticker.period);
         expect(listEquals(first, repeated), isTrue, reason: sticker.id);
         var moved = false;
         for (var i = 0; i < frames; i++) {
-          final t = Duration(milliseconds: (1000 * i / frames).ceil());
+          final t = Duration(microseconds: (1000000 * i / 12).ceil());
           final key = sticker.frameAt(t);
           expect(key, i);
           expect(sticker.frameAt(t + sticker.period), key);

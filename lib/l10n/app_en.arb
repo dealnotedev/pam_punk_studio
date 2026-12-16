@@ -264,6 +264,7 @@
   "stickerImport": "Import",
   "stickerImportHint": "Import a PNG, JPEG, GIF or WebP file up to {maxMiB} MiB",
   "stickerBuiltIns": "Studio",
+  "stickerSpecials": "Specials",
   "stickerImports": "Imported",
   "stickerFavorites": "Favorites",
   "stickerRecent": "Recent",

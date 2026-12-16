@@ -13,7 +13,7 @@ import '../../export/export_toggle.dart';
 import 'sticker_library.dart';
 import 'sticker_source.dart';
 
-enum _Shelf { studio, imports, favorites, recent }
+enum _Shelf { studio, specials, imports, favorites, recent }
 
 /// The library opens for the first insertion, then folds away to make room
 /// for the selected layer's controls. Import remains available for relinking.
@@ -120,7 +120,11 @@ class _StickerBrowserState extends State<StickerBrowser> {
             ),
           );
     final scale = MediaQuery.textScalerOf(context);
-    if (width < 100 + scale.scale(widget.standalone ? 188 : 138)) {
+    // Reserve 180 px for the five tabs and 56 px for the gap, icon and padding.
+    final minWidth = widget.standalone
+        ? 180 + 56 + scale.scale(52)
+        : 100 + scale.scale(138);
+    if (width < minWidth) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
@@ -138,49 +142,57 @@ class _StickerBrowserState extends State<StickerBrowser> {
 
   Widget _tabs(BuildContext context) {
     final l10n = context.l10n;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact =
-            constraints.maxWidth < MediaQuery.textScalerOf(context).scale(316);
-        return ExportToggle(
-          label: l10n.stickerTitle,
-          options: [
-            for (final (shelf, title, glyph) in [
-              (_Shelf.studio, l10n.stickerBuiltIns, PunkGlyph.sticker),
-              (_Shelf.imports, l10n.stickerImports, PunkGlyph.folderOpen),
-              (_Shelf.favorites, l10n.stickerFavorites, PunkGlyph.favorite),
-              (_Shelf.recent, l10n.stickerRecent, PunkGlyph.recent),
-            ])
-              ExportToggleOption(
-                icon: glyph,
-                label: title,
-                selected: _shelf == shelf,
-                tooltip: compact ? title : null,
-                compact: compact,
-                dense: true,
-                onTap: () => setState(() => _shelf = shelf),
-              ),
-          ],
-        );
-      },
+    return TooltipTheme(
+      data: TooltipTheme.of(context)
+          .copyWith(preferBelow: false, verticalOffset: 20),
+      child: ExportToggle(
+        label: l10n.stickerTitle,
+        options: [
+          for (final (shelf, title, glyph) in [
+            (_Shelf.studio, l10n.stickerBuiltIns, PunkGlyph.sticker),
+            (_Shelf.specials, l10n.stickerSpecials, PunkGlyph.diamond),
+            (_Shelf.imports, l10n.stickerImports, PunkGlyph.folderOpen),
+            (_Shelf.favorites, l10n.stickerFavorites, PunkGlyph.favorite),
+            (_Shelf.recent, l10n.stickerRecent, PunkGlyph.recent),
+          ])
+            ExportToggleOption(
+              icon: glyph,
+              label: title,
+              tooltip: title,
+              selected: _shelf == shelf,
+              compact: true,
+              onTap: () => setState(() => _shelf = shelf),
+            ),
+        ],
+      ),
     );
   }
 
   Widget _stickers(BuildContext context, double maxWidth) {
     final l10n = context.l10n;
     final sources = _library.sources;
+    Iterable<String> builtIns(StickerCollection collection) => sources.values
+        .where((source) => source.collection == collection)
+        .map((source) => source.id);
     final ids = switch (_shelf) {
-      _Shelf.studio => sources.keys.where((id) => !id.startsWith('file:')),
+      _Shelf.studio => builtIns(StickerCollection.studio),
+      _Shelf.specials => builtIns(StickerCollection.specials),
       _Shelf.imports => _library.imports,
       _Shelf.favorites => _library.favorites,
       _Shelf.recent => _library.recent,
     };
     if (ids.isEmpty) {
-      return Text(switch (_shelf) {
+      final message = switch (_shelf) {
+        _Shelf.studio || _Shelf.specials => null,
+        _Shelf.imports => l10n.stickerNoImports,
         _Shelf.favorites => l10n.stickerNoFavorites,
         _Shelf.recent => l10n.stickerNoRecent,
-        _ => l10n.stickerNoImports,
-      }, style: TextStyle(color: Theme.of(context).textColorSecondary));
+      };
+      if (message == null) return const SizedBox.shrink();
+      return Text(
+        message,
+        style: TextStyle(color: Theme.of(context).textColorSecondary),
+      );
     }
     final add = widget.onSticker;
     final toggle = widget.onFavorite;
@@ -188,7 +200,8 @@ class _StickerBrowserState extends State<StickerBrowser> {
     final removable =
         widget.importing ||
             widget.onRemoveImport == null ||
-            _shelf == _Shelf.studio
+            _shelf == _Shelf.studio ||
+            _shelf == _Shelf.specials
         ? const <String>{}
         : _library.imports.toSet();
     const gap = 6.0;

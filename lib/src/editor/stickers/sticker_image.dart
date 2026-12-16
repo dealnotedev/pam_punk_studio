@@ -14,6 +14,8 @@ final class _StickerImage implements StickerSource {
   final String id;
   @override
   final String label;
+  @override
+  StickerCollection get collection => StickerCollection.imported;
   final List<ui.Image> _frames;
   final List<int> _ends;
 
