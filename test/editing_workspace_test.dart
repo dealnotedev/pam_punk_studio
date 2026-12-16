@@ -48,12 +48,13 @@ void main() {
   EditingTimeline timeline(
     ValueChanged<EditorTool> onTool, {
     bool trimOpen = false,
+    VoidCallback? onInspect,
   }) => EditingTimeline(
     controller: controller,
     onTool: onTool,
     trimOpen: trimOpen,
     onSelect: (layer) => controller.select(layer.id),
-    onInspect: (_) {},
+    onInspect: (_) => onInspect?.call(),
     onInspectGroup: () {},
     onSeek: (_) {},
     filmstrip: ClipTimeline(
@@ -471,6 +472,85 @@ void main() {
       expect(find.byType(TrimControls), findsNothing);
     }
   });
+
+  testWidgets(
+    'the sticker inspector highlights Close only on hover or keyboard focus',
+    (tester) async {
+      controller.add(
+        text: 'GG!',
+        stickerId: 'gg',
+        start: Duration.zero,
+        end: const Duration(seconds: 2),
+      );
+      var open = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.light,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, update) => EditingWorkspace(
+                filename: 'clip.mp4',
+                controller: controller,
+                enabled: true,
+                tool: open ? EditorTool.stickers : null,
+                inspecting: open,
+                previewAspectRatio: 16 / 9,
+                preview: const SizedBox.expand(),
+                timeline: timeline(
+                  (_) {},
+                  onInspect: () => update(() => open = true),
+                ),
+                palette: CaptionDrawer(
+                  controller: controller,
+                  stickers: true,
+                  mode: LayerToolMode.inspect,
+                  onClose: () {},
+                  onAdd: () {},
+                  onSelect: (_) {},
+                  onPreview: () {},
+                ),
+                onDismiss: () => update(() => open = false),
+                onDone: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final mouse = await tester.startGesture(
+        tester.getCenter(find.byTooltip('Edit layer · GG!')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Sticker start'), findsOneWidget);
+
+      final close = find.byTooltip('Close');
+      final surface = find.descendant(
+        of: close,
+        matching: find.byType(Material),
+      );
+      expect(surface, findsOneWidget);
+      expect(tester.getSemantics(close), isSemantics(isFocused: false));
+      expect(surface, isNot(paints..rrect()));
+
+      await mouse.moveTo(tester.getCenter(close));
+      await tester.pumpAndSettle();
+      expect(surface, paints..rrect());
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      expect(surface, isNot(paints..rrect()));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(surface, paints..rrect());
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(close, findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets(
     'tools stay available while editing, Escape dismisses tools before leaving',

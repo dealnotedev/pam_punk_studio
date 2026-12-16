@@ -294,6 +294,21 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     final title = inspect && tool == EditorTool.fun
         ? widget.controller.selected?.groupName ?? l10n.layerGroupEdit
         : tool.label(l10n);
+    final heading = Focus(
+      autofocus: true,
+      skipTraversal: true,
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
     return Positioned(
       top: origin.dy,
       left: origin.dx,
@@ -356,17 +371,7 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
                                         color: theme.colorScheme.secondary,
                                         size: 18,
                                       ),
-                                      Expanded(
-                                        child: Text(
-                                          title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.titleMedium
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                        ),
-                                      ),
+                                      Expanded(child: heading),
                                     ],
                                   ),
                                 ),
