@@ -2,17 +2,19 @@
 <p class="intro">DealnoteDev develops Pam Punk Studio and runs this website and the optional TikTok connection service. Editing and local export happen on your PC. If you choose to <a href="#tiktok">share a clip with TikTok</a>, the app sends the selected clip directly to TikTok.</p>
 <section>
   <h2>Files and settings on your PC</h2>
-  <p>To find your recordings, the app reads local NVIDIA, OBS Studio and Windows settings, including registry entries. It scans recording folders to build the gallery and remembers folders you add or hide and your preferred export mode.</p>
-  <p>The local catalog contains file paths, file and video metadata, ratings and tags. It lives at <code>%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite</code>.</p>
-  <p>Preview images are cached in <code>highlights-thumbnails</code> alongside the app. Exports go to <code>%USERPROFILE%\Videos\Pam Punk Studio</code>. Using <strong>Copy frame</strong> puts the selected image on the Windows clipboard.</p>
+  <p>To find your recordings, the app reads local NVIDIA, OBS Studio and Windows settings, including registry entries. It scans recording folders to build the gallery. It remembers folders you add or hide, your theme, preview quality, export speed and up to eight recent emoji from the TikTok caption picker.</p>
+  <p>The local catalog at <code>%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite</code> contains file paths, file and video metadata, ratings and tags. It also stores saved projects, including trim points, crops, layer timing and settings, and text you add to the video.</p>
+  <p>Alongside the catalog, the app keeps local copies of imported artwork and audio in <code>stickers</code> and <code>sounds</code>. It stores your custom Fun Presets in <code>fun\library.json</code>.</p>
+  <p>Preview images are cached in <code>highlights-thumbnails</code> alongside the app. Exports go to <code>%USERPROFILE%\Videos\Pam Punk Studio</code>. Using <strong>Copy frame</strong> puts the cropped image and visible layers on the Windows clipboard.</p>
 </section>
 <section>
   <h2>Managing local data</h2>
-  <p>Hiding a folder leaves its files, ratings and tags in place. Closing the app and deleting the thumbnail cache clears saved previews. They can be generated again. Back up the catalog before removing it, as deleting it will erase your saved ratings and tags.</p>
+  <p>Hiding a folder leaves its files, ratings, tags and edits in place. Removing an imported sticker or sound from the library keeps a local copy for existing projects and presets. Closing the app and deleting the thumbnail cache clears saved previews. They can be generated again.</p>
+  <p>To back up your edits and imports, close the app and copy the entire <code>%LOCALAPPDATA%\Pam Punk Studio</code> folder. Keep separate backups of the original recordings. Deleting the catalog erases saved projects, ratings and tags.</p>
 </section>
 <section id="tiktok">
   <h2>Optional TikTok sharing</h2>
-  <p>The Windows app includes an optional <a href="../tiktok/index.html">TikTok export profile</a>. Direct Post currently requires a private TikTok account and <strong>Only me</strong> visibility. Draft uploads work with public or private accounts in builds that offer them. You can edit and export locally without a TikTok account.</p>
+  <p>The Windows app includes an optional <a href="../tiktok/index.html">TikTok export profile</a>. Direct Post currently requires a private TikTok account and <strong>Only me</strong> visibility. Draft uploads work with public or private accounts from version 1.6.0. You can edit and export locally without a TikTok account.</p>
   <p><strong>Connecting.</strong> When you choose <strong>Connect TikTok</strong>, you sign in on TikTok in your browser. The Pam Punk Studio service exchanges an authorization code for tokens. It processes your account identifier, username, nickname, avatar URL, allowed audiences, interaction settings and maximum video duration to show the connected account and check your posting options.</p>
   <p><strong>Uploading.</strong> For each upload, the service receives an attempt identifier, your confirmation, file size and duration. The video goes directly from your PC to TikTok. The service does not store the video or caption. TikTok handles your account, drafts and posts under its <a href="https://www.tiktok.com/legal/page/row/privacy-policy/en">Privacy Policy</a>.</p>
   <p><strong>Drafts.</strong> Each click on <strong>Send as Draft</strong> authorizes one upload. The service sends file transfer details to TikTok. Your Direct Post caption and settings stay on your PC. Open the notification in your TikTok Inbox to finish editing and publish.</p>

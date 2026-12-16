@@ -1,5 +1,5 @@
 name: pam_punk_studio
-description: "Windows clip editor and video compressor."
+description: "A Windows gameplay gallery and video editor with timed layers, speed ramps, sound effects, Discord MP4 export and TikTok sharing."
 publish_to: 'none'
 version: 1.6.1+18
 

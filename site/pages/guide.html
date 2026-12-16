@@ -1,20 +1,22 @@
-<p class="intro">Find a gameplay recording, trim your favorite moment and export your first clip. The editor saves it separately so you can return to the original.</p>
+<p class="intro">For a quick highlight, <a href="#trim">trim a recording</a> and <a href="#export">save an MP4</a>. To turn a close call into a replay, <a href="#crop">frame the action</a> and <a href="#layers">add slow motion, a caption or a sound</a>. Your original recording stays intact.</p>
 
 <section id="install">
   <h2>Set up on Windows</h2>
   <ol>
     <li>Download <strong>Release.zip</strong> from the <a href="https://github.com/dealnotedev/pam_punk_studio/releases/latest">latest Windows x64 release</a>.</li>
-    <li>Extract the entire archive to a folder you can write to.</li>
+    <li>Create an empty folder for Pam Punk Studio in a location you can write to. Extract the entire archive there.</li>
     <li>Open <code>pam_punk_studio.exe</code>. Keep the DLLs and the <code>data</code> and <code>ffmpeg</code> folders beside it.</li>
   </ol>
+  <p>Keep personal files outside the installation folder. The updater replaces its contents. If you might return to 1.5.x after upgrading, close the app and back up <code>%LOCALAPPDATA%\Pam Punk Studio</code> first. Older versions cannot read the new catalog.</p>
   <p>The app follows your Windows theme by default. Use the button beside the window controls to cycle through <strong>System</strong>, <strong>Light</strong> and <strong>Dark</strong>. The app remembers your choice. <a href="../index.html#themes">Compare the light and dark themes</a>.</p>
 </section>
 
 <section id="gallery">
   <h2>Find the moment</h2>
   <p>The gallery looks for recordings from NVIDIA, OBS Studio and Xbox Game Bar. Choose <strong>Add clips folder</strong> to include another location, or drag a video into the window to open it directly.</p>
-  <p>Hover over a thumbnail to preview it silently. Drag the seek bar to jump ahead. Open a clip to rate it from 1 to 10 or add tags. Expand <strong>Rated clips</strong> to see your picks across folders.</p>
-  <a href="../assets/gallery.png"><img src="../assets/gallery.png" width="2368" height="1598" loading="lazy" alt="Open the full-size gallery screenshot showing six gameplay clips, a rating and a custom tag."></a>
+  <p>Hover over a thumbnail to preview the recording. Drag the seek bar to jump ahead or turn up the volume to listen. Previews start muted.</p>
+  <p>Open a clip to rate it from 1 to 10 or add tags. Expand <strong>Rated clips</strong> to sort your picks across folders by rating, date or name.</p>
+  <a href="../assets/gallery-light.png"><img src="../assets/gallery-light.png" width="1752" height="1050" loading="lazy" alt="Light theme gallery showing six rated clips matching the duo or clutch tag"></a>
 </section>
 
 <section id="tags">
@@ -34,27 +36,56 @@
   <ol>
     <li>Move the playhead to the first moment you want to keep and choose <strong>Set start</strong>.</li>
     <li>Move to the end of the highlight and choose <strong>Set end</strong>.</li>
-    <li>Press <kbd>Space</kbd> to review the selection. Adjust either marker to fine-tune the cut.</li>
+    <li>Play the selection. For a frame-by-frame cut, focus a marker with <kbd>Tab</kbd> and press <kbd>←</kbd> or <kbd>→</kbd>.</li>
   </ol>
-  <p>To grab a still, pause on a frame and choose <strong>Copy frame</strong>. You can paste it from the Windows clipboard.</p>
-  <a href="../assets/editor.png"><img src="../assets/editor.png" width="2264" height="1706" loading="lazy" alt="Open the full-size editor screenshot showing a seven-second selection on the timeline and the export controls."></a>
+  <p>Use the playback speed buttons from 0.25× to 2× to inspect the action. <strong>Preview quality</strong> beside them adjusts playback resolution. Both settings leave the exported clip unchanged.</p>
+  <p>For a still image, pause and choose <strong>Copy frame</strong>. Paste it from the Windows clipboard with the crop, text, stickers and effects visible at that moment.</p>
+</section>
+
+<section id="crop">
+  <h2>Frame the action</h2>
+  <p>Use the frame icons near the trim controls to choose <strong>Square · 1:1</strong>, <strong>Landscape · 16:9</strong> or <strong>Portrait · 9:16</strong>. Choose <strong>Original</strong> to restore the full frame. The crop applies to both Discord and TikTok exports.</p>
+  <p>For a vertical clip from a wide recording, click the selected portrait icon again. Drag the frame left or right to keep the action in view. Click the same icon once more to keep the position, or press <kbd>Esc</kbd> to cancel the adjustment.</p>
+  <p>For finer control, click inside the frame. The arrow keys move it one pixel along the available axis. Hold <kbd>Shift</kbd> to move ten pixels or press <kbd>Home</kbd> to center it.</p>
+</section>
+
+<section id="layers">
+  <h2>Add a replay, caption or sound</h2>
+  <p>Choose <strong>Edit video</strong> above the timeline. Pause where the action starts and open <strong>+ Add layer</strong> above the filmstrip. In a narrow window, look for <strong>+</strong>.</p>
+  <a href="../assets/editor-layers.png"><img src="../assets/editor-layers.png" width="1980" height="1278" loading="lazy" alt="The sticker library above four layers for a winking sticker, a caption, a sound and a speed ramp"></a>
+  <ul>
+    <li>Choose <strong>Speed &amp; Time → Replay</strong> and set <strong>Total plays</strong>. Try <strong>Slow Motion</strong> or <strong>Speed Ramp</strong> on a separate interval. Time edits can’t overlap.</li>
+    <li>Choose <strong>Text</strong> to type a caption, then drag it into place on the paused video. Use <strong>Motion</strong> to animate its entrance and exit.</li>
+    <li>Open <strong>Stickers</strong> to preview animated designs. Try <strong>Pam winks</strong> in Studio, open the diamond tab for <strong>Specials</strong> or import a PNG, JPEG, WebP or GIF. Turn off <strong>Animate sticker</strong> to hold the first frame.</li>
+    <li>In <strong>Effects</strong>, try <strong>Punch Zoom</strong> and adjust its focus and intensity. Use <strong>Bypass effect</strong> to compare the scene with and without it.</li>
+    <li>In <strong>Sound FX</strong>, hover to listen and click to add a sound, or import an MP3 or WAV. Increase <strong>Ducking</strong> to lower the game audio while the sound plays.</li>
+    <li>For a ready-made reaction, try <strong>Fun Presets</strong>. Each preset adds a group of layers you can edit individually.</li>
+  </ul>
+  <p>Drag the middle of a layer bar to move it or either edge to change its duration. Click its pencil to reopen settings. Choose <strong>Fit selection</strong> for a closer view and <strong>Precise trim</strong> to enter exact times. Shaded portions of layer bars fall outside the export.</p>
+  <p>To keep a caption and sound in sync, check the boxes beside both ungrouped layers. Choose <strong>Group</strong>, name it and click <strong>Create group</strong>. Drag the group bar to move both together. To reuse them in other clips, select <strong>Add layer → Fun Presets → Create preset</strong>, name the preset, choose the layers and click <strong>Save preset</strong>.</p>
+  <p>Choose <strong>Done</strong> in the title bar to return to the clip. You can now open <strong>Export</strong>.</p>
+</section>
+
+<section id="projects">
+  <h2>Continue editing later</h2>
+  <p>Pam Punk Studio automatically saves the trim, crop and layers in a local project for each recording. Reopen the same recording to pick up where you left off. This works even if you opened a file directly. Undo history lasts until you close the recording.</p>
+  <p>If a recording appears in <strong>Missing clips</strong> after a move, use <strong>Locate file</strong> or <strong>Find in…</strong> to reconnect the project, rating and tags. <a href="../support/index.html#projects">Get help with saved edits</a>.</p>
 </section>
 
 <section id="export">
-  <h2>Export your clip on Windows</h2>
-  <p>Click <strong>Export</strong> in the top toolbar. Keep <strong>Discord · 20 MB</strong> selected to save the clip on your PC. As you trim the clip, the panel updates the estimated resolution and frame rate.</p>
-  <p>Choose <strong>Fast</strong> to use a compatible GPU or <strong>Quality</strong> for a slower CPU encode that preserves more detail. The app remembers your choice.</p>
-  <p>Select <strong>Export clip</strong>. When it finishes, play the result or choose <strong>Show in File Explorer</strong>. You can return to your exports any time with <strong>Export folder</strong>.</p>
-  <p>The MP4 uses H.265 video and keeps the original aspect ratio at up to 60 fps.</p>
-  <p><a href="../support/index.html">Get help with exports and playback</a></p>
+  <h2>Save an MP4 under 20 MB</h2>
+  <p>Choose <strong>Export → Discord · 20 MB</strong> above the preview. This profile saves a separate file on your PC without signing in. Check <strong>Edited length</strong> for the duration after speed changes, freezes and replays.</p>
+  <p>The panel shows the planned resolution and frame rate for your selection. The MP4 uses H.265 video, keeps your chosen crop and supports up to 60 fps. A shorter selection can preserve more detail within the same size limit.</p>
+  <p>Choose <strong>Fast</strong> for a compatible GPU or <strong>Quality</strong> for a slower CPU encode that preserves more detail. Click <strong>Export clip</strong>. When it finishes, play the result or choose <strong>Show in File Explorer</strong> to attach it to a message. Find previous clips in <strong>Export folder</strong>.</p>
+  <p><a href="../support/index.html#export">Get help with exports and playback</a></p>
 </section>
 
 <section id="tiktok">
   <h2>Share to TikTok</h2>
-  <p>Open <strong>Export</strong> in the top toolbar and select <strong>TikTok</strong>. Preview your crop, connect TikTok and check the account.</p>
-  <p>If your build offers <strong>Draft</strong>, choose <strong>Send as Draft</strong> with a public or private account. On your phone, open the notification in your TikTok <strong>Inbox</strong> to edit and publish.</p>
+  <p>Preview the clip, open <strong>Export → TikTok</strong> and choose <strong>Connect TikTok</strong>. Sign in through your browser and check the account in the editor.</p>
+  <p>With version 1.6.0 or later, select <strong>Draft</strong> and click <strong>Send as Draft</strong> with a public or private account. Open the notification in your TikTok <strong>Inbox</strong> on your phone to finish editing, add a caption and decide when to publish.</p>
   <p>To publish directly from Windows, check your post settings and click <strong>Post to TikTok</strong>. While the Direct Post audit is pending, this requires a private TikTok account and <strong>Only me</strong> visibility. TikTok limits direct posting through Pam Punk Studio to five distinct accounts in any 24-hour period.</p>
-  <p><a href="../tiktok/index.html">Follow the TikTok sharing guide</a></p>
+  <p>Both options save a local MP4. Keep the app open while it uploads. <a href="../tiktok/index.html">Follow the TikTok sharing guide</a>.</p>
 </section>
 
 <section id="shortcuts">
@@ -62,9 +93,11 @@
   <ul>
     <li><kbd>Ctrl</kbd> + <kbd>O</kbd> opens a video.</li>
     <li><kbd>Ctrl</kbd> + <kbd>F</kbd> opens <a href="#tags">tag search</a> in the gallery. Use <kbd>↑</kbd> and <kbd>↓</kbd> to move between suggestions, <kbd>Enter</kbd> to choose one or <kbd>Esc</kbd> to close the list.</li>
-    <li><kbd>Space</kbd> plays or pauses the selection.</li>
-    <li><kbd>Tab</kbd> moves focus to a timeline marker.</li>
-    <li><kbd>←</kbd> or <kbd>→</kbd> moves the focused marker one frame.</li>
+    <li><kbd>Space</kbd> plays or pauses the selection on the editor background. With a button focused, it activates that button.</li>
+    <li><kbd>←</kbd> or <kbd>→</kbd> moves a focused marker, layer, layer edge or group by one frame.</li>
+    <li>Over the filmstrip in <strong>Edit video</strong>, hold <kbd>Ctrl</kbd> and scroll to zoom or hold <kbd>Shift</kbd> and scroll to pan.</li>
+    <li>Outside a text field, <kbd>Ctrl</kbd> + <kbd>Z</kbd> undoes an edit. <kbd>Ctrl</kbd> + <kbd>Y</kbd> or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> redoes it.</li>
     <li><kbd>Enter</kbd> applies an edited time. <kbd>Esc</kbd> cancels the edit.</li>
+    <li><kbd>Esc</kbd> closes the active tool. With no tool open, it returns from the layer editor to the clip.</li>
   </ul>
 </section>

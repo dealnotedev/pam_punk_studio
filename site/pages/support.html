@@ -1,61 +1,109 @@
-<p class="intro">Find a missing recording, fix an export or get help with playback. For your first clip, follow the <a href="../guide/index.html#install">setup guide</a>.</p>
+<p class="intro">Get help with your <a href="#gallery">gallery</a>, <a href="#projects">saved edits</a>, <a href="#export">exports and playback</a> or <a href="#tiktok">TikTok uploads</a>. For your first clip, follow the <a href="../guide/index.html#install">setup guide</a>.</p>
 
 <p>For support or privacy questions, email DealnoteDev at <a href="mailto:dealnote.dev@gmail.com">dealnote.dev@gmail.com</a>.</p>
 
-<details>
-  <summary>Why is my recording missing from the gallery?</summary>
-  <p>If a tag filter is active, choose <strong>Clear all</strong> to see your folders again. In a narrow gallery, click the filter title to find <strong>Clear all</strong>.</p>
-  <p>Finish recording, wait a few seconds and choose <strong>Refresh clips</strong>. If the folder is missing, use <strong>Add clips folder</strong> or drag the video into the window.</p>
-  <p>The gallery skips the export folder. Use <strong>Export folder</strong> to see finished clips.</p>
-</details>
+<section id="gallery">
+  <h2>Gallery</h2>
+  <details>
+    <summary>Why is my recording missing from the gallery?</summary>
+    <p>If a tag filter is active, choose <strong>Clear all</strong> to see your folders again. In a narrow gallery, click the filter title to find <strong>Clear all</strong>.</p>
+    <p>Finish recording, wait a few seconds and choose <strong>Refresh clips</strong>. If the folder is missing, use <strong>Add clips folder</strong> or drag the video into the window.</p>
+    <p>The gallery skips the export folder. Use <strong>Export folder</strong> to see finished clips.</p>
+  </details>
+  <details>
+    <summary>Why do I see fewer clips after adding a second tag?</summary>
+    <p><strong>Match all</strong> keeps only clips with every selected tag. Switch to <strong>Match any</strong> to include clips with at least one. In a narrow gallery, use the menu beside the clip count.</p>
+    <p>To find recordings without tags, choose <strong>Untagged</strong> in <a href="../guide/index.html#tags">Search tags</a>. This replaces the current filter.</p>
+  </details>
+  <details>
+    <summary>How do I reconnect a clip after moving it?</summary>
+    <p>For rated or tagged recordings, open <strong>Missing clips</strong>. Choose <strong>Locate file</strong> to select the video or <strong>Find in…</strong> to search a folder and its subfolders. Relinking moves the project, rating and tags together. If both recordings already have projects, the app keeps them separate.</p>
+    <p><strong>Remove from catalog</strong> deletes the entry, rating and tags. The saved project stays linked to the original file location.</p>
+  </details>
+  <details>
+    <summary>Does removing a folder delete my videos?</summary>
+    <p><strong>Remove folder from gallery</strong> leaves the files on disk. You can add the folder again. Dragging a clip to the <strong>Recycle Bin</strong> moves the actual recording there. To bring it back, restore it in Windows and choose <strong>Refresh clips</strong>.</p>
+  </details>
+</section>
 
-<details>
-  <summary>Why do I see fewer clips after adding a second tag?</summary>
-  <p><strong>Match all</strong> keeps only clips with every selected tag. Switch to <strong>Match any</strong> to include clips with at least one. In a narrow gallery, use the menu beside the clip count.</p>
-  <p>To find recordings without tags, choose <strong>Untagged</strong> in <a href="../guide/index.html#tags">Search tags</a>. This replaces the current filter.</p>
-</details>
+<section id="projects">
+  <h2>Saved edits</h2>
+  <details>
+    <summary>Where are my edits?</summary>
+    <p>The local catalog at <code>%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite</code> stores each recording’s trim, crop and layers. Reopen the original recording to <a href="../guide/index.html#projects">continue editing</a>. An exported MP4 contains the finished video. Its layers are no longer individually editable.</p>
+  </details>
+  <details>
+    <summary>What should I do if a project won’t load?</summary>
+    <p>Open <strong>Project load error</strong> above the timeline and choose <strong>Retry</strong>. If <strong>Export without layers</strong> is available, you can confirm the trim and crop to save a local MP4 while keeping the project intact. This leaves out effects, time edits, added sounds, text and stickers.</p>
+    <p>For a damaged project, choose <strong>Start fresh</strong> only if you want to discard the saved edits. Confirming <strong>Delete saved edits</strong> permanently removes the trim, crop and layers for that recording.</p>
+  </details>
+  <details>
+    <summary>What if the app reports unsaved edits when I close it?</summary>
+    <p>Choose <strong>Cancel</strong> to keep the edits open. Check free space and write access to the catalog folder, then try saving again when you close the app.</p>
+    <p>If another window saved the same project, <strong>Discard conflicting edits</strong> keeps the other window’s version. You lose the unsaved changes to the affected recordings in this window.</p>
+  </details>
+  <details>
+    <summary>How do I restore a missing sticker or sound?</summary>
+    <p>Open <strong>Edit video → Add layer</strong> and choose <strong>Stickers</strong> or <strong>Sound FX</strong>. Import the same file again to reconnect it. <strong>Remove from library</strong> keeps a local copy for existing projects and presets.</p>
+  </details>
+</section>
 
-<details>
-  <summary>How do I reconnect a clip after moving it?</summary>
-  <p>Open <strong>Missing clips</strong>. Choose <strong>Locate file</strong> to select the video or <strong>Find in…</strong> to search a folder and its subfolders. Relinking keeps your rating and tags.</p>
-  <p><strong>Remove from catalog</strong> deletes the saved entry, including its rating and tags.</p>
-</details>
-
-<details>
-  <summary>Why does the app say FFmpeg is missing?</summary>
-  <p>Extract the whole <strong>Release.zip</strong> archive from the <a href="https://github.com/dealnotedev/pam_punk_studio/releases/latest">latest release</a>. Check that the <code>ffmpeg</code> folder sits beside <code>pam_punk_studio.exe</code> and contains both <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> in its <code>bin</code> folder.</p>
-</details>
-
-<details>
-  <summary>Why is Fast unavailable?</summary>
-  <p>The app tests your GPU encoder at startup. If the test fails, you can still export with <strong>Quality</strong> on the CPU. If the app prompts you to update your graphics driver, install the update and restart Pam Punk Studio.</p>
-</details>
-
-<details>
-  <summary>Can I save several highlights from one recording?</summary>
-  <p>Yes. After you <a href="../guide/index.html#export">export the first clip</a>, return to the editor and set new start and end points. Each export creates a separate file.</p>
-</details>
-
-<details>
-  <summary>Where is my export, and how do I play it?</summary>
-  <p>Choose <strong>Export folder</strong> or paste <code>%USERPROFILE%\Videos\Pam Punk Studio</code> into the File Explorer address bar. If your player cannot open the MP4, try one that supports H.265 (HEVC).</p>
-</details>
+<section id="export">
+  <h2>Exports and playback</h2>
+  <details>
+    <summary>How do I get smoother playback without lowering export quality?</summary>
+    <p>Open <strong>Preview quality</strong> beside the speed buttons and try <strong>Balanced · 720p</strong> or <strong>Performance · 540p</strong>. Pause to check a full-resolution frame. Changing this setting leaves export resolution unchanged.</p>
+  </details>
+  <details>
+    <summary>Why are layers locked during a replay?</summary>
+    <p>Layers use the original recording’s timeline. Click <strong>Edited preview · Layers locked</strong> to return to the corresponding source frame and adjust the layers.</p>
+    <p>For slow motion in the exported video, add a <a href="../guide/index.html#layers">Speed &amp; Time</a> layer. The speed buttons beside the preview only change how you watch the clip.</p>
+  </details>
+  <details>
+    <summary>Why is part of a layer missing from the export?</summary>
+    <p>In <strong>Edit video</strong>, check the shaded portions of the layer bars. Only the parts inside the selected interval appear in the MP4. Widen the trim or drag the layer into the selection.</p>
+  </details>
+  <details>
+    <summary>Why can’t I export an HDR recording with visual layers?</summary>
+    <p>Text, stickers and effects can shift colors in HDR or wide-gamut video. Use an SDR (BT.709) recording for those layers, or remove them from the selected interval before exporting.</p>
+  </details>
+  <details>
+    <summary>Why does a small MP4 need extra disk space?</summary>
+    <p>The encoder uses temporary files on the export drive while it renders layers, audio and video. Free space on that drive or shorten the selection and try again.</p>
+  </details>
+  <details>
+    <summary>Why does the app say FFmpeg is missing?</summary>
+    <p>Extract the whole <strong>Release.zip</strong> archive from the <a href="https://github.com/dealnotedev/pam_punk_studio/releases/latest">latest release</a>. Check that the <code>ffmpeg</code> folder sits beside <code>pam_punk_studio.exe</code> and contains both <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> in its <code>bin</code> folder.</p>
+  </details>
+  <details>
+    <summary>Why is Fast unavailable?</summary>
+    <p>The app tests your GPU encoder at startup. If the test fails, you can still export with <strong>Quality</strong> on the CPU. If the app prompts you to update your graphics driver, install the update and restart Pam Punk Studio.</p>
+  </details>
+  <details>
+    <summary>Can I save several highlights from one recording?</summary>
+    <p>Yes. After you <a href="../guide/index.html#export">export the first clip</a>, return to the editor and set new start and end points. Each export creates a separate file. The project remembers the latest selection.</p>
+  </details>
+  <details>
+    <summary>Where is my export, and how do I play it?</summary>
+    <p>Choose <strong>Export folder</strong> or paste <code>%USERPROFILE%\Videos\Pam Punk Studio</code> into the File Explorer address bar. If your player cannot open the MP4, try one that supports H.265 (HEVC).</p>
+  </details>
+</section>
 
 <section id="tiktok">
   <h2>TikTok sharing</h2>
   <details>
     <summary>How do I get TikTok in Export?</summary>
-    <p>The <a href="../tiktok/index.html">TikTok export profile</a> is available in Pam Punk Studio for Windows starting with version 1.5.1. If you have an older version, <a href="../guide/index.html#install">install the latest release</a> and open <strong>Export → TikTok</strong>.</p>
+    <p>The Windows release supports <strong>Direct Post</strong> from version 1.5.1 and <strong>Draft</strong> from 1.6.0. If you have an older version, <a href="../guide/index.html#install">install the latest release</a>. Open <strong>Export → TikTok</strong> and choose <strong>Connect TikTok</strong>.</p>
   </details>
   <details>
     <summary>Can I finish a video on my phone?</summary>
-    <p>If your build shows <strong>Draft</strong>, select it and click <strong>Send as Draft</strong>. Open the notification in the TikTok <strong>Inbox</strong> on the same account. You can edit the video there and decide when to post it. If you connected before drafts were available, choose <strong>Disconnect</strong>, then <strong>Connect TikTok</strong> and allow draft uploads.</p>
+    <p>Yes. Select <strong>Draft</strong> and click <strong>Send as Draft</strong>. Open the notification in the TikTok <strong>Inbox</strong> on the same account. You can edit the video there and decide when to post it. If you connected before drafts were available, choose <strong>Disconnect</strong>, then <strong>Connect TikTok</strong> and allow draft uploads.</p>
     <p>TikTok allows up to five pending drafts per account in any 24-hour period. If you hit that limit, publish or discard pending drafts in TikTok before trying again.</p>
   </details>
   <details>
     <summary>Why does Direct Post require a private account if I choose Only me?</summary>
-    <p><strong>Only me</strong> applies to one video. While the Direct Post audit is pending, TikTok also requires a private TikTok account to publish directly from Windows. You can keep your profile public and <a href="../tiktok/index.html#draft">send a draft</a> if your build offers that option.</p>
-    <p>If you want to make your entire profile private, open <strong>Profile → Menu → Settings and privacy → Privacy</strong> in TikTok and turn on <strong>Private account</strong>. Reopen <strong>Export → TikTok</strong> to refresh the account settings.</p>
+    <p><strong>Only me</strong> applies to one video. While the Direct Post audit is pending, TikTok also requires a private TikTok account to publish directly from Windows. You can keep your profile public and <a href="../tiktok/index.html#draft">send a draft</a>.</p>
+    <p>If you want to make your entire profile private, open <strong>Profile → Menu → Settings and privacy → Privacy</strong> in TikTok and turn on <strong>Private account</strong>. In the <strong>Direct Post</strong> form, choose <strong>Check again</strong> to refresh the settings.</p>
   </details>
   <details>
     <summary>Why has Pam Punk Studio reached its daily limit for active creators?</summary>

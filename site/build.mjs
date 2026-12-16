@@ -6,20 +6,22 @@ const root = new URL('../', import.meta.url);
 const output = new URL('build/site/', root);
 const repo = 'https://github.com/dealnotedev/pam_punk_studio';
 const pages = [
-  ['overview', 'Overview', 'Find gameplay clips by tag, trim highlights and export MP4s on Windows. Post clips privately to TikTok from the editor.'],
-  ['guide', 'Guide', 'Set up Pam Punk Studio on Windows, filter clips by tag, choose a theme and export your first highlight.'],
-  ['tiktok', 'TikTok', 'Preview a gameplay clip, connect your TikTok account and check which sharing options your version of Pam Punk Studio supports.', 'Share to TikTok'],
-  ['support', 'Support', 'Troubleshoot your gallery, playback, exports and TikTok posts, or report a problem.'],
+  ['overview', 'Overview', 'Edit gameplay clips on Windows with animated captions, stickers, effects, speed ramps and sound. Export an MP4 under 20 MB for Discord or send a TikTok draft.'],
+  ['guide', 'Guide', 'Find a recording by tag, trim and crop it, add a replay and mix sounds. Reopen saved edits and export your highlight for Discord or TikTok.'],
+  ['tiktok', 'TikTok', 'Frame a gameplay highlight in Pam Punk Studio, send a draft to your TikTok Inbox or publish a private post from Windows.', 'Share to TikTok'],
+  ['support', 'Support', 'Recover saved edits, reconnect missing clips and troubleshoot playback, MP4 exports and TikTok uploads.'],
   ['privacy', 'Privacy Policy', 'How Pam Punk Studio handles local recordings, TikTok sharing, updates and website visits.'],
   ['terms', 'Terms of Service', 'Terms for using Pam Punk Studio and this website.'],
 ];
 
 const assets = [
-  'site/site.css', 'site/preview.js', 'windows/runner/resources/app_icon.svg',
-  'docs/images/editor.png', 'docs/images/gallery.png',
+  'site/site.css', 'site/preview.js',
+  'windows/runner/resources/app_icon.svg', 'windows/runner/resources/app_icon_small.svg',
+  'docs/images/editor.png', 'docs/images/editor-layers.png', 'docs/images/editor-replay.png',
   'docs/images/gallery-light.png', 'docs/images/gallery-dark.png',
-  'docs/images/tiktok-export.png', 'docs/images/tiktok-post.png',
+  'docs/images/tiktok-export.png', 'docs/images/tiktok-draft.png', 'docs/images/tiktok-post.png',
   'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-Regular.ttf',
+  'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-Medium.ttf',
   'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-BoldItalic.ttf',
   'packages/pam_punk_ui/assets/fonts/chakra_petch/ChakraPetch-Bold.ttf',
   'packages/pam_punk_ui/assets/fonts/chakra_petch/OFL.txt',
@@ -54,7 +56,10 @@ for (const [id, label, description, title = label] of pages) {
     const current = target === id ? ' aria-current="page"' : '';
     return `<a href="${url}"${current}>${label}</a>`;
   };
-  const brand = `<a class="brand" href="${base}index.html" aria-label="Pam Punk Studio home"><b>PAM PUNK</b><span>STUDIO</span></a>`;
+  const brand = `<a class="brand" href="${base}index.html" aria-label="Pam Punk Studio home">
+        <img src="${base}assets/app_icon.svg" width="40" height="40" alt="">
+        <span><b>PAM PUNK</b> STUDIO</span>
+      </a>`;
   const destination = new URL(path, output);
   await mkdir(new URL('.', destination), { recursive: true });
   await writeFile(destination, `<!doctype html>
@@ -65,7 +70,7 @@ for (const [id, label, description, title = label] of pages) {
   <meta name="theme-color" content="#0b0b19">
   <meta name="description" content="${description}">
   <title>${home ? 'Pam Punk Studio | Gameplay clip editor for Windows' : title + ' | Pam Punk Studio'}</title>
-  <link rel="icon" href="${base}assets/app_icon.svg" type="image/svg+xml">
+  <link rel="icon" href="${base}assets/app_icon_small.svg" type="image/svg+xml">
   <link rel="stylesheet" href="${base}assets/site.css">
   ${home ? '<script defer src="assets/preview.js"></script>' : ''}
 </head>

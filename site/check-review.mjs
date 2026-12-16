@@ -19,10 +19,10 @@ export async function checkTikTokReview(output, built) {
   const limits = [...audience, 'Direct Post audit', 'five distinct accounts in any 24-hour period'];
   const draft = ['Send as Draft', 'Inbox'];
   const contact = 'href="mailto:dealnote.dev@gmail.com"';
-  const screenshots = ['assets/tiktok-export.png', 'assets/tiktok-post.png'];
+  const screenshots = ['assets/tiktok-export.png', 'assets/tiktok-draft.png', 'assets/tiktok-post.png'];
   const pages = {
     'index.html': [
-      ...limits, 'Export → TikTok', 'href="./tiktok/index.html"', 'href="./support/index.html"',
+      ...limits, ...draft, 'Export → TikTok', 'href="./tiktok/index.html"', 'href="./support/index.html"',
       'href="./privacy/index.html"', 'href="./terms/index.html"', 'href="tiktok/index.html"',
     ],
     'guide/index.html': [...limits, ...draft, 'id="tiktok"'],

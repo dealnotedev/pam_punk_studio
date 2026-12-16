@@ -1,34 +1,47 @@
 # Pam Punk Studio
 
-**Your local gameplay gallery for Windows.** Browse recordings from NVIDIA, OBS Studio and Xbox Game Bar in one place. Rate and tag your favorites, then trim a highlight and export it as an MP4 to share. Your recordings stay in their original folders.
+**Pam Punk Studio is a gameplay clip editor and recording gallery for Windows.** Find a play across your NVIDIA, OBS Studio and Xbox Game Bar folders. Trim it frame by frame, slow down the action and time a caption or sound to the replay.
 
-[Download for Windows x64](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Build from source](#build)
+Your edits save on your PC and your recordings stay in their original folders. Export a separate **MP4 under 20 MB** for Discord without signing in, or send a **TikTok draft** to your phone.
 
-![Pam Punk Studio showing six Hunt: Showdown clips from two folders with a rating and a custom tag](docs/images/gallery.png)
+[Download for Windows x64](https://github.com/dealnotedev/pam_punk_studio/releases/latest/download/Release.zip) · [Website](https://dealnotedev.github.io/pam_punk_studio/) · [Quick start](https://dealnotedev.github.io/pam_punk_studio/guide/) · [Build from source](#build)
+
+## Light and dark themes
+
+![The same six clips in Pam Punk Studio, with the light theme on the left and the dark theme on the right](docs/images/gallery-split.png)
+
+The gallery and editor have two themes, **Light** and **Dark**. The default **System** setting follows Windows. Use the button beside the window controls to cycle through **System → Light → Dark**. Pam Punk Studio remembers your choice.
+
+[Compare the themes interactively](https://dealnotedev.github.io/pam_punk_studio/#themes) · [Light screenshot](docs/images/gallery-light.png) · [Dark screenshot](docs/images/gallery-dark.png)
+
+*The screenshots use frames from Hunt: Showdown recordings with sample filenames, ratings and tags.*
+
+## Make your first clip
+
+1. Extract the entire `Release.zip` into its own empty, writable folder and run `pam_punk_studio.exe`. Keep personal files elsewhere because the updater replaces files in this folder.
+2. [Find a recording](#find-the-moment) in the gallery, drag it into the window or press **Ctrl+O**. Set the start and end of the highlight and [choose a crop](#crop-the-video).
+3. For a quick cut, go straight to [Export](#share-a-highlight). For a replay, choose **Edit video → + Add layer → Fun Presets → Time → Instant Replay**. Adjust the timing of the zoom, sliding caption and sound together or [edit each layer](#edit-video-in-the-current-window).
+4. Choose **Done** to return from the layer editor. Use **Export → Discord · 20 MB** to save a local MP4 or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
+
+Upgrading from 1.5.x? Close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` first if you might roll back. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
 
 ## Find the moment
 
-Download `Release.zip` from the latest release, extract it to a writable folder and run `pam_punk_studio.exe`. The gallery looks for your recording folders at startup. Choose **Add clips folder** to include another folder and keep it in the gallery across launches.
+The gallery looks for your recording folders at startup. Choose **Add clips folder** to include another folder and keep it in the gallery across launches.
 
 - **Preview a recording.** Hover over a thumbnail and drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
 - **Mark a favorite.** Open a clip, give it a score from 1 to 10 and add tags like `comeback` or `duo`. Expand **Rated clips** to sort by rating, date or name across folders.
 - **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag from the suggestions. Each matching clip appears once, newest first. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one. In a narrow panel, change this setting beside the clip count and open the tag picker for **Clear all**.
 - **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
-- **Reconnect a moved clip.** In **Missing clips**, choose **Locate file** or **Find in…** to reconnect a recording with its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
-
-The theme button next to the window controls cycles through system, light and dark modes. Pam Punk Studio follows Windows by default and remembers your choice.
+- **Reconnect a moved clip.** For a rated or tagged recording, open **Missing clips** and choose **Locate file** or **Find in…** to reconnect its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
 
 ## Share a highlight
 
 Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** on the editor background to play or pause the selection. With a button focused, **Space** activates that button. For a still image, pause on a frame and choose **Copy frame**.
 
-![The editor with seven seconds selected on the timeline and the MP4 export settings visible](docs/images/editor.png)
+Choose **Export** above the preview. If you’re editing layers, choose **Done** in the title bar first. The panel shows the source range and **Edited length** including speed changes, freezes and repeats. Press **Esc** to dismiss it.
 
-The export panel shows the **Source thumbnail** and the selected range in the recording. **Edited length** includes speed changes, freezes and repeats. Press **Esc** to dismiss the panel. If the export drive runs short of space, free space on that drive or shorten the selection before trying again.
-
-In the simple clip view, choose **Export** above the preview to open the panel on the right. If you’re editing layers, choose **Done** in the window title bar first. The **Discord · 20 MB** profile shows the planned resolution, frame rate and encoding settings as you change the selection. Choose **Fast** or **Quality**, then **Export clip** to save a separate MP4 under 20 MB. Use **Show in File Explorer** to locate the file and attach it to a message. Pam Punk Studio processes the video on your PC and leaves the original untouched.
-
-*The screenshots show selected frames from Hunt: Showdown recordings. Folder paths are anonymized. The tool screenshots below show the earlier side-panel layout.*
+With **Discord · 20 MB**, the panel updates the planned resolution and frame rate as you trim. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
 
 ### Crop the video
 
@@ -40,9 +53,20 @@ For precise placement, click inside the frame. Use the arrow keys to move one pi
 
 ### Edit video in the current window
 
-Choose **Edit video** above the simple timeline. If a clip already has layers, you can also click the layer count beside it. The gallery and export panel disappear. The window keeps its size and position, and the Windows taskbar stays accessible.
+Choose **Edit video** above the timeline or click the layer count beside it. The gallery and export panel make room for a larger preview, floating tools and a timeline with one row per layer.
 
-- **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. The menu offers **Text**, **Stickers**, **Effects**, **Speed & Time**, **Sound FX** and **Fun Presets**. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Once you add a layer, the number beside the button shows the layer count. Drag the title bar of a library or its settings to uncover the video.
+![The layer editor with a gameplay preview, floating sticker library and timed layers below the filmstrip](docs/images/editor-layers.png)
+
+| Add layer | What you can do |
+| --- | --- |
+| [Text](#add-text-to-the-video) | Animate captions with separate entrance and exit motions. |
+| [Stickers](#add-stickers-pictures-and-gifs) | Pick from 37 animated designs or import pictures, GIFs and WebP animations. |
+| [Effects](#add-video-effects) | Combine 19 effects, including zooms, camera shake and glitches. |
+| [Speed & Time](#change-video-speed-and-time) | Slow down a play, ramp the speed, freeze a frame or repeat the action. |
+| [Sound FX](#add-sound-fx) | Mix 40 sounds or import your own. Lower the game audio while a cue plays. |
+| [Fun Presets](#insert-or-save-a-fun-preset) | Start with 34 editable reactions or save your own for another recording. |
+
+- **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Drag the title bar of a library or its settings to uncover the video.
 - **Edit an existing layer.** Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration. The start and end times follow the pointer. Text and stickers are numbered from the back of the stack, starting at **#1**.
 - **Zoom in on an edit.** Choose **Fit selection** beside the filmstrip to see the selected interval with a little context. In a narrow window, use **Timeline zoom**. Over the filmstrip, use **Ctrl+wheel** to zoom around the pointer and **Shift+wheel** to pan. You can also drag the time labels above the strip to pan. **Show full recording** restores the original view. Zooming and panning leave the edit and undo history intact.
 - **Adjust timing.** Click **Precise trim** at the right end of the toolbar to set the start, playhead and end times or reset the selection. Focus a time field to see any additional digits down to microseconds. The time beside the filmstrip always follows the source recording.
@@ -58,8 +82,6 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 
 ### Add text to the video
 
-![Text styles, positioning handles and a timed layer in the Windows editor](docs/images/editor-text.png)
-
 1. Pause where the words should appear. Choose **+ → Text** and type over the selected sample. A new layer lasts up to two seconds inside the trim. Repeat to add another layer, or duplicate the current one.
 2. Choose **Style** for Studio, Meme, Clean, Neon or Comic. Customize the font, alignment, fill, outline, background and shadow. Drag the words on the paused video. The left handle changes line wrapping, the corner changes font size and the upper handle rotates the layer. **Position** includes opacity and a reset button.
 3. Drag the center of the text strip below the video timeline to move the layer. Drag either edge or edit **Text start** and **Text end** for exact timing. Layer times refer to the recording. Trimming through an animation keeps its original timing.
@@ -67,8 +89,6 @@ Choose **Edit video** above the simple timeline. If a clip already has layers, y
 5. Check the placement in the preview. Layers follow the selected crop. Choose **Done**, then **Export**. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
 
 ### Add stickers, pictures and GIFs
-
-![The sticker collection, preview handles and selected interval in Pam Punk Studio](docs/images/editor-stickers.png)
 
 - Choose **+ → Stickers** to browse 37 original animated designs. Hover over a tab icon to see its name or a sticker to preview its loop.
 - Select the diamond tab, **Specials**, for a nod from **Yes Cat** or a head shake from **No Cat**. You'll also find **Facepalm**, **Rain Cat** and **Tongue Cat** there.
@@ -82,12 +102,12 @@ Imports are limited to 16 MiB per file. Small animations work best. A sequence c
 
 ### Add video effects
 
-![Digital Glitch, overlapping effects and the timing controls in the Windows editor](docs/images/editor-effects.png)
-
 1. Pause at the start of the action and choose **+ → Effects**. Browse **Camera**, **Glitch**, **Light** and **Fun**. Hover over a tile to watch it, then click to insert it at the playhead.
 2. Drag the effect’s bar or its edges on the timeline, enter exact start and end times or choose a quick duration. Use the pencil on the effect’s row to reopen its settings.
 3. Adjust **Intensity** and, for zoom, impact and fisheye effects, the focus point. Use **Preview effect** to play the interval. **Bypass effect** lets you compare the original while keeping that layer's settings.
 4. Combine effects on the same interval. Text and stickers stay on top. The selected crop and effects carry through to **Copy frame** and **Export**. See [all 19 effects and performance measurements](docs/effects.md).
+
+For HDR or wide-gamut recordings, remove visible text, stickers and effects before exporting, or use an SDR (BT.709) recording to keep those layers.
 
 ### Choose preview quality
 
@@ -95,26 +115,22 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 ### Change video speed and time
 
-![The Speed Ramp graph, editable interval and output duration](docs/images/editor-time.png)
+The **0.25×–2×** controls above the video only change playback. To change the exported clip, add a **Speed & Time** layer. Time edits need separate intervals, but you can stack captions, effects and sounds over them.
 
 1. Pause at the action and choose **+ → Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
 2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed during playback. The preview updates as you drag. It uses hardware decoding and scaling when supported, with automatic software fallback. **Source** shows the original length and **Result** shows the length after editing.
 3. Use **Preview edit** to play the section. **Result** shows elapsed time in the edited sequence. Click **Edited preview · Layers locked** to return to the corresponding paused source frame. You can also pause and click a visible caption or sticker to return and select it. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
 
-[Watch a ramp and freeze in one clip](docs/images/time-demo.mp4) · [Read about timing, audio and performance](docs/speed-and-time.md)
+[Read about timing, audio and performance](docs/speed-and-time.md)
 
 ### Add Sound FX
 
-![The mixer and a selected waveform below the clip timeline](docs/images/editor-sounds.png)
-
-- Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file.
+- Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file up to 15 seconds and 16 MiB.
 - **Imported** shows how much of the 128-sound and five-minute limits you have used. Choose **Remove from library** on a sound to free its slot and duration. A local archive preserves playback in existing projects and presets. This action leaves the original file in place and does not reclaim disk space.
 - Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
 - Set **Volume**, **Fade in** and **Fade out**. **Ducking** lowers the original soundtrack while the cue plays. A 70% setting leaves 30% of the original level. **Mute sound** keeps the layer for later. **Preview sound** plays its interval with the other layers.
 
 ### Insert or save a Fun Preset
-
-![The Fun Presets library with reaction tiles and their component icons](docs/images/editor-presets.png)
 
 1. Choose **+ → Fun Presets** and pick one of 34 reactions. **Studio** has 18 original reactions. **Time** has 16 more, including **Instant Replay**, **Wait for it** and **Directed by...**. The reaction plays on your video as soon as it is inserted.
 2. The preset appears as a [group of layers](#group-layers). Drag its bar or edit **Group start** to move the entire reaction. Click a member’s pencil to adjust just that layer. Undoing the insertion removes every member together.
@@ -122,11 +138,11 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 Near the end of a selection, review the proposed earlier start to keep the whole preset. If the entire selection is too short, the dialog lists each layer to shorten or omit. Cancel to leave the timeline unchanged. A time conflict shows the occupied interval so you can choose another position.
 
-[Watch the six-second demo](docs/images/sound-demo.mp4) with Critical Hit, Big boom and Victory. The editor exported HEVC with stereo AAC. This browser copy uses H.264 and preserves the exported audio. See [audio, preset and export details](docs/sound-fx.md).
+[Read about the sound mixer, presets and export](docs/sound-fx.md)
 
 ### Save and reopen an edit
 
-Pam Punk Studio saves the trim, crop and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a cataloged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
+Pam Punk Studio saves the trim, crop and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a rated or tagged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
 
 - If loading fails, open **Project load error** above the timeline and choose **Retry**. You can cancel and leave the saved edits untouched.
 - For a damaged project, **Start fresh** asks you to confirm **Delete saved edits**. This permanently deletes the trim, crop and layers for that recording. The original video stays intact.
@@ -192,7 +208,7 @@ The app normally budgets 19 MB for video, audio and container overhead. It check
 
 Open **Export → TikTok** and choose **Connect TikTok**. Check the account shown in the editor. You can still edit clips and export locally with **Discord · 20 MB** without signing in.
 
-Windows releases starting with 1.5.1 support [Direct Post](https://dealnotedev.github.io/pam_punk_studio/tiktok/). The **Draft** option in this source tree also requires the updated [service](backend/README.md). If you connected before draft support, choose **Disconnect** and sign in again to grant upload access.
+Windows releases support [Direct Post](https://dealnotedev.github.io/pam_punk_studio/tiktok/) from 1.5.1 and [Draft](https://github.com/dealnotedev/pam_punk_studio/releases/tag/v1.6.0) from 1.6.0. If you connected before draft support, choose **Disconnect** and sign in again to grant upload access.
 
 - **Draft** works with public and private accounts. Click **Send as Draft** to upload up to 10 minutes of video. Open the notification in your TikTok **Inbox** on your phone. Finish editing, add a caption, choose an audience and publish when ready. The desktop app sends no caption or post settings with a draft. [TikTok allows up to five pending drafts per account in any 24-hour period](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content).
 - **Direct Post** publishes from Windows. While the Direct Post audit is pending, **Post to TikTok** requires a private TikTok account and **Only me** visibility. [TikTok limits direct posting](https://developers.tiktok.com/docs/en/content-sharing-guidelines) through the entire app to **five distinct accounts in any 24-hour period**.

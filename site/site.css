@@ -5,6 +5,12 @@
 }
 @font-face {
   font-family: Chakra;
+  src: url('ChakraPetch-Medium.ttf');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: Chakra;
   src: url('ChakraPetch-Bold.ttf');
   font-weight: 700;
   font-display: swap;
@@ -48,32 +54,12 @@ header { border-bottom: 1px solid var(--line) }
   align-items: center;
 }
 .top, .foot { min-height: 86px; justify-content: space-between }
-.brand { gap: 9px; width: fit-content }
-.brand b {
-  font: italic 700 24px/.97 Chakra, sans-serif;
-  padding: 0 6px 3px;
-  position: relative;
-  background: linear-gradient(var(--violet),var(--violet)) left / 2px 92% no-repeat,
-              linear-gradient(var(--violet),var(--violet)) right / 2px 92% no-repeat;
-}
-.brand b::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, var(--violet) 5px, transparent 5px calc(100% - 5px), var(--violet) 0);
-  mask: linear-gradient(black 2px, transparent 2px calc(100% - 2px), black 0);
-}
-.brand b::after {
-  content: '';
-  position: absolute;
-  top: 100%;
-  left: 5px;
-  right: 5px;
-  height: 5px;
-  background: var(--cyan);
-  clip-path: polygon(0 0,100% 0,100% 20%,54% 20%,50% 100%,46% 20%,0 20%);
-}
-.brand span { font-weight: 700; letter-spacing: .14em; color: var(--muted); font-size: 14px }
+/* Keep Pam and the baseline-aligned StudioWordmark in the desktop header proportions. */
+.brand { gap: .75em; width: fit-content; white-space: nowrap; font-size: 16px; line-height: 1 }
+.brand img { width: 2.5em; height: 2.5em }
+.brand span { color: #b2b4d4; font-weight: 500; letter-spacing: .1em }
+.brand b { color: #f7f4ff; font: italic 700 1.5em/1 Chakra, sans-serif; letter-spacing: normal; margin-right: .14em }
+.brand:hover b { color: var(--lime) }
 nav { gap: clamp(20px, 3vw, 48px); color: var(--muted); font-weight: 700 }
 .top nav { margin-left: auto; margin-right: 4vw }
 nav a { padding: 12px 0; position: relative }
@@ -155,7 +141,7 @@ h1 em { color: var(--lime) }
 .showcase { position: relative; min-width: 0 }
 .screen {
   display: block;
-  aspect-ratio: 2264 / 1706;
+  aspect-ratio: 1980 / 1278;
   background: #101126;
   overflow: hidden;
   border-radius: 9px;
@@ -223,6 +209,7 @@ h2 { font-size: 1.48rem; letter-spacing: -.025em; line-height: 1.32 }
 }
 .showcase-row h2 { font-size: clamp(2rem,3.5vw,3.4rem); margin-top: 12px; letter-spacing: -.045em }
 .showcase-row p { max-width: 32em; color: var(--muted); font-size: 1.1rem; margin-top: .9em }
+.showcase-row strong { color: var(--paper) }
 .showcase-row .start { width: fit-content; margin-top: 16px }
 .showcase-row fieldset { min-width: 0; padding: 0; margin: 0; border: 0 }
 .showcase-row legend { font-weight: 700; padding: 0 0 12px }
@@ -341,11 +328,11 @@ h2 { font-size: 1.48rem; letter-spacing: -.025em; line-height: 1.32 }
 dialog:has(.comparison) { width: min(94vw, 130vh, (100dvh - 88px) * 1.668) }
 dialog:has(.comparison) form button { top: auto; bottom: 0; border-radius: 5px }
 @media (min-width: 881px) {
-  #themes { grid-template-columns: 56% 1fr }
-  #themes .comparison { grid-area: 1 / 1 }
+  #themes, #editor { grid-template-columns: 56% 1fr }
+  #themes .comparison, #editor .screen { grid-area: 1 / 1 }
 }
 
-/* The format selector uses the same gameplay still as the editor above. */
+/* The format selector uses the widescreen preview in the trim screenshot. */
 .sample {
   aspect-ratio: 16/9;
   background: #191933 url('editor.png') 74% 30.5% / 176.875% auto no-repeat;
@@ -389,7 +376,7 @@ summary { font-weight: 700; cursor: pointer; padding: 21px 0; font-size: 1.18rem
 details[open] summary { color: var(--lime) }
 details[open] p:first-of-type { margin-top: 0 }
 article.tiktok { max-width: 1000px }
-.tiktok .intro, .tiktok #draft p, .tiktok #publish p { max-width: 70ch }
+.tiktok .intro, .tiktok #publish p { max-width: 70ch }
 .tiktok .intro { margin-bottom: 1.25em }
 .availability { margin-bottom: 36px; padding: 16px 22px; border-left: 3px solid var(--lime); background: #191933 }
 .availability strong { color: var(--lime); margin-right: .5em }
@@ -437,13 +424,12 @@ article.tiktok { max-width: 1000px }
   .foot { flex-direction: column; padding-block: 34px; gap: 14px }
   .foot nav { justify-content: center }
 }
-@media (max-width: 780px) {
+@media (max-width: 840px) {
   .top { flex-wrap: wrap; padding-top: 14px; row-gap: 7px }
   .top nav { order: 3; width: 100%; justify-content: space-between; gap: 8px; margin: 0 }
   .top nav a[aria-current]::after { bottom: 0 }
   .github { font-size: .9rem; padding: 6px 10px; gap: 6px }
-  .brand b { font-size: 20px }
-  .brand span { font-size: 11px }
+  .brand { font-size: 13px }
 }
 @media (max-width: 720px) {
   .stage { padding-top: 44px; gap: 30px }
@@ -475,6 +461,8 @@ article.tiktok { max-width: 1000px }
   .actions { flex-direction: column; gap: 6px }
   .system { margin-top: 4px }
   .pitch h1 { font-size: 10.5vw }
-  .brand { gap: 5px }
-  .brand b { font-size: 18px }
+  .brand { gap: 6px; font-size: 11.5px }
+}
+@media (max-width: 350px) {
+  .github svg { display: none }
 }

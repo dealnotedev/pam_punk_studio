@@ -1,9 +1,9 @@
 <section class="hero">
   <div class="wrap stage">
     <div class="pitch">
-      <div class="eyebrow">Gameplay clip editor</div>
+      <div class="eyebrow">Gameplay editor for Windows</div>
       <h1>Your best plays,<br><em>ready to share.</em></h1>
-      <p>Find a play by tag across your recording folders. Trim the highlight frame by frame and export an MP4 right on your PC.</p>
+      <p>Find a play by tag. Cut to the action, slow it down and time a caption or sound to the replay. Save a clip for Discord or send a draft to TikTok.</p>
       <div class="actions">
         <a class="button" href="https://github.com/dealnotedev/pam_punk_studio/releases/latest/download/Release.zip">
           <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>
@@ -14,20 +14,20 @@
       <div class="system">Windows x64 <span>·</span> Portable ZIP <span>·</span> <a href="https://github.com/dealnotedev/pam_punk_studio/releases/latest">Release notes</a></div>
     </div>
     <figure class="showcase">
-      <a class="screen" href="assets/editor.png" aria-label="Enlarge editor screenshot">
-        <img src="assets/editor.png" width="2264" height="1706" alt="Pam Punk Studio editor with a seven-second gameplay highlight selected on the timeline" fetchpriority="high">
+      <a class="screen" href="assets/editor-layers.png" aria-label="Enlarge editor screenshot">
+        <img src="assets/editor-layers.png" width="1980" height="1278" alt="Layer editor with a sticker library, video preview and timed layers below the filmstrip" fetchpriority="high">
       </a>
       <figcaption>
         <div class="switch" role="group" aria-label="Application screenshots">
-          <a href="assets/editor.png" aria-current="true" data-alt="Pam Punk Studio editor with a seven-second gameplay highlight selected on the timeline">
+          <a href="assets/editor-layers.png" aria-current="true" data-alt="Layer editor with a sticker library, video preview and timed layers below the filmstrip">
             <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 3H3v14h3m8-14h3v14h-3M10 2v16M6 8h8v5H6z"/></svg>Editor
           </a>
-          <a href="assets/gallery.png" data-alt="Pam Punk Studio gallery with six recordings from two different folders">
+          <a href="assets/gallery-dark.png" data-alt="Six rated recordings matching the duo or clutch tag in the dark gallery">
             <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"/></svg>Gallery
           </a>
         </div>
         <a class="theme-link" href="#themes">Themes <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v16m-6-6 6 6 6-6"/></svg></a>
-        <a class="expand" href="assets/editor.png" aria-label="Enlarge screenshot" title="Enlarge screenshot">
+        <a class="expand" href="assets/editor-layers.png" aria-label="Enlarge screenshot" title="Enlarge screenshot">
           <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
         </a>
       </figcaption>
@@ -39,18 +39,31 @@
   <section class="features" aria-label="Workflow">
     <a href="guide/index.html#gallery">
       <svg aria-hidden="true" viewBox="0 0 32 32"><path d="M3 8h10l3 3h13v16H3zM4 8V5h11l3 3h9"/><path d="m14 15 6 4-6 4z"/></svg>
-      <h2>One gallery</h2>
-      <p>Browse NVIDIA, OBS Studio and Xbox Game Bar recordings together. Rate and tag your favorites.</p>
+      <h2>One local gallery</h2>
+      <p>Preview, rate and tag NVIDIA, OBS Studio and Xbox Game Bar recordings in their original folders.</p>
     </a>
-    <a href="guide/index.html#trim">
+    <a href="guide/index.html#layers">
       <svg aria-hidden="true" viewBox="0 0 32 32"><path d="M9 4H5v24h4M23 4h4v24h-4M5 12h22V22H5M16 5v23M13 5h6l-3 3z"/></svg>
-      <h2>Frame by frame</h2>
-      <p>Set the start and end of your clip, then fine-tune the cut with the arrow keys.</p>
+      <h2>Frame-by-frame editing</h2>
+      <p>Trim, crop and group layers on a zoomable timeline. Reopen any recording to pick up where you left off.</p>
     </a>
     <a href="guide/index.html#export">
       <svg aria-hidden="true" viewBox="0 0 32 32"><path d="M17 3 6 18h9l-2 11 13-17h-9l3-9z"/></svg>
-      <h2>Local export</h2>
-      <p>Use your GPU for speed or your CPU for detail. Save each clip separately and keep the original intact.</p>
+      <h2>Discord clips under 20 MB</h2>
+      <p>Choose GPU or CPU encoding. Save a separate MP4 on your PC without signing in or uploading your recording.</p>
+    </a>
+  </section>
+  <section class="showcase-row" id="editor" aria-labelledby="editor-title">
+    <div>
+      <div class="eyebrow">Layer editor</div>
+      <h2 id="editor-title">Build an instant replay</h2>
+      <p>Pause on a close call. Open <strong>Add layer → Fun Presets</strong> and choose <strong>Instant Replay</strong> under <strong>Time</strong>. The clip repeats with a punch zoom, a sliding caption and a sound cue.</p>
+      <p>Each of the 34 presets gives you a group of layers. Change the words, move the zoom or swap the sound. Save your version to use on the next play.</p>
+      <p>For a custom edit, choose from 37 animated stickers, 19 effects and 40 sounds, or import your own images, GIFs, MP3s and WAVs.</p>
+      <a class="start" href="guide/index.html#layers">Edit your first replay <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10h16m-6-6 6 6-6 6"/></svg></a>
+    </div>
+    <a class="screen" href="assets/editor-replay.png" aria-label="Enlarge the light editor screenshot">
+      <img src="assets/editor-replay.png" width="1980" height="1278" loading="lazy" alt="The light editor with the Time presets and a Hunt: Showdown recording on the timeline">
     </a>
   </section>
   <section class="showcase-row" id="tags" aria-labelledby="tags-title">
@@ -81,8 +94,8 @@
   <section class="showcase-row" id="themes" aria-labelledby="themes-title">
     <div>
       <div class="eyebrow">App appearance</div>
-      <h2 id="themes-title">Light or dark?</h2>
-      <p>Keep <strong>System</strong> to follow Windows, or use the theme button in the title bar to choose <strong>Light</strong> or <strong>Dark</strong>. Pam Punk Studio remembers your choice.</p>
+      <h2 id="themes-title">Light and dark themes</h2>
+      <p>The gallery and editor follow Windows by default. Use the theme button in the title bar to cycle through <strong>System</strong>, <strong>Light</strong> and <strong>Dark</strong>. Pam Punk Studio remembers your choice.</p>
       <p hidden class="drag-hint">Drag across the gallery to compare both themes.</p>
     </div>
     <figure class="comparison">
@@ -111,8 +124,8 @@
     <div>
       <div class="eyebrow">Windows export</div>
       <h2 id="sharing-title">Share to TikTok</h2>
-      <p>Keep the full scene, crop a square or go vertical. Try the three formats here, then choose <strong>Export → TikTok</strong> in the Windows editor.</p>
-      <p>If your build offers <strong>Draft</strong>, you can finish the clip on your phone with a public or private profile.</p>
+      <p>Try a square or vertical crop on this widescreen recording. In the editor, click the selected crop again to move the frame, then choose <strong>Export → TikTok</strong>.</p>
+      <p>Choose <strong>Send as Draft</strong> and open the notification in your TikTok <strong>Inbox</strong>. Finish editing on your phone with a public or private account.</p>
       <p>While the Direct Post audit is pending, posting directly requires a private TikTok account and <strong>Only me</strong> visibility. TikTok limits direct posting through Pam Punk Studio to five distinct accounts in any 24-hour period.</p>
       <a class="start" href="tiktok/index.html">See how sharing works <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10h16m-6-6 6 6-6 6"/></svg></a>
     </div>

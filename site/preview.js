@@ -1,4 +1,4 @@
-const screenLink = document.querySelector('.screen');
+const screenLink = document.querySelector('.showcase .screen');
 const screenshot = screenLink.querySelector('img');
 const choices = document.querySelectorAll('.showcase .switch a');
 const expand = document.querySelector('.showcase .expand');
@@ -51,11 +51,11 @@ document.querySelector('.drag-hint').hidden = false;
 enlargeComparison.hidden = !dialog.showModal;
 
 if (dialog.showModal) {
-  for (const link of [expand, screenLink]) {
+  for (const link of [expand, ...document.querySelectorAll('.screen')]) {
     link.addEventListener('click', (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      dialog.append(screenshot.cloneNode());
+      dialog.append((link.querySelector('img') ?? screenshot).cloneNode());
       dialog.showModal();
     });
   }
