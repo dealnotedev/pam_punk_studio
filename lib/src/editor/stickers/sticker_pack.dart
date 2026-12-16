@@ -10,6 +10,7 @@ part 'reaction_art.dart';
 part 'cat_art.dart';
 part 'mood_art.dart';
 part 'streamer_art.dart';
+part 'rain_cat_art.dart';
 
 /// IDs are stored with the project. All artwork is drawn in local coordinates.
 final List<StickerSource> stickerPack = const [
@@ -68,6 +69,14 @@ final List<StickerSource> stickerPack = const [
     collection: StickerCollection.specials,
     frameCount: 2,
     period: Duration(milliseconds: 160),
+  ),
+  _Sticker(
+    'raincat',
+    'Rain Cat',
+    _rainCat,
+    collection: StickerCollection.specials,
+    frameCount: 24,
+    period: Duration(seconds: 2),
   ),
 ];
 
