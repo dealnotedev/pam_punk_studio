@@ -10,6 +10,9 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 
+const _overlayInset = 12.0;
+const _controlsPadding = 9.0;
+
 /// Playback controls for a completed local export.
 class ExportPreview extends StatelessWidget {
   const ExportPreview({
@@ -41,10 +44,12 @@ class ExportPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, box) {
-        final height = math.min(
-          box.maxWidth / aspectRatio,
-          MediaQuery.sizeOf(context).height * .55,
+        final frameRatio = math.max(1.0, aspectRatio);
+        final width = math.min(
+          box.maxWidth,
+          MediaQuery.sizeOf(context).height * .55 * frameRatio,
         );
+        final height = width / frameRatio;
         final frame = ClipPath(
           clipper: const ShapeBorderClipper(
             shape: BeveledRectangleBorder(
@@ -61,7 +66,7 @@ class ExportPreview extends StatelessWidget {
             child: ColoredBox(
               color: Themes.dark.surfacePrimary,
               child: SizedBox(
-                width: double.infinity,
+                width: width,
                 height: height,
                 child: Center(
                   child: AspectRatio(aspectRatio: aspectRatio, child: video),
@@ -70,18 +75,22 @@ class ExportPreview extends StatelessWidget {
             ),
           ),
         );
-        final overlay =
-            aspectRatio >= 1 && box.maxWidth >= 416 && height >= 144;
-        final available = box.maxWidth - (overlay ? 24 : 0) - 16;
+        final overlay = width >= 416 && height >= 144;
+        final barWidth = overlay ? width - 2 * _overlayInset : box.maxWidth;
+        final available = barWidth - 2 * _controlsPadding;
         final compact =
             available < 420 || MediaQuery.textScalerOf(context).scale(12) > 16;
-        // Changing rows replaces the sliders and ends any active gesture.
-        return _PreviewLayout(
-          key: ValueKey((overlay, compact)),
-          preview: this,
-          frame: frame,
-          overlay: overlay,
-          compact: compact,
+        return Center(
+          heightFactor: 1,
+          widthFactor: 1,
+          child: _PreviewLayout(
+            // Changing rows replaces the sliders and ends any active gesture.
+            key: ValueKey((overlay, compact)),
+            preview: this,
+            frame: frame,
+            overlay: overlay,
+            compact: compact,
+          ),
         );
       },
     );
@@ -135,9 +144,9 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
         children: [
           widget.frame,
           Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
+            left: _overlayInset,
+            right: _overlayInset,
+            bottom: _overlayInset,
             child: Focus(
               canRequestFocus: false,
               onFocusChange: (focused) => setState(() => _focused = focused),
@@ -223,7 +232,7 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
     );
 
     return Container(
-      padding: const EdgeInsets.all(9),
+      padding: const EdgeInsets.all(_controlsPadding),
       decoration: ShapeDecoration(
         color: theme.surfacePrimary.withValues(alpha: .93),
         shape: const BeveledRectangleBorder(

@@ -10,11 +10,64 @@ import 'package:pam_punk_studio/src/export/export_preview.dart';
 import 'punk_glyph_finder.dart';
 
 const _video = ValueKey('exported video');
+final _frame = find.ancestor(
+  of: find.byKey(_video),
+  matching: find.byType(ClipPath),
+);
 final _seek = find.byWidgetPredicate(
   (widget) => widget is Slider && widget.label == 'Preview position',
 );
 
 void main() {
+  testWidgets(
+    'Portrait video keeps the same frame and controls as square video',
+    (tester) async {
+      tester.view.physicalSize =
+          const Size(800, 988) * tester.view.devicePixelRatio;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(_preview(aspectRatio: 1));
+      final square = tester.getRect(_frame);
+      expect(tester.getRect(find.byKey(_video)), square);
+      expect(square.width, square.height);
+      expect(square.center, tester.getCenter(find.byType(ExportPreview)));
+      final overlay = find.ancestor(
+        of: _seek,
+        matching: find.byType(AnimatedOpacity),
+      );
+      final controls = tester.getRect(overlay);
+      final track = tester.getRect(_seek);
+      expect(controls.left, closeTo(square.left + 12, 0.01));
+      expect(controls.right, closeTo(square.right - 12, 0.01));
+
+      await tester.pumpWidget(_preview(aspectRatio: 9 / 16));
+      expect(tester.getRect(_frame), square);
+      expect(tester.getRect(overlay), controls);
+      expect(tester.getRect(_seek), track);
+      final portrait = tester.getRect(find.byKey(_video));
+      expect(portrait.center, square.center);
+      expect(portrait.height, square.height);
+      expect(portrait.width, closeTo(square.width * 9 / 16, 0.01));
+    },
+  );
+
+  testWidgets('Controls adapt to the fitted width in a short window', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_preview(aspectRatio: 4 / 3));
+    final video = tester.getRect(find.byKey(_video));
+    expect(tester.getRect(_frame), video);
+    expect(video.width / video.height, closeTo(4 / 3, 0.001));
+    expect(tester.getRect(_seek).bottom, lessThan(video.bottom));
+    expect(find.text('00:11 / 00:31'), findsOneWidget);
+
+    await tester.pumpWidget(_preview(aspectRatio: 1));
+    expect(
+      tester.getRect(_seek).top,
+      greaterThan(tester.getRect(_frame).bottom),
+    );
+  });
+
   testWidgets(
     'Playback controls sit inside the frame and leave its center clear',
     (tester) async {
@@ -135,8 +188,12 @@ void main() {
         duration: const Duration(hours: 1, minutes: 30),
       ),
     );
-    final frame = tester.getRect(find.byKey(_video));
+    final frame = tester.getRect(_frame);
+    final video = tester.getRect(find.byKey(_video));
     final track = tester.getRect(_seek);
+    expect(frame.size, const Size.square(280));
+    expect(video.center, frame.center);
+    expect(video.width / video.height, closeTo(9 / 16, 0.001));
     expect(track.top, greaterThanOrEqualTo(frame.bottom));
     expect(track.width, greaterThan(160));
     expect(find.text('01:00:11 / 01:30:00'), findsOneWidget);
