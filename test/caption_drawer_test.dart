@@ -589,18 +589,17 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(studio.first.label), findsNothing);
-      await tap(
-        tester,
-        find.descendant(
-          of: facepalm,
-          matching: find.byTooltip('Add to favorites'),
-        ),
-      );
+      expect(find.byTooltip('Add to favorites'), findsNothing);
+      await tap(tester, find.bySemanticsLabel('Add to favorites · Facepalm'));
       expect(library.favorites, ['facepalm']);
       expect(controller.layers, isEmpty);
       await tap(tester, find.bySemanticsLabel('Favorites'));
       expect(facepalm, findsOneWidget);
-      await tap(tester, find.byTooltip('Remove from favorites'));
+      expect(find.byTooltip('Remove from favorites'), findsNothing);
+      await tap(
+        tester,
+        find.bySemanticsLabel('Remove from favorites · Facepalm'),
+      );
       expect(library.favorites, isEmpty);
       expect(find.textContaining('Use the star'), findsOneWidget);
       await tap(tester, find.bySemanticsLabel('Specials'));

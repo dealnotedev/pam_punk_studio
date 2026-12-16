@@ -410,12 +410,11 @@ class _StickerTileState extends State<_StickerTile>
             top: 0,
             right: 0,
             child: Semantics(
-              label: widget.label,
+              label: '$star · ${widget.label}',
               selected: widget.favorite,
               child: RippleIcon(
                 size: 14,
                 padding: 5,
-                tooltip: star,
                 onTap: widget.onFavorite,
                 iconWidget: PunkIcon(
                   widget.favorite
