@@ -157,16 +157,20 @@ class ExportDrawer extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  context.l10n.exportTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: constraints.maxWidth < 330 ? 15 : 20,
-                    fontWeight: FontWeight.w800,
-                    color: theme.textColorPrimary,
+              child: Focus(
+                autofocus: true,
+                skipTraversal: true,
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    context.l10n.exportTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: constraints.maxWidth < 330 ? 15 : 20,
+                      fontWeight: FontWeight.w800,
+                      color: theme.textColorPrimary,
+                    ),
                   ),
                 ),
               ),

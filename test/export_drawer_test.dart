@@ -1,5 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerScrollEvent;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +34,7 @@ void main() {
     Size size, {
     bool configured = true,
     bool locked = false,
+    bool light = false,
     double scale = 1,
     Duration? outputDuration,
     int outsideCount = 0,
@@ -48,7 +52,7 @@ void main() {
     var speed = ExportSpeed.quality;
     await tester.pumpWidget(
       MaterialApp(
-        theme: Themes.dark,
+        theme: light ? Themes.light : Themes.dark,
         localizationsDelegates: const [
           AppLocalizations.delegate,
           ...GlobalMaterialLocalizations.delegates,
@@ -509,6 +513,42 @@ void main() {
     expect(size.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Discord matches the speed toggle fill before and after selecting TikTok',
+    (tester) async {
+      await load(tester, const Size(1280, 760), light: true);
+      await tester.tap(
+        find.byType(ExportButton),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+
+      ui.Image fill(String label) {
+        final option = find.widgetWithText(InkWell, label);
+        final boundary = tester
+            .element(option)
+            .findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
+        final layer = boundary.debugLayer! as OffsetLayer;
+        // Sample the padding, clear of the border, icon and text.
+        final point = tester.getTopLeft(option) + const Offset(8, 4);
+        final region = boundary.globalToLocal(point) & const Size(3, 3);
+        final image = layer.toImageSync(region);
+        addTearDown(image.dispose);
+        return image;
+      }
+
+      const discord = 'Discord · 20 MB';
+      await expectLater(fill(discord), matchesReferenceImage(fill('Quality')));
+      await tester.tap(find.text('TikTok'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await expectLater(fill(discord), matchesReferenceImage(fill('Fast')));
+      await closeDrawer(tester);
+      await openDrawer(tester);
+      await expectLater(fill(discord), matchesReferenceImage(fill('Fast')));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets('profile changes share the speed and retain the trim', (
     tester,

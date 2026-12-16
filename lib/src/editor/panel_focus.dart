@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Enter a newly opened panel without displacing an autofocused text field.
+/// Enter a newly opened panel while respecting its preferred initial focus.
 /// Keep Tab traversal connected to the rest of the editor.
 class PanelFocus extends StatefulWidget {
   const PanelFocus({super.key, required this.child, this.open = true});
@@ -44,7 +44,13 @@ class _PanelFocusState extends State<PanelFocus> {
           ModalRoute.isCurrentOf(context) == false) {
         return;
       }
-      (_scope.traversalDescendants.firstOrNull ?? _scope).requestFocus();
+      final first = _scope.traversalDescendants.firstOrNull;
+      if (first == null || _scope.focusedChild != null) {
+        _scope.requestFocus();
+      } else {
+        // Let any autofocus queued by the panel take priority.
+        _scope.autofocus(first);
+      }
     });
   }
 
