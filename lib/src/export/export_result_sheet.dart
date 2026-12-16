@@ -10,11 +10,8 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
-import '../app/ui/preview_seek_bar.dart';
-import '../app/ui/preview_volume_control.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
-import '../app/ui/timecode.dart';
 import '../editor/source_player.dart';
 import '../media/video_engine.dart'
     show EncodeStage, VideoFailure, VideoEncodingFailure;
@@ -22,6 +19,7 @@ import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
 import 'export_plan_summary.dart';
+import 'export_preview.dart';
 import 'export_session.dart';
 
 typedef PostBuilder = Widget Function(File output, VoidCallback close);
@@ -156,16 +154,9 @@ class _ExportSheetState extends State<_ExportSheet> {
     if (post != null) {
       media = post;
     } else if (output != null) {
-      final aspectRatio = _plan.width / _plan.height;
-      media = Center(
-        key: const ValueKey('preview'),
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).height * 0.55 * aspectRatio,
-          ),
-          child: _ExportPreview(output: output, aspectRatio: aspectRatio),
-        ),
+      media = _ExportPlayer(
+        output: output,
+        aspectRatio: _plan.width / _plan.height,
       );
     } else if (error != null) {
       final message = switch (error) {
@@ -472,36 +463,49 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 }
 
-class _ExportPreview extends StatefulWidget {
-  const _ExportPreview({required this.output, required this.aspectRatio});
+class _ExportPlayer extends StatefulWidget {
+  const _ExportPlayer({required this.output, required this.aspectRatio});
 
   final File output;
   final double aspectRatio;
 
   @override
-  State<_ExportPreview> createState() => _ExportPreviewState();
+  State<_ExportPlayer> createState() => _ExportPlayerState();
 }
 
-class _ExportPreviewState extends State<_ExportPreview> {
-  static const _overlay = Color(0xDC15132D);
-  static const _foreground = Color(0xFFF5F4FF);
-
+class _ExportPlayerState extends State<_ExportPlayer> {
+  final _focus = FocusNode(skipTraversal: true);
   final _player = SourcePlayer(refineOnPause: false)
     ..configure(longEdge: 1280, cacheBytes: 64 << 20);
-  late final StreamSubscription<String> _playerErrors;
+  late final _video = _player.buildVideo();
+  late final List<StreamSubscription<Object>> _updates;
   double _lastAudibleVolume = 100;
   bool _previewFailed = false;
 
   @override
   void initState() {
     super.initState();
-    _playerErrors = _player.errors.listen((_) => _previewUnavailable());
+    _updates = [
+      _player.errors.listen((_) => _previewUnavailable()),
+      for (final stream in <Stream<Object>>[
+        _player.playback,
+        _player.positions,
+        _player.durations,
+        _player.volumes,
+      ])
+        stream.listen((_) => setState(() {})),
+    ];
+    // Transfer Space from the progress dialog to the completed preview.
+    _focus.requestFocus();
     unawaited(_openPreview());
   }
 
   @override
   void dispose() {
-    unawaited(_playerErrors.cancel());
+    _focus.dispose();
+    for (final update in _updates) {
+      unawaited(update.cancel());
+    }
     unawaited(_player.dispose());
     super.dispose();
   }
@@ -538,173 +542,44 @@ class _ExportPreviewState extends State<_ExportPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    if (_previewFailed) {
-      return AspectRatio(
-        aspectRatio: widget.aspectRatio,
-        child: Center(child: Text(l10n.exportPreviewUnavailable)),
-      );
-    }
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): _player.toggle,
+        if (!_previewFailed)
+          const SingleActivator(LogicalKeyboardKey.space): _player.toggle,
       },
-      child: Focus(
-        autofocus: true,
-        child: StreamBuilder<Duration>(
-          stream: _player.durations,
-          initialData: _player.duration,
-          builder: (context, durationSnapshot) => StreamBuilder<Duration>(
-            stream: _player.positions,
-            initialData: _player.position,
-            builder: (context, positionSnapshot) {
-              final duration = durationSnapshot.data ?? Duration.zero;
-              final position = positionSnapshot.data ?? Duration.zero;
-              return Stack(
-                children: [
-                  // Let the seek target straddle the bottom edge of the video.
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      bottom: PreviewSeekBar.hitHeight / 2,
-                    ),
-                    child: _video(context, position, duration),
-                  ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: PreviewSeekBar.hitHeight,
-                    child: PreviewSeekBar(
-                      position: position,
-                      duration: duration,
-                      label: l10n.highlightsPreviewPosition,
-                      onSeek: (position) => unawaited(_player.seek(position)),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
+      child: Focus(focusNode: _focus, child: _preview(context)),
     );
   }
 
-  Widget _video(BuildContext context, Duration position, Duration duration) {
-    final l10n = context.l10n;
-    return AspectRatio(
-      aspectRatio: widget.aspectRatio,
-      child: ClipPath(
-        clipper: const ShapeBorderClipper(
-          shape: BeveledRectangleBorder(
-            borderRadius: BorderRadius.only(
-              topRight: Radius.circular(8),
-              bottomLeft: Radius.circular(12),
-            ),
+  Widget _preview(BuildContext context) {
+    if (_previewFailed) {
+      return Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth:
+                MediaQuery.sizeOf(context).height * .55 * widget.aspectRatio,
+          ),
+          child: AspectRatio(
+            aspectRatio: widget.aspectRatio,
+            child: Center(child: Text(context.l10n.exportPreviewUnavailable)),
           ),
         ),
-        child: Listener(
-          onPointerSignal: _onPointerSignal,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                excludeFromSemantics: true,
-                onTap: _player.toggle,
-                child: _player.buildVideo(),
-              ),
-              Center(
-                child: StreamBuilder<bool>(
-                  stream: _player.playback,
-                  initialData: _player.isPlaying,
-                  builder: (context, snapshot) {
-                    final playing = snapshot.data ?? false;
-                    return RippleIcon(
-                      size: 24,
-                      padding: 10,
-                      background: _overlay,
-                      borderRadius: BorderRadius.circular(12),
-                      hoverColor: _foreground.withValues(alpha: 0.16),
-                      onTap: _player.toggle,
-                      iconWidget: PunkIcon(
-                        playing ? PunkGlyph.pause : PunkGlyph.play,
-                        color: _foreground,
-                        size: 24,
-                        semanticLabel: playing
-                            ? l10n.pauseExportedVideo
-                            : l10n.playExportedVideo,
-                      ),
-                    );
-                  },
-                ),
-              ),
-              PositionedDirectional(
-                top: 8,
-                start: 8,
-                end: 8,
-                child: Align(
-                  alignment: AlignmentDirectional.topStart,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: StreamBuilder<double>(
-                      stream: _player.volumes,
-                      initialData: _player.volume,
-                      builder: (context, snapshot) => PreviewVolumeControl(
-                        value: (snapshot.data ?? _player.volume).clamp(
-                          0.0,
-                          100.0,
-                        ),
-                        onChanged: _setVolume,
-                        onToggleMute: _toggleMute,
-                        background: _overlay,
-                        foreground: _foreground,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              PositionedDirectional(
-                start: 10,
-                end: 10,
-                bottom: 10,
-                child: Align(
-                  alignment: AlignmentDirectional.bottomEnd,
-                  child: IgnorePointer(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: _overlay,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          child: Text(
-                            l10n.playbackPosition(
-                              timecode(position, showMilliseconds: false),
-                              timecode(duration, showMilliseconds: false),
-                            ),
-                            style: const TextStyle(
-                              color: _foreground,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              height: 1.2,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+      );
+    }
+    return Listener(
+      onPointerSignal: _onPointerSignal,
+      child: ExportPreview(
+        video: _video,
+        aspectRatio: widget.aspectRatio,
+        playing: _player.isPlaying,
+        position: _player.position,
+        duration: _player.duration,
+        volume: _player.volume,
+        onTogglePlayback: _player.toggle,
+        onSeek: _player.seek,
+        onVolumeChanged: _setVolume,
+        onToggleMute: _toggleMute,
       ),
     );
   }
