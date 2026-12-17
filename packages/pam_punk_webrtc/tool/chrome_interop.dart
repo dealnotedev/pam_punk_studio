@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:pam_punk_webrtc/pam_punk_webrtc.dart';
 
 import 'harness_ice.dart';
+import 'harness_sctp.dart';
 import 'transfer.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -175,16 +176,20 @@ final class _Session {
     } finally {
       await input.close();
     }
+    final sctp = describeSctp(_peer);
     final received = await _result.future;
     if (received['bytes'] != sent.bytes ||
         received['chunks'] != sent.chunks ||
         received['sha256'] != sent.sha256) {
       throw StateError('Browser report does not match the DataChannel receipt');
     }
+    final ice = describeIce(_peer);
+    await _peer.shutdown();
     return {
       'sender': 'dart',
       'receiver': 'chrome',
-      'ice': describeIce(_peer),
+      'ice': ice,
+      'sctp': sctp,
       'bytes': sent.bytes,
       'chunks': sent.chunks,
       'sha256': sent.sha256,

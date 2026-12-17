@@ -50,23 +50,29 @@ Future<void> sendGreeting(
 
 Import [dtls.dart](lib/dtls.dart) to run a DTLS 1.2 client or server over an existing datagram transport, dial a UDP peer or accept several connections on one port. [DTLS compatibility](DTLS_PARITY.md) covers certificate and PSK authentication, supported cipher suites, the Pion test matrix, session resumption and remaining differences. WebRTC and secure TURN use the same engine.
 
+## SCTP as a standalone transport
+
+Import [sctp.dart](lib/sctp.dart) to create an association, open or accept streams, select ordered or unordered delivery, set retransmission or lifetime limits, and await graceful shutdown. See [SCTP compatibility](SCTP_PARITY.md) for the public API, wire modes, flow control, the direct Pion harness and known differences.
+
 ## Windows interoperability results
 
 Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. All twelve runs sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
 
 | Route | Dart → Pion | Dart → Chrome |
 | --- | ---: | ---: |
-| UDP loopback | 286 ms | 1,307 ms |
-| UDP private IPv4 interface on this PC | 285 ms | 1,306 ms |
-| Direct ICE-TCP | 1,088 ms | 1,291 ms |
-| Pion TURN over UDP | 2,117 ms | 1,304 ms |
-| Pion TURN over TCP | 2,119 ms | 1,373 ms |
-| Pion TURN over TLS | 2,124 ms | Not tested |
-| Pion TURN over DTLS | 2,135 ms | Not tested |
+| UDP loopback | 293 ms | 1,559 ms |
+| UDP private IPv4 interface on this PC | 490 ms | 1,591 ms |
+| Direct ICE-TCP | 1,100 ms | 1,619 ms |
+| Pion TURN over UDP | 2,320 ms | 1,626 ms |
+| Pion TURN over TCP | 2,332 ms | 1,545 ms |
+| Pion TURN over TLS | 2,126 ms | Not tested |
+| Pion TURN over DTLS | 2,137 ms | Not tested |
 
 The direct TCP runs used an active Dart candidate against Pion and a passive Dart candidate against Chrome. The harness ran Pion TURN on loopback. Dart used a relay and Pion used a host candidate. In the Chrome relay runs both peers used a relay. The Dart tool trusts a temporary CA for TLS or pins the temporary DTLS server certificate for one run.
 
-These single runs include setup, transfer and verification. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 2,741 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
+Pion negotiated I-DATA with I-FORWARD-TSN on all seven paths. Chrome negotiated DATA with FORWARD-TSN on all five. File messages used reliable ordered delivery in both modes. The harness verified the application receipt and completed SCTP shutdown before reporting success.
+
+These single runs include setup, transfer, verification and shutdown. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 2,293 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
 
 ## Live Dart to Chrome transfer
 
@@ -139,7 +145,8 @@ Both tools default to loopback. Append `--interface auto` for a private IPv4 add
 
 - [DataPeer and DataChannel](lib/src/peer.dart) cover one offer and answer, ICE over UDP or TCP, a DTLS 1.2 server and SCTP port 5000. Subscribe to `messages` once, await each send and close in a `finally` block. The high-level peer is single-use. The old `LoopbackDataPeer` is available for ICE-lite regression tests.
 - The negotiated ordered channel has a 16 KiB message limit, reduced if the remote advertises less. The default full ICE connection deadline is 30 seconds after gathering. A stalled reader with more than 64 messages pending ends the session.
-- ICE uses one component. WebRTC renegotiation, full SCTP congestion control, graceful SCTP shutdown and independent security review remain open. See the [port inventory](PORTING.md) before deploying.
+- The WebRTC peer uses the standalone SCTP engine with a 1,152-byte packet budget and up to 64 DATA fragments in flight. This reserves space for control and retransmission in the 128-frame ICE-TCP and TURN write queues. Inspect `sctpMetadata` and `sctpStats` for negotiated extensions, acknowledgements and loss recovery. After the application receipt, `await peer.shutdown()` drains SCTP and closes the transports. Use `close()` for immediate cancellation.
+- ICE uses one component. WebRTC renegotiation and independent security review remain open. See the [port inventory](PORTING.md) before deploying.
 
 ## Message codec and references
 

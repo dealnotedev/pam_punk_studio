@@ -14,6 +14,8 @@ A user exports a clip, scans a QR code with a phone and receives the finished MP
 
 The [standalone DTLS 1.2 port](../packages/pam_punk_webrtc/DTLS_PARITY.md) now drives WebRTC and TURN over DTLS. Its interop matrix exercises the Dart client and server against Pion v3.1.16 across 18 cipher suites, ten signature schemes and eight SRTP negotiation profiles. The production WebRTC integration keeps the passive role and SDP fingerprint checks. Phone testing and independent cryptographic review remain open.
 
+The [standalone SCTP port](../packages/pam_punk_webrtc/SCTP_PARITY.md) drives the negotiated WebRTC channel. Direct tests with Pion v1.12.3 exercise both opening roles, multiple streams, partial reliability, reset, restart, slow readers and injected packet loss. The WebRTC harness records the negotiated DATA format and finishes SCTP shutdown after checking the application receipt.
+
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
 ## 1. First usable flow

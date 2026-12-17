@@ -11,6 +11,8 @@ import 'ice/loopback_ice.dart';
 import 'ice/peer_ice.dart';
 import 'peer.dart';
 import 'sctp/association.dart';
+import 'sctp/packet.dart' show sctpMtu;
+import 'sctp/send_window.dart' show SctpSenderOptions;
 
 /// Full ICE answerer. The offerer normally controls nomination.
 final class WebRtcPeer extends _BasePeer {
@@ -29,6 +31,23 @@ final class WebRtcPeer extends _BasePeer {
 
   IceConnectionState get iceConnectionState => _ice.agent.state;
   Stream<IceConnectionState> get iceConnectionStates => _ice.agent.states;
+  SctpStats? get sctpStats => _sctp?.stats;
+  SctpMetadata? get sctpMetadata => _sctp?.metadata;
+
+  /// Drain admitted messages and exchange SCTP shutdown controls before
+  /// disposing DTLS and ICE. [close] remains available for local cancellation.
+  Future<void> shutdown({Duration timeout = const Duration(seconds: 5)}) async {
+    if (timeout <= Duration.zero) throw ArgumentError.value(timeout, 'timeout');
+    try {
+      final association = _sctp;
+      if (association != null && _ready.isCompleted && _closing == null) {
+        await association.shutdown(timeout: timeout);
+      }
+    } finally {
+      await close();
+    }
+  }
+
   IceCandidatePair? get selectedPair => _ice.agent.selectedPair;
   IceRole get iceRole => _ice.agent.role;
   Stream<IceCandidatePair> get selectedPairs => _ice.agent.selectedPairs;
@@ -82,12 +101,25 @@ abstract base class _BasePeer implements DataPeer {
       final sdp = await _ice.answer(offer, fingerprint: identity.fingerprint);
       if (_closing != null) throw StateError('Peer closed during negotiation');
       final sctp = _sctp = SctpAssociation(
+        config: SctpConfig(
+          mtu: sctpMtu,
+          maxMessageSize: SctpAssociation.maxMessageSize,
+          inboundStreams: negotiatedChannelId + 1,
+          outboundStreams: negotiatedChannelId + 1,
+          enableZeroChecksum: true,
+          // The TCP and TURN writers have room for 128 framed datagrams.
+          // Leave headroom for control traffic and retransmitted packets.
+          sender: const SctpSenderOptions(maxBufferedChunks: 64),
+        ),
         transmit: (data) => _dtls!.send(data),
         onConnected: () {
           _deadline?.cancel();
           _ready.complete(_channel!);
         },
         onMessage: (payload) => _channel!.receive(payload),
+        onClosed: () => scheduleMicrotask(() {
+          if (_closing == null) unawaited(close());
+        }),
         onError: _fail,
         streamId: negotiatedChannelId,
       );

@@ -16,7 +16,8 @@ import (
 )
 
 // The child process receives no file name, content or expected hash on stdin.
-// Wait for the parent to acknowledge the receipt before closing the channel.
+// The sender finishes SCTP shutdown after receiving the verified receipt.
+// Wait for confirmation over the independent control pipe.
 func runReceiver(parent context.Context, in io.Reader, out io.Writer, address net.IP, tcp bool) (result, error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
@@ -46,7 +47,10 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 		return result{}, err
 	}
 
-	readSignal := signalReader(ctx, in)
+	// DataChannel closure still interrupts waitOpen and receiveFile. Once the
+	// receipt is sent, the sender may finish SCTP before writing "done".
+	// The parent deadline continues to bound both signaling reads.
+	readSignal := signalReader(parent, in)
 	var answer webrtc.SessionDescription
 	if err := readSignal(&answer); err != nil {
 		return result{}, err

@@ -20,6 +20,8 @@ func main() {
 	receiver := flag.Bool("receiver", false, "receive from an external sender using JSON lines for signaling")
 	var dtlsMode dtlsEchoOptions
 	dtlsMode.register(flag.CommandLine)
+	var sctpMode sctpEchoOptions
+	sctpMode.register(flag.CommandLine)
 	iceMode := flag.String("ice", "", "standalone ICE echo: tcp-passive, tcp-active, udp-controlling, udp-controlled, udp-lite, udp-mdns, udp-auto or udp-renominate")
 	tcp := flag.Bool("tcp", false, "use passive ICE-TCP for -receiver")
 	stunServer := flag.Bool("stun", false, "serve Pion STUN Binding over UDP and, on loopback, TCP, TLS and DTLS")
@@ -38,12 +40,17 @@ func main() {
 		os.Exit(2)
 	}
 	flag.Visit(func(f *flag.Flag) {
-		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice" || f.Name == "dtls") && f.Value.String() == "" {
+		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice" || f.Name == "dtls" || f.Name == "sctp") && f.Value.String() == "" {
 			fmt.Fprintf(os.Stderr, "-%s requires a nonempty value.\n", f.Name)
 			os.Exit(2)
 		}
 		switch f.Name {
 		case "timeout", "stun", "stun-chain":
+		case "interleaving", "zero-checksum", "unordered", "sctp-mtu", "snap":
+			if sctpMode.role == "" {
+				fmt.Fprintf(os.Stderr, "-%s requires -sctp.\n", f.Name)
+				os.Exit(2)
+			}
 		case "suite", "signature", "peer-signature", "srtp", "curve", "cert", "alpn", "mtu", "cid", "resume", "no-cookie", "no-ems":
 			if dtlsMode.role == "" {
 				fmt.Fprintf(os.Stderr, "-%s requires -dtls.\n", f.Name)
@@ -68,7 +75,7 @@ func main() {
 		}
 	})
 	if modes > 1 || flag.NArg() != 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -dtls, -stun, -stun-chain or -turn and a positive timeout.")
+		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -dtls, -sctp, -stun, -stun-chain or -turn and a positive timeout.")
 		os.Exit(2)
 	}
 	ip, err := localIPv4(*address)
@@ -79,6 +86,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	var report result
 	switch {
+	case sctpMode.role != "":
+		err = runSCTP(ctx, os.Stdin, os.Stdout, sctpMode)
 	case dtlsMode.role != "":
 		err = runDTLS(ctx, os.Stdin, os.Stdout, dtlsMode)
 	case *iceMode != "":
@@ -93,7 +102,7 @@ func main() {
 		report, err = run(ctx, *size, *path, *output)
 	}
 	cancel()
-	if err == nil && !stunMode && !*turnServer && *iceMode == "" && dtlsMode.role == "" {
+	if err == nil && !stunMode && !*turnServer && *iceMode == "" && dtlsMode.role == "" && sctpMode.role == "" {
 		err = json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if err != nil {

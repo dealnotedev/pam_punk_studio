@@ -32,6 +32,10 @@ void main() {
       configuration: config,
     );
     expect((report['pair'] as Map)['protocol'], 'tcp');
+    final sctp = report['sctp'] as Map;
+    expect(sctp['data'], anyOf('DATA', 'I-DATA'));
+    expect(sctp['sacksReceived'], greaterThan(0));
+    expect(sctp['packetsReceived'], greaterThan(0));
     expect(report['width'], 720);
     expect(
       report['sha256'],

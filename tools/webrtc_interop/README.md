@@ -30,6 +30,7 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 | `-receiver [-interface IPv4] [-tcp]` | Run just the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. |
 | `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. The optional mDNS case uses one private interface. |
 | `-dtls server` or `-dtls client` | Exchange one binary datagram with [pion/dtls v3.1.16](https://github.com/pion/dtls/tree/v3.1.16) on loopback, optionally followed by a resumed association. |
+| `-sctp server` or `-sctp client` | Exchange messages on multiple streams with [pion/sctp v1.12.3](https://github.com/pion/sctp/tree/v1.12.3) on loopback. |
 | `-stun [-interface IPv4]` | Start a Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7) over UDP and, on loopback, TCP, TLS and DTLS. |
 | `-stun-chain` | Run the loopback STUN responder with a fragmented, two-certificate DTLS handshake. Also accepts `-stun -stun-chain`. |
 | `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP, TLS and DTLS listeners on 127.0.0.1. |
@@ -38,7 +39,7 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 
 A successful transfer ends with one JSON object with `bytes`, `chunks` and `sha256`. A validation error, transfer timeout or mismatched receipt produces a nonzero exit. File and synthetic inputs must be between 1 byte and 48 MiB inclusive. Normal transfers use 16 KiB chunks and wait for progress after at most 1 MiB. The sender and receiver independently calculate SHA-256.
 
-In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line to stdout and reads a JSON answer line from stdin. Each contains `type` and `sdp`. The peers exchange `begin`, `ready`, binary chunks, `progress`, `end` and `received` exclusively on the DataChannel. After validating the receipt the sender writes `{"type":"done"}` to stdin so the receiver can print its report and close safely. Diagnostics go to stderr.
+In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line to stdout and reads a JSON answer line from stdin. Each contains `type` and `sdp`. The peers exchange `begin`, `ready`, binary chunks, `progress`, `end` and `received` exclusively on the DataChannel. After validating the receipt the Dart sender completes SCTP shutdown and writes `{"type":"done"}` to stdin. The receiver waits for that final confirmation under the process deadline even if the channel has closed. Diagnostics go to stderr.
 
 The receiver report includes an `ice` object with `role`, `protocol`, `localType`, `remoteType` and `loopback` from Pion’s perspective.
 
@@ -86,6 +87,40 @@ For each round, exchange newline-delimited JSON objects and complete the followi
 3. Complete DTLS, send one nonempty binary application datagram and check its echo. Read the stdout report containing `round`, `bytes`, numeric `suite`, `alpn`, `exporter`, `resumed` and `cid`. Compare `exporter` to 32 base64-encoded bytes derived with label `EXTRACTOR-dtls` and empty context. The `cid` field reports reception of a CID record. When negotiated, `srtp` is the numeric selected profile and `mki` is the remote MKI in base64 (`AQIDBA==` for a match). With `-peer-signature`, `peerSignature` is the numeric client scheme.
 4. Write `{"type":"done"}` to stdin. With `-resume`, complete round two and require `resumed` to be true and the exporter to change. The timeout covers both rounds.
 
+## Standalone SCTP
+
+The [SCTP helper](sctp_echo.go) runs the pinned Pion association over raw UDP on 127.0.0.1, with one SCTP packet per datagram. The adapter accepts only the signaled peer's UDP port. This test path omits ICE and DTLS and provides no encryption or authentication. Use it only on a trusted test host.
+
+| Option | Behavior |
+| --- | --- |
+| `-interleaving` | Offer I-DATA and I-FORWARD-TSN. The helper defaults to classic DATA and FORWARD-TSN. |
+| `-zero-checksum` | Simulate a lower layer with integrity protection and advertise acceptance of a zero checksum. Each endpoint negotiates its sending direction independently. |
+| `-unordered` | Echo messages with unordered delivery. Echoes are reliable by default. |
+| `-sctp-mtu 1152` | Set Pion's packet MTU in bytes. The helper accepts 128–8192. |
+| `-snap` | Use out-of-band SCTP INIT tokens. Requires `-sctp client`. |
+
+1. Read `{"type":"ready","port":49152,"token":""}` from stdout. Reply on stdin with `{"port":49153}` using a distinct bound UDP port on loopback. With SNAP, exchange both INIT tokens as base64 strings in the `token` field.
+2. Establish SCTP with the indicated Pion role. Read the `connected` line with Pion's `interleaving`, `zeroSend`, `zeroReceive` and `partial` values. The last field is `forward-tsn`, `i-forward-tsn` or `none`.
+3. Send any number of binary messages over SCTP. Expect each echo on the same stream with the same payload protocol identifier (PPID) and bytes. The helper supports up to 64 simultaneous stream readers and messages of 1 byte to 1 MiB. It reciprocates remote stream resets.
+4. Finish with SCTP shutdown from either peer or the explicit abort command. Read the final `closed` line. The CLI timeout covers all commands and restarts.
+
+Send optional commands as individual JSON lines on stdin. The `send`, `reset` and `heartbeat` replies repeat the command type and applicable stream ID. They indicate submission to Pion. Check delivery separately on the wire.
+
+| Command | Effect |
+| --- | --- |
+| `{"type":"send","stream":29,"ppid":53,"data":"YWJj","unordered":true}` | Send the base64-decoded payload from Pion. Defaults to ordered, reliable delivery. For partial reliability set `reliability` to `rexmit` or `timed` and `value` to a retransmission count or lifetime in milliseconds. |
+| `{"type":"reset","stream":29}` | Initiate a stream reset. |
+| `{"type":"heartbeat"}` | Call Pion's `ActiveHeartbeat()`. |
+| `{"type":"restart","interleaving":false,"zeroChecksum":false}` | Close without SHUTDOWN and create a fresh Pion client on the same two UDP ports. Omit either setting to preserve it. Wait for another `connected` line. This mode excludes SNAP. |
+| `{"type":"shutdown"}` | Initiate graceful shutdown from Pion. |
+| `{"type":"abort","reason":"test"}` | Send a user-initiated ABORT and exit with `aborted: true` and `shutdown: false`. |
+
+To exercise ordered partial reliability, send two messages on an idle stream with `"reliability":"rexmit","value":0`. Add `"dropFirst":true` only to the first command. The adapter silently drops one outbound datagram carrying DATA or I-DATA for that stream. Verify delivery of only the second message and check the corresponding FORWARD-TSN counter. Keep the reliability policy unchanged on that stream while chunks are outstanding.
+
+The `closed` report counts queued echoes in `messages` and `bytes`, incoming stream resets in `resets`, association restarts in `restarts` and deliberate packet losses in `dropped`. It reports incoming `heartbeats`, `heartbeatAcks`, `forwardTsn` and `iForwardTsn` and outgoing `emptyHeartbeatsSent`, `heartbeatAcksSent`, `forwardTsnSent` and `iForwardTsnSent` across all associations. A successful graceful close requires all three shutdown chunks.
+
+In v1.12.3 Pion's `ActiveHeartbeat()` sends an empty HEARTBEAT chunk. The [Go tests](sctp_echo_test.go) additionally send a HEARTBEAT containing a Heartbeat Info parameter and check for Pion's ACK. The [pinned packet parser](https://github.com/pion/sctp/blob/v1.12.3/packet.go) does not dispatch incoming HEARTBEAT ACK chunks. The counters observe packets at the transport boundary.
+
 ## STUN and TURN helpers
 
 Each [helper](servers.go) requests ephemeral ports and writes one JSON line to stdout when ready. Keep stdin open for the duration of the test. Closing stdin or reaching `-timeout` stops the server without a transfer report.
@@ -107,7 +142,7 @@ For [DTLS 1.2](dtls.go), compare the SHA-256 digest of the leaf certificate in D
 
 ## Run the Dart tests
 
-From this directory, build the executable and set its absolute path to enable the [receiver tests](../../packages/pam_punk_webrtc/test/live_pion_test.dart) and [ICE server tests](../../packages/pam_punk_webrtc/test/live_ice_servers_test.dart).
+From this directory, build the executable and set its absolute path to enable the [receiver tests](../../packages/pam_punk_webrtc/test/live_pion_test.dart), [ICE server tests](../../packages/pam_punk_webrtc/test/live_ice_servers_test.dart) and [SCTP tests](../../packages/pam_punk_webrtc/test/live_pion_sctp_test.dart).
 
 ```powershell
 go build -trimpath -o build/webrtc-interop.exe .
@@ -115,6 +150,7 @@ $env:PION_INTEROP = (Resolve-Path build/webrtc-interop.exe).Path
 Set-Location ../../packages/pam_punk_webrtc
 dart pub get --enforce-lockfile
 dart test test/live_pion_test.dart test/live_pion_ice_test.dart test/live_ice_servers_test.dart
+dart test test/live_pion_sctp_test.dart
 dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --interface auto
 dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --relay
 ```

@@ -26,15 +26,20 @@ void main() {
       networkTypes: {IceNetworkType.tcp4},
       tcpType: IceTcpType.active,
     );
-    late Map<String, Object> selected;
+    late Map<String, Object> selected, sctp;
     final report = await runInterop(
       pion: pion,
       file: file,
       size: await file.length(),
       configuration: config,
       onSelected: (p) => selected = p,
+      onSctp: (profile) => sctp = profile,
     );
     expect(selected['protocol'], 'tcp');
+    expect(sctp['data'], 'I-DATA');
+    expect(sctp['partialReliability'], 'iForwardTsn');
+    expect(sctp['streamReset'], isTrue);
+    expect(sctp['sacksReceived'], greaterThan(0));
     expect(
       report.sha256,
       (await sha256.bind(file.openRead()).single).toString(),

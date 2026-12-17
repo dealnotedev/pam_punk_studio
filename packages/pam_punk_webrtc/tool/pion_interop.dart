@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:pam_punk_webrtc/pam_punk_webrtc.dart';
 
 import 'harness_ice.dart';
+import 'harness_sctp.dart';
 import 'transfer.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -36,13 +37,14 @@ Future<void> main(List<String> arguments) async {
         ? await file.length()
         : int.parse(args.last);
     final timer = Stopwatch()..start();
-    late Map<String, Object> ice;
+    late Map<String, Object> ice, sctp;
     Future<Report> run(WebRtcConfiguration config) => runInterop(
       pion: args.first,
       file: file,
       size: size,
       configuration: config,
       onSelected: (value) => ice = value,
+      onSctp: (value) => sctp = value,
     );
     final result = relay
         ? await withPionTurn(args.first, run, transport: transport)
@@ -59,6 +61,7 @@ Future<void> main(List<String> arguments) async {
         'sender': 'dart',
         'receiver': 'pion',
         'ice': ice,
+        'sctp': sctp,
         'bytes': result.bytes,
         'chunks': result.chunks,
         'sha256': result.sha256,
@@ -77,6 +80,7 @@ Future<Report> runInterop({
   File? file,
   WebRtcConfiguration? configuration,
   void Function(Map<String, Object>)? onSelected,
+  void Function(Map<String, Object>)? onSctp,
   String Function(String)? transformOffer,
 }) async {
   checkTransferSize(size);
@@ -130,15 +134,19 @@ Future<Report> runInterop({
     } finally {
       await input?.close();
     }
+    onSctp?.call(describeSctp(peer));
+    final pair = peer.selectedPair!;
+    final role = peer.iceRole.name;
+    await peer.shutdown();
     receiver.stdin.writeln(jsonEncode({'type': 'done'}));
     await receiver.stdin.close();
     final remote = await readSignal();
     final ice = remote['ice'] as Map<String, dynamic>;
     if (ice['loopback'] != address.isLoopback ||
         ice['protocol'] != (tcp ? 'tcp' : 'udp') ||
-        peer.selectedPair!.local.isTcp != tcp ||
-        ice['role'] == peer.iceRole.name ||
-        peer.selectedPair!.responsesReceived < 1 ||
+        pair.local.isTcp != tcp ||
+        ice['role'] == role ||
+        pair.responsesReceived < 1 ||
         remote['sha256'] != local.sha256 ||
         remote['chunks'] != local.chunks ||
         remote['bytes'] != local.bytes ||

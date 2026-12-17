@@ -1,240 +1,533 @@
-// Portions ported from pion/sctp.
+// Portions ported from pion/sctp v1.12.3.
 // SPDX-FileCopyrightText: 2026 The Pion community <https://pion.ly>
 // SPDX-License-Identifier: MIT
 
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../data_channel/message.dart';
 import 'packet.dart';
 import 'receive_window.dart';
 import 'send_window.dart';
 
-enum _State { idle, cookieWait, cookieEchoed, established, closed }
+part 'config.dart';
+part 'init.dart';
+part 'stream.dart';
+part 'reconfig.dart';
+part 'control.dart';
 
-/// One active SCTP association over an authenticated, connected DTLS session.
-/// The loopback profile uses port 5000 on both sides and one ordered stream.
-/// It negotiates no extensions and cannot restart or reset a stream.
+/// A single SCTP association. [transmit] receives complete datagrams, including
+/// the common header. Feed the peer's datagrams back via [receive].
+/// Use [openStream] and [acceptStream] for standalone SCTP or [onMessage] to
+/// consume the negotiated WebRTC stream directly.
 final class SctpAssociation {
   SctpAssociation({
     required this.transmit,
-    required this.onConnected,
-    required this.onMessage,
-    required this.onError,
-    required this.streamId,
-  }) {
+    this.onConnected,
+    this.onMessage,
+    this.onError,
+    this.onStream,
+    this.onRestart,
+    this.onClosed,
+    this.onPeerError,
+    this.onStreamReset,
+    this.streamId = 0,
+    SctpConfig? config,
+  }) : config =
+           config ??
+           (onMessage != null ? SctpConfig._channel(streamId) : SctpConfig()) {
     RangeError.checkValueInInterval(streamId, 0, 65534, 'streamId');
+    _connected.future.ignore();
+    _done.future.ignore();
+    _maxMessageSize = this.config.maxMessageSize;
   }
 
+  /// Local WebRTC DataChannel limit. Standalone associations have their own
+  /// configurable [messageLimit].
   static const maxMessageSize = sctpMessageLimit;
+  final SctpConfig config;
   final void Function(Uint8List) transmit;
-  final void Function() onConnected;
-  final void Function(SctpPayload) onMessage;
-  final void Function(Object) onError;
+  final void Function()? onConnected, onRestart, onClosed;
+  final void Function(SctpPayload)? onMessage;
+  final void Function(SctpStream)? onStream;
+  final void Function(int)? onStreamReset;
+  final void Function(Object)? onError;
+  final void Function(SctpError)? onPeerError;
   final int streamId;
 
-  final _random = Random.secure();
-  late final _tag = 1 + _random.nextInt(0xffffffff);
-  late final _firstTsn = _random.nextInt(1 << 32);
-  _State _state = _State.idle;
-  int _remoteTag = 0;
-  int? _remoteTsn;
-  Uint8List? _cookie;
-  Timer? _timer;
+  final _connected = Completer<void>(), _done = Completer<void>();
+  Future<void> get connected => _connected.future;
+  Future<void> get done => _done.future;
+  SctpState get state => _state;
+  bool get isEstablished => _state == SctpState.established;
+  bool get isClosed => _state == SctpState.closed;
+  SctpMetadata? get metadata => _metadata;
+  int get bufferedAmount => _sender?.bufferedAmount ?? 0;
+  int get messageLimit => _maxMessageSize;
+  int get mtu => config.mtu;
+  int get bytesSent => _bytesSent;
+  int get bytesReceived => _bytesReceived;
+  SctpStats get stats => _finalStats ?? SctpStats._(this);
+
+  void setMaxMessageSize(int bytes) {
+    RangeError.checkValueInInterval(bytes, 1, 0xffffffff, 'bytes');
+    _sender?.setMaxMessageSize(bytes);
+    _maxMessageSize = bytes;
+  }
+
+  SctpState _state = SctpState.idle;
+  SctpMetadata? _metadata;
+  SctpStats? _finalStats;
+  int _tag = _newTag(), _firstTsn = _random32();
+  late int _maxMessageSize;
+  _Init? _remote;
+  _Challenge? _challenge;
+  Hmac? _restartKey;
+  final _clock = Stopwatch()..start();
   SendWindow? _sender;
   ReceiveWindow? _receiver;
+  Timer? _control, _deadline, _ackTimer;
+  bool _receiving = false, _writing = false, _completedShutdown = false;
+  int _unacked = 0, _applicationBytes = 0;
+  final _deferred = Queue<Uint8List>();
+  final _streams = <int, SctpStream>{};
+  final _accepted = Queue<SctpStream>();
+  Completer<SctpStream>? _accept;
+  final _resets = <int, _Reset>{};
+  final _pendingResets = <int, _RemoteReset>{};
+  final _recentResets = <int, int>{};
+  late int _nextRsn;
+  late int _peerRsn;
+  final _probes = <int, _Probe>{};
+  int _packetsSent = 0,
+      _packetsReceived = 0,
+      _bytesSent = 0,
+      _bytesReceived = 0;
+  int _sacksSent = 0, _sacksReceived = 0, _dataChunksReceived = 0;
+  int _restarts = 0, _invalidPackets = 0, _controlRetries = 0, _ackTimeouts = 0;
 
-  void start() {
-    if (_state != _State.idle) throw StateError('SCTP already started');
-    _state = _State.cookieWait;
-    _handshake(_init());
+  /// Wire-format INIT chunk for an authenticated, out-of-band SNAP exchange.
+  /// Generate a new association for each token pair.
+  Uint8List get localInit {
+    if (_state != SctpState.idle) throw StateError('SCTP has already started');
+    return _Init.local(config, _tag, _firstTsn).chunk().encode();
   }
 
-  // Simultaneous open uses the same tag, first TSN and stream counts in
-  // both INIT and INIT ACK (RFC 9260 section 5.2.1).
-  Chunk _init([Uint8List? cookie]) {
-    final chunk = cookie == null
-        ? Chunk(Chunk.init, 16)
-        : Chunk(Chunk.initAck, 20 + cookie.length);
-    chunk.fields
-      ..setUint32(0, _tag)
-      ..setUint32(4, ReceiveWindow.capacity)
-      ..setUint16(8, streamId + 1)
-      ..setUint16(10, streamId + 1)
-      ..setUint32(12, _firstTsn);
-    if (cookie != null) {
-      chunk.fields
-        ..setUint16(16, 7)
-        ..setUint16(18, 4 + cookie.length);
-      chunk.bytes.setAll(20, cookie);
-    }
-    return chunk;
-  }
-
-  void _handshake(Chunk chunk, [int retries = 0]) {
-    _timer?.cancel();
-    if (retries > 5) {
-      _fail(TimeoutException('SCTP association handshake timed out'));
+  /// Active endpoints support simultaneous open. Pass [passive] for a
+  /// listening peer or supply both serialized INIT chunks through SNAP.
+  void start({
+    bool passive = false,
+    Uint8List? remoteInit,
+    Uint8List? localInit,
+  }) {
+    if (_state != SctpState.idle) throw StateError('SCTP has already started');
+    if (remoteInit != null) {
+      final local = localInit == null
+          ? _Init.local(config, _tag, _firstTsn)
+          : _Init.token(localInit);
+      final remote = _Init.token(remoteInit);
+      final policy = _Init.local(config, local.tag, local.tsn);
+      if (local.inbound > policy.inbound ||
+          local.outbound > policy.outbound ||
+          local.credit != policy.credit ||
+          local.zeroChecksum != policy.zeroChecksum ||
+          !policy.extensions.containsAll(local.extensions)) {
+        throw ArgumentError('SCTP token conflicts with local options');
+      }
+      _remote = remote;
+      _tag = local.tag;
+      _firstTsn = local.tsn;
+      _establish(local: local);
       return;
     }
-    _timer = Timer(
-      Duration(milliseconds: 250 << min(3, retries)),
-      () => _handshake(chunk, retries + 1),
+    if (localInit != null) throw ArgumentError('Missing remote SCTP token');
+    _state = passive ? SctpState.listening : SctpState.cookieWait;
+    _deadline = Timer(
+      config.handshakeTimeout,
+      () => _fail(TimeoutException('SCTP connection timed out')),
     );
-    _emit(chunk);
+    if (!passive) _handshake(_Init.local(config, _tag, _firstTsn).chunk());
   }
 
-  void _emit(Chunk chunk) {
-    if (_state == _State.closed) return;
-    try {
-      transmit(chunk.packet(chunk.type == Chunk.init ? 0 : _remoteTag));
-    } catch (error) {
-      _fail(error);
+  void _establish({bool reply = false, bool restart = false, _Init? local}) {
+    _control?.cancel();
+    _deadline?.cancel();
+    final remote = _remote!;
+    final negotiated = _metadata =
+        (local ?? _Init.local(config, _tag, _firstTsn)).negotiate(remote);
+    if (onMessage != null &&
+        (streamId >= negotiated.inboundStreams ||
+            streamId >= negotiated.outboundStreams)) {
+      _fail(StateError('SCTP stream was not negotiated'));
+      return;
     }
-  }
-
-  void receive(Uint8List packet) {
-    if (_state == _State.idle || _state == _State.closed) return;
-    try {
-      var acknowledge = false;
-      for (final chunk in Chunk.parse(packet, _tag)) {
-        if (_state == _State.closed) return;
-        switch (chunk.type) {
-          case Chunk.init || Chunk.initAck:
-            _handleInit(chunk);
-          case Chunk.cookieEcho:
-            if (_matchesCookie(chunk.bytes)) _establish(reply: true);
-          case Chunk.cookieAck:
-            if (_state == _State.cookieEchoed && chunk.bytes.isEmpty) {
-              _establish(reply: false);
-            }
-          case Chunk.abort:
-            throw StateError('Peer aborted the SCTP association');
-          case Chunk.data:
-            if (_state == _State.established) {
-              _receiver!.add(chunk);
-              acknowledge = true;
-            }
-          case Chunk.sack:
-            if (_state == _State.established) _sender!.acknowledge(chunk);
-          case Chunk.heartbeat:
-            if (_state == _State.established &&
-                chunk.bytes.length >= 4 &&
-                chunk.bytes.length <= sctpMtu - 16 &&
-                chunk.fields.getUint16(0) == 1 &&
-                chunk.fields.getUint16(2) == chunk.bytes.length) {
-              _emit(
-                Chunk(Chunk.heartbeatAck, chunk.bytes.length)
-                  ..bytes.setAll(0, chunk.bytes),
-              );
-            }
-          case Chunk.shutdown:
-            if (_state == _State.established && chunk.bytes.length == 4) {
-              _emit(Chunk(Chunk.shutdownAck));
-              throw StateError('Peer shut down the SCTP association');
-            }
-          default:
-            // Unknown chunks with the high bit clear stop packet processing.
-            if (chunk.type & 0x80 == 0) return;
+    _nextRsn = _firstTsn;
+    _peerRsn = remote.tsn;
+    _sender = SendWindow(
+      streamId,
+      _firstTsn,
+      remote.credit,
+      _emit,
+      _fail,
+      mtu: config.mtu,
+      maxMessageSize: _maxMessageSize,
+      options: config.sender,
+      interleaving: negotiated.interleaving,
+      forwardTsn: negotiated.partialReliability != SctpPartialReliability.none,
+      onProgress: _progress,
+      emitBatch: _emitBatch,
+    );
+    _receiver = ReceiveWindow(
+      streamId,
+      remote.tsn,
+      (_) {},
+      inboundStreams: negotiated.inboundStreams,
+      interleaving: negotiated.interleaving,
+      maxBufferSize: config.maxReceiveBufferSize,
+      maxMessageSize: onMessage == null
+          ? config.maxReceiveBufferSize
+          : min(_maxMessageSize, config.maxReceiveBufferSize),
+      mtu: config.mtu,
+      maxReassemblyQueueEntries: config.maxReassemblyQueueEntries,
+      onMessage: _deliver,
+      onNewStream: _acceptIncoming,
+      applicationBufferedBytes: () => _applicationBytes,
+      onInvalidStream: (id) =>
+          _emit(_cause(Chunk.error, 1, [id >> 8, id & 255, 0, 0])),
+    );
+    _state = SctpState.established;
+    if (reply) _emit(Chunk(Chunk.cookieAck));
+    if (!isEstablished) return;
+    if (restart) {
+      for (final stream in _streams.values.toList()) {
+        if (stream.id >= negotiated.inboundStreams ||
+            stream.id >= negotiated.outboundStreams) {
+          _streams.remove(stream.id);
+          _accepted.remove(stream);
+          stream._terminate(StateError('SCTP restart removed the stream'));
+        } else {
+          _receiver!.openStream(stream.id);
+          stream._progress();
         }
       }
-      if (acknowledge && _state == _State.established) {
-        _emit(_receiver!.acknowledgement());
-      }
-    } catch (error) {
-      _fail(error);
-    }
-  }
-
-  void _handleInit(Chunk chunk) {
-    final ack = chunk.type == Chunk.initAck;
-    if (_state == _State.established ||
-        (ack && _state != _State.cookieWait) ||
-        chunk.bytes.length < 16) {
-      return;
-    }
-    final fields = chunk.fields;
-    final tag = fields.getUint32(0);
-    final credit = fields.getUint32(4);
-    final tsn = fields.getUint32(12);
-    if (tag == 0 ||
-        credit < 1500 ||
-        fields.getUint16(8) <= streamId ||
-        fields.getUint16(10) <= streamId ||
-        (_remoteTag != 0 && (_remoteTag != tag || _remoteTsn != tsn))) {
-      return;
-    }
-    Uint8List? cookie;
-    for (var offset = 16; offset < chunk.bytes.length;) {
-      if (offset + 4 > chunk.bytes.length) return;
-      final type = fields.getUint16(offset);
-      final size = fields.getUint16(offset + 2);
-      if (size < 4 || offset + size > chunk.bytes.length) return;
-      if (type == 7) {
-        if (!ack || cookie != null || size == 4 || size > sctpMtu - 12) return;
-        cookie = Uint8List.sublistView(chunk.bytes, offset + 4, offset + size);
-      }
-      offset += (size + 3) & ~3;
-    }
-    if (ack && cookie == null) return;
-    _remoteTag = tag;
-    _remoteTsn = tsn;
-    _sender ??= SendWindow(streamId, _firstTsn, credit, _emit, _fail);
-    _receiver ??= ReceiveWindow(streamId, tsn, onMessage);
-    if (cookie != null) {
-      _state = _State.cookieEchoed;
-      _handshake(
-        Chunk(Chunk.cookieEcho, cookie.length)..bytes.setAll(0, cookie),
-      );
+      onRestart?.call();
     } else {
-      // Like Pion, retain a random cookie for this single in-memory association.
-      final token = _cookie ??= Uint8List.fromList(
-        List.generate(32, (_) => _random.nextInt(256)),
+      _connected.complete();
+      onConnected?.call();
+    }
+  }
+
+  Duration _backoff(int retries) {
+    final base = _sender?.rto ?? config.sender.initialRto;
+    return Duration(
+      microseconds: min(
+        base.inMicroseconds << min(retries, 20),
+        config.sender.maxRto.inMicroseconds,
+      ),
+    );
+  }
+
+  void _emit(Chunk chunk, {int? tag}) => _write([chunk], tag: tag);
+
+  void _emitBatch(List<Chunk> chunks) {
+    var size = 12;
+    final batch = <Chunk>[];
+    for (final c in chunks) {
+      if (size + c.paddedSize > config.mtu && batch.isNotEmpty) {
+        _write(batch);
+        size = 12;
+        batch.clear();
+      }
+      size += c.paddedSize;
+      batch.add(c);
+    }
+    if (batch.isNotEmpty) _write(batch);
+  }
+
+  void _write(List<Chunk> chunks, {int? tag}) {
+    if (isClosed) return;
+    try {
+      final vtag = tag ?? (chunks.first.type == Chunk.init ? 0 : _remote!.tag);
+      final packet = Chunk.bundle(
+        chunks,
+        vtag,
+        sourcePort: config.localPort,
+        destinationPort: config.remotePort,
+        zeroChecksum: _remote?.zeroChecksum == true && vtag == _remote?.tag,
       );
-      _emit(_init(token));
+      _packetsSent++;
+      _bytesSent += packet.length;
+      _writing = true;
+      transmit(packet);
+    } catch (e) {
+      _fail(e);
+    } finally {
+      _writing = false;
     }
   }
 
-  bool _matchesCookie(Uint8List echo) {
-    final cookie = _cookie;
-    if (cookie == null || echo.length != cookie.length) return false;
-    var different = 0;
-    for (var i = 0; i < echo.length; i++) {
-      different |= echo[i] ^ cookie[i];
+  /// When a synchronous transport immediately replies, defer that datagram
+  /// until the current flight has finished mutating its queues.
+  void receive(Uint8List packet) {
+    if (isClosed) {
+      if (_completedShutdown) _repeatComplete(packet);
+      return;
     }
-    return different == 0;
+    if (_state == SctpState.idle) return;
+    if (_writing || _receiving || _deferred.isNotEmpty) {
+      if (_deferred.length >= 256) {
+        _invalidPackets++;
+        return;
+      }
+      if (_deferred.isEmpty && !_receiving) scheduleMicrotask(_drain);
+      _deferred.add(Uint8List.fromList(packet));
+      return;
+    }
+    _drain(packet);
   }
 
-  void _establish({required bool reply}) {
-    final first = _state != _State.established;
-    _state = _State.established;
-    _timer?.cancel();
-    if (reply) _emit(Chunk(Chunk.cookieAck));
-    if (first && _state == _State.established) onConnected();
+  void _drain([Uint8List? first]) {
+    _receiving = true;
+    try {
+      if (first != null) _handlePacket(first);
+      while (!isClosed && _deferred.isNotEmpty) {
+        _handlePacket(_deferred.removeFirst());
+      }
+    } catch (e) {
+      _fail(e);
+    } finally {
+      _receiving = false;
+    }
+  }
+
+  void _handlePacket(Uint8List packet) {
+    _bytesReceived += packet.length;
+    _packetsReceived++;
+    final chunks = Chunk.parse(
+      packet,
+      _tag,
+      sourcePort: config.remotePort,
+      destinationPort: config.localPort,
+      zeroChecksum: config.enableZeroChecksum,
+      peerTag: _remote?.tag,
+      allowRestartEcho: _restartKey != null,
+    );
+    if (chunks.isEmpty) {
+      _invalidPackets++;
+      return;
+    }
+    final packetTag = ByteData.sublistView(packet).getUint32(4);
+    var ack = false, immediate = false;
+    for (final chunk in chunks) {
+      if (isClosed) return;
+      final bytes = chunk.bytes;
+      switch (chunk.type) {
+        case Chunk.init || Chunk.initAck:
+          _handleInit(chunk);
+        case Chunk.cookieEcho:
+          if (!_handleEcho(packetTag, chunk) || !isEstablished) return;
+        case Chunk.cookieAck:
+          if (bytes.isNotEmpty) return;
+          if (_state == SctpState.cookieEchoed) _establish();
+        case Chunk.abort:
+          _errors(chunk, fatal: true);
+          return;
+        case Chunk.error:
+          _errors(chunk, fatal: false);
+        case Chunk.data || Chunk.iData:
+          if (!_dataState) return;
+          _dataChunksReceived++;
+          final header = chunk.type == Chunk.iData ? 16 : 12;
+          if (bytes.length < header) {
+            _invalidPackets++;
+            return;
+          }
+          if (bytes.length == header) {
+            if (chunks.any((c) => c.type == Chunk.abort)) continue;
+            _protocolError(9, bytes.sublist(0, 4));
+            return;
+          }
+          try {
+            immediate = _receiver!.add(chunk) || immediate;
+          } on FormatException catch (e) {
+            _protocolError(13, utf8.encode(e.message));
+            return;
+          }
+          ack = true;
+        case Chunk.sack:
+          if (_sender != null) {
+            _sacksReceived++;
+            _sender!.acknowledge(chunk);
+          }
+        case Chunk.heartbeat || Chunk.heartbeatAck:
+          if (_metadata != null) _heartbeat(chunk);
+        case Chunk.forwardTsn || Chunk.iForwardTsn:
+          if (!_dataState) return;
+          final expected = chunk.type == Chunk.forwardTsn
+              ? SctpPartialReliability.forwardTsn
+              : SctpPartialReliability.iForwardTsn;
+          if (_metadata!.partialReliability != expected) {
+            if (chunk.type == Chunk.iForwardTsn || _metadata!.interleaving) {
+              _protocolError(
+                13,
+                utf8.encode('Unexpected SCTP forward TSN format'),
+              );
+              return;
+            }
+            _emit(_cause(Chunk.error, 6, chunk.encode()));
+            continue;
+          }
+          try {
+            _receiver!.forward(chunk);
+          } on FormatException catch (e) {
+            _protocolError(13, utf8.encode(e.message));
+            return;
+          }
+          immediate = ack = true;
+        case Chunk.reconfig:
+          if (_metadata?.streamReset == true) _reconfigure(chunk);
+        case Chunk.shutdown || Chunk.shutdownAck || Chunk.shutdownComplete:
+          if (_metadata != null) _handleShutdown(chunk);
+        default:
+          if (chunk.type & 0x40 != 0 && _remote != null) {
+            _emit(_cause(Chunk.error, 6, chunk.encode()));
+          }
+          if (chunk.type & 0x80 == 0) return;
+      }
+    }
+    if (ack && _dataState) {
+      _processResets();
+      if (_state == SctpState.shutdownSent) {
+        _sack();
+        _sendShutdown();
+      } else {
+        _scheduleAck(immediate);
+      }
+    }
+  }
+
+  bool get _dataState =>
+      isEstablished ||
+      _state == SctpState.shutdownPending ||
+      _state == SctpState.shutdownSent;
+
+  void _scheduleAck(bool immediate) {
+    if (isClosed) return;
+    _unacked++;
+    if (config.ackMode == SctpAckMode.immediate || immediate || _unacked >= 2) {
+      _sack();
+      return;
+    }
+    _ackTimer ??= Timer(config.ackDelay, () {
+      _ackTimeouts++;
+      _sack();
+    });
+  }
+
+  void _sack() {
+    _ackTimer?.cancel();
+    _ackTimer = null;
+    _unacked = 0;
+    if (_receiver == null || isClosed) return;
+    _sacksSent++;
+    _emit(_receiver!.acknowledgement());
   }
 
   Future<void> send(SctpPayload payload) {
-    if (_state != _State.established) {
+    if (!isEstablished) {
       return Future.error(StateError('SCTP is not established'));
+    }
+    if (streamId >= _metadata!.outboundStreams ||
+        _streams[streamId]?._writeClosed == true) {
+      return Future.error(StateError('SCTP stream not writable'));
     }
     return _sender!.send(payload);
   }
 
-  void _fail(Object error) {
-    if (_state == _State.closed) return;
-    _close(error);
-    onError(error);
+  void _progress() {
+    if (isClosed) return;
+    for (final stream in _streams.values.toList()) {
+      stream._progress();
+    }
+    _flushResets();
+    _advanceShutdown();
   }
 
+  void _fail(Object error) {
+    if (isClosed) return;
+    _close(error);
+    onError?.call(error);
+  }
+
+  /// Immediately stop all local timers and operations without sending a
+  /// packet. Use [shutdown] to drain outstanding writes and notify the peer.
   void close() => _close(null);
 
-  void _close(Object? error) {
-    _state = _State.closed;
-    _timer?.cancel();
-    _sender?.close(error);
+  void _close(Object? error, {bool graceful = false}) {
+    if (isClosed) return;
+    _finalStats = SctpStats._(this);
+    _state = SctpState.closed;
+    final cause = error ?? StateError('SCTP association closed');
+    _release(cause, graceful: graceful);
+    _deferred.clear();
+    _challenge = null;
+    _restartKey = null;
+    _remote = null;
+    if (!_connected.isCompleted) _connected.completeError(cause);
+    if (error == null) {
+      _done.complete();
+    } else {
+      _done.completeError(error);
+    }
+    onClosed?.call();
+  }
+
+  void _release(Object reason, {bool restart = false, bool graceful = false}) {
+    _control?.cancel();
+    _deadline?.cancel();
+    _ackTimer?.cancel();
+    _ackTimer = null;
+    _unacked = 0;
+    for (final probe in _probes.values) {
+      probe.timer.cancel();
+      probe.result.completeError(reason);
+    }
+    _probes.clear();
+    for (final reset in _resets.values) {
+      reset.timer?.cancel();
+      reset.result.completeError(reason);
+    }
+    _resets.clear();
+    _pendingResets.clear();
+    _recentResets.clear();
+    for (final stream in _streams.values.toList()) {
+      if (graceful) {
+        // AcceptStream can still drain the bounded queue after shutdown.
+        // Complete messages belong to the stream even when the TCB is gone.
+        stream._finish(reason);
+        _streams.remove(stream.id);
+      } else if (restart && stream.state == SctpStreamState.open) {
+        stream._restart(reason);
+      } else {
+        stream._terminate(reason);
+        _streams.remove(stream.id);
+        _accepted.remove(stream);
+      }
+    }
+    _applicationBytes = 0;
+    if (!restart) {
+      _accept?.completeError(reason);
+      _accept = null;
+    }
+    _sender?.close(reason);
     _sender = null;
+    _receiver?.close();
     _receiver = null;
-    _cookie = null;
+    _metadata = null;
   }
 }
