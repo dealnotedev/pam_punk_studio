@@ -8,7 +8,7 @@ final _mercyAtlasReady = _loadMercyAtlas();
 
 Future<void> _loadMercyAtlas() async {
   final buffer = await rootBundle.loadBuffer(
-    'assets/stickers/mercy_zener.webp',
+    'assets/stickers/mercy_zener_soft.webp',
   );
   final codec = await instantiateImageCodecFromBuffer(buffer);
   try {
