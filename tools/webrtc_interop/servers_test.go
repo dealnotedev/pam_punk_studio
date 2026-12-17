@@ -1,0 +1,259 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/pion/stun/v4"
+	"github.com/pion/turn/v5"
+)
+
+func TestLocalIPv4(t *testing.T) {
+	for _, input := range []string{"", "localhost", "0.0.0.0", "::1", "::ffff:127.0.0.1", "224.0.0.1", "255.255.255.255"} {
+		if _, err := localIPv4(input); err == nil {
+			t.Errorf("invalid interface %q accepted", input)
+		}
+	}
+	if ip, err := localIPv4("127.0.0.1"); err != nil || !ip.IsLoopback() {
+		t.Fatal("loopback selection failed")
+	}
+}
+
+func TestPeersOnOnePrivateInterface(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range addrs {
+		network, ok := addr.(*net.IPNet)
+		if !ok || network.IP.To4() == nil || !network.IP.IsPrivate() {
+			continue
+		}
+		ip, err := localIPv4(network.IP.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline, stop := context.WithTimeout(t.Context(), 10*time.Second)
+		defer stop()
+		ctx, cancel := context.WithCancelCause(deadline)
+		defer cancel(nil)
+		sender, err := newPeer(ctx, cancel, "sender", ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sender.pc.Close()
+		receiver, err := newPeer(ctx, cancel, "receiver", ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer receiver.pc.Close()
+		if _, _, err := connect(ctx, sender, receiver); err != nil {
+			t.Fatal(err)
+		}
+		if receiver.selected.Loopback || receiver.selected.Role != "controlling" ||
+			receiver.selected.Protocol != "udp" || sender.selected.Role != "controlled" {
+			t.Fatalf("unexpected ICE pair: %+v", receiver.selected)
+		}
+		if _, err := transfer(ctx, sender, receiver, new(sequence), 32769, chunkBytes, nil); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Skip("no private IPv4 interface")
+}
+
+func startHelper(t *testing.T, serve func(context.Context, io.Reader, io.Writer) error) serverInfo {
+	t.Helper()
+	in, parent := io.Pipe()
+	output, server := io.Pipe()
+	stop := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	go func() {
+		err := serve(ctx, in, server)
+		server.CloseWithError(err)
+		stop <- err
+	}()
+	t.Cleanup(func() {
+		defer cancel()
+		defer output.Close()
+		defer in.Close()
+		parent.Close()
+		select {
+		case err := <-stop:
+			if err != nil {
+				t.Errorf("helper failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("helper remained active after stdin closed")
+		}
+	})
+	var info serverInfo
+	if err := json.NewDecoder(output).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+func TestSTUNBinding(t *testing.T) {
+	ip := net.IPv4(127, 0, 0, 1)
+	info := startHelper(t, func(ctx context.Context, in io.Reader, out io.Writer) error {
+		return runSTUN(ctx, in, out, ip)
+	})
+	checkHelperTransports(t, info, checkSTUN)
+}
+
+func checkSTUN(t *testing.T, _ serverInfo, addr string, conn net.PacketConn) {
+	t.Helper()
+	server, err := net.ResolveUDPAddr("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	bad := stun.MustBuild(stun.TransactionID, stun.BindingRequest, stun.Fingerprint)
+	bad.Raw[len(bad.Raw)-1] ^= 1
+	req := stun.MustBuild(stun.TransactionID, stun.BindingRequest, stun.Fingerprint)
+	for _, msg := range []*stun.Message{bad, req} {
+		if _, err := conn.WriteTo(msg.Raw, server); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var packet [1024]byte
+	n, _, err := conn.ReadFrom(packet[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp stun.Message
+	if err := stun.Decode(packet[:n], &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Type != stun.BindingSuccess || resp.TransactionID != req.TransactionID || stun.Fingerprint.Check(&resp) != nil {
+		t.Fatal("invalid response or response to a bad fingerprint")
+	}
+	var mapped stun.XORMappedAddress
+	if err := mapped.GetFrom(&resp); err != nil || mapped.String() != conn.LocalAddr().String() {
+		t.Fatalf("wrong mapped address: %s", mapped.String())
+	}
+}
+
+func TestLoopbackTURN(t *testing.T) {
+	info := startHelper(t, runTURN)
+	if info.Username == "" || info.Password == "" {
+		t.Fatal("missing TURN credentials")
+	}
+	checkHelperTransports(t, info, checkTURNRelay)
+}
+
+func checkHelperTransports(t *testing.T, info serverInfo, check func(*testing.T, serverInfo, string, net.PacketConn)) {
+	t.Helper()
+	block, rest := pem.Decode([]byte(info.CAPEM))
+	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 {
+		t.Fatal("expected only the test CA certificate")
+	}
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !ca.IsCA {
+		t.Fatal("invalid test CA")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	for _, tc := range []struct {
+		network string
+		port    int
+	}{{"UDP", info.Port}, {"TCP", info.TCPPort}, {"TLS", info.TLSPort}} {
+		t.Run(tc.network, func(t *testing.T) {
+			addr := fmt.Sprintf("127.0.0.1:%d", tc.port)
+			dialer := &net.Dialer{Timeout: 3 * time.Second}
+			var conn net.PacketConn
+			switch tc.network {
+			case "UDP":
+				socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn = socket
+			case "TCP":
+				stream, err := dialer.Dial("tcp4", addr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn = turn.NewSTUNConn(stream)
+			case "TLS":
+				stream, err := tls.DialWithDialer(dialer, "tcp4", addr, &tls.Config{
+					RootCAs:    roots,
+					MinVersion: tls.VersionTLS12,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn = turn.NewSTUNConn(stream)
+			}
+			defer conn.Close()
+			check(t, info, addr, conn)
+		})
+	}
+}
+
+func checkTURNRelay(t *testing.T, info serverInfo, addr string, conn net.PacketConn) {
+	t.Helper()
+	client, err := turn.NewClient(&turn.ClientConfig{
+		TURNServerAddr: addr,
+		Username:       info.Username, Password: info.Password, Conn: conn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	relay, err := client.AllocateWithContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	if !relay.LocalAddr().(*net.UDPAddr).IP.Equal(net.IPv4(127, 0, 0, 1)) {
+		t.Fatal("unexpected TURN relay interface")
+	}
+	if err := client.CreatePermission(&net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 1234}); err == nil {
+		t.Fatal("TURN granted a non-loopback permission")
+	}
+	peer, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := client.CreatePermission(peer.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	checkPacket(t, relay, peer, "outbound TURN payload")
+	checkPacket(t, peer, relay, "inbound TURN payload")
+}
+
+func checkPacket(t *testing.T, src, dst net.PacketConn, payload string) {
+	t.Helper()
+	if err := dst.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.WriteTo([]byte(payload), dst.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	var buf [128]byte
+	n, from, err := dst.ReadFrom(buf[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from.String() != src.LocalAddr().String() || string(buf[:n]) != payload {
+		t.Fatal("unexpected relay address or payload")
+	}
+}

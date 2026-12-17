@@ -1,0 +1,30 @@
+[
+  {
+    "from": "sender",
+    "text": "{\"type\":\"begin\",\"version\":1,\"bytes\":19,\"mime\":\"video/mp4\",\"chunkSize\":16}"
+  },
+  {
+    "from": "receiver",
+    "text": "{\"type\":\"ready\"}"
+  },
+  {
+    "from": "sender",
+    "binary": "AAECAwQFBgcICQoLDA0ODw=="
+  },
+  {
+    "from": "sender",
+    "binary": "EBES"
+  },
+  {
+    "from": "receiver",
+    "text": "{\"type\":\"progress\",\"bytes\":19}"
+  },
+  {
+    "from": "sender",
+    "text": "{\"type\":\"end\",\"bytes\":19,\"sha256\":\"5f9a753613d87b8a17302373c4aee56faa310d3b24b6ae1862d673aa22e1790f\"}"
+  },
+  {
+    "from": "receiver",
+    "text": "{\"type\":\"received\",\"bytes\":19,\"sha256\":\"5f9a753613d87b8a17302373c4aee56faa310d3b24b6ae1862d673aa22e1790f\"}"
+  }
+]

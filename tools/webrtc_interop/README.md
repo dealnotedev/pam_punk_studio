@@ -1,0 +1,81 @@
+# Pion reference harness
+
+The default mode runs two upstream [Pion v4.2.30](https://github.com/pion/webrtc/tree/v4.2.30) peers in one process over IPv4 UDP on 127.0.0.1. The [Dart interoperability test](../../packages/pam_punk_webrtc/test/live_pion_test.dart) runs Pion as the receiver and Dart as the sender. The offerer represents the phone and the answerer represents Studio. Both use a negotiated, reliable, ordered DataChannel named `transfer` on stream 0. The answerer is the DTLS server. The harness selects P-256, ECDHE-ECDSA with AES-128-GCM and extended master secret.
+
+The harness exchanges complete SDP descriptions and verifies both addresses of the selected UDP pair before file transfer. It also provides independent STUN and TURN helpers for testing the [Dart ICE agent](../../packages/pam_punk_webrtc/lib/ice.dart). All modes run on one machine without external signaling or public ICE services. These address restrictions apply to the harness. The Dart package can use remote peers and caller-supplied servers. The Go module is separate from the [production backend](../../backend/go.mod).
+
+## Run
+
+Use Go 1.26 or later from this directory. The initial download requires network access. Tests need the repository checkout for the shared files.
+
+```powershell
+go mod download
+go mod verify
+go vet ./...
+go test -count=1 ./...
+go run .
+go run . -size 50331648 -timeout 45s
+go run . -file ../../docs/images/studio-demo.mp4
+```
+
+If Go is installed under this repository's ignored `build/go-toolchain/go` folder, add its `bin` to the current shell's path before running the commands. The tests read fixtures outside the Go module, so use `-count=1` to pick up changes even when all Go sources are unchanged.
+
+The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
+
+| Mode | Behavior |
+| --- | --- |
+| Default or `-size N` | Generate a repeating byte sequence starting at zero. Default 1 MiB. |
+| `-file path` | Read a local file as opaque bytes. The receiver hashes and discards the bytes. It never writes a copy. |
+| `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
+| `-receiver [-interface IPv4]` | Run just the Pion offerer. The Dart CLI starts it automatically with a 60-second deadline. |
+| `-stun [-interface IPv4]` | Start a UDP Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7). |
+| `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP and TLS listeners on 127.0.0.1. |
+
+`-interface` accepts a numeric IPv4 address assigned to this computer and defaults to 127.0.0.1. The receiver requires both candidates to use that address. The STUN responder binds there and accepts requests only from the same address. The TURN helper rejects `-interface`.
+
+A successful transfer ends with one JSON object with `bytes`, `chunks` and `sha256`. A validation error, transfer timeout or mismatched receipt produces a nonzero exit. File and synthetic inputs must be between 1 byte and 48 MiB inclusive. Normal transfers use 16 KiB chunks and wait for progress after at most 1 MiB. The sender and receiver independently calculate SHA-256.
+
+In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line to stdout and reads a JSON answer line from stdin. Each contains `type` and `sdp`. The peers exchange `begin`, `ready`, binary chunks, `progress`, `end` and `received` exclusively on the DataChannel. After validating the receipt the sender writes `{"type":"done"}` to stdin so the receiver can print its report and close safely. Diagnostics go to stderr.
+
+The receiver report includes an `ice` object with `role`, `protocol`, `localType`, `remoteType` and `loopback` from Pion’s perspective.
+
+## STUN and TURN helpers
+
+Each [helper](servers.go) requests ephemeral ports and writes one JSON line to stdout when ready. Keep stdin open for the duration of the test. Closing stdin or reaching `-timeout` stops the server without a transfer report.
+
+- `-stun` returns `{"port":49152}` with the assigned port. The responder checks the request fingerprint when present and returns the original transaction ID, XOR-MAPPED-ADDRESS and FINGERPRINT.
+- `-turn` returns `{"port":49152,"tcpPort":49153,"tlsPort":49154,"caPem":"…","username":"…","password":"…"}`. All three listeners share one fresh username and password. Pass the values directly to the client and keep them out of logs. Listeners, authenticated clients, relay sockets and peer permissions are restricted to 127.0.0.1.
+
+| Client connection | Port field | Example ICE server URL |
+| --- | --- | --- |
+| UDP | `port` | `turn:127.0.0.1:49152?transport=udp` |
+| TCP | `tcpPort` | `turn:127.0.0.1:49153?transport=tcp` |
+| TLS over TCP | `tlsPort` | `turns:127.0.0.1:49154?transport=tcp` |
+
+For TLS, load the public CA certificate in `caPem` into a dedicated test client trust store and verify the server identity against 127.0.0.1. The helper creates a new CA and server certificate in memory for each process. Private keys stay in memory and the system trust store is untouched. [Go tests](servers_test.go) exercise authenticated UDP allocations, denied off-host permissions and bidirectional UDP traffic through each client connection.
+
+## Run the Dart tests
+
+From this directory, build the executable and set its absolute path to enable the [receiver tests](../../packages/pam_punk_webrtc/test/live_pion_test.dart) and [ICE server tests](../../packages/pam_punk_webrtc/test/live_ice_servers_test.dart).
+
+```powershell
+go build -trimpath -o build/webrtc-interop.exe .
+$env:PION_INTEROP = (Resolve-Path build/webrtc-interop.exe).Path
+Set-Location ../../packages/pam_punk_webrtc
+dart pub get --enforce-lockfile
+dart test test/live_pion_test.dart test/live_ice_servers_test.dart
+dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --interface auto
+dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --relay
+```
+
+The first MP4 run selects the first private IPv4 address on this computer. Omit `--interface auto` to use loopback if there is no such interface. The second run starts a separate TURN helper and forces the Dart sender to use a relay. Neither run exercises NAT between two networks.
+
+## Reproduce the fixtures
+
+Run `go run . -fixtures build/fixtures` and compare the output with [the checked-in references](../../packages/pam_punk_webrtc/test/fixtures/pion/). Review differences before changing them. A normal test run generates the same files in a temporary directory and compares their bytes.
+
+- `offer.sdp` and `answer.sdp` retain CRLF and Pion attribute order. The generator replaces session origins, fingerprints, ICE credentials including candidate fragments, and ephemeral ports after negotiation. The placeholders are unsuitable for live connections.
+- `transfer.json` records the direction and received content of `begin`, `ready`, binary chunks, `progress`, `end` and `received`. Only the fixture represents binary messages as base64. The synthetic sequence exercises framing and has no playable video.
+- `messages.json` is a separate, hand-authored set of application bytes, text flags, SCTP payload identifiers and payload bytes. [The stream test](payloads_test.go) checks both directions using upstream `pion/datachannel` and `pion/sctp` over an in-memory pipe. [The Dart test](../../packages/pam_punk_webrtc/test/message_test.dart) checks the same vectors. Regenerating SDP leaves these vectors untouched.
+
+Follow [the port inventory](../../packages/pam_punk_webrtc/PORTING.md) when updating Pion. The reference harness is for development and CI only.

@@ -1,0 +1,183 @@
+# pam_punk_webrtc
+
+A pure Dart port of a subset of Pion's data-only WebRTC transport for [Send to Phone](../../docs/send-to-phone-implementation-plan.md). The library runs on the Dart VM with `crypto`, `pointycastle` and `cipherlib`. It uses no Flutter, FFI, media engine, Go runtime or native WebRTC library.
+
+## Connect from Dart
+
+Use [WebRtcPeer](lib/src/web_rtc_peer.dart) for data-only WebRTC. It accepts a complete SDP offer containing one application section. Create a negotiated, ordered DataChannel with ID 0 on the offering side. The example takes its ICE endpoints and temporary credentials from your own trusted signaling service.
+
+```dart
+import 'package:pam_punk_webrtc/pam_punk_webrtc.dart';
+
+Future<void> sendGreeting(
+  String offer,
+  Future<void> Function(String answer) signal,
+  String stunUrl,
+  String turnUrl,
+  String username,
+  String credential,
+) async {
+  final peer = WebRtcPeer(
+    configuration: WebRtcConfiguration(
+      iceServers: [
+        IceServer(urls: [stunUrl]),
+        IceServer(
+          urls: [turnUrl],
+          username: username,
+          credential: credential,
+        ),
+      ],
+    ),
+  );
+  try {
+    await signal(await peer.answer(offer, negotiatedChannelId: 0));
+    final channel = await peer.connected;
+    await channel.sendText('hello');
+    await channel.messages.first.timeout(const Duration(seconds: 10));
+  } finally {
+    await peer.close();
+  }
+}
+```
+
+- `WebRtcPeer()` gathers UDP host candidates on eligible IPv4 and IPv6 interfaces. There is no subnet restriction or built-in public ICE service. Set `bindAddresses` to choose interfaces. Loopback requires an explicit bind address.
+- Supply URLs such as `stun:stun.example.org:3478`, `turn:turn.example.org:3478?transport=udp`, `turn:turn.example.org:3478?transport=tcp` and `turns:turn.example.org:5349`. Configure the transports you want the agent to try. TURN over TCP and TLS uses UDP between the relay and the peer. An HTTPS signaling endpoint alone does not provide STUN or TURN.
+- The default `IceTransportPolicy.all` gathers direct candidates and configured relays. `directOnly` skips local TURN allocations. `relay` requires TURN and advertises only relay addresses. Configure both endpoints for relay-only tests.
+- Protect the SDP and credentials in signaling. TURN forwards encrypted datagrams and incurs traffic costs. Use short-lived credentials. Avoid logging the SDP, secrets and IP addresses.
+- Inspect `iceConnectionStates`, `selectedPair`, `iceRole` and `gatheringErrors` for diagnostics. The [standalone ICE API](lib/ice.dart) also supports controlling and controlled roles, remote candidate additions during checks and a fresh ICE generation through `restart()`. The [STUN API](lib/stun.dart) exposes messages and transactions independently of WebRTC.
+
+## Windows interoperability results
+
+Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. All nine runs sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
+
+| Route | Dart → Pion | Dart → Chrome |
+| --- | ---: | ---: |
+| Loopback | 237 ms | 1,429 ms |
+| Private IPv4 interface on this PC | 370 ms | 1,477 ms |
+| Pion TURN over UDP | 2,230 ms | 1,463 ms |
+| Pion TURN over TCP | 2,150 ms | 1,486 ms |
+| Pion TURN over TLS | 2,377 ms | Not tested |
+
+The harness ran Pion TURN on loopback. Dart used a relay and Pion used a host candidate. In the Chrome relay runs both peers used a relay. TLS tests use an ephemeral test CA in the Dart client only.
+
+These single runs include setup, transfer and verification. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 3,780 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
+
+## Live Dart to Chrome transfer
+
+The [Dart controller](tool/chrome_interop.dart) launches headless Chrome with a temporary profile. It serves the [receiver](tool/chrome/receiver.js) on an ephemeral HTTP port on 127.0.0.1. Only the page, signaling and test diagnostics use HTTP. The sender opens the file after the channel connects. Chrome receives the MP4 on a negotiated WebRTC DataChannel. Direct runs need only Dart and Chrome. The optional relay run starts a temporary Pion TURN server.
+
+Run from the repository root in PowerShell.
+
+```powershell
+$env:CHROME_EXECUTABLE = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+Set-Location packages/pam_punk_webrtc
+dart pub get --enforce-lockfile
+dart test test/live_chrome_test.dart
+New-Item -ItemType Directory -Force build | Out-Null
+dart compile exe tool/chrome_interop.dart -o build/chrome_interop.exe
+.\build\chrome_interop.exe $env:CHROME_EXECUTABLE --file ..\..\docs\images\studio-demo.mp4
+.\build\chrome_interop.exe $env:CHROME_EXECUTABLE --file ..\..\docs\images\studio-demo.mp4 --interface auto
+# For this run, build the Pion helper and set PION_INTEROP as shown below.
+.\build\chrome_interop.exe $env:CHROME_EXECUTABLE --file ..\..\docs\images\studio-demo.mp4 --relay
+.\build\chrome_interop.exe $env:CHROME_EXECUTABLE --file ..\..\docs\images\studio-demo.mp4 --relay-tcp
+Get-FileHash ..\..\docs\images\studio-demo.mp4 -Algorithm SHA256
+```
+
+Keep the executable in the package's `build` directory so it can read `../tool/chrome/receiver.js`. For a source run, use `dart tool/chrome_interop.dart` with the same arguments. The [live Chrome tests](test/live_chrome_test.dart) run when `CHROME_EXECUTABLE` is set. They check the real Studio MP4 and rejection of a file with a valid digest but no decodable video.
+
+Chrome computes SHA-256 with Web Crypto, checks the size and digest, decodes a video frame from an in-memory Blob and inspects the selected ICE pair with `getStats()`. Only then does it send a receipt on the channel. Dart also compares the browser's HTTP test report to the receipt and its own digest. The browser keeps no downloaded copy. This is a local interoperability test, independent of the planned production signaling service.
+
+### Earlier ICE-lite measurements
+
+Dart 3.14.0 AOT and Chrome 159.0.8154.58 on the same PC, December 17, 2026. Each run used a fresh browser profile. All file digests matched PowerShell `Get-FileHash`. Chrome reported a UDP pair with a peer-reflexive local candidate and the Dart host candidate at 127.0.0.1, DTLS 1.2 and `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`.
+
+| MP4 | Bytes | Binary messages | First frame | Duration | Elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [studio-demo](../../docs/images/studio-demo.mp4) | 617,823 | 38 | 720 × 1280 | 3.5 s | 1,419 / 1,451 / 1,389 |
+| [sound-demo](../../docs/images/sound-demo.mp4) | 659,078 | 41 | 360 × 640 | 6 s | 1,415 |
+| [time-demo](../../docs/images/time-demo.mp4) | 328,241 | 21 | 360 × 640 | 7.033 s | 1,372 |
+| Local build fixture, 30 s | 2,816,763 | 172 | 320 × 180 | 30 s | 1,558 |
+
+`openedMs` includes the browser launch and connection setup. `elapsedMs` runs through transfer, verification, frame decoding and receipt, before browser cleanup. The longer clip crossed two 1 MiB progress boundaries. The three Studio runs took a median 1,419 ms overall, including 1,277 ms to open the connection. These are loopback results.
+
+## Live Dart to Pion transfer
+
+The [Dart sender](tool/pion_interop.dart) starts a separate [Pion receiver](../../tools/webrtc_interop/README.md) and connects with the same `WebRtcPeer` used for Chrome. Standard input and output carry SDP, a shutdown confirmation and a final test report. File bytes and transfer controls travel over one encrypted UDP DataChannel. The Go receiver hashes and discards the data. The sender checks the DataChannel receipt and the receiver process report against its own SHA-256.
+
+Run from the repository root on Windows with Go 1.26 and Dart on PATH.
+
+```powershell
+go -C tools/webrtc_interop build -trimpath -o build/webrtc-interop.exe .
+$env:PION_INTEROP = (Resolve-Path tools/webrtc_interop/build/webrtc-interop.exe).Path
+Set-Location packages/pam_punk_webrtc
+dart pub get --enforce-lockfile
+dart test
+New-Item -ItemType Directory -Force build | Out-Null
+dart compile exe tool/pion_interop.dart -o build/pion_interop.exe
+.\build\pion_interop.exe $env:PION_INTEROP --file ..\..\docs\images\studio-demo.mp4
+.\build\pion_interop.exe $env:PION_INTEROP --file ..\..\docs\images\studio-demo.mp4 --interface auto
+.\build\pion_interop.exe $env:PION_INTEROP --file ..\..\docs\images\studio-demo.mp4 --relay
+.\build\pion_interop.exe $env:PION_INTEROP --file ..\..\docs\images\studio-demo.mp4 --relay-tcp
+.\build\pion_interop.exe $env:PION_INTEROP --file ..\..\docs\images\studio-demo.mp4 --relay-tls
+.\build\pion_interop.exe $env:PION_INTEROP --size 50331648
+```
+
+The sender accepts a local file or a synthetic payload between 1 byte and 48 MiB. Omitting both options sends 1 MiB. The sender waits for progress every 1 MiB and after a partial final window. A failed handshake, timeout or invalid receipt exits with a nonzero code. The [live Pion tests](test/live_pion_test.dart) run when `PION_INTEROP` is set. They cover MP4 transfers through TURN over UDP, TCP and TLS, a single byte, a file with distinct chunks across a progress boundary, and rejection of a modified SDP fingerprint.
+
+Both tools default to loopback. Append `--interface auto` for a private IPv4 address on this computer or `--interface <IPv4>` for a specific local address. Use `--relay` or `--relay-tcp` to force an isolated TURN allocation over UDP or TCP. The Pion tool also supports `--relay-tls`. Chrome relay runs require `PION_INTEROP` and verify both selected relay candidates with `getStats()`.
+
+## Supported profile
+
+- [DataPeer and DataChannel](lib/src/peer.dart) cover one complete offer and answer, full ICE over UDP, a DTLS 1.2 server and SCTP port 5000. Subscribe to `messages` once, await each send and close in a `finally` block. The high-level peer is single-use. The old `LoopbackDataPeer` is available for ICE-lite regression tests.
+- The negotiated ordered channel has a 16 KiB message limit, reduced if the remote advertises less. The default full ICE connection deadline is 30 seconds after gathering. A stalled reader with more than 64 messages pending ends the session.
+- The transport covers one UDP component. Direct ICE TCP candidates, STUN discovery over TLS, TURN over DTLS, mDNS publication, WebRTC renegotiation, loss-tolerant DTLS flights, full SCTP congestion control, graceful shutdown and independent security review remain open. See the [port inventory](PORTING.md) before deploying.
+
+## Message codec and references
+
+- [DataChannelMessage](lib/src/data_channel/message.dart) encodes and decodes complete SCTP user messages, including empty messages and UTF-8 text. Binary messages own immutable snapshots.
+- [The port inventory](PORTING.md) maps Dart code to pinned Pion commits and lists deviations. Retain the [third-party notices](THIRD_PARTY_NOTICES.md) when distributing this code.
+- The shared [fixtures](test/fixtures/pion/) connect the two test suites. Go checks raw payloads against Pion and reproduces the SDP and transfer transcript. Dart checks the payloads and replays the transcript, including the short final chunk and SHA-256 receipt.
+
+```dart
+import 'package:pam_punk_webrtc/pam_punk_webrtc.dart';
+
+void main() {
+  final payload = const TextMessage('hello').toSctp();
+  final message = DataChannelMessage.fromSctp(payload) as TextMessage;
+  print(message.text);
+}
+```
+
+## Verify the package
+
+Run from this directory with Dart 3.13.1 or later in the 3.x series. The package lockfile pins the test and measurement dependencies. Flutter and Go are optional for these checks.
+
+```powershell
+dart pub get --enforce-lockfile
+dart pub deps --no-dev --style=compact
+dart format --output=none --set-exit-if-changed lib test tool
+dart analyze --fatal-infos
+# Optional. Exercise the full 30-second consent expiry on a lost path.
+$env:ICE_LONG_TESTS = '1'
+# Set PION_INTEROP and CHROME_EXECUTABLE for all live tests.
+dart test
+New-Item -ItemType Directory -Force build | Out-Null
+dart compile exe tool/crypto_probe.dart -o build/crypto_probe.exe
+.\build\crypto_probe.exe --profile
+```
+
+## Windows crypto measurements
+
+The [probe](tool/crypto_probe.dart) exercises [NIST SHA-256](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf), [NIST GCM-AES128 example 4](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_GCM.pdf#page=5), [P-256 ECDH](https://www.rfc-editor.org/rfc/rfc5903.html#section-8.1) and [deterministic P-256 ECDSA](https://www.rfc-editor.org/rfc/rfc6979.html#appendix-A.2.5). It checks a modified tag, a modified signed message and a signature made with a fresh key. Each GCM implementation authenticates and decrypts the other one's final record. The tests also vary record lengths and tamper with associated data.
+
+Measured on December 17, 2026 with Dart 3.14.0 AOT, Windows x64 build 26300, Intel Core i7-14700F. Three consecutive executions of the same binary, first with `--profile`. Each run generates 16 P-256 key pairs. Each encryption workload uses one fresh AES key, a fresh salt, distinct 12-byte nonces, 13 bytes of associated data, 1,152 bytes of plaintext and a 16-byte tag. After 64 warm-up records, the timer covers sealing and per-record setup. The libraries use their own public interfaces. Cipherlib reuses its keyed AES object. Pointy Castle initializes a GCM cipher per record.
+
+| Measurement | Run 1 | Run 2 | Run 3 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| P-256 key generation, ms per pair | 7.12 | 8.04 | 8.04 | 8.04 |
+| Pointy Castle 4.0.0, 4,096 records, Mbit/s | 6.82 | 6.43 | 6.61 | 6.61 |
+| cipherlib 0.10.0, 65,536 records, Mbit/s | 492.15 | 497.65 | 487.41 | 492.15 |
+
+With `--profile`, Pointy Castle took 70 ms for 4,096 empty records with 13 bytes of associated data and 4,620 ms with 1,165 bytes. The full workload took 5,537 ms. This points to authentication as a major cost.
+
+**Prototype choice.** The DTLS server uses cipherlib for AES-GCM, Pointy Castle for P-256 and crypto for hashes and HMAC. Only cipherlib cleared the provisional 20 Mbit/s encryption target here. These measurements cover primitives. The live transfer measurement above includes the full loopback protocol stack.
