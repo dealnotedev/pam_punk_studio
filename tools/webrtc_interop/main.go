@@ -18,32 +18,41 @@ func main() {
 	path := flag.String("file", "", "stream a local file instead of a synthetic payload")
 	output := flag.String("fixtures", "", "write sanitized SDP and a fixed synthetic transfer to a directory")
 	receiver := flag.Bool("receiver", false, "receive from an external sender using JSON lines for signaling")
-	iceMode := flag.String("ice", "", "standalone ICE echo: tcp-passive, tcp-active, udp-controlling, udp-controlled, udp-lite or udp-renominate")
+	iceMode := flag.String("ice", "", "standalone ICE echo: tcp-passive, tcp-active, udp-controlling, udp-controlled, udp-lite, udp-mdns, udp-auto or udp-renominate")
 	tcp := flag.Bool("tcp", false, "use passive ICE-TCP for -receiver")
 	stunServer := flag.Bool("stun", false, "serve Pion STUN Binding over UDP and, on loopback, TCP, TLS and DTLS")
+	stunChain := flag.Bool("stun-chain", false, "serve loopback STUN with a fragmented DTLS certificate chain")
 	turnServer := flag.Bool("turn", false, "serve authenticated Pion TURN over UDP, TCP, TLS and DTLS on loopback until stdin closes or the deadline expires")
-	address := flag.String("interface", "127.0.0.1", "local IPv4 for both endpoints in -receiver or -stun mode")
+	address := flag.String("interface", "127.0.0.1", "local IPv4 for both endpoints in -receiver, -ice udp-mdns or -stun mode")
 	timeout := flag.Duration("timeout", 30*time.Second, "deadline for negotiation and transfer")
 	flag.Parse()
 	var modes int
+	stunMode := *stunServer || *stunChain
+	if stunMode {
+		modes++
+	}
+	if *stunChain && *address != "127.0.0.1" {
+		fmt.Fprintln(os.Stderr, "-stun-chain requires loopback.")
+		os.Exit(2)
+	}
 	flag.Visit(func(f *flag.Flag) {
 		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice") && f.Value.String() == "" {
 			fmt.Fprintf(os.Stderr, "-%s requires a nonempty value.\n", f.Name)
 			os.Exit(2)
 		}
 		switch f.Name {
-		case "timeout":
+		case "timeout", "stun", "stun-chain":
 		case "tcp":
 			if !*receiver {
 				fmt.Fprintln(os.Stderr, "-tcp requires -receiver.")
 				os.Exit(2)
 			}
 		case "interface":
-			if !*receiver && !*stunServer {
-				fmt.Fprintln(os.Stderr, "-interface requires -receiver or -stun.")
+			if !*receiver && !stunMode && *iceMode != "udp-mdns" {
+				fmt.Fprintln(os.Stderr, "-interface requires -receiver, -ice udp-mdns or -stun.")
 				os.Exit(2)
 			}
-		case "receiver", "stun", "turn":
+		case "receiver", "turn":
 			if f.Value.String() == "true" {
 				modes++
 			}
@@ -52,7 +61,7 @@ func main() {
 		}
 	})
 	if modes > 1 || flag.NArg() != 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -stun or -turn and a positive timeout.")
+		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -stun, -stun-chain or -turn and a positive timeout.")
 		os.Exit(2)
 	}
 	ip, err := localIPv4(*address)
@@ -64,9 +73,9 @@ func main() {
 	var report result
 	switch {
 	case *iceMode != "":
-		err = runICE(ctx, os.Stdin, os.Stdout, *iceMode)
-	case *stunServer:
-		err = runSTUN(ctx, os.Stdin, os.Stdout, ip)
+		err = runICEAt(ctx, os.Stdin, os.Stdout, *iceMode, ip)
+	case stunMode:
+		err = runSTUN(ctx, os.Stdin, os.Stdout, ip, *stunChain)
 	case *turnServer:
 		err = runTURN(ctx, os.Stdin, os.Stdout)
 	case *receiver:
@@ -75,7 +84,7 @@ func main() {
 		report, err = run(ctx, *size, *path, *output)
 	}
 	cancel()
-	if err == nil && !*stunServer && !*turnServer && *iceMode == "" {
+	if err == nil && !stunMode && !*turnServer && *iceMode == "" {
 		err = json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if err != nil {

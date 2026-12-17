@@ -4,7 +4,7 @@
 
 part of 'agent.dart';
 
-typedef IcePacket = ({Uint8List bytes, IceCandidatePair pair});
+typedef IcePacket = ({Uint8List bytes, IceCandidatePair pair, IceEcn? ecn});
 
 /// A connection belongs to one generation. The agent retires its connection
 /// on restart, so late reads or writes cannot cross into a new session.
@@ -22,6 +22,8 @@ final class IceConnection {
   int get bytesSent => _generation._sent;
   int get bytesReceived => _generation._received;
   int get droppedPackets => _dropped;
+  IceCandidate? get localAddress => _generation._selected?.local;
+  IceCandidate? get remoteAddress => _generation._selected?.remote;
   IceCandidatePair? get selectedPair => _generation.selectedPair;
   List<IceCandidatePair> get pairs => [
     for (final pair in _generation._pairs)
@@ -73,6 +75,10 @@ final class IceConnection {
     final packet = (
       bytes: bytes,
       pair: IceCandidatePair._(pair, _generation._role),
+      ecn: switch (pair.route.transport) {
+        IcePacketMetadata info => info.currentEcn,
+        _ => null,
+      },
     );
     final read = _pending;
     if (read != null) {

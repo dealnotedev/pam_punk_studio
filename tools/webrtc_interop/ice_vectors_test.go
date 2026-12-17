@@ -18,10 +18,12 @@ var iceVectorsOut = flag.String("ice-vectors-out", "", "write generated ICE vect
 // computes all foundations, priorities, integrity tags and fingerprints.
 func TestPionICEVectors(t *testing.T) {
 	var vectors struct {
-		Candidates []string `json:"candidates"`
-		Request    []byte   `json:"request"`
-		Success    []byte   `json:"success"`
+		Candidates []string            `json:"candidates"`
+		Relays     map[string][]string `json:"relays"`
+		Request    []byte              `json:"request"`
+		Success    []byte              `json:"success"`
 	}
+	vectors.Relays = make(map[string][]string)
 	add := func(c ice.Candidate, err error) {
 		t.Helper()
 		if err != nil {
@@ -32,7 +34,13 @@ func TestPionICEVectors(t *testing.T) {
 		if err != nil || parsed.Marshal() != raw || parsed.Priority() != c.Priority() || parsed.Foundation() != c.Foundation() {
 			t.Fatalf("Pion candidate round trip failed for %q: %v", raw, err)
 		}
-		vectors.Candidates = append(vectors.Candidates, raw)
+		if relay, ok := c.(*ice.CandidateRelay); ok {
+			// The protocol to the TURN server is absent from the SDP line.
+			protocol := relay.RelayProtocol()
+			vectors.Relays[protocol] = append(vectors.Relays[protocol], raw)
+		} else {
+			vectors.Candidates = append(vectors.Candidates, raw)
+		}
 	}
 	for _, addr := range []string{"192.0.2.1", "2001:db8::1"} {
 		add(ice.NewCandidateHost(&ice.CandidateHostConfig{
@@ -43,6 +51,17 @@ func TestPionICEVectors(t *testing.T) {
 		}))
 		add(ice.NewCandidateHost(&ice.CandidateHostConfig{
 			Network: "tcp", Address: addr, Component: 1, Port: 49001, TCPType: ice.TCPTypePassive,
+		}))
+		for _, protocol := range []string{"udp", "dtls", "tcp", "tls"} {
+			add(ice.NewCandidateRelay(&ice.CandidateRelayConfig{
+				Network: "udp", Address: addr, Component: 1, Port: 49002, RelayProtocol: protocol,
+			}))
+		}
+	}
+	// Exercise each IPv6 precedence class from pion/ice's addr.go.
+	for _, addr := range []string{"::1", "fd00::1", "2002:c000:201::1", "2001:0:4136:e378::1", "3ffe::1", "fec0::1"} {
+		add(ice.NewCandidateHost(&ice.CandidateHostConfig{
+			Network: "udp", Address: addr, Component: 1, Port: 49000,
 		}))
 	}
 	mapped, err := ice.NewCandidatePeerReflexive(&ice.CandidatePeerReflexiveConfig{

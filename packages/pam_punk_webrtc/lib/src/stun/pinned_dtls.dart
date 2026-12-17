@@ -16,16 +16,35 @@ import '../ice/transport.dart';
 import 'connection.dart';
 import 'message.dart';
 
-/// A DTLS 1.2 dialer for a self-signed P-256 server. The exact certificate
+/// A DTLS 1.2 dialer for a P-256 server. The exact certificate
 /// digest and host must be provisioned over a trusted, independent channel.
 /// Re-provision the pin when the server rotates its certificate.
 final class PinnedStunDtls {
   PinnedStunDtls({required String host, required String sha256Hex})
     : host = host.toLowerCase(),
-      _digest = _parse(sha256Hex);
+      _digest = _parse(sha256Hex),
+      _verify = null;
+
+  /// Delegate certificate path and host authentication to the application.
+  /// The callback must authenticate the leaf for [host] against trusted
+  /// material. The server-supplied chain alone establishes no trust.
+  PinnedStunDtls.withVerifier({
+    required String host,
+    required bool Function(String host, List<Uint8List> chain) this._verify,
+  }) : host = host.toLowerCase(),
+       _digest = null;
 
   final String host;
-  final Uint8List _digest;
+  final Uint8List? _digest;
+  final bool Function(String, List<Uint8List>)? _verify;
+
+  Uint8List _authenticate(List<Uint8List> chain) {
+    if (_digest != null) return _digest;
+    if (!_verify!(host, List.unmodifiable(chain))) {
+      throw const HandshakeException('Untrusted DTLS server certificate chain');
+    }
+    return Uint8List.fromList(sha256.convert(chain.first).bytes);
+  }
 
   static Uint8List _parse(String hex) {
     if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hex)) {
@@ -61,7 +80,7 @@ final class PinnedStunDtls {
       socket,
       (address: peer, port: request.uri.port),
       host,
-      _digest,
+      _authenticate,
     );
     return session.open(request);
   }
@@ -70,8 +89,12 @@ final class PinnedStunDtls {
 enum _Phase { hello, certificate, key, done, finished, ready }
 
 final class _Session implements StunDtlsTransport {
-  _Session(this._socket, this.remote, this.verifiedServerName, this._pin)
-    : local = (address: _socket.address, port: _socket.port);
+  _Session(
+    this._socket,
+    this.remote,
+    this.verifiedServerName,
+    this._authenticate,
+  ) : local = (address: _socket.address, port: _socket.port);
 
   @override
   final StunAddress remote, local;
@@ -81,10 +104,11 @@ final class _Session implements StunDtlsTransport {
   Stream<Uint8List> get packets => _packets.stream;
   final _packets = StreamController<Uint8List>();
   final UdpTransport _socket;
-  final Uint8List _pin;
+  final Uint8List Function(List<Uint8List>) _authenticate;
+  late Uint8List _pin;
   final _opened = Completer<StunDtlsTransport>();
   final _history = BytesBuilder();
-  final _decoder = HandshakeDecoder();
+  final _decoder = ServerFlightDecoder();
   final _rng = Random.secure();
   late final _random = Uint8List.fromList(
     List.generate(32, (_) => _rng.nextInt(256)),
@@ -180,7 +204,6 @@ final class _Session implements StunDtlsTransport {
             _changed = true;
           } else if (r.type == 22) {
             for (final msg in _decoder.messages(r.body)) {
-              if (msg.sequence != _rx) continue;
               _handshake(msg.type, msg.body);
             }
           } else if (r.type == 21) {
@@ -255,8 +278,20 @@ final class _Session implements StunDtlsTransport {
         _phase = _Phase.certificate;
       case (_Phase.certificate, 11):
         final chain = Reader(r.vector24());
-        _certificate = chain.vector24();
-        chain.finish();
+        final certs = <Uint8List>[];
+        while (!chain.done) {
+          final cert = chain.vector24();
+          if (cert.isEmpty || cert.length > 8192 || certs.length >= 8) {
+            throw const FormatException('Invalid server certificate chain');
+          }
+          certs.add(Uint8List.fromList(cert).asUnmodifiableView());
+        }
+        r.finish();
+        if (certs.isEmpty) {
+          throw const FormatException('Empty DTLS certificate chain');
+        }
+        _certificate = certs.first;
+        _pin = _authenticate(certs);
         _phase = _Phase.key;
       case (_Phase.key, 12):
         if (r.byte() != 3 || r.short() != p256) {
@@ -269,6 +304,7 @@ final class _Session implements StunDtlsTransport {
         DtlsIdentity.verifyPeer(
           certificate: _certificate,
           fingerprint: _pin,
+          selfSigned: false,
           message: Uint8List.fromList([
             ..._random,
             ..._serverRandom,

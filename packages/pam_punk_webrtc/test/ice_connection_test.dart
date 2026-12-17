@@ -129,6 +129,9 @@ void main() {
           networkMonitorInterval: const Duration(milliseconds: 40),
         ),
       );
+      final events = <IceCandidate?>[];
+      final sub = agent.candidates.listen(events.add);
+      addTearDown(sub.cancel);
       final initial = (await agent.gather()).single;
       final next = agent.candidates.firstWhere(
         (candidate) => candidate?.address == '::1',
@@ -136,6 +139,9 @@ void main() {
       enableV6 = true;
       expect((await next.timeout(const Duration(seconds: 3)))?.address, '::1');
       await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(agent.gatheringState, IceGatheringState.gathering);
+      expect(events, hasLength(2));
+      expect(events, isNot(contains(null)));
       expect(agent.localCandidates, hasLength(2));
       expect(agent.localCandidates.first.port, initial.port);
     },

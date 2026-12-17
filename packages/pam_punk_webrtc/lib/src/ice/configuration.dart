@@ -5,6 +5,7 @@ import '../stun/message.dart';
 import '../stun/uri.dart';
 import 'candidate.dart';
 import 'tcp.dart';
+import 'transport.dart' show IceNetwork;
 import 'turn_stream.dart' show IceProxyDialer;
 import 'udp_mux.dart';
 
@@ -21,6 +22,8 @@ enum IceNetworkType {
       ? (tcp ? tcp4 : udp4)
       : (tcp ? tcp6 : udp6);
 }
+
+enum IceGatheringPolicy { once, continually }
 
 enum IceMdnsMode { disabled, queryOnly, queryAndGather }
 
@@ -100,6 +103,7 @@ final class WebRtcConfiguration {
     this.maxBindingRequests = 7,
     this.paddedCheckSize = 0,
     this.lite = false,
+    this.allowLitePair = false,
     this.renomination = false,
     this.automaticRenominationInterval,
     this.nominationAttribute = 0xc001,
@@ -120,7 +124,9 @@ final class WebRtcConfiguration {
     this.ipFilter,
     this.remoteIpFilter,
     this.interfaceFilter,
-    this.networkMonitorInterval,
+    this.network = const IceNetwork(),
+    IceGatheringPolicy? gatheringPolicy,
+    Duration? networkMonitorInterval,
     List<IceAddressRewriteRule> addressRewriteRules = const [],
     List<IceUdpMux> udpMuxes = const [],
     List<IceTcpMux> tcpMuxes = const [],
@@ -128,7 +134,13 @@ final class WebRtcConfiguration {
     Set<IceNetworkType>? turnTransportProtocols,
     Set<IceCandidateType>? candidateTypes,
     Map<IceCandidateType, Duration> acceptanceMinWait = const {},
-  }) : iceServers = List.unmodifiable(iceServers),
+  }) : networkMonitorInterval = gatheringPolicy == IceGatheringPolicy.once
+           ? null
+           : networkMonitorInterval ??
+                 (gatheringPolicy == IceGatheringPolicy.continually
+                     ? const Duration(seconds: 2)
+                     : null),
+       iceServers = List.unmodifiable(iceServers),
        bindAddresses = List.unmodifiable(bindAddresses.toSet()),
        addressRewriteRules = List.unmodifiable(addressRewriteRules),
        udpMuxes = List.unmodifiable(udpMuxes),
@@ -159,7 +171,8 @@ final class WebRtcConfiguration {
                    }),
        ),
        acceptanceMinWait = Map.unmodifiable(acceptanceMinWait) {
-    if (this.networkTypes.isEmpty ||
+    if ((allowLitePair && !lite) ||
+        this.networkTypes.isEmpty ||
         this.candidateTypes.isEmpty ||
         this.candidateTypes.contains(IceCandidateType.prflx) ||
         (lite &&
@@ -181,7 +194,7 @@ final class WebRtcConfiguration {
         keepaliveInterval.isNegative ||
         acceptanceMinWait.values.any((d) => d.isNegative) ||
         (networkMonitorInterval != null &&
-            networkMonitorInterval! <= Duration.zero) ||
+            networkMonitorInterval <= Duration.zero) ||
         (automaticRenominationInterval != null &&
             (!renomination ||
                 lite ||
@@ -240,6 +253,57 @@ final class WebRtcConfiguration {
     }
   }
 
+  /// Match Pion UpdateOptions, which allows changing server URLs at runtime.
+  WebRtcConfiguration withIceServers(List<IceServer> servers) =>
+      WebRtcConfiguration(
+        iceServers: servers,
+        bindAddresses: bindAddresses,
+        iceTransportPolicy: iceTransportPolicy,
+        gatherTimeout: gatherTimeout,
+        connectionTimeout: connectionTimeout,
+        checkInterval: checkInterval,
+        keepaliveInterval: keepaliveInterval,
+        disconnectedTimeout: disconnectedTimeout,
+        failedTimeout: failedTimeout,
+        maxBindingRequests: maxBindingRequests,
+        paddedCheckSize: paddedCheckSize,
+        lite: lite,
+        allowLitePair: allowLitePair,
+        renomination: renomination,
+        automaticRenominationInterval: automaticRenominationInterval,
+        nominationAttribute: nominationAttribute,
+        nominationValueGenerator: nominationValueGenerator,
+        checkNominationPriority: checkNominationPriority,
+        bindingRequestHandler: bindingRequestHandler,
+        tcpType: tcpType,
+        tcpPriorityOffset: tcpPriorityOffset,
+        disableActiveTcp: disableActiveTcp,
+        portMin: portMin,
+        portMax: portMax,
+        localUfrag: localUfrag,
+        localPassword: localPassword,
+        includeLoopback: includeLoopback,
+        revealRelatedAddresses: revealRelatedAddresses,
+        mdnsMode: mdnsMode,
+        mdnsHostName: mdnsHostName,
+        ipFilter: ipFilter,
+        remoteIpFilter: remoteIpFilter,
+        interfaceFilter: interfaceFilter,
+        network: network,
+        networkMonitorInterval: networkMonitorInterval,
+        addressRewriteRules: addressRewriteRules,
+        udpMuxes: udpMuxes,
+        tcpMuxes: tcpMuxes,
+        networkTypes: advertiseTcp ? networkTypes : null,
+        turnTransportProtocols: turnTransportProtocols,
+        candidateTypes: candidateTypes,
+        acceptanceMinWait: acceptanceMinWait,
+      );
+
+  IceGatheringPolicy get gatheringPolicy => networkMonitorInterval == null
+      ? IceGatheringPolicy.once
+      : IceGatheringPolicy.continually;
+  final IceNetwork network;
   final List<IceServer> iceServers;
   final List<InternetAddress> bindAddresses;
   final IceTransportPolicy iceTransportPolicy;
@@ -258,6 +322,10 @@ final class WebRtcConfiguration {
       nominationAttribute,
       tcpPriorityOffset;
   final int portMin, portMax;
+
+  /// Trust explicitly signaled UDP host endpoints in lite-to-lite sessions.
+  /// Both peers must rely on authenticated signaling in lieu of ICE checks.
+  final bool allowLitePair;
   final bool lite, renomination, checkNominationPriority, disableActiveTcp;
   final bool includeLoopback, revealRelatedAddresses, advertiseTcp;
   final int Function()? nominationValueGenerator;

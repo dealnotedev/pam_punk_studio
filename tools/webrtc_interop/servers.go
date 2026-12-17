@@ -57,17 +57,18 @@ func serverContext(parent context.Context, in io.Reader) (context.Context, conte
 }
 
 type serverInfo struct {
-	Port       int    `json:"port"`
-	TCPPort    int    `json:"tcpPort,omitempty"`
-	TLSPort    int    `json:"tlsPort,omitempty"`
-	DTLSPort   int    `json:"dtlsPort,omitempty"`
-	DTLSSHA256 string `json:"dtlsSha256,omitempty"`
-	CAPEM      string `json:"caPem,omitempty"`
-	Username   string `json:"username,omitempty"`
-	Password   string `json:"password,omitempty"`
+	Port         int    `json:"port"`
+	TCPPort      int    `json:"tcpPort,omitempty"`
+	TLSPort      int    `json:"tlsPort,omitempty"`
+	DTLSPort     int    `json:"dtlsPort,omitempty"`
+	DTLSSHA256   string `json:"dtlsSha256,omitempty"`
+	DTLSCASHA256 string `json:"dtlsCaSha256,omitempty"`
+	CAPEM        string `json:"caPem,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Password     string `json:"password,omitempty"`
 }
 
-func runSTUN(parent context.Context, in io.Reader, out io.Writer, ip net.IP) error {
+func runSTUN(parent context.Context, in io.Reader, out io.Writer, ip net.IP, chain bool) error {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	if err != nil {
 		return err
@@ -85,7 +86,7 @@ func runSTUN(parent context.Context, in io.Reader, out io.Writer, ip net.IP) err
 		defer secure.Close()
 		go serveSTUNStream(ctx, tcp)
 		go serveSTUNStream(ctx, secure)
-		datagrams, err := openDTLS(ctx, &info, func(conn net.PacketConn) {
+		datagrams, err := openDTLS(ctx, &info, chain, func(conn net.PacketConn) {
 			_ = serveSTUNPackets(ctx, conn, ip)
 		})
 		if err != nil {
@@ -178,10 +179,13 @@ func serveSTUNStream(ctx context.Context, listener net.Listener) {
 }
 
 func openStreams(info *serverInfo) (net.Listener, net.Listener, error) {
-	config, caPEM, err := helperTLS(net.IPv4(127, 0, 0, 1))
+	identity, err := helperChain(net.IPv4(127, 0, 0, 1))
 	if err != nil {
 		return nil, nil, err
 	}
+	info.CAPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: identity.Certificate[1]}))
+	identity.Certificate = identity.Certificate[:1]
+	config := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{identity}}
 	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, nil, err
@@ -193,16 +197,15 @@ func openStreams(info *serverInfo) (net.Listener, net.Listener, error) {
 	}
 	info.TCPPort = tcp.Addr().(*net.TCPAddr).Port
 	info.TLSPort = secure.Addr().(*net.TCPAddr).Port
-	info.CAPEM = caPEM
 	return tcp, secure, nil
 }
 
-// Each helper has its own test CA. Only the public CA certificate crosses
-// the process boundary. Clients verify the IP using an isolated trust store.
-func helperTLS(ip net.IP) (*tls.Config, string, error) {
+// Each listener gets its own test CA. Return the leaf first and the CA
+// second. No private keys are written to disk or sent to the client.
+func helperChain(ip net.IP) (tls.Certificate, error) {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, "", err
+		return tls.Certificate{}, err
 	}
 	now := time.Now()
 	ca := &x509.Certificate{
@@ -216,11 +219,11 @@ func helperTLS(ip net.IP) (*tls.Config, string, error) {
 	}
 	root, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
 	if err != nil {
-		return nil, "", err
+		return tls.Certificate{}, err
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, "", err
+		return tls.Certificate{}, err
 	}
 	leaf := &x509.Certificate{
 		Subject:     pkix.Name{CommonName: "Pion interop test server"},
@@ -232,13 +235,9 @@ func helperTLS(ip net.IP) (*tls.Config, string, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, leaf, ca, &key.PublicKey, caKey)
 	if err != nil {
-		return nil, "", err
+		return tls.Certificate{}, err
 	}
-	config := &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-	}
-	return config, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root})), nil
+	return tls.Certificate{Certificate: [][]byte{der, root}, PrivateKey: key}, nil
 }
 
 func runTURN(parent context.Context, in io.Reader, out io.Writer) error {
@@ -298,7 +297,7 @@ func runTURN(parent context.Context, in io.Reader, out io.Writer) error {
 	defer server.Close()
 	ctx, cancel := serverContext(parent, in)
 	defer cancel()
-	datagrams, err := openDTLS(ctx, &info, func(client net.PacketConn) {
+	datagrams, err := openDTLS(ctx, &info, false, func(client net.PacketConn) {
 		// TURN's ListenerConfig wraps accepted connections in a stream
 		// parser. DTLS preserves datagrams, including unpadded ChannelData.
 		session := config

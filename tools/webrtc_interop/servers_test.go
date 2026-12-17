@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	stdelliptic "crypto/elliptic"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,12 +12,16 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/pion/dtls/v3"
 	"github.com/pion/dtls/v3/pkg/crypto/elliptic"
 	dtlsnet "github.com/pion/dtls/v3/pkg/net"
+	"github.com/pion/dtls/v3/pkg/protocol"
+	"github.com/pion/dtls/v3/pkg/protocol/handshake"
+	"github.com/pion/dtls/v3/pkg/protocol/recordlayer"
 	"github.com/pion/stun/v4"
 	"github.com/pion/turn/v5"
 )
@@ -109,9 +115,21 @@ func startHelper(t *testing.T, serve func(context.Context, io.Reader, io.Writer)
 func TestSTUNBinding(t *testing.T) {
 	ip := net.IPv4(127, 0, 0, 1)
 	info := startHelper(t, func(ctx context.Context, in io.Reader, out io.Writer) error {
-		return runSTUN(ctx, in, out, ip)
+		return runSTUN(ctx, in, out, ip, false)
 	})
 	checkHelperTransports(t, info, checkSTUN)
+}
+
+func TestSTUNChain(t *testing.T) {
+	info := startHelper(t, func(ctx context.Context, in io.Reader, out io.Writer) error {
+		return runSTUN(ctx, in, out, net.IPv4(127, 0, 0, 1), true)
+	})
+	if len(info.DTLSCASHA256) != 64 || info.DTLSCASHA256 == info.DTLSSHA256 {
+		t.Fatal("expected a distinct DTLS CA pin")
+	}
+	conn := dialDTLS(t, info)
+	defer conn.Close()
+	checkSTUN(t, info, fmt.Sprintf("127.0.0.1:%d", info.DTLSPort), conn)
 }
 
 func checkSTUN(t *testing.T, _ serverInfo, addr string, conn net.PacketConn) {
@@ -159,6 +177,9 @@ func TestLoopbackTURN(t *testing.T) {
 
 func checkHelperTransports(t *testing.T, info serverInfo, check func(*testing.T, serverInfo, string, net.PacketConn)) {
 	t.Helper()
+	if info.DTLSCASHA256 != "" {
+		t.Fatal("default DTLS mode unexpectedly returned an issuer")
+	}
 	block, rest := pem.Decode([]byte(info.CAPEM))
 	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 {
 		t.Fatal("expected only the test CA certificate")
@@ -208,6 +229,26 @@ func checkHelperTransports(t *testing.T, info serverInfo, check func(*testing.T,
 	}
 }
 
+// Observe the actual server flight before the DTLS client reassembles it.
+type certificateObserver struct {
+	net.PacketConn
+	fragmented atomic.Bool
+}
+
+func (c *certificateObserver) ReadFrom(buf []byte) (int, net.Addr, error) {
+	n, peer, err := c.PacketConn.ReadFrom(buf)
+	records, _ := recordlayer.UnpackDatagram(buf[:n])
+	for _, record := range records {
+		var header recordlayer.Header
+		var fragment handshake.Header
+		if header.Unmarshal(record) == nil && header.Epoch == 0 && header.ContentType == protocol.ContentTypeHandshake &&
+			fragment.Unmarshal(record[header.Size():]) == nil && fragment.Type == handshake.TypeCertificate && fragment.FragmentOffset > 0 {
+			c.fragmented.Store(true)
+		}
+	}
+	return n, peer, err
+}
+
 func dialDTLS(t *testing.T, info serverInfo) net.PacketConn {
 	t.Helper()
 	ip := net.IPv4(127, 0, 0, 1)
@@ -216,25 +257,45 @@ func dialDTLS(t *testing.T, info serverInfo) net.PacketConn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { socket.Close() })
+	pins := []string{info.DTLSSHA256}
+	if info.DTLSCASHA256 != "" {
+		pins = append(pins, info.DTLSCASHA256)
+	}
 	verify := func(raw [][]byte, _ [][]*x509.Certificate) error {
-		if len(raw) != 1 || fmt.Sprintf("%x", sha256.Sum256(raw[0])) != info.DTLSSHA256 {
-			return fmt.Errorf("unexpected DTLS certificate pin")
+		if len(raw) != len(pins) {
+			return fmt.Errorf("received %d DTLS certificates, expected %d", len(raw), len(pins))
 		}
-		cert, err := x509.ParseCertificate(raw[0])
-		if err != nil {
+		certs := make([]*x509.Certificate, len(raw))
+		for i, der := range raw {
+			if fmt.Sprintf("%x", sha256.Sum256(der)) != pins[i] {
+				return fmt.Errorf("unexpected pin for DTLS certificate %d", i)
+			}
+			cert, err := x509.ParseCertificate(der)
+			if err != nil {
+				return err
+			}
+			pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+			if !ok || pub.Curve != stdelliptic.P256() || cert.IsCA != (i == 1) {
+				return fmt.Errorf("unexpected key or CA status for DTLS certificate %d", i)
+			}
+			certs[i] = cert
+		}
+		root := certs[len(certs)-1]
+		if err := root.CheckSignature(root.SignatureAlgorithm, root.RawTBSCertificate, root.Signature); err != nil {
 			return err
 		}
 		roots := x509.NewCertPool()
-		roots.AddCert(cert)
-		_, err = cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: ip.String()})
+		roots.AddCert(root)
+		_, err := certs[0].Verify(x509.VerifyOptions{Roots: roots, DNSName: ip.String()})
 		return err
 	}
-	client, err := dtls.ClientWithOptions(socket, &net.UDPAddr{IP: ip, Port: info.DTLSPort},
+	observer := &certificateObserver{PacketConn: socket}
+	client, err := dtls.ClientWithOptions(observer, &net.UDPAddr{IP: ip, Port: info.DTLSPort},
 		dtls.WithCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256),
 		dtls.WithEllipticCurves(elliptic.P256),
 		dtls.WithExtendedMasterSecret(dtls.RequireExtendedMasterSecret),
-		// The ephemeral self-signed certificate is authenticated by the
-		// helper's out-of-band pin and verified in an isolated trust pool.
+		// Verify the ephemeral certificates using the helper's pins and
+		// a dedicated trust pool.
 		dtls.WithInsecureSkipVerify(true),
 		dtls.WithVerifyPeerCertificate(verify),
 	)
@@ -246,6 +307,10 @@ func dialDTLS(t *testing.T, info serverInfo) net.PacketConn {
 	if err := client.HandshakeContext(ctx); err != nil {
 		client.Close()
 		t.Fatal(err)
+	}
+	if observer.fragmented.Load() != (info.DTLSCASHA256 != "") {
+		client.Close()
+		t.Fatal("only the chain mode should fragment the Certificate message")
 	}
 	return dtlsnet.PacketConnFromConn(client)
 }

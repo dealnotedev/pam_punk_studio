@@ -10,6 +10,57 @@ import 'package:pam_punk_webrtc/stun.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('opt-in Pion query parsing decodes escaped keys without relaxing endpoint validation', () {
+    const encoded = 'turns:relay.example?&%74ransport=%75dp&transport=udp&';
+    expect(StunUri.tryParse(encoded), isNull);
+    expect(
+      StunUri.parsePion(encoded).toString(),
+      'turns:relay.example:5349?transport=udp',
+    );
+    expect(StunUri.parsePion('stun:example.org?').port, 3478);
+    for (final bad in [
+      'stun:example.org?transport=udp',
+      'turn:127.1?transport=udp',
+      'turn:host?transport=tcp&transport=udp',
+      'turn:host?transport=%',
+      'turn:host?transport=tcp%26transport=udp',
+      'turn:host?Transport=TCP',
+      'turn:host?transport=udp#secret',
+      'turn:host:65536?transport=udp',
+    ]) {
+      expect(() => StunUri.parsePion(bad), throwsFormatException, reason: bad);
+    }
+  });
+
+  test('Pion raw decoding respects declared TLV boundaries and preserves the full input', () {
+    final request = StunMessage.bindingRequest(
+      username: 'u',
+      password: 'secret',
+    );
+    final extended = Uint8List.fromList([...request.bytes, 0, 0x25, 0, 0]);
+    final raw = StunRawMessage.decodePion(extended);
+    expect(raw.frameLength, request.bytes.length);
+    expect(raw.bytes, extended);
+    expect(raw.get(StunAttr.useCandidate), isNull);
+    expect(raw.validate, throwsFormatException);
+    expect(() => StunMessage.decode(extended), throwsFormatException);
+    final reserved = request.bytes.sublist(0)..[0] |= 0xc0;
+    expect(StunRawMessage.isMessage(reserved), isTrue);
+    expect(StunMessage.isMessage(reserved), isFalse);
+    final masked = StunRawMessage.decodePion(reserved);
+    expect(masked.type, request.type);
+    expect(masked.validate, throwsFormatException);
+    expect(() => StunRawMessage.decode(reserved), throwsFormatException);
+    final zero = StunRawMessage(method: 0);
+    expect(StunRawMessage.decodePion(zero.bytes).type.value, 0);
+    expect(
+      () => StunRawMessage.decodePion(zero.bytes, strict: true),
+      throwsFormatException,
+    );
+    final broken = extended.sublist(0)..[23] = 255;
+    expect(() => StunRawMessage.decodePion(broken), throwsFormatException);
+  });
+
   test('Pion v4.0.1 URI acceptance and serialization matrix', () {
     const valid = {
       'stun:google.de': 'stun:google.de:3478',

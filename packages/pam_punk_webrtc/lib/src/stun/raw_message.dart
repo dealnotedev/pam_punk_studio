@@ -87,12 +87,42 @@ final class StunRawMessage {
   final Uint8List bytes;
   final List<StunAttribute> attributes;
   final bool _validOrder;
-  int get length => bytes.length - _header;
+  int get length => ByteData.sublistView(bytes).getUint16(2);
+  int get frameLength => _header + length;
   Uint8List get transactionId =>
       Uint8List.sublistView(bytes, 8, _header).asUnmodifiableView();
 
-  factory StunRawMessage.decode(Uint8List data, {bool allowTrailing = false}) {
-    if (data.length < _header || data.first & 0xc0 != 0) {
+  /// Cookie-only discriminator matching pion/stun.IsMessage. Applications
+  /// multiplexing other protocols should use [StunMessage.isMessage].
+  static bool isMessage(Uint8List data) =>
+      data.length >= _header &&
+      ByteData.sublistView(data).getUint32(4) == _cookie;
+
+  factory StunRawMessage.decode(Uint8List data, {bool allowTrailing = false}) =>
+      StunRawMessage._decode(data, allowTrailing: allowTrailing, pion: false);
+
+  /// Mirrors Pion Decode on captured bytes. The two unassigned high bits are
+  /// ignored when interpreting the type. Only the declared frame is parsed,
+  /// while [bytes] preserves the complete input. [strict] mirrors Pion
+  /// ReadFrom's additional rejection of type zero.
+  factory StunRawMessage.decodePion(Uint8List data, {bool strict = false}) {
+    final raw = StunRawMessage._decode(data, allowTrailing: true, pion: true);
+    if (strict && raw.type.value == 0) {
+      throw const StunDecodeException(
+        StunDecodeIssue.type,
+        'Reserved STUN type',
+        at: 0,
+      );
+    }
+    return raw;
+  }
+
+  factory StunRawMessage._decode(
+    Uint8List data, {
+    required bool allowTrailing,
+    required bool pion,
+  }) {
+    if (data.length < _header || (!pion && data.first & 0xc0 != 0)) {
       throw const StunDecodeException(
         StunDecodeIssue.header,
         'Invalid STUN header',
@@ -116,17 +146,20 @@ final class StunRawMessage {
         at: 2,
       );
     }
-    return StunRawMessage._parse(data.sublist(0, end).asUnmodifiableView());
+    return StunRawMessage._parse(
+      data.sublist(0, pion ? data.length : end).asUnmodifiableView(),
+    );
   }
 
   factory StunRawMessage._parse(Uint8List bytes) {
     final data = ByteData.sublistView(bytes);
-    final type = StunMessageType.fromValue(data.getUint16(0));
+    final type = StunMessageType.fromValue(data.getUint16(0) & 0x3fff);
+    final frameEnd = _header + data.getUint16(2);
     final attributes = <StunAttribute>[];
     var order = true;
     var sha1Seen = false;
     var sha256Seen = false;
-    for (var offset = _header; offset < bytes.length;) {
+    for (var offset = _header; offset < frameEnd;) {
       final rawType = data.getUint16(offset);
       // Early MS-TURN implementations used the draft type number.
       final kind = rawType == 0x8020 ? StunAttr.xorMappedAddress : rawType;
@@ -134,7 +167,7 @@ final class StunRawMessage {
       final start = offset + 4;
       final end = start + size;
       offset = (end + 3) & ~3;
-      if (offset > bytes.length) {
+      if (offset > frameEnd) {
         throw StunDecodeException(
           StunDecodeIssue.attribute,
           'Truncated STUN attribute',
@@ -147,7 +180,7 @@ final class StunRawMessage {
         order = false;
         continue;
       }
-      if (kind == _fp && end != bytes.length) order = false;
+      if (kind == _fp && end != frameEnd) order = false;
       if (kind == _mi) sha1Seen = true;
       if (kind == _mi256) sha256Seen = true;
       attributes.add(
@@ -163,6 +196,18 @@ final class StunRawMessage {
   /// Validate syntax and ordering. Integrity and fingerprint still require the
   /// caller's key and policy, as with [StunMessage.decode].
   StunMessage validate() {
+    if (bytes.first & 0xc0 != 0) {
+      throw const StunDecodeException(
+        StunDecodeIssue.header,
+        'Reserved STUN header bits',
+      );
+    }
+    if (frameLength != bytes.length) {
+      throw const StunDecodeException(
+        StunDecodeIssue.length,
+        'Trailing STUN data',
+      );
+    }
     if (type.method == 0) {
       throw const StunDecodeException(
         StunDecodeIssue.type,

@@ -289,7 +289,7 @@ void main() {
       expect(masked.type, IceCandidateType.srflx);
       expect(masked.address, external.address);
       expect(masked.relatedAddress, '0.0.0.0');
-      expect(masked.relatedPort, 0);
+      expect(masked.relatedPort, 9);
       final both = await gather({
         IceCandidateType.host,
         IceCandidateType.srflx,

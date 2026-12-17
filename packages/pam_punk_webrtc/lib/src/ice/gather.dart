@@ -16,6 +16,7 @@ import 'mdns.dart';
 import 'tcp.dart';
 import 'transport.dart';
 import 'turn.dart';
+import 'udp_mux.dart';
 
 /// One base transport can produce a host and several mapped addresses.
 /// Checks for those candidates share the same socket and transaction table.
@@ -80,8 +81,26 @@ final class IceGatherer {
     this.lookup = InternetAddress.lookup,
     this.ufrag = '',
     this.onCandidate,
+    this.onRoute,
+    this._deferPassive = false,
   });
-  final WebRtcConfiguration config;
+
+  bool _deferPassive;
+  final void Function(IceRoute)? onRoute;
+
+  /// Drain a TCP mux's first-check buffer only when remote credentials and
+  /// the role are known. Registration may synchronously deliver a request.
+  void activate() {
+    if (!_deferPassive || _closed) return;
+    _deferPassive = false;
+    for (final route in routes.toList()) {
+      if (!route.closed && route.base.tcpType == IceTcpType.passive) {
+        _listen(route);
+      }
+    }
+  }
+
+  WebRtcConfiguration config;
   final IcePacketHandler onPacket;
   final void Function(IceRoute, Object) onFailure;
   final Future<List<InternetAddress>> Function(String) lookup;
@@ -103,10 +122,10 @@ final class IceGatherer {
         config.addressRewriteRules.any((r) => r.interfaceName != null);
     final names = <InternetAddress, String>{};
     if (needInterfaces) {
-      for (final nic in await NetworkInterface.list(includeLoopback: true)) {
-        if (config.interfaceFilter?.call(nic.name) == false) continue;
-        for (final ip in nic.addresses) {
-          names[ip] = nic.name;
+      final interfaces = await config.network.interfaces();
+      for (final entry in interfaces.entries) {
+        if (config.interfaceFilter?.call(entry.value) != false) {
+          names[entry.key] = entry.value;
         }
       }
     }
@@ -140,9 +159,13 @@ final class IceGatherer {
             _guard('UDP host', () async {
               if (config.udpMuxes.isNotEmpty) {
                 for (final mux in config.udpMuxes.where(
-                  (m) => m.address == ip,
+                  (m) => m.supports(ip),
                 )) {
-                  await _register(mux.attach(ufrag), IceCandidateType.host, i);
+                  await _register(
+                    mux.attach(ufrag, address: ip),
+                    IceCandidateType.host,
+                    i,
+                  );
                 }
               } else {
                 await _register(await _bindUdp(ip), IceCandidateType.host, i);
@@ -168,10 +191,10 @@ final class IceGatherer {
               _guard('TCP host', () async {
                 if (config.tcpMuxes.isNotEmpty) {
                   for (final mux in config.tcpMuxes.where(
-                    (m) => m.address == ip,
+                    (m) => m.supports(ip),
                   )) {
                     await _register(
-                      mux.attach(ufrag),
+                      mux.attach(ufrag, address: ip),
                       IceCandidateType.host,
                       i,
                     );
@@ -264,15 +287,15 @@ final class IceGatherer {
   final _publishers = <IceMdnsPublisher>[];
   IceMdnsPublisher? _publisher;
 
-  Future<UdpTransport> _bindUdp(InternetAddress ip) async {
-    if (config.portMin == 0) return UdpTransport.bind(ip);
+  Future<IceTransport> _bindUdp(InternetAddress ip) async {
+    if (config.portMin == 0) return config.network.bindUdp(ip, 0);
     final count = config.portMax - config.portMin + 1;
     final start = Random.secure().nextInt(count);
     for (var i = 0; i < count && !_closed; i++) {
       try {
-        return await UdpTransport.bind(
+        return await config.network.bindUdp(
           ip,
-          port: config.portMin + (start + i) % count,
+          config.portMin + (start + i) % count,
         );
       } on SocketException {
         if (i == count - 1) rethrow;
@@ -284,6 +307,9 @@ final class IceGatherer {
   List<IceCandidate> _applyRules(IceRoute route) {
     final original = route.base;
     final output = [original, ...route.mapped];
+    final chosen = <IceCandidateType, IceAddressRewriteRule>{};
+    final ip = route.transport.address;
+    final iface = _interfaces[ip];
     for (final rule in config.addressRewriteRules) {
       if (!config.candidateTypes.contains(rule.type) ||
           (rule.type == IceCandidateType.relay) !=
@@ -291,16 +317,25 @@ final class IceGatherer {
           (original.isTcp && rule.type != IceCandidateType.host)) {
         continue;
       }
-      final ip = route.transport.address;
-      if (!rule.matches(ip, _interfaces[ip], original)) continue;
+      if (!rule.matches(ip, iface, original) ||
+          !rule.external.any((addr) => addr.type == ip.type)) {
+        continue;
+      }
+      final previous = chosen[rule.type];
+      if (previous == null ||
+          rule.specificity(iface) > previous.specificity(iface)) {
+        chosen[rule.type] = rule;
+      }
+    }
+    for (final rule in chosen.values) {
       final external = rule.external.where((addr) => addr.type == ip.type);
-      if (external.isEmpty) continue;
       if (rule.mode == IceAddressRewriteMode.replace) {
         output.removeWhere((c) => c.type == rule.type);
       }
       for (final addr in external) {
         final alias = IceCandidate(
           type: rule.type,
+          relayProtocol: original.relayProtocol,
           address: addr.address,
           port: rule.newPort == 0 ? original.port : rule.newPort,
           tcpType: original.tcpType,
@@ -333,19 +368,20 @@ final class IceGatherer {
   IceCandidate _signal(IceRoute route, IceCandidate c) {
     final host = c.type == IceCandidateType.host;
     final mask = _publisher != null;
+    // Pion hides the base endpoint by default, even when separate host
+    // candidates are present. RFC 8839 uses the discard port, not port 0.
     final hideRelated =
         !host &&
         (mask ||
-            config.iceTransportPolicy == IceTransportPolicy.relay ||
-            (!config.revealRelatedAddresses &&
-                (c.type == IceCandidateType.relay ||
-                    !config.candidateTypes.contains(IceCandidateType.host) ||
-                    config.addressRewriteRules.isNotEmpty)));
+            !config.revealRelatedAddresses ||
+            config.iceTransportPolicy == IceTransportPolicy.relay);
     if (!mask && !hideRelated) return c;
     final address = mask && host
         ? _publisher!.nameFor(route.transport.address)
         : c.address;
     return IceCandidate(
+      id: c.id,
+      relayProtocol: c.relayProtocol,
       type: c.type,
       address: address,
       port: c.port,
@@ -359,15 +395,24 @@ final class IceGatherer {
       relatedAddress: hideRelated
           ? (c.address.contains(':') ? '::' : '0.0.0.0')
           : c.relatedAddress,
-      relatedPort: hideRelated ? 0 : c.relatedPort,
+      relatedPort: hideRelated ? 9 : c.relatedPort,
     );
   }
 
+  /// A live virtual route joins the same checklist as a newly bound socket.
   Future<void> addVirtualCandidate(
     IceCandidate candidate,
     IceTransport transport,
   ) async {
     if (_closed ||
+        routes.any(
+          (r) =>
+              !r.closed &&
+              (identical(r.transport, transport) ||
+                  (r.base.address == candidate.address &&
+                      r.base.port == candidate.port &&
+                      r.base.tcpType == candidate.tcpType)),
+        ) ||
         candidate.component != 1 ||
         candidate.isMdns ||
         candidate.port != transport.port ||
@@ -571,6 +616,7 @@ final class IceGatherer {
         candidateOverride ??
         IceCandidate(
           foundation: IceCandidate.foundationFor(type, ip, tcpType: tcp),
+          relayProtocol: relayProtocol,
           tcpType: tcp,
           tcpPriorityOffset: config.tcpPriorityOffset,
           address: ip,
@@ -590,7 +636,7 @@ final class IceGatherer {
                         : '::')
               : null,
           relatedPort: type == IceCandidateType.relay
-              ? mapped?.port ?? 0
+              ? mapped?.port ?? 9
               : null,
         );
     final route = IceRoute(transport, candidate);
@@ -602,7 +648,14 @@ final class IceGatherer {
         config.candidateTypes.contains(candidate.type)) {
       onCandidate!(_signal(route, candidate));
     }
-    transport.listen(
+    if (!_deferPassive || candidate.tcpType != IceTcpType.passive) {
+      _listen(route);
+    }
+    if (!_closed && !route.closed) onRoute?.call(route);
+  }
+
+  void _listen(IceRoute route) {
+    route.transport.listen(
       (data, address, port) {
         if (!_closed && !route.closed) onPacket(route, data, address, port);
       },
@@ -623,16 +676,27 @@ final class IceGatherer {
     if (timeout <= Duration.zero) {
       throw TimeoutException('STUN gathering timed out');
     }
-    final reply = await route.client.transact(
-      StunMessage.bindingRequest(),
-      server,
-      port,
-      timeout: timeout,
-    );
-    if (!reply.isBindingSuccess || reply.unknownRequiredAttributes.isNotEmpty) {
-      throw const FormatException('STUN discovery failed');
+    final StunAddress? mapped;
+    if (route.transport case final MuxRoute mux) {
+      mapped = await mux.getXorMappedAddress(
+        server,
+        port,
+        timeout: timeout,
+        cancelled: _cancelled.future,
+      );
+    } else {
+      final reply = await route.client.transact(
+        StunMessage.bindingRequest(),
+        server,
+        port,
+        timeout: timeout,
+      );
+      if (!reply.isBindingSuccess ||
+          reply.unknownRequiredAttributes.isNotEmpty) {
+        throw const FormatException('STUN discovery failed');
+      }
+      mapped = reply.xorMappedAddress ?? reply.mappedAddress;
     }
-    final mapped = reply.xorMappedAddress ?? reply.mappedAddress;
     if (mapped == null || !route.accepts(mapped.address) || mapped.port == 0) {
       throw const FormatException('Invalid reflexive address');
     }

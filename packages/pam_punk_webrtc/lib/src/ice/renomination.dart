@@ -4,6 +4,52 @@
 
 part of 'agent.dart';
 
+/// Quality of a successful path, using Pion v4.4.10's scoring thresholds.
+final class IceRouteQuality {
+  const IceRouteQuality({
+    required this.local,
+    required this.remote,
+    this.rtt,
+    this.recentResponse = false,
+  });
+
+  final IceCandidateType local, remote;
+  final Duration? rtt;
+  final bool recentResponse;
+
+  static int _typeScore(IceCandidateType type) => switch (type) {
+    IceCandidateType.host => 100,
+    IceCandidateType.srflx => 50,
+    IceCandidateType.prflx => 30,
+    IceCandidateType.relay => 10,
+  };
+
+  double get score {
+    final elapsed = rtt ?? Duration.zero;
+    final penalty = elapsed <= Duration.zero
+        ? 30
+        : log(max(1, elapsed.inMilliseconds)) / ln10 * 10;
+    return (_typeScore(local) + _typeScore(remote)) / 2 -
+        penalty +
+        (recentResponse ? 20 : 0);
+  }
+
+  /// Compare two distinct, validated paths.
+  bool shouldRenominate(IceRouteQuality alternative) {
+    final relay =
+        local == IceCandidateType.relay || remote == IceCandidateType.relay;
+    final direct =
+        alternative.local == IceCandidateType.host &&
+        alternative.remote == IceCandidateType.host;
+    final current = rtt ?? Duration.zero;
+    final next = alternative.rtt ?? Duration.zero;
+    return (relay && direct) ||
+        (next > Duration.zero &&
+            current - next > const Duration(milliseconds: 10)) ||
+        alternative.score > score * 1.15;
+  }
+}
+
 extension _Renomination on _IceGeneration {
   int? _serial(StunMessage message) {
     final value = message.get(configuration.nominationAttribute);
@@ -18,9 +64,7 @@ extension _Renomination on _IceGeneration {
 
   _Pair _lookup(IceCandidatePair snapshot) {
     final pair = _pairs
-        .where(
-          (p) => p.id == snapshot.id && identical(p.remote, snapshot.remote),
-        )
+        .where((p) => identical(p.identity, snapshot._identity))
         .firstOrNull;
     if (_stopped || _selected == null || pair == null || pair.route.closed) {
       throw StateError('Candidate pair not available in this ICE generation');
@@ -73,23 +117,6 @@ extension _Renomination on _IceGeneration {
     }
   }
 
-  double _quality(_Pair pair) {
-    int score(IceCandidate c) => switch (c.type) {
-      IceCandidateType.host => 100,
-      IceCandidateType.srflx => 50,
-      IceCandidateType.prflx => 30,
-      IceCandidateType.relay => 10,
-    };
-    final ms = pair.rtt?.inMilliseconds;
-    final penalty = ms == null ? 30 : log(max(1, ms)) / ln10 * 10;
-    final recent =
-        pair.validated != null &&
-        _clock.elapsed - pair.validated! < const Duration(seconds: 5);
-    return (score(pair.local) + score(pair.remote)) / 2 -
-        penalty +
-        (recent ? 20 : 0);
-  }
-
   void _scheduleRenomination() {
     _renominationTimer?.cancel();
     final interval = configuration.automaticRenominationInterval;
@@ -98,46 +125,47 @@ extension _Renomination on _IceGeneration {
         configuration.lite) {
       return;
     }
-    _renominationTimer = Timer.periodic(interval, (_) {
-      if (!_hasConsent() || _renominating) return;
-      final current = _selected!;
-      final backups = _pairs
-          .where((p) => p != current && !p.route.closed)
-          .toList();
-      final valid =
-          backups
-              .where((p) => p.state == IcePairState.succeeded && _fresh(p))
-              .toList()
-            ..sort((a, b) => _quality(b).compareTo(_quality(a)));
-      final best = valid.firstOrNull;
-      if (best != null) {
-        final upgrade =
-            (current.local.type == IceCandidateType.relay ||
-                current.remote.type == IceCandidateType.relay) &&
-            best.local.type == IceCandidateType.host &&
-            best.remote.type == IceCandidateType.host;
-        final faster =
-            current.rtt != null &&
-            best.rtt != null &&
-            current.rtt! - best.rtt! > const Duration(milliseconds: 10);
-        if (upgrade ||
-            faster ||
-            _state == IceConnectionState.disconnected ||
-            _quality(best) > _quality(current) * 1.15) {
-          _renominate(IceCandidatePair._(best, _role)).ignore();
-          return;
-        }
+    _renominationTimer = Timer.periodic(
+      interval,
+      (_) => _evaluateAlternatives(),
+    );
+  }
+
+  void _evaluateAlternatives() {
+    if (!_hasConsent() || _renominating) return;
+    final current = _selected!;
+    final backups = _pairs
+        .where((p) => p != current && !p.route.closed)
+        .toList();
+    final valid =
+        backups
+            .where((p) => p.state == IcePairState.succeeded && _fresh(p))
+            .toList()
+          ..sort((a, b) => b.quality.score.compareTo(a.quality.score));
+    final best = valid.firstOrNull;
+    if (best != null) {
+      if (_state == IceConnectionState.disconnected ||
+          (best.quality.score >= current.quality.score &&
+              current.quality.shouldRenominate(best.quality))) {
+        _renominate(IceCandidatePair._(best, _role)).ignore();
+        return;
       }
-      // Pace probes of alternatives. Keep the current route until a
-      // different one has answered an authenticated nomination.
-      final eligible = backups.where((p) => p.transaction == null).toList()
-        ..sort(
-          (a, b) => (a.lastProbe ?? Duration.zero).compareTo(
-            b.lastProbe ?? Duration.zero,
-          ),
-        );
-      final next = eligible.firstOrNull;
-      if (next != null) unawaited(_check(next));
-    });
+    }
+    // Pace probes of alternatives. Keep the current route until a
+    // different one has answered an authenticated nomination.
+    final eligible = backups.where((p) => p.transaction == null).toList()
+      ..sort(
+        (a, b) => (a.lastProbe ?? Duration.zero).compareTo(
+          b.lastProbe ?? Duration.zero,
+        ),
+      );
+    final next = eligible.firstOrNull;
+    if (next != null) {
+      if (current.route.closed) {
+        _renominate(IceCandidatePair._(next, _role)).ignore();
+      } else {
+        unawaited(_check(next));
+      }
+    }
   }
 }

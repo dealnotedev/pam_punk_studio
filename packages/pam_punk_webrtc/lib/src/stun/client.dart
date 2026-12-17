@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'agent.dart';
 import 'message.dart';
 
 typedef StunSender = void Function(
@@ -23,20 +24,106 @@ final class StunIntegrityException extends StateError {
   StunIntegrityException() : super('STUN response authentication failed');
 }
 
+/// Per-client collection hooks corresponding to Pion's WithAgent, WithClock,
+/// WithCollector and WithTimeoutRate. Custom instances belong to one client.
+final class StunClientOptions {
+  const StunClientOptions({
+    this.agent,
+    this.clock,
+    this.collector,
+    this.onUnhandled,
+    this.collectionInterval = const Duration(milliseconds: 5),
+  });
+
+  final StunClientAgent? agent;
+  final DateTime Function()? clock;
+  final StunCollector? collector;
+
+  /// Receives unsolicited messages on standalone connections. These have
+  /// valid framing but the consumer must verify any required credentials.
+  final StunHandler? onUnhandled;
+  final Duration collectionInterval;
+}
+
+DateTime Function() _monotonicClock() {
+  final epoch = DateTime.now().toUtc();
+  final stopwatch = Stopwatch()..start();
+  return () => epoch.add(stopwatch.elapsed);
+}
+
 /// Transactions on an application-owned socket. Call [receive] for each
 /// inbound STUN response. Requests, indications and non-STUN traffic remain
 /// available to other users of the socket. [close] never closes that socket.
 final class StunClient {
-  StunClient({required this._send, this.reliable = false});
+  StunClient({
+    required this._send,
+    this.reliable = false,
+    StunClientOptions options = const StunClientOptions(),
+  }) : _agent = options.agent ?? StunAgent(),
+       _clock = options.clock ?? _monotonicClock(),
+       _collector = options.collector,
+       _interval = options.collectionInterval {
+    if (_interval <= Duration.zero) {
+      throw ArgumentError('STUN collection interval must be positive');
+    }
+    _agent.setHandler(_event);
+    try {
+      _collector?.start(_interval, collect);
+    } catch (_) {
+      close();
+      rethrow;
+    }
+  }
 
   final StunSender _send;
   final bool reliable;
+  final StunClientAgent _agent;
+  final DateTime Function() _clock;
+  final StunCollector? _collector;
+  final Duration _interval;
+  Timer? _ticker;
   final _transactions = <String, _Transaction>{};
   bool _closed = false;
 
   int get pending => _transactions.length;
   bool get isClosed => _closed;
   bool isPending(Uint8List id) => _transactions.containsKey(base64.encode(id));
+
+  /// Expire due requests synchronously. Normally called automatically. Late
+  /// calls by a collector after close cannot resurrect a transaction.
+  void collect() {
+    if (_closed) return;
+    try {
+      _agent.collect(_clock());
+    } catch (error) {
+      close(error: error);
+    }
+  }
+
+  void _event(StunEvent event) {
+    if (_closed) return;
+    final id = base64.encode(event.transactionId);
+    final tx = _transactions[id];
+    if (tx == null) return;
+    final reply = event.message;
+    if (reply != null) {
+      // Even a custom registry cannot complete an unauthenticated request.
+      if (!identical(reply, tx.accepted)) {
+        _fail(id, StunIntegrityException(), registered: false);
+        return;
+      }
+      _remove(id);
+      tx.completer.complete(reply);
+    } else if (event.error is TimeoutException) {
+      tx.nextAttempt();
+    } else {
+      _fail(
+        id,
+        event.error ?? StateError('STUN transaction stopped'),
+        registered: false,
+      );
+    }
+  }
 
   /// Send without registering a transaction, e.g. a TURN indication.
   void send(StunMessage message, InternetAddress address, int port) {
@@ -107,47 +194,51 @@ final class StunClient {
     );
     _transactions[id] = transaction;
 
-    void expire() {
-      _fail(
-        id,
-        transaction.integrityFailure ??
-            TimeoutException('STUN transaction timed out'),
-      );
-    }
-
+    final budget =
+        timeout ??
+        (reliable ? const Duration(seconds: 39, milliseconds: 500) : null);
+    DateTime? limit;
     var sent = 0;
     void transmit() {
+      var registered = false;
       try {
+        final now = _clock();
+        if (sent == 0 && budget != null) limit = now.add(budget);
+        final end = limit;
+        if (sent == attempts ||
+            (sent > 0 && reliable) ||
+            (end != null && !now.isBefore(end))) {
+          _fail(
+            id,
+            transaction.integrityFailure ??
+                TimeoutException('STUN transaction timed out'),
+            registered: false,
+          );
+          return;
+        }
+        sent++;
+        final multiplier = retryPolicy == StunRetryPolicy.pion
+            ? sent
+            : sent == attempts
+            ? 16
+            : 1 << (sent - 1);
+        final retry = reliable ? end! : now.add(initialRto * multiplier);
+        final deadline = end != null && end.isBefore(retry) ? end : retry;
+        _agent.start(request.transactionId, deadline);
+        registered = true;
+        // Avoid a permanent 5 ms poll on idle ICE routes or open connections.
+        if (_collector == null) {
+          _ticker ??= Timer.periodic(_interval, (_) => collect());
+        }
         _send(request.bytes, address, port);
       } catch (error, stack) {
-        if (_transactions[id] == transaction) _fail(id, error, stack);
-        return;
+        if (_transactions[id] == transaction) {
+          _fail(id, error, stack: stack, registered: registered);
+        }
       }
-      // The injected transport can complete or cancel a request synchronously.
-      if (_transactions[id] != transaction) return;
-      sent++;
-      if (reliable) {
-        transaction.retry = Timer(
-          timeout ?? const Duration(seconds: 39, milliseconds: 500),
-          expire,
-        );
-        return;
-      }
-      final last = sent == attempts;
-      transaction.retry = Timer(
-        initialRto *
-            (retryPolicy == StunRetryPolicy.pion
-                ? sent
-                : last
-                ? 16
-                : 1 << (sent - 1)),
-        last ? expire : transmit,
-      );
     }
 
-    if (timeout != null && !reliable) {
-      transaction.deadline = Timer(timeout, expire);
-    }
+    transaction.nextAttempt = transmit;
     transmit();
     return transaction.completer.future;
   }
@@ -208,16 +299,44 @@ final class StunClient {
       // No key is available to validate a signed response.
       return false;
     }
-    _transactions.remove(id);
-    tx.stop();
-    tx.completer.complete(message);
-    return true;
+    tx.accepted = message;
+    try {
+      _agent.process(message);
+    } catch (error, stack) {
+      if (_transactions[id] == tx) _fail(id, error, stack: stack);
+      return false;
+    }
+    return tx.completer.isCompleted;
   }
 
-  void _fail(String id, Object error, [StackTrace? stack]) {
+  _Transaction? _remove(String id) {
     final tx = _transactions.remove(id);
+    if (_transactions.isEmpty) {
+      _ticker?.cancel();
+      _ticker = null;
+    }
+    tx?.stop();
+    return tx;
+  }
+
+  void _fail(
+    String id,
+    Object error, {
+    StackTrace? stack,
+    bool registered = true,
+  }) {
+    final tx = _remove(id);
     if (tx == null) return;
-    tx.stop();
+    if (registered) {
+      try {
+        _agent.stop(base64.decode(id), error: error);
+      } on StateError {
+        // An expiry batch may already have removed this ID from the agent.
+      } catch (failure, trace) {
+        tx.completer.completeError(failure, trace);
+        return;
+      }
+    }
     tx.completer.completeError(error, stack);
   }
 
@@ -229,9 +348,15 @@ final class StunClient {
   }
 
   void close({Object? error}) {
+    if (_closed) return;
     _closed = true;
     for (final id in _transactions.keys.toList()) {
-      _fail(id, error ?? StateError('STUN client closed'));
+      _fail(id, error ?? StateError('STUN client closed'), registered: false);
+    }
+    try {
+      _collector?.close();
+    } finally {
+      _agent.close();
     }
   }
 }
@@ -256,12 +381,10 @@ final class _Transaction {
   final bool allowUnauthenticatedError;
   StunIntegrityException? integrityFailure;
   final completer = Completer<StunMessage>();
-  Timer? retry;
-  Timer? deadline;
+  late void Function() nextAttempt;
+  StunMessage? accepted;
 
   void stop() {
-    retry?.cancel();
-    deadline?.cancel();
     final secret = key;
     secret?.fillRange(0, secret.length, 0);
   }

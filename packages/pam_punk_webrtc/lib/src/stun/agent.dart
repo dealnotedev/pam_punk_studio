@@ -11,6 +11,17 @@ import 'message.dart';
 /// Event emitted after the transaction has already been removed.
 final class StunEvent {
   StunEvent._(this.transactionId, {this.message, this.error});
+  StunEvent.received(StunMessage value)
+    : this._(value.transactionId, message: value);
+  factory StunEvent.failed(Uint8List id, Object cause) {
+    if (id.length != StunMessage.transactionIdSize) {
+      throw ArgumentError('Expected a 96-bit transaction ID');
+    }
+    return StunEvent._(
+      Uint8List.fromList(id).asUnmodifiableView(),
+      error: cause,
+    );
+  }
   final Uint8List transactionId;
   final StunMessage? message;
   final Object? error;
@@ -18,11 +29,29 @@ final class StunEvent {
 
 typedef StunHandler = void Function(StunEvent event);
 
+/// A synchronous registry for a single client. Remove registrations before
+/// calling the handler so it can start a new attempt with the same ID.
+abstract interface class StunClientAgent {
+  void start(Uint8List id, DateTime deadline);
+  void stop(Uint8List id, {Object? error});
+  void process(StunMessage message);
+  void setHandler(StunHandler? handler);
+  void collect(DateTime now);
+  void close();
+}
+
+/// Drives deadline collection. A client takes ownership of a custom collector
+/// and starts it once. The supplied callback reads that client's clock.
+abstract interface class StunCollector {
+  void start(Duration interval, void Function() collect);
+  void close();
+}
+
 /// Pion's synchronous transaction registry. The caller provides the clock by
 /// passing absolute deadlines to [start] and explicit instants to [collect].
 /// Like Pion, [process] dispatches even unsolicited messages. Authenticate and
 /// match the remote endpoint first, or use StunClient for network requests.
-final class StunAgent {
+final class StunAgent implements StunClientAgent {
   StunAgent({this._handler});
 
   final _transactions = <String, DateTime>{};
@@ -44,11 +73,13 @@ final class StunAgent {
     return base64.encode(id);
   }
 
+  @override
   void setHandler(StunHandler? handler) {
     _checkOpen();
     _handler = handler;
   }
 
+  @override
   void start(Uint8List id, DateTime deadline) {
     final key = _key(id);
     if (_transactions.containsKey(key)) {
@@ -57,6 +88,7 @@ final class StunAgent {
     _transactions[key] = deadline;
   }
 
+  @override
   void stop(Uint8List id, {Object? error}) {
     final key = _key(id);
     if (_transactions.remove(key) == null) {
@@ -65,12 +97,14 @@ final class StunAgent {
     _notify([key], error ?? StateError('STUN transaction stopped'));
   }
 
+  @override
   void process(StunMessage message) {
     final id = message.transactionId;
     _transactions.remove(_key(id));
     _handler?.call(StunEvent._(id, message: message));
   }
 
+  @override
   void collect(DateTime now) {
     _checkOpen();
     final expired = [
@@ -93,6 +127,7 @@ final class StunAgent {
     }
   }
 
+  @override
   void close() {
     _checkOpen();
     _closed = true;

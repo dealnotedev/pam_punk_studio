@@ -103,6 +103,60 @@ final class HandshakeDecoder {
   }
 }
 
+/// Reassemble the plaintext server flight before updating the transcript.
+/// At most five in-flight messages (including HelloVerifyRequest) can precede
+/// ChangeCipherSpec in this profile. Duplicate fragments never change a byte.
+final class ServerFlightDecoder {
+  final _parts = <int, _FragmentedMessage>{};
+  int _next = 0;
+
+  Iterable<({int type, Uint8List body})> messages(Uint8List data) sync* {
+    final r = Reader(data);
+    while (!r.done) {
+      final type = r.byte();
+      final size = r.uint24();
+      final seq = r.short();
+      final offset = r.uint24();
+      final fragment = r.vector24();
+      if (seq < _next) continue;
+      if (seq > 4 ||
+          size > (type == 11 ? 65536 : 16384) ||
+          offset > size ||
+          fragment.length > size - offset ||
+          (size > 0 && fragment.isEmpty)) {
+        throw const FormatException('Invalid DTLS server fragment');
+      }
+      final part = _parts[seq] ??= _FragmentedMessage(type, size);
+      if (part.type != type || part.body.length != size) {
+        throw const FormatException('Inconsistent DTLS server fragment');
+      }
+      for (var i = 0; i < fragment.length; i++) {
+        final at = offset + i;
+        if (part.seen[at] == 0) {
+          part.seen[at] = 1;
+          part.body[at] = fragment[i];
+          part.remaining--;
+        } else if (part.body[at] != fragment[i]) {
+          throw const FormatException('Conflicting DTLS server fragments');
+        }
+      }
+      while (_parts[_next]?.remaining == 0) {
+        final ready = _parts.remove(_next++)!;
+        yield (type: ready.type, body: ready.body);
+      }
+    }
+  }
+}
+
+final class _FragmentedMessage {
+  _FragmentedMessage(this.type, this.remaining)
+    : body = Uint8List(remaining),
+      seen = Uint8List(remaining);
+  final int type;
+  final Uint8List body, seen;
+  int remaining;
+}
+
 List<int> _values(Uint8List bytes) {
   final r = Reader(bytes);
   return [for (; !r.done;) r.short()];

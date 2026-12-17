@@ -15,12 +15,14 @@ const _password = '123456789012345678901234';
 IceAgent _agent({
   void Function(Uint8List)? onDatagram,
   List<IceServer> servers = const [],
+  bool reveal = false,
   Duration timeout = _timeout,
 }) {
   final agent = IceAgent(
     configuration: WebRtcConfiguration(
       bindAddresses: [_loopback],
       iceServers: servers,
+      revealRelatedAddresses: reveal,
       connectionTimeout: timeout,
     ),
     onDatagram: onDatagram ?? (_) => fail('Unexpected application traffic'),
@@ -379,46 +381,49 @@ void main() {
     },
   );
 
-  test(
-    'STUN discovery uses the host socket and keeps the related address',
-    () async {
-      final server = await _socket();
-      final agent = _agent(
-        servers: [
-          IceServer(urls: ['stun:127.0.0.1:${server.port}']),
-        ],
-      );
-      final request = Completer<Datagram>();
-      final subscription = server.listen((event) {
-        if (event == RawSocketEvent.read) {
-          final datagram = server.receive();
-          if (datagram != null && !request.isCompleted) {
-            request.complete(datagram);
+  for (final reveal in [false, true]) {
+    test(
+      'STUN uses the host socket with revealRelatedAddresses=$reveal',
+      () async {
+        final server = await _socket();
+        final agent = _agent(
+          reveal: reveal,
+          servers: [
+            IceServer(urls: ['stun:127.0.0.1:${server.port}']),
+          ],
+        );
+        final request = Completer<Datagram>();
+        final subscription = server.listen((event) {
+          if (event == RawSocketEvent.read) {
+            final datagram = server.receive();
+            if (datagram != null && !request.isCompleted) {
+              request.complete(datagram);
+            }
           }
-        }
-      });
-      addTearDown(subscription.cancel);
-      final gathering = agent.gather();
-      final packet = await request.future.timeout(_timeout);
-      final binding = StunMessage.decode(packet.data);
-      expect(binding.isBindingRequest, isTrue);
-      final mappedPort = packet.port == 65535 ? 65534 : packet.port + 1;
-      await _send(
-        server,
-        binding.success(_loopback, mappedPort, fingerprint: false).bytes,
-        packet.port,
-      );
-      final [host, mapped] = await gathering;
-      expect(agent.stunResponses, 1);
-      expect(agent.gatheringErrors, isEmpty);
-      expect(host.type, IceCandidateType.host);
-      expect(host.port, packet.port);
-      expect(mapped.type, IceCandidateType.srflx);
-      expect(mapped.port, mappedPort);
-      expect(mapped.relatedAddress, host.address);
-      expect(mapped.relatedPort, host.port);
-    },
-  );
+        });
+        addTearDown(subscription.cancel);
+        final gathering = agent.gather();
+        final packet = await request.future.timeout(_timeout);
+        final binding = StunMessage.decode(packet.data);
+        expect(binding.isBindingRequest, isTrue);
+        final mappedPort = packet.port == 65535 ? 65534 : packet.port + 1;
+        await _send(
+          server,
+          binding.success(_loopback, mappedPort, fingerprint: false).bytes,
+          packet.port,
+        );
+        final [host, mapped] = await gathering;
+        expect(agent.stunResponses, 1);
+        expect(agent.gatheringErrors, isEmpty);
+        expect(host.type, IceCandidateType.host);
+        expect(host.port, packet.port);
+        expect(mapped.type, IceCandidateType.srflx);
+        expect(mapped.port, mappedPort);
+        expect(mapped.relatedAddress, reveal ? host.address : '0.0.0.0');
+        expect(mapped.relatedPort, reveal ? host.port : 9);
+      },
+    );
+  }
 
   test(
     'rejects incompatible components before starting the checklist',

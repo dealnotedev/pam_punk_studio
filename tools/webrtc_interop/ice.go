@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
@@ -30,8 +32,27 @@ type iceEchoReport struct {
 	Bytes      int    `json:"bytes"`
 }
 
+// Add deterministic latency to one real UDP socket. The other can be
+// signaled later to test the peer's measured RTT and automatic renomination.
+type delayedICEPath struct{ net.PacketConn }
+
+func (p delayedICEPath) WriteTo(packet []byte, addr net.Addr) (int, error) {
+	time.Sleep(40 * time.Millisecond)
+	return p.PacketConn.WriteTo(packet, addr)
+}
+
 func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error {
-	ip := net.IPv4(127, 0, 0, 1)
+	return runICEAt(ctx, in, out, mode, net.IPv4(127, 0, 0, 1))
+}
+
+func runICEAt(ctx context.Context, in io.Reader, out io.Writer, mode string, ip net.IP) error {
+	mdns := mode == "udp-mdns"
+	if (mdns && (!ip.IsPrivate() || ip.To4() == nil)) || (!mdns && !ip.IsLoopback()) {
+		return errors.New("mDNS requires a private IPv4 interface, other modes require loopback")
+	}
+	match := func(addr string) bool {
+		return addr == ip.String() || (mdns && strings.HasSuffix(addr, ".local") && strings.Count(addr, ".") == 1)
+	}
 	network := ice.NetworkTypeUDP4
 	local := iceSignal{Role: "controlled", Candidates: []string{}}
 	logs := logging.NewDefaultLoggerFactory()
@@ -45,6 +66,8 @@ func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error
 		ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost}),
 	}
 	switch mode {
+	case "udp-mdns":
+		options = append(options, ice.WithMulticastDNSMode(ice.MulticastDNSModeQueryAndGather))
 	case "tcp-passive":
 		network = ice.NetworkTypeTCP4
 		mux, err := newTCPMux(ip)
@@ -62,7 +85,7 @@ func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error
 	case "udp-lite":
 		local.Lite = true
 		options = append(options, ice.WithICELite(true))
-	case "udp-renominate":
+	case "udp-renominate", "udp-auto":
 		options = append(options, ice.WithRenomination(ice.DefaultNominationValueGenerator()))
 	default:
 		return fmt.Errorf("unknown ICE mode %q", mode)
@@ -87,7 +110,7 @@ func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error
 		return err
 	}
 	if remote.Ufrag == "" || remote.Password == "" || len(remote.Candidates) > 4 ||
-		(remote.Lite && local.Role != "controlling") {
+		(remote.Lite && local.Role != "controlling" && !local.Lite) {
 		return errors.New("invalid ICE description")
 	}
 	if err := agent.SetRemoteICELite(remote.Lite); err != nil {
@@ -95,9 +118,9 @@ func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error
 	}
 	for _, line := range remote.Candidates {
 		c, err := ice.UnmarshalCandidate(line)
-		if err != nil || c.Address() != ip.String() || c.NetworkType() != network ||
+		if err != nil || !match(c.Address()) || c.NetworkType() != network ||
 			c.Type() != ice.CandidateTypeHost || c.Component() != 1 || c.Port() < 1 {
-			return errors.New("expected a loopback host candidate on the requested network")
+			return errors.New("expected a host candidate on the requested network")
 		}
 		if err := agent.AddRemoteCandidate(c); err != nil {
 			return err
@@ -116,8 +139,15 @@ func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error
 			return err
 		}
 	}
+	// Two lite peers never exchange connectivity checks. Synchronize the
+	// echo explicitly so the first datagram cannot race AddRemoteCandidate.
+	if local.Lite && remote.Lite {
+		if err := writer.Encode(map[string]string{"type": "ready"}); err != nil {
+			return err
+		}
+	}
 	count := 1
-	if mode == "udp-renominate" {
+	if mode == "udp-renominate" || mode == "udp-auto" {
 		count = 2
 	}
 	report := iceEchoReport{Network: network.String()}
@@ -129,9 +159,9 @@ func runICE(ctx context.Context, in io.Reader, out io.Writer, mode string) error
 		}
 		pair, err := agent.GetSelectedCandidatePair()
 		if err != nil || pair == nil ||
-			pair.Local.Address() != ip.String() || pair.Remote.Address() != ip.String() ||
+			!match(pair.Local.Address()) || !match(pair.Remote.Address()) ||
 			pair.Local.NetworkType() != network || pair.Remote.NetworkType() != network {
-			return errors.New("expected a selected loopback ICE pair")
+			return errors.New("expected a selected pair on the requested interface")
 		}
 		if round > 0 && report.LocalPorts[0] == pair.Local.Port() {
 			return errors.New("renomination did not switch the selected pair")
@@ -166,7 +196,7 @@ func gatherICE(ctx context.Context, agent *ice.Agent, local *iceSignal, mode str
 		return ctx.Err()
 	case <-done:
 	}
-	if mode == "udp-renominate" {
+	if mode == "udp-renominate" || mode == "udp-auto" {
 		// A second real UDP socket lets the controlling peer switch routes
 		// without requiring a second network interface.
 		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -178,7 +208,11 @@ func gatherICE(ctx context.Context, agent *ice.Agent, local *iceSignal, mode str
 			Component: 1, Foundation: "alternate", Priority: 2113929471,
 		})
 		if err == nil {
-			err = agent.AddVirtualCandidate(c, conn)
+			var path net.PacketConn = conn
+			if mode == "udp-auto" {
+				path = delayedICEPath{conn}
+			}
+			err = agent.AddVirtualCandidate(c, path)
 		}
 		if err != nil {
 			conn.Close()

@@ -119,7 +119,7 @@ void main() {
       final result = await g.gather().timeout(const Duration(seconds: 2));
       expect(result.single.type, IceCandidateType.relay);
       expect(result.single.relatedAddress, '0.0.0.0');
-      expect(result.single.relatedPort, 0);
+      expect(result.single.relatedPort, 9);
       expect(g.routes, hasLength(1));
       expect(g.problems, isEmpty);
     },
@@ -142,7 +142,7 @@ void main() {
       );
       expect(
         result.every(
-          (c) => c.type == IceCandidateType.relay && c.relatedPort == 0,
+          (c) => c.type == IceCandidateType.relay && c.relatedPort == 9,
         ),
         isTrue,
       );
@@ -175,7 +175,7 @@ void main() {
       final relay = result.last;
       expect(relay.type, IceCandidateType.relay);
       expect(relay.relatedAddress, '0.0.0.0');
-      expect(relay.relatedPort, 0);
+      expect(relay.relatedPort, 9);
     },
   );
 

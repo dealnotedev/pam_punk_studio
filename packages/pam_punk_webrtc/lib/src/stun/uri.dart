@@ -47,6 +47,40 @@ final class StunUri {
   static final _label = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
   static final _numeric = RegExp(r'^(?:[0-9]+|0x[0-9a-f]+)$');
 
+  /// Decode Pion's query syntax before applying the same safe host and port
+  /// checks as [StunUri.parse]. Go's net/url unescapes query names and
+  /// values and skips empty fields. Repeated parameters must agree.
+  factory StunUri.parsePion(String text) {
+    if (text.length > 1024 || text.contains('#')) {
+      throw const FormatException('Invalid STUN or TURN URI');
+    }
+    final separator = text.indexOf('?');
+    if (separator < 0) return StunUri.parse(text);
+    final endpoint = text.substring(0, separator);
+    String? transport;
+    for (final item in text.substring(separator + 1).split('&')) {
+      if (item.isEmpty) continue;
+      final split = item.indexOf('=');
+      if (split < 1) throw const FormatException('Expected a TURN transport');
+      final String name, value;
+      try {
+        name = Uri.decodeQueryComponent(item.substring(0, split));
+        value = Uri.decodeQueryComponent(item.substring(split + 1));
+      } on ArgumentError {
+        throw const FormatException('Invalid TURN query encoding');
+      }
+      if (name != 'transport' ||
+          (value != 'tcp' && value != 'udp') ||
+          (transport != null && transport != value)) {
+        throw const FormatException('Invalid or conflicting TURN transport');
+      }
+      transport = value;
+    }
+    return StunUri.parse(
+      transport == null ? endpoint : '$endpoint?transport=$transport',
+    );
+  }
+
   factory StunUri.parse(String text) {
     if (text.length > 320 || text.codeUnits.any((unit) => unit >= 128)) {
       throw const FormatException('Invalid STUN server URI');

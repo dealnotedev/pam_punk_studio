@@ -120,6 +120,7 @@ final class DtlsIdentity {
     required Uint8List fingerprint,
     required Uint8List message,
     required Uint8List signature,
+    bool selfSigned = true,
   }) {
     if (certificate.length > 8192 ||
         !_equal(sha256.convert(certificate).bytes, fingerprint)) {
@@ -127,14 +128,23 @@ final class DtlsIdentity {
     }
     final leaf = _Der.sequence(certificate);
     final signed = leaf.read(ASN1Tags.SEQUENCE, encoded: true);
-    leaf.expect(_signatureAlgorithm());
+    final certificateAlgorithm = leaf.read(ASN1Tags.SEQUENCE, encoded: true);
+    if (selfSigned &&
+        !_equal(certificateAlgorithm, _signatureAlgorithm().encode())) {
+      throw const FormatException('Unsupported self-signature algorithm');
+    }
     final selfSignature = leaf.bits();
     leaf.finish();
 
     final tbs = _Der.sequence(signed);
     tbs.expect(_version());
     tbs.positiveInteger(20); // Serial number
-    tbs.expect(_signatureAlgorithm());
+    if (!_equal(
+      tbs.read(ASN1Tags.SEQUENCE, encoded: true),
+      certificateAlgorithm,
+    )) {
+      throw const FormatException('Mismatched certificate algorithms');
+    }
     tbs.read(ASN1Tags.SEQUENCE); // Issuer
     tbs.read(ASN1Tags.SEQUENCE); // Validity
     tbs.read(ASN1Tags.SEQUENCE); // Subject
@@ -145,7 +155,9 @@ final class DtlsIdentity {
     if (!tbs.done) tbs.read(0xa3); // Optional v3 extensions
     tbs.finish();
 
-    _verify(public, signed, selfSignature);
+    // A CA-issued server leaf is authenticated by the configured pin or
+    // certificate verifier. Its issuer's signature is not a self-signature.
+    if (selfSigned) _verify(public, signed, selfSignature);
     _verify(public, message, signature);
   }
 

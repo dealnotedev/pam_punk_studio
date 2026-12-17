@@ -107,16 +107,20 @@ void main() {
       signaled.take(2).map((candidate) => candidate!.toSdp()),
       unorderedEquals(candidates.map((candidate) => candidate.toSdp())),
     );
+    final trickled = agent.candidates.first;
+    await agent.addVirtualCandidate(rejected.candidate, rejected);
+    expect((await trickled)!.port, rejected.port);
+    expect(agent.localCandidates, hasLength(3));
     await expectLater(
       agent.addVirtualCandidate(rejected.candidate, rejected),
-      throwsStateError,
+      throwsArgumentError,
     );
     final next = await agent.restart();
     expect(next.single.type, IceCandidateType.host);
     expect(accepted.closes, 1);
     await agent.close();
     expect(accepted.closes, 1);
-    expect(rejected.closes, 0);
+    expect(rejected.closes, 1);
   });
 
   test('Automatic renomination switches from a virtual relay to a trickled host and preserves traffic counters', () async {

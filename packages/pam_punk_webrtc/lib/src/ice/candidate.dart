@@ -30,10 +30,13 @@ final class IceCandidate {
     this.tcpType,
     this.tcpPriorityOffset = 27,
     this.component = 1,
+    this.relayProtocol,
+    String? id,
     String? relatedAddress,
     this.relatedPort,
     Map<String, String> extensions = const {},
-  }) : address = _address(address, mdns: type == IceCandidateType.host),
+  }) : id = id ?? _newId(),
+       address = _address(address, mdns: type == IceCandidateType.host),
        relatedAddress = relatedAddress == null
            ? null
            : _address(relatedAddress, related: true),
@@ -96,6 +99,15 @@ final class IceCandidate {
   final IceCandidateType type;
   final IceTcpType? tcpType;
   final int tcpPriorityOffset;
+  static final _random = Random.secure();
+  static String _newId() => List.generate(
+    4,
+    (_) => _random.nextInt(1 << 32).toRadixString(16).padLeft(8, '0'),
+  ).join();
+
+  /// Local statistics identity. Never serialized in the SDP.
+  final String id;
+  final String? relayProtocol;
   final int component;
   final String? relatedAddress;
   final int? relatedPort;

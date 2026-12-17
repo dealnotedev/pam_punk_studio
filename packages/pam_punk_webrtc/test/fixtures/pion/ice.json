@@ -6,8 +6,32 @@
     "580341139 1 udp 2130651391 2001:db8::1 49000 typ host",
     "2674146419 1 tcp 1675569407 2001:db8::1 9 typ host tcptype active",
     "2674146419 1 tcp 1671375103 2001:db8::1 49001 typ host tcptype passive",
+    "2252433866 1 udp 2130656511 ::1 49000 typ host",
+    "2915557535 1 udp 2130653951 fd00::1 49000 typ host",
+    "1114113636 1 udp 2130646271 2002:c000:201::1 49000 typ host",
+    "2991546799 1 udp 2130643711 2001:0:4136:e378::1 49000 typ host",
+    "3159721114 1 udp 2130641407 3ffe::1 49000 typ host",
+    "165344786 1 udp 2130641407 fec0::1 49000 typ host",
     "3177549665 1 udp 1862215935 2001:db8:2::5 50123 typ prflx raddr 2001:db8::1 rport 49000"
   ],
+  "relays": {
+    "dtls": [
+      "1055699304 1 udp 6233855 192.0.2.1 49002 typ relay",
+      "3855365243 1 udp 6236415 2001:db8::1 49002 typ relay"
+    ],
+    "tcp": [
+      "1055699304 1 udp 4136703 192.0.2.1 49002 typ relay",
+      "3855365243 1 udp 4139263 2001:db8::1 49002 typ relay"
+    ],
+    "tls": [
+      "1055699304 1 udp 2039551 192.0.2.1 49002 typ relay",
+      "3855365243 1 udp 2042111 2001:db8::1 49002 typ relay"
+    ],
+    "udp": [
+      "1055699304 1 udp 8331007 192.0.2.1 49002 typ relay",
+      "3855365243 1 udp 8333567 2001:db8::1 49002 typ relay"
+    ]
+  },
   "request": "AAEAUCESpEJQaW9uSWNlQ2hlY2sABgAMYW5zd2VyOm9mZmVyACUAAIAqAAj+3LqYdlQyEAAkAARu/yj/wAEABAAAAAcACAAUbGg7b549qaxMBvabyNAxv96BMP2AKAAElHwTPQ==",
   "success": "AQEAOCESpEJQaW9uSWNlQ2hlY2sAIAAUAALi2QETqfpQa29uSWNlQ2hlY24ACAAUj6q4i5A6H1cPAtUylXa4gvIO1Z2AKAAEm5R0JQ=="
 }

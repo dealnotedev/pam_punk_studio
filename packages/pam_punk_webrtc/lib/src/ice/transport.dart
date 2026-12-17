@@ -9,6 +9,15 @@ typedef PacketHandler = void Function(
   int port,
 );
 
+/// The two low bits of the IP traffic class.
+enum IceEcn { notEct, ect1, ect0, ce }
+
+/// Optional extension for transports that receive IP control messages.
+/// The getter describes only the packet being delivered to the listener.
+abstract interface class IcePacketMetadata {
+  IceEcn? get currentEcn;
+}
+
 /// A host socket or a TURN allocation. Each has its own STUN transaction
 /// table, so even identical remote endpoints on two routes stay distinct.
 abstract interface class IceTransport {
@@ -17,6 +26,23 @@ abstract interface class IceTransport {
   void listen(PacketHandler onPacket, void Function(Object) onError);
   void send(Uint8List bytes, InternetAddress address, int port);
   Future<void> close();
+}
+
+/// Interface discovery, DNS and host transport hooks. Overrides can run an
+/// agent against a virtual network with no OS interfaces or real DNS.
+class IceNetwork {
+  const IceNetwork();
+
+  Future<Map<InternetAddress, String>> interfaces() async => {
+    for (final nic in await NetworkInterface.list(includeLoopback: true))
+      for (final ip in nic.addresses) ip: nic.name,
+  };
+
+  Future<List<InternetAddress>> lookup(String host) =>
+      InternetAddress.lookup(host);
+
+  Future<IceTransport> bindUdp(InternetAddress ip, int port) =>
+      UdpTransport.bind(ip, port: port);
 }
 
 final class UdpTransport implements IceTransport {

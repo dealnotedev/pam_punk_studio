@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'agent.dart';
 import 'client.dart';
 import 'message.dart';
 import 'uri.dart';
@@ -162,20 +163,33 @@ final class StunConnection {
     Stream<StunMessage> incoming,
     void Function(Uint8List) write,
     this._closeTransport,
-  ) {
+    StunClientOptions options,
+  ) : _onUnhandled = options.onUnhandled {
     _client = StunClient(
       send: (bytes, _, _) => write(bytes),
       reliable: reliable,
+      options: options,
     );
-    _subscription = incoming.listen(
-      _receive,
-      onError: (Object error) => _end(error),
-      onDone: () => _end(const SocketException.closed()),
-      cancelOnError: true,
-    );
+    try {
+      _subscription = incoming.listen(
+        _receive,
+        onError: (Object error) => _end(error),
+        onDone: () => _end(const SocketException.closed()),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      _client.close();
+      rethrow;
+    }
   }
 
-  factory StunConnection.fromDatagrams(StunDatagramTransport transport) {
+  /// Set [closeTransport] to false when a caller-owned datagram multiplexer
+  /// should outlive the client. The incoming subscription is always cancelled.
+  factory StunConnection.fromDatagrams(
+    StunDatagramTransport transport, {
+    StunClientOptions options = const StunClientOptions(),
+    bool closeTransport = true,
+  }) {
     final incoming = transport.packets.expand<StunMessage>((bytes) {
       try {
         return [StunMessage.decode(bytes)];
@@ -190,11 +204,15 @@ final class StunConnection {
       false,
       incoming,
       transport.send,
-      transport.close,
+      closeTransport ? transport.close : () async {},
+      options,
     );
   }
 
-  factory StunConnection.fromSocket(Socket socket) {
+  factory StunConnection.fromSocket(
+    Socket socket, {
+    StunClientOptions options = const StunClientOptions(),
+  }) {
     socket.done.ignore();
     return StunConnection._(
       (address: socket.address, port: socket.port),
@@ -203,6 +221,7 @@ final class StunConnection {
       socket.transform(const StunStreamDecoder()),
       socket.add,
       () async => socket.destroy(),
+      options,
     );
   }
 
@@ -210,6 +229,7 @@ final class StunConnection {
   final StunAddress remote;
   final bool reliable;
   final Future<void> Function() _closeTransport;
+  final StunHandler? _onUnhandled;
   final _unmatched = StreamController<StunMessage>.broadcast();
   late final StunClient _client;
   late final StreamSubscription<StunMessage> _subscription;
@@ -237,6 +257,7 @@ final class StunConnection {
     InternetAddress? bindAddress,
     SecurityContext? securityContext,
     StunDtlsDialer? dtls,
+    StunClientOptions options = const StunClientOptions(),
     Duration timeout = const Duration(seconds: 10),
   }) async {
     _checkTimeout(timeout);
@@ -247,6 +268,7 @@ final class StunConnection {
         bindAddress: bindAddress,
         tls: uri.isSecure,
         securityContext: securityContext,
+        options: options,
         timeout: timeout,
       );
     }
@@ -255,6 +277,7 @@ final class StunConnection {
         uri.host,
         uri.port,
         bindAddress: bindAddress,
+        options: options,
         timeout: timeout,
       );
     }
@@ -268,7 +291,7 @@ final class StunConnection {
       timeout: timeout,
     );
     try {
-      return StunConnection.fromDatagrams(transport);
+      return StunConnection.fromDatagrams(transport, options: options);
     } catch (_) {
       await transport.close();
       rethrow;
@@ -279,6 +302,7 @@ final class StunConnection {
     String host,
     int port, {
     InternetAddress? bindAddress,
+    StunClientOptions options = const StunClientOptions(),
     Duration timeout = const Duration(seconds: 10),
   }) async {
     _checkTimeout(timeout);
@@ -302,9 +326,15 @@ final class StunConnection {
       timeout - timer.elapsed,
       (s) async => s.close(),
     );
-    return StunConnection.fromDatagrams(
-      _Udp(socket, (address: address, port: port)),
-    );
+    try {
+      return StunConnection.fromDatagrams(
+        _Udp(socket, (address: address, port: port)),
+        options: options,
+      );
+    } catch (_) {
+      socket.close();
+      rethrow;
+    }
   }
 
   /// TLS always verifies the original hostname. Custom roots can be supplied
@@ -315,6 +345,7 @@ final class StunConnection {
     InternetAddress? bindAddress,
     bool tls = false,
     SecurityContext? securityContext,
+    StunClientOptions options = const StunClientOptions(),
     Duration timeout = const Duration(seconds: 10),
   }) async {
     _checkTimeout(timeout);
@@ -350,6 +381,7 @@ final class StunConnection {
         stream.bytes.transform(const StunStreamDecoder()),
         stream.write,
         stream.close,
+        options,
       );
     } catch (_) {
       await socket.close();
@@ -379,6 +411,7 @@ final class StunConnection {
         !registered &&
         (!message.hasFingerprint || message.checkFingerprint())) {
       _unmatched.add(message);
+      _onUnhandled?.call(StunEvent.received(message));
     }
   }
 
@@ -409,23 +442,62 @@ final class StunConnection {
 
   void send(StunMessage message) =>
       _client.send(message, remote.address, remote.port);
+
+  /// Callback equivalent of Pion Start. Without a handler this only writes
+  /// the frame. Use [transact] to await a result directly.
+  void start(
+    StunMessage request, {
+    StunHandler? handler,
+    String? password,
+    List<int>? integrityKey,
+    bool requireFingerprint = false,
+    bool allowUnauthenticatedError = false,
+    Duration? timeout,
+    int attempts = 8,
+    StunRetryPolicy retryPolicy = StunRetryPolicy.pion,
+  }) {
+    if (handler == null) {
+      send(request);
+      return;
+    }
+    final operation = transact(
+      request,
+      password: password,
+      integrityKey: integrityKey,
+      requireFingerprint: requireFingerprint,
+      allowUnauthenticatedError: allowUnauthenticatedError,
+      timeout: timeout,
+      attempts: attempts,
+      retryPolicy: retryPolicy,
+    );
+    unawaited(
+      operation.then<void>(
+        (reply) => handler(StunEvent.received(reply)),
+        onError: (Object error) =>
+            handler(StunEvent.failed(request.transactionId, error)),
+      ),
+    );
+  }
+
   void cancel(Uint8List transactionId) => _client.cancel(transactionId);
 
   void _end(Object error) {
-    _client.close(error: error);
-    close().ignore();
+    (_closing ??= _close(error)).ignore();
   }
 
   Future<void> close() => _closing ??= _close();
 
-  Future<void> _close() async {
-    _client.close();
-    unawaited(_unmatched.close());
-    // Destroy first so a stream decoder blocked waiting for a frame wakes up.
+  Future<void> _close([Object? error]) async {
     try {
-      await _closeTransport();
+      _client.close(error: error);
     } finally {
-      await _subscription.cancel();
+      unawaited(_unmatched.close());
+      // Destroy first so a stream decoder waiting for a frame wakes up.
+      try {
+        await _closeTransport();
+      } finally {
+        await _subscription.cancel();
+      }
     }
   }
 }

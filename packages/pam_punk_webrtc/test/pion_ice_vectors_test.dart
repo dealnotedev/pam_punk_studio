@@ -48,7 +48,7 @@ void main() {
   });
 
   test('Pion candidate strings, foundations and priorities match Dart', () {
-    for (final raw in lines) {
+    void check(String raw, {String? protocol}) {
       final c = IceCandidate.parse(raw);
       expect(c.toSdp(), 'a=candidate:$raw');
       expect(
@@ -63,11 +63,24 @@ void main() {
           tcpType: c.tcpType,
           localPreference: IceCandidate.localPreferenceFor(
             InternetAddress(c.address),
+            relayProtocol: protocol,
           ),
         ),
         c.priority,
         reason: raw,
       );
+    }
+
+    for (final raw in lines) {
+      check(raw);
+    }
+    final relays = vectors['relays'] as Map<String, dynamic>;
+    for (final protocol in ['udp', 'dtls', 'tcp', 'tls']) {
+      final pair = (relays[protocol] as List).cast<String>();
+      expect(pair, hasLength(2));
+      for (final raw in pair) {
+        check(raw, protocol: protocol);
+      }
     }
   });
 

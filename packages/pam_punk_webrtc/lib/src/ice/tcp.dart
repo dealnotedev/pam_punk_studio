@@ -10,14 +10,113 @@ import 'dart:typed_data';
 import '../stun/message.dart';
 import 'candidate.dart';
 import 'configuration.dart';
+import 'mux_addresses.dart';
 import 'transport.dart';
 
 typedef _Endpoint = (InternetAddress, int);
 
-/// One passive ICE-TCP listener. The first STUN Binding request identifies
-/// the local generation. The ICE agent verifies integrity before replying.
+/// A passive ICE-TCP port shared by multiple ICE generations and interfaces.
+/// First Binding requests can arrive before their generation attaches.
 final class IceTcpMux {
-  IceTcpMux._(this._server, this._timeout) {
+  IceTcpMux._(this.address, this.port, this._listeners);
+
+  final InternetAddress address;
+  final int port;
+  final Map<InternetAddress, _TcpListener> _listeners;
+  Future<void>? _closing;
+
+  /// A wildcard binds all usable interfaces, optionally restricted to
+  /// [listenAddresses]. An IPv6 wildcard also accepts IPv4 interfaces.
+  /// [timeout] guards receipt of the first request. [pendingTimeout] defaults
+  /// to the same duration and limits waiting for the matching generation.
+  static Future<IceTcpMux> bind(
+    InternetAddress address, {
+    int port = 0,
+    Duration timeout = const Duration(seconds: 30),
+    Duration? pendingTimeout,
+    Iterable<InternetAddress>? listenAddresses,
+    Future<void>? cancelled,
+  }) async {
+    RangeError.checkValueInInterval(port, 0, 65535, 'port');
+    pendingTimeout ??= timeout;
+    if (timeout <= Duration.zero || pendingTimeout <= Duration.zero) {
+      throw ArgumentError('Expected positive ICE TCP timeouts');
+    }
+    final selected = await muxAddresses(address, listenAddresses);
+    final listeners = <InternetAddress, _TcpListener>{};
+    try {
+      for (final ip in selected) {
+        final server = await RawServerSocket.bind(
+          ip,
+          port,
+          backlog: 32,
+          v6Only: ip.type == InternetAddressType.IPv6,
+        );
+        port = server.port;
+        listeners[ip] = _TcpListener(server, timeout, pendingTimeout);
+      }
+      final mux = IceTcpMux._(address, port, listeners);
+      if (cancelled != null) unawaited(cancelled.then((_) => mux.close()));
+      return mux;
+    } catch (_) {
+      await Future.wait([
+        for (final listener in listeners.values) listener.close(),
+      ]);
+      rethrow;
+    }
+  }
+
+  bool get isClosed =>
+      _closing != null || _listeners.values.every((l) => l._closed);
+  bool supports(InternetAddress local) => _listeners[local]?._closed == false;
+  List<InternetAddress> get listenAddresses =>
+      List.unmodifiable(_listeners.keys.where(supports));
+
+  /// Connections waiting for a matching generation to start listening.
+  int get pendingConnections => _listeners.values
+      .expand((listener) => listener._incoming)
+      .where((connection) => connection.waitingUfrag != null)
+      .length;
+
+  /// Reserve an exclusive route. Closing it leaves the listener alive.
+  TcpTransport attach(String ufrag, {InternetAddress? address}) =>
+      _local(ufrag, address)._attach(ufrag);
+
+  /// Acquire a shared route for this generation and interface. Every call
+  /// owns a separate handle. Packets go to the first listening handle and
+  /// advance to the next when it closes. Only closing the last handle tears
+  /// down accepted streams. An exclusive [attach] cannot be shared.
+  IceTransport acquire(String ufrag, {InternetAddress? address}) =>
+      _local(ufrag, address)._acquire(ufrag);
+
+  _TcpListener _local(String ufrag, InternetAddress? address) {
+    if (!_fragment.hasMatch(ufrag)) {
+      throw ArgumentError('Invalid ICE username fragment');
+    }
+    if (isClosed) throw const SocketException.closed();
+    final available = listenAddresses;
+    if (address == null && available.length == 1) address = available.single;
+    if (address == null || !supports(address)) {
+      throw ArgumentError('Specify one compatible local TCP mux address');
+    }
+    return _listeners[address]!;
+  }
+
+  Future<void> removeByUfrag(String ufrag) async {
+    await Future.wait([
+      for (final listener in _listeners.values) listener._remove(ufrag),
+    ]);
+  }
+
+  Future<void> close() => _closing ??= Future.wait<void>([
+    for (final l in _listeners.values) l.close(),
+  ]).then((_) {});
+}
+
+final _fragment = RegExp(r'^[a-zA-Z0-9+/]{4,256}$');
+
+final class _TcpListener {
+  _TcpListener(this._server, this._timeout, this.pendingTimeout) {
     _events = _server.listen(
       _accept,
       onError: _fail,
@@ -27,6 +126,7 @@ final class IceTcpMux {
 
   final RawServerSocket _server;
   final Duration _timeout;
+  final Duration pendingTimeout;
   late final StreamSubscription<RawSocket> _events;
   final _routes = <String, TcpTransport>{};
   final _incoming = <_TcpConnection>{};
@@ -34,33 +134,6 @@ final class IceTcpMux {
 
   InternetAddress get address => _server.address;
   int get port => _server.port;
-
-  static Future<IceTcpMux> bind(
-    InternetAddress address, {
-    int port = 0,
-    Duration timeout = const Duration(seconds: 5),
-    Future<void>? cancelled,
-  }) async {
-    _validate(address, timeout);
-    RangeError.checkValueInInterval(port, 0, 65535, 'port');
-    final server = await RawServerSocket.bind(
-      address,
-      port,
-      backlog: 32,
-      v6Only: address.type == InternetAddressType.IPv6,
-    );
-    final mux = IceTcpMux._(server, timeout);
-    if (cancelled != null) unawaited(cancelled.then((_) => mux.close()));
-    return mux;
-  }
-
-  /// Each attached route can be closed independently of the listener.
-  TcpTransport attach(String ufrag) {
-    if (!RegExp(r'^[a-zA-Z0-9+/]{4,256}$').hasMatch(ufrag)) {
-      throw ArgumentError('Invalid ICE username fragment');
-    }
-    return _attach(ufrag);
-  }
 
   TcpTransport _attach(String ufrag) {
     if (_closed) throw const SocketException.closed();
@@ -70,12 +143,20 @@ final class IceTcpMux {
     return _routes[ufrag] = TcpTransport._passive(this, ufrag);
   }
 
+  IceTransport _acquire(String ufrag) {
+    final existing = _routes[ufrag];
+    if (existing != null && existing._leases.isEmpty) {
+      throw const SocketException('ICE TCP route already exclusively attached');
+    }
+    final owner = existing ?? _attach(ufrag);
+    final lease = _TcpLease(owner);
+    owner._leases.add(lease);
+    return lease;
+  }
+
   void _accept(RawSocket socket) {
     final peer = (socket.remoteAddress, socket.remotePort);
-    if (_closed ||
-        _routes.isEmpty ||
-        _incoming.length >= 128 ||
-        !_compatible(address, peer)) {
+    if (_closed || _incoming.length >= 128 || !_compatible(address, peer)) {
       unawaited(socket.close());
       return;
     }
@@ -84,22 +165,44 @@ final class IceTcpMux {
     connection.open(socket);
   }
 
-  TcpTransport? _route(Uint8List frame) {
+  String? _destination(Uint8List frame) {
     final request = StunMessage.decode(frame);
     if (!request.isBindingRequest) return null;
     final name = request.username?.split(':');
-    if (name == null || name.length != 2 || name.any((part) => part.isEmpty)) {
+    if (name == null || name.length != 2 || !name.every(_fragment.hasMatch)) {
       return null;
     }
-    return _routes[''] ?? _routes[name.first];
+    return _routes.containsKey('') ? '' : name.first;
+  }
+
+  void _ready(String ufrag) {
+    for (final connection in _incoming) {
+      if (connection.waitingUfrag == ufrag) {
+        scheduleMicrotask(connection.resume);
+      }
+    }
+  }
+
+  Future<void> _remove(String ufrag) =>
+      _routes[ufrag]?.close() ?? _dropPending(ufrag);
+
+  Future<void> _dropPending(String ufrag) async {
+    final pending = _incoming.where((c) => c.waitingUfrag == ufrag).toList();
+    await Future.wait([for (final c in pending) c.close()]);
   }
 
   void _fail(Object error) {
     if (_closed) return;
-    final routes = _routes.values.toList();
+    final handlers = [
+      for (final owner in _routes.values)
+        if (owner._leases.isEmpty)
+          owner._onError
+        else
+          for (final lease in owner._leases) lease._onError,
+    ];
     unawaited(close());
-    for (final route in routes) {
-      route._onError?.call(error);
+    for (final handler in handlers) {
+      handler?.call(error);
     }
   }
 
@@ -132,10 +235,56 @@ bool _compatible(InternetAddress local, _Endpoint peer) =>
     peer.$1.isLoopback == local.isLoopback &&
     isIceAddress(peer.$1);
 
+/// Shared ownership applies to the passive route, including all of its
+/// already authenticated streams. An individual lease owns no socket.
+final class _TcpLease implements IceTransport {
+  _TcpLease(this._owner);
+  final TcpTransport _owner;
+  PacketHandler? _onPacket;
+  void Function(Object)? _onError;
+  bool _closed = false;
+
+  @override
+  InternetAddress get address => _owner.address;
+  @override
+  int get port => _owner.port;
+
+  @override
+  void listen(PacketHandler onPacket, void Function(Object) onError) {
+    if (_closed || _owner._closed || _onPacket != null) {
+      throw StateError('ICE TCP handle unavailable');
+    }
+    _onPacket = onPacket;
+    _onError = onError;
+    _owner._selectReader();
+  }
+
+  @override
+  void send(Uint8List bytes, InternetAddress address, int port) {
+    if (_closed) throw const SocketException.closed();
+    _owner.send(bytes, address, port);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _onPacket = null;
+    _onError = null;
+    if (_owner._closed) return;
+    _owner._leases.remove(this);
+    if (_owner._leases.isEmpty) {
+      await _owner.close();
+    } else {
+      _owner._selectReader();
+    }
+  }
+}
+
 /// A passive route replies on the accepted stream, using its actual source
 /// port. An active route dials on the first check for each remote listener.
 final class TcpTransport implements IceTransport {
-  TcpTransport._passive(IceTcpMux mux, String ufrag)
+  TcpTransport._passive(_TcpListener mux, String ufrag)
     : _mux = mux,
       _ufrag = ufrag,
       _timeout = mux._timeout,
@@ -162,16 +311,17 @@ final class TcpTransport implements IceTransport {
     Duration timeout = const Duration(seconds: 5),
     Future<void>? cancelled,
   }) async {
+    _validate(address, timeout);
     final mux = await IceTcpMux.bind(
       address,
       port: port,
       timeout: timeout,
       cancelled: cancelled,
     );
-    return mux._attach('');
+    return mux._listeners[address]!._attach('');
   }
 
-  final IceTcpMux? _mux;
+  final _TcpListener? _mux;
   final String? _ufrag;
   final Duration _timeout;
   final IceTcpType tcpType;
@@ -180,9 +330,18 @@ final class TcpTransport implements IceTransport {
   @override
   final int port;
   final _connections = <_Endpoint, _TcpConnection>{};
+  final _leases = <_TcpLease>{};
   PacketHandler? _onPacket;
   void Function(Object)? _onError;
   bool _closed = false;
+
+  void _selectReader() {
+    final reader = _leases
+        .where((lease) => lease._onPacket != null)
+        .firstOrNull;
+    _onPacket = reader?._onPacket;
+    if (reader != null) _mux!._ready(_ufrag!);
+  }
 
   @override
   void listen(PacketHandler onPacket, void Function(Object) onError) {
@@ -191,6 +350,7 @@ final class TcpTransport implements IceTransport {
     }
     _onPacket = onPacket;
     _onError = onError;
+    _mux?._ready(_ufrag!);
   }
 
   @override
@@ -224,10 +384,14 @@ final class TcpTransport implements IceTransport {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _leases.clear();
+    _onPacket = null;
+    _onError = null;
     _mux?._routes.remove(_ufrag);
     final connections = _connections.values.toList();
     await Future.wait([
       for (final c in connections) c.close(),
+      if (_mux != null && _ufrag != '') _mux._dropPending(_ufrag!),
       if (_ufrag == '') _mux!.close(),
     ]);
   }
@@ -241,9 +405,11 @@ final class _TcpConnection {
   }
 
   final _Endpoint peer;
-  final IceTcpMux? mux;
+  final _TcpListener? mux;
   TcpTransport? route;
-  late final Timer _deadline;
+  late Timer _deadline;
+  String? waitingUfrag;
+  Uint8List? _firstCheck;
   ConnectionTask<RawSocket>? _connecting;
   RawSocket? _socket;
   StreamSubscription<RawSocketEvent>? _events;
@@ -304,10 +470,38 @@ final class _TcpConnection {
     }
   }
 
+  void resume() {
+    final check = _firstCheck;
+    if (_closed || check == null) return;
+    try {
+      _firstCheck = null;
+      waitingUfrag = null;
+      _socket!.readEventsEnabled = true;
+      _receive(check);
+    } catch (_) {
+      unawaited(close());
+    }
+  }
+
   void _receive(Uint8List bytes) {
     if (_closed) return;
     if (mux != null && _deadline.isActive) {
-      final owner = mux!._route(bytes);
+      final name = mux!._destination(bytes);
+      final owner = mux!._routes[name];
+      if (name != null &&
+          route == null &&
+          owner?._onPacket == null &&
+          _firstCheck == null &&
+          bytes.length <= 8192) {
+        // Bound pending memory to one Binding request per connection.
+        // Never replay opaque data received before authenticated routing.
+        _socket!.readEventsEnabled = false;
+        waitingUfrag = name;
+        _firstCheck = bytes;
+        _deadline.cancel();
+        _deadline = Timer(mux!.pendingTimeout, close);
+        return;
+      }
       if (owner == null ||
           owner._closed ||
           owner._onPacket == null ||
@@ -377,6 +571,7 @@ final class _TcpConnection {
     _closed = true;
     _deadline.cancel();
     _connecting?.cancel();
+    _firstCheck = null;
     _queue.clear();
     mux?._incoming.remove(this);
     route?._connections.remove(peer);

@@ -58,6 +58,13 @@ final class IceAddressRewriteRule {
   final int originalPort, newPort;
   (InternetAddress, int)? _scope;
 
+  /// Mirrors catchAllSpecificity and explicit local mappings in Pion.
+  int specificity(String? iface) {
+    if (local != null) return 4;
+    if (interfaceName != null) return _scope == null ? 2 : 3;
+    return (iface == null || iface.isEmpty) && _scope != null ? 1 : 0;
+  }
+
   bool matches(InternetAddress ip, String? iface, IceCandidate candidate) {
     if ((local != null && local != ip) ||
         (interfaceName != null && interfaceName != iface) ||

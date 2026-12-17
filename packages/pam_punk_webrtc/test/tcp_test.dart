@@ -249,6 +249,167 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test(
+    'Shared TCP handles retain an authenticated stream until the final close',
+    () async {
+      final mux = await IceTcpMux.bind(v4);
+      addTearDown(mux.close);
+      final first = mux.acquire('shared');
+      final second = mux.acquire('shared');
+      expect(() => mux.attach('shared'), throwsA(isA<SocketException>()));
+      final peer = TcpTransport.active(v4);
+      addTearDown(peer.close);
+      final firstReply = Completer<int>();
+      final secondReply = Completer<int>();
+      final ports = <int>{};
+      peer.listen((data, _, _) {
+        (firstReply.isCompleted ? secondReply : firstReply).complete(
+          data.single,
+        );
+      }, (error) => fail('$error'));
+      first.listen((data, ip, port) {
+        ports.add(port);
+        first.send(Uint8List.fromList([1]), ip, port);
+      }, firstReply.completeError);
+      second.listen((data, ip, port) {
+        ports.add(port);
+        second.send(data, ip, port);
+      }, secondReply.completeError);
+      peer.send(check('shared'), v4, mux.port);
+      expect(await firstReply.future.timeout(timeout), 1);
+      await first.close();
+      await first.close();
+      expect(
+        () => first.send(Uint8List(1), v4, ports.single),
+        throwsA(isA<SocketException>()),
+      );
+      peer.send(Uint8List.fromList([23]), v4, mux.port);
+      expect(await secondReply.future.timeout(timeout), 23);
+      expect(ports, hasLength(1));
+      await second.close();
+      final exclusive = mux.attach('shared');
+      expect(() => mux.acquire('shared'), throwsA(isA<SocketException>()));
+      await exclusive.close();
+      final fresh = mux.acquire('shared');
+      final another = mux.acquire('shared');
+      await mux.removeByUfrag('shared');
+      for (final lease in [fresh, another]) {
+        expect(() => lease.listen((_, _, _) {}, (_) {}), throwsStateError);
+        await lease.close();
+      }
+      await mux.attach('shared').close();
+    },
+  );
+
+  Future<void> waitForPending(IceTcpMux mux) async {
+    final clock = Stopwatch()..start();
+    while (mux.pendingConnections == 0 && clock.elapsed < timeout) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(mux.pendingConnections, 1);
+  }
+
+  test(
+    'A passive mux retains the first check until its generation listens',
+    () async {
+      final mux = await IceTcpMux.bind(v4, pendingTimeout: timeout);
+      addTearDown(mux.close);
+      final early = check('late');
+      final peer = TcpTransport.active(v4);
+      addTearDown(peer.close);
+      final reply = Completer<Uint8List>();
+      peer.listen((data, _, _) => reply.complete(data), reply.completeError);
+      peer.send(early, v4, mux.port);
+      await waitForPending(mux);
+      mux
+          .attach('other')
+          .listen((_, _, _) => fail('Wrong generation'), reply.completeError);
+      final owner = mux.attach('late');
+      expect(mux.pendingConnections, 1);
+      owner.listen(owner.send, reply.completeError);
+      expect(await reply.future.timeout(timeout), early);
+      expect(mux.pendingConnections, 0);
+    },
+  );
+
+  test('A pending stream expires or is removed before ufrag reuse', () async {
+    final mux = await IceTcpMux.bind(
+      v4,
+      pendingTimeout: const Duration(milliseconds: 200),
+    );
+    addTearDown(mux.close);
+    for (final remove in [true, false]) {
+      final socket = await Socket.connect(v4, mux.port);
+      addTearDown(socket.destroy);
+      final early = check('late');
+      socket.add([early.length >> 8, early.length & 255, ...early]);
+      await waitForPending(mux);
+      if (remove) await mux.removeByUfrag('late');
+      await socket.drain<void>().timeout(timeout);
+      expect(mux.pendingConnections, 0);
+    }
+    final replacement = mux.attach('late');
+    replacement.listen(
+      (_, _, _) => fail('Stale check'),
+      (error) => fail('$error'),
+    );
+    await replacement.close();
+  });
+
+  test(
+    'A wildcard TCP mux separates one ufrag by local IPv4 and IPv6 address',
+    () async {
+      final mux = await IceTcpMux.bind(
+        InternetAddress.anyIPv6,
+        listenAddresses: [v4, v6],
+      );
+      addTearDown(mux.close);
+      expect(mux.listenAddresses, unorderedEquals([v4, v6]));
+      expect(() => mux.attach('same'), throwsArgumentError);
+      final routes = [
+        for (final ip in [v4, v6]) mux.attach('same', address: ip),
+      ];
+      Future<int> exchange(TcpTransport listener, int marker) async {
+        final done = Completer<int>();
+        listener.listen((data, ip, port) {
+          listener.send(Uint8List.fromList([marker]), ip, port);
+        }, done.completeError);
+        final peer = TcpTransport.active(listener.address);
+        addTearDown(peer.close);
+        peer.listen(
+          (bytes, _, _) => done.complete(bytes.single),
+          done.completeError,
+        );
+        peer.send(check('same'), listener.address, mux.port);
+        return done.future.timeout(timeout);
+      }
+
+      expect(
+        await Future.wait([
+          exchange(routes.first, 4),
+          exchange(routes.last, 6),
+        ]),
+        [4, 6],
+      );
+      await mux.removeByUfrag('same');
+      for (final route in routes) {
+        expect(
+          () => route.send(check('same'), route.address, mux.port),
+          throwsA(isA<SocketException>()),
+        );
+        expect(mux.supports(route.address), isTrue);
+        await mux.attach('same', address: route.address).close();
+      }
+      await mux.close();
+      expect(mux.isClosed, isTrue);
+      expect(mux.listenAddresses, isEmpty);
+      expect(
+        () => mux.attach('same', address: v4),
+        throwsA(isA<SocketException>()),
+      );
+    },
+  );
+
   test('Invalid and unaddressed first packets close only their respective TCP streams', () async {
     final mux = await IceTcpMux.bind(
       v4,

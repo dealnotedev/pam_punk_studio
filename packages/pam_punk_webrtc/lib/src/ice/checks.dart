@@ -4,16 +4,99 @@
 
 part of 'agent.dart';
 
+/// Pion sends fresh Binding requests on check ticks. Several transactions
+/// can be outstanding for a single check. A delayed authenticated response
+/// still wins until its own deadline, even if a later request was sent.
+final class _CheckRound {
+  _CheckRound(this.pair);
+
+  final _Pair pair;
+  final _ids = <Uint8List>{};
+  final result = Completer<({StunMessage response, Duration rtt})>();
+  Timer? _retry;
+  int _sent = 0;
+
+  void cancel() {
+    _retry?.cancel();
+    for (final id in _ids) {
+      pair.route.client.cancel(id);
+    }
+    _ids.clear();
+    if (!result.isCompleted) {
+      result.completeError(StateError('ICE check cancelled'));
+    }
+  }
+
+  Future<({StunMessage response, Duration rtt})> run(
+    _IceGeneration generation,
+    StunMessage Function() build,
+  ) {
+    final config = generation.configuration;
+    final timeout = config.connectionTimeout < const Duration(seconds: 4)
+        ? config.connectionTimeout
+        : const Duration(seconds: 4);
+    // maxBindingRequests counts the retry budget after the first check.
+    Future<void> transmit() async {
+      if (result.isCompleted) return;
+      final StunMessage request;
+      try {
+        request = build();
+      } catch (error, stack) {
+        result.completeError(error, stack);
+        cancel();
+        return;
+      }
+      final id = request.transactionId;
+      _ids.add(id);
+      pair.recordRequest();
+      _sent++;
+      if (_sent > config.maxBindingRequests) _retry?.cancel();
+      final start = pair.lastProbe = generation._clock.elapsed;
+      try {
+        final response = await pair.route.client.transact(
+          request,
+          pair.address,
+          pair.remote.port,
+          password: generation._remotePassword,
+          requireFingerprint: true,
+          attempts: 1,
+          timeout: timeout,
+        );
+        if (!result.isCompleted) {
+          result.complete((
+            response: response,
+            rtt: generation._clock.elapsed - start,
+          ));
+          cancel();
+        }
+      } catch (error, stack) {
+        if (!result.isCompleted &&
+            _ids.length == 1 &&
+            _sent > config.maxBindingRequests) {
+          result.completeError(error, stack);
+          cancel();
+        }
+      } finally {
+        _ids.remove(id);
+      }
+    }
+
+    _retry = Timer.periodic(config.checkInterval, (_) => unawaited(transmit()));
+    unawaited(transmit());
+    return result.future;
+  }
+}
+
 // One component, one checklist. Ordinary checks are paced, triggered checks
 // take precedence, and nomination only follows a matching authenticated reply.
 extension _ConnectivityChecks on _IceGeneration {
   void _tick() {
     if (_state != IceConnectionState.checking) return;
-    final waiting = _pairs.where((pair) => pair.state == IcePairState.waiting);
-    final triggered = waiting.where((pair) => pair.triggered).firstOrNull;
-    if (triggered != null) {
+    final waiting = _pairs
+        .where((p) => p.state == IcePairState.waiting)
+        .toList();
+    for (final triggered in waiting.where((p) => p.triggered)) {
       unawaited(_check(triggered));
-      return;
     }
     if (_role == IceRole.controlling && _nominating == null) {
       final best = _pairs
@@ -25,12 +108,15 @@ extension _ConnectivityChecks on _IceGeneration {
         return;
       }
     }
-    final next = waiting.firstOrNull;
-    if (next != null) unawaited(_check(next));
+    for (final pair in waiting.where((p) => !p.triggered)) {
+      unawaited(_check(pair));
+    }
   }
 
   bool _canNominate(_Pair pair) {
-    if (configuration.iceTransportPolicy == IceTransportPolicy.relay) {
+    if (configuration.candidateTypes.length == 1 &&
+        configuration.candidateTypes.contains(IceCandidateType.relay) &&
+        !configuration.acceptanceMinWait.containsKey(IceCandidateType.relay)) {
       return true;
     }
     // Pion prefers a direct path and gives higher-priority candidates time
@@ -77,33 +163,21 @@ extension _ConnectivityChecks on _IceGeneration {
 
   Future<void> _check(_Pair pair, {bool nominate = false, int? serial}) async {
     if (_stopped || configuration.lite || pair.route.closed) return;
-    final request = _request(
-      pair,
-      nominate: nominate,
-      serial: serial,
-      padded: pair.padded && pair.validated == null && !nominate,
-    );
-    final id = pair.transaction = request.transactionId;
-    final sentAt = pair.lastProbe = _clock.elapsed;
-    pair.requests++;
+    if (pair.transaction != null) return;
+    final round = pair.transaction = _CheckRound(pair);
     pair.state = IcePairState.inProgress;
     try {
-      final reply = await pair.route.client.transact(
-        request,
-        pair.address,
-        pair.remote.port,
-        password: _remotePassword,
-        requireFingerprint: true,
-        attempts: pair.local.isTcp ? 1 : configuration.maxBindingRequests,
-        initialRto: Duration(
-          milliseconds: max(
-            500,
-            50 * _pairs.where((p) => p.state == IcePairState.inProgress).length,
-          ),
+      final result = await round.run(
+        this,
+        () => _request(
+          pair,
+          nominate: nominate,
+          serial: serial,
+          padded: pair.padded && pair.validated == null && !nominate,
         ),
-        timeout: configuration.connectionTimeout,
       );
-      if (_stopped || pair.transaction != id) {
+      final reply = result.response;
+      if (_stopped || pair.transaction != round) {
         return;
       }
       pair.transaction = null;
@@ -126,9 +200,7 @@ extension _ConnectivityChecks on _IceGeneration {
         pair.state = IcePairState.failed;
         return;
       }
-      pair.responses++;
-      pair.rtt = _clock.elapsed - sentAt;
-      pair.totalRtt += pair.rtt!;
+      pair.recordResponse(result.rtt);
       pair.local = pair.route.validLocal(mapped.address, mapped.port);
       if (configuration.paddedCheckSize > 0 &&
           !pair.padded &&
@@ -145,7 +217,7 @@ extension _ConnectivityChecks on _IceGeneration {
         _select(pair);
       }
     } catch (error) {
-      if (_stopped || pair.transaction != id) return;
+      if (_stopped || pair.transaction != round) return;
       pair.transaction = null;
       pair.state = IcePairState.failed;
       if (_nominating == pair) _nominating = null;
@@ -190,7 +262,7 @@ extension _ConnectivityChecks on _IceGeneration {
         selected.route == route &&
         selected.address == address &&
         selected.remote.port == port) {
-      selected.requestsReceived++;
+      selected.recordInbound();
       if (configuration.bindingRequestHandler?.call(
             request,
             selected.local,
@@ -280,7 +352,7 @@ extension _ConnectivityChecks on _IceGeneration {
         _remote.add(candidate);
       }
     }
-    pair.requestsReceived++;
+    pair.recordInbound();
     if (configuration.bindingRequestHandler?.call(
           request,
           pair.local,
@@ -298,7 +370,8 @@ extension _ConnectivityChecks on _IceGeneration {
         if (serial <= (_lastRemoteNomination ?? -1)) return;
         _lastRemoteNomination = serial;
       } else if (selected != null &&
-          (configuration.checkNominationPriority ||
+          (!configuration.lite ||
+              configuration.checkNominationPriority ||
               _lastRemoteNomination != null) &&
           selected.priority(_role) > pair.priority(_role)) {
         return;
@@ -360,6 +433,7 @@ extension _ConnectivityChecks on _IceGeneration {
     }
     _selected?.nominated = false;
     _selected = pair;
+    _nominating = null;
     pair.nominated = true;
     _pacer?.cancel();
     _deadline?.cancel();
@@ -394,7 +468,7 @@ extension _ConnectivityChecks on _IceGeneration {
 
   bool _hasConsent() {
     if (_stopped) return false;
-    if (_clock.elapsed - _lastConsent < _lifetime) return true;
+    if (_bothLite || _clock.elapsed - _lastConsent < _lifetime) return true;
     _expire();
     return false;
   }
@@ -404,7 +478,7 @@ extension _ConnectivityChecks on _IceGeneration {
   void _renewConsent() {
     _lastConsent = _clock.elapsed;
     _expiry?.cancel();
-    _expiry = Timer(_lifetime, _expire);
+    if (!_bothLite) _expiry = Timer(_lifetime, _expire);
     _markActive();
   }
 
@@ -442,7 +516,7 @@ extension _ConnectivityChecks on _IceGeneration {
 
   Future<void> _probe(_Pair pair, {bool keepalive = false}) async {
     final started = _clock.elapsed;
-    pair.requests++;
+    pair.recordRequest();
     try {
       final response = await pair.route.client.transact(
         _request(pair),
@@ -454,14 +528,12 @@ extension _ConnectivityChecks on _IceGeneration {
         initialRto: const Duration(seconds: 2),
         timeout: _lifetime,
       );
-      if (pair != _selected || !_hasConsent()) return;
+      if (pair != _selected || pair.route.closed || !_hasConsent()) return;
       if (response.errorCode == 403) {
         _fail(StateError('ICE consent revoked'));
       } else if (response.isBindingSuccess &&
           response.xorMappedAddress != null) {
-        pair.responses++;
-        pair.rtt = _clock.elapsed - started;
-        pair.totalRtt += pair.rtt!;
+        pair.recordResponse(_clock.elapsed - started);
         pair.validated = _clock.elapsed;
         if (!keepalive) _consentResponses++;
         _renewConsent();

@@ -28,8 +28,9 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 | `-file path` | Read a local file as opaque bytes. The receiver hashes and discards the bytes. It never writes a copy. |
 | `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
 | `-receiver [-interface IPv4] [-tcp]` | Run just the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. |
-| `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. |
+| `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. The optional mDNS case uses one private interface. |
 | `-stun [-interface IPv4]` | Start a Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7) over UDP and, on loopback, TCP, TLS and DTLS. |
+| `-stun-chain` | Run the loopback STUN responder with a fragmented, two-certificate DTLS handshake. Also accepts `-stun -stun-chain`. |
 | `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP, TLS and DTLS listeners on 127.0.0.1. |
 
 `-interface` accepts a numeric IPv4 address assigned to this computer and defaults to 127.0.0.1. The receiver requires both candidates to use that address. The STUN responder binds there and accepts requests only from the same address. The TURN helper rejects `-interface`.
@@ -49,17 +50,20 @@ The [ICE helper](ice.go) runs without SDP, DTLS or SCTP. Each mode describes Pio
 | `-ice tcp-passive` | Advertise one passive candidate through Pion’s TCP mux and accept an incoming connection. |
 | `-ice tcp-active` | Start with an empty candidate list. Pion creates its active candidate after receiving the remote passive address. |
 | `-ice udp-controlling` | Start as controlling. Use a controlled, ICE-lite or initially conflicting controlling peer. |
+| `-ice udp-mdns -interface IPv4` | Publish a generated `.local` name and exchange masked host candidates. Both endpoints must be on the same private IPv4 address. Set `PION_MDNS_INTERFACE=auto` in the Dart tests to exercise multicast on the first private interface. |
 | `-ice udp-controlled` | Start as controlled. A second controlled peer can exercise role conflict handling. |
-| `-ice udp-lite` | Respond to checks and nomination from a full controlling peer. |
+| `-ice udp-lite` | Respond to a full controlling peer. If both peers declare lite, wait for a `{"type":"ready"}` signal before sending the first echo packet. This mode exchanges no checks. |
+| `-ice udp-auto` | Delay writes on the `alternate` UDP socket by 40 ms. Signal it first, transfer one packet, then signal the other socket and wait for automatic renomination before the second packet. |
 | `-ice udp-renominate` | Offer two UDP sockets on 127.0.0.1. Require the controlling peer to switch the nominated route between echoes. |
 
-The first stdout line is a JSON object with `ufrag`, `password`, `candidates`, `role` and `lite`. Reply on stdin with the same fields. Each candidate is the raw Pion string without an `a=candidate:` prefix. Credentials are ephemeral. After nomination, send one packet up to 1,500 bytes over ICE and verify the echo. In renomination mode, switch the pair and repeat with a second packet. Send `{"type":"done"}` on stdin after the last echo. Pion reports `network`, `localPorts`, `bytes` and, for TCP, `tcpType`.
+The first stdout line is a JSON object with `ufrag`, `password`, `candidates`, `role` and `lite`. Reply on stdin with the same fields. Each candidate is the raw Pion string without an `a=candidate:` prefix. Credentials are ephemeral. After nomination, send one packet up to 1,500 bytes over ICE and verify the echo. In either renomination mode, switch the pair and repeat with a second packet. Send `{"type":"done"}` on stdin after the last echo. Pion reports `network`, `localPorts`, `bytes` and, for TCP, `tcpType`.
 
 ## STUN and TURN helpers
 
 Each [helper](servers.go) requests ephemeral ports and writes one JSON line to stdout when ready. Keep stdin open for the duration of the test. Closing stdin or reaching `-timeout` stops the server without a transfer report.
 
 - `-stun` returns `{"port":49152,"tcpPort":49153,"tlsPort":49154,"caPem":"…","dtlsPort":49155,"dtlsSha256":"…"}` on loopback. Other interfaces return only the UDP `port`. The responder checks the request fingerprint when present and returns the original transaction ID, XOR-MAPPED-ADDRESS and FINGERPRINT. Stream clients send raw STUN messages using the length in the STUN header.
+- `-stun-chain` adds `dtlsCaSha256`, the lowercase SHA-256 digest of the DTLS issuer in DER format. The server sends the certificate for 127.0.0.1 followed by its P-256 test CA. An MTU of 512 forces the DTLS Certificate message to span multiple records. The TLS listener has its own CA in `caPem`.
 - `-turn` returns `{"port":49152,"tcpPort":49153,"tlsPort":49154,"caPem":"…","dtlsPort":49155,"dtlsSha256":"…","username":"…","password":"…"}`. All four listeners share one fresh username and password. Pass the values directly to the client and keep them out of logs. Listeners, authenticated clients, relay sockets and peer permissions are restricted to 127.0.0.1.
 
 | Client connection | Port field | Example ICE server URL |
@@ -71,7 +75,7 @@ Each [helper](servers.go) requests ephemeral ports and writes one JSON line to s
 
 For TLS, load the public CA certificate in `caPem` into a dedicated test client trust store and verify the server identity against 127.0.0.1. The helper creates a new CA and server certificate in memory for each process. Private keys stay in memory and the system trust store is untouched.
 
-For [DTLS 1.2](dtls.go), compare the SHA-256 digest of the self-signed leaf certificate in DER format with the lowercase hexadecimal `dtlsSha256` value. The helper uses a separate P-256 key, requires extended master secret and selects `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`. Each decrypted datagram contains a complete STUN or TURN message. [Go tests](servers_test.go) exercise authenticated UDP allocations, denied off-host permissions and bidirectional UDP traffic through each client connection. They also verify that a one-byte TURN payload arrives in a single DTLS ChannelData datagram without stream padding.
+For [DTLS 1.2](dtls.go), compare the SHA-256 digest of the leaf certificate in DER format with the lowercase hexadecimal `dtlsSha256` value. The default STUN and TURN modes send a single self-signed leaf. The helper uses a separate P-256 key, requires extended master secret and selects `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`. Each decrypted datagram contains a complete STUN or TURN message. [Go tests](servers_test.go) exercise authenticated UDP allocations, denied off-host permissions and bidirectional UDP traffic through each client connection. They also verify that a one-byte TURN payload arrives in a single DTLS ChannelData datagram without stream padding.
 
 ## Run the Dart tests
 

@@ -41,7 +41,7 @@ Future<void> sendGreeting(
 ```
 
 - `WebRtcPeer()` gathers UDP host candidates on eligible IPv4 and IPv6 interfaces. There is no subnet restriction or built-in public ICE service. Set `bindAddresses` to choose interfaces. Use `includeLoopback` or bind loopback explicitly. Specify `networkTypes` and `tcpType` to advertise direct ICE-TCP.
-- Supply URLs such as `stun:stun.example.org:3478`, `turn:turn.example.org:3478?transport=udp`, `turn:turn.example.org:3478?transport=tcp` and `turns:turn.example.org:5349`. For `turns:turn.example.org:5349?transport=udp`, provide a trusted certificate pin or an authenticated DTLS dialer as described in [STUN compatibility](STUN_PARITY.md). Configure the transports you want the agent to try. TURN over TCP and TLS uses UDP between the relay and the peer. An HTTPS signaling endpoint alone does not provide STUN or TURN.
+- Supply URLs such as `stun:stun.example.org:3478`, `turn:turn.example.org:3478?transport=udp`, `turn:turn.example.org:3478?transport=tcp` and `turns:turn.example.org:5349`. For `turns:turn.example.org:5349?transport=udp`, provide a trusted certificate pin, a certificate verifier or an authenticated DTLS dialer as described in [STUN compatibility](STUN_PARITY.md). Configure the transports you want the agent to try. TURN over TCP and TLS uses UDP between the relay and the peer. An HTTPS signaling endpoint alone does not provide STUN or TURN.
 - The default `IceTransportPolicy.all` gathers direct candidates and configured relays. `directOnly` skips local TURN allocations. `relay` requires TURN and advertises only relay addresses. Configure both endpoints for relay-only tests.
 - Protect the SDP and credentials in signaling. TURN forwards encrypted datagrams and incurs traffic costs. Use short-lived credentials. Avoid logging the SDP, secrets and IP addresses.
 - Inspect `iceConnectionStates`, `selectedPair`, `iceRole` and `gatheringErrors` for diagnostics. The [standalone ICE API](ICE_PARITY.md) also supports ICE-lite, trickle, shared ports, path changes and fresh credentials through `restart()`. The [STUN API](STUN_PARITY.md) exposes messages, transactions and client connections independently of WebRTC.
@@ -52,17 +52,17 @@ Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, Decembe
 
 | Route | Dart → Pion | Dart → Chrome |
 | --- | ---: | ---: |
-| UDP loopback | 283 ms | 1,364 ms |
-| UDP private IPv4 interface on this PC | 283 ms | 1,307 ms |
-| Direct ICE-TCP | 1,099 ms | 1,364 ms |
-| Pion TURN over UDP | 2,122 ms | 1,317 ms |
-| Pion TURN over TCP | 2,133 ms | 1,368 ms |
-| Pion TURN over TLS | 2,144 ms | Not tested |
-| Pion TURN over DTLS | 2,152 ms | Not tested |
+| UDP loopback | 286 ms | 1,338 ms |
+| UDP private IPv4 interface on this PC | 286 ms | 1,368 ms |
+| Direct ICE-TCP | 1,095 ms | 1,384 ms |
+| Pion TURN over UDP | 2,118 ms | 1,405 ms |
+| Pion TURN over TCP | 2,120 ms | 1,352 ms |
+| Pion TURN over TLS | 2,123 ms | Not tested |
+| Pion TURN over DTLS | 2,141 ms | Not tested |
 
 The direct TCP runs used an active Dart candidate against Pion and a passive Dart candidate against Chrome. The harness ran Pion TURN on loopback. Dart used a relay and Pion used a host candidate. In the Chrome relay runs both peers used a relay. The Dart tool trusts a temporary CA for TLS or pins the temporary DTLS server certificate for one run.
 
-These single runs include setup, transfer and verification. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 1,791 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
+These single runs include setup, transfer and verification. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 2,770 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
 
 ## Live Dart to Chrome transfer
 
@@ -164,7 +164,9 @@ dart format --output=none --set-exit-if-changed lib test tool
 dart analyze --fatal-infos
 # Optional. Exercise the full 30-second consent expiry on a lost path.
 $env:ICE_LONG_TESTS = '1'
-# Set PION_INTEROP and CHROME_EXECUTABLE for all live tests.
+# Set PION_INTEROP and CHROME_EXECUTABLE as shown above.
+# Optional. Use a private IPv4 interface on this PC for local mDNS.
+$env:PION_MDNS_INTERFACE = 'auto'
 dart test --concurrency=2
 New-Item -ItemType Directory -Force build | Out-Null
 dart compile exe tool/crypto_probe.dart -o build/crypto_probe.exe
