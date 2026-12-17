@@ -7,6 +7,7 @@ import '../../catalog/clip_file_key.dart';
 import '../../export/encoding_plan.dart';
 import '../../media/video_engine.dart';
 import '../effects/effect_kind.dart';
+import '../sounds/sound_source.dart';
 import '../time/time_edit.dart';
 import '../timeline_position.dart';
 import 'caption.dart';
@@ -17,12 +18,14 @@ typedef _Snapshot = ({
   List<Caption> layers,
   int? selection,
   ProjectFraming framing,
+  bool sourceMuted,
 });
 
 _Snapshot _empty(Duration duration) => (
   layers: const [],
   selection: null,
   framing: (start: Duration.zero, end: duration, crop: null),
+  sourceMuted: false,
 );
 
 enum ProjectLoadState {
@@ -93,6 +96,7 @@ final class CaptionController extends ChangeNotifier {
   bool get dirty =>
       _unsaved.isNotEmpty || _gesture != null && _gesture != _current;
   ProjectFraming get framing => _current.framing;
+  bool get sourceMuted => _current.sourceMuted;
   Duration get duration => _video?.duration ?? Duration.zero;
   double? get frameRate => _video?.averageFrameRate;
   List<Caption> get layers => _current.layers;
@@ -223,6 +227,7 @@ final class CaptionController extends ChangeNotifier {
         layers: restored,
         selection: null,
         framing: (start: start, end: end, crop: crop),
+        sourceMuted: project?.sourceMuted ?? false,
       );
     } catch (error) {
       // Do not overwrite a project that we failed to read.
@@ -265,8 +270,18 @@ final class CaptionController extends ChangeNotifier {
     }
     endGesture();
     _coalesce = null;
-    _current = (layers: layers, selection: id, framing: framing);
+    _current = (
+      layers: layers,
+      selection: id,
+      framing: framing,
+      sourceMuted: sourceMuted,
+    );
     notifyListeners();
+  }
+
+  void setSourceMuted(bool value) {
+    if (!ready || value == sourceMuted) return;
+    _updateRecording(framing, sourceMuted: value);
   }
 
   void setFraming({
@@ -284,8 +299,17 @@ final class CaptionController extends ChangeNotifier {
             end - start < duration)) {
       return;
     }
+    _updateRecording(next, sourceMuted: sourceMuted);
+  }
+
+  void _updateRecording(ProjectFraming frame, {required bool sourceMuted}) {
     final before = _current;
-    _current = (layers: layers, selection: before.selection, framing: next);
+    _current = (
+      layers: layers,
+      selection: before.selection,
+      framing: frame,
+      sourceMuted: sourceMuted,
+    );
     _coalesce = null;
     if (_gesture == null) _commit(before);
     notifyListeners();
@@ -329,13 +353,16 @@ final class CaptionController extends ChangeNotifier {
     final from = clampTimelinePosition(start, Duration.zero, this.duration);
     final to = clampTimelinePosition(end, from, this.duration);
     if (to <= from) return;
+    final span = to - from;
+    final available = id == SoundSource.censorId ? span : duration;
     final layer = Caption(
       id: _nextId,
       text: label,
       start: from,
-      end: to - from > duration ? from + duration : to,
+      end: span > available ? from + available : to,
       soundId: id,
-      soundDuration: duration,
+      soundDuration: available,
+      duck: SoundSource.defaultDuck(id),
     );
     if (!layer.validSound) return;
     _nextId++;
@@ -615,6 +642,7 @@ final class CaptionController extends ChangeNotifier {
       layers: List.unmodifiable(next),
       selection: id,
       framing: framing,
+      sourceMuted: sourceMuted,
     );
     if (_gesture == null) {
       final now = DateTime.now();
@@ -648,7 +676,9 @@ final class CaptionController extends ChangeNotifier {
     final before = _gesture;
     _gesture = null;
     if (before == null ||
-        (before.framing == framing && listEquals(before.layers, layers))) {
+        (before.framing == framing &&
+            before.sourceMuted == sourceMuted &&
+            listEquals(before.layers, layers))) {
       return;
     }
     _commit(before);
@@ -683,6 +713,7 @@ final class CaptionController extends ChangeNotifier {
       start: framing.start,
       end: framing.end == duration ? null : framing.end,
       crop: framing.crop,
+      sourceMuted: sourceMuted,
     );
     _projectId = project.projectId;
     _conflicts.remove(_sourceKey);

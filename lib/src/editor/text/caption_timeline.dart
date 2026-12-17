@@ -43,7 +43,7 @@ part 'layer_tracks.dart';
     final gap = controller.timeBounds(layer);
     earliest = gap.min;
     latest = gap.max;
-  } else if (layer.isSound) {
+  } else if (layer.isSound && !layer.isCensor) {
     final origin = layer.start - layer.soundOffset;
     if (origin > earliest) earliest = origin;
     if (layer.soundDuration < duration - origin) {
@@ -80,7 +80,7 @@ Duration _previewTime(Caption layer, bool start, double? frameRate) {
       start: l10n.soundTimingStart,
       end: l10n.soundTimingEnd,
       move: l10n.soundTimingMove,
-      hint: l10n.soundTimingHint,
+      hint: layer.isCensor ? l10n.censorTimingHint : l10n.soundTimingHint,
     );
   }
   if (layer.isEffect) {

@@ -112,6 +112,44 @@ void main() {
     );
   }
 
+  testWidgets('mute sits 8 pixels to the left of the source timecode', (
+    tester,
+  ) async {
+    await show(tester);
+    final mute = find.byTooltip('Mute original audio in preview and export');
+    final time = find.text('00:00.000');
+    for (final width in [440.0, 1240.0]) {
+      tester.view.physicalSize = Size(width, 620);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(time).dx - tester.getTopRight(mute).dx, 8);
+    }
+  });
+
+  testWidgets('mute by the filmstrip is undoable without a sound layer', (
+    tester,
+  ) async {
+    await show(tester);
+    final mute = find.byTooltip('Mute original audio in preview and export');
+    final restore = find.byTooltip(
+      'Restore original audio in preview and export',
+    );
+    await tester.tap(mute);
+    await tester.pumpAndSettle();
+    expect(controller.sourceMuted, isTrue);
+    expect(controller.layers, isEmpty);
+    expect(restore.hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('Undo (Ctrl+Z)'));
+    await tester.pumpAndSettle();
+    expect(controller.sourceMuted, isFalse);
+    tester.view.physicalSize = const Size(1440, 620);
+    await tester.pumpAndSettle();
+    await tester.tap(mute);
+    await tester.pumpAndSettle();
+    await tester.tap(restore);
+    expect(controller.sourceMuted, isFalse);
+    await controller.flush();
+  });
+
   testWidgets(
     'playback advances the marker without rebuilding controls or tiles',
     (tester) async {

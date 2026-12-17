@@ -26,6 +26,7 @@ enum ExportProfile {
     HevcEncoder encoder, {
     VideoCrop? crop,
     bool addedSound = false,
+    bool sourceMuted = false,
   }) => switch (this) {
     discord => VideoEngine.planExport(
       video,
@@ -33,6 +34,7 @@ enum ExportProfile {
       encoder: encoder,
       crop: crop,
       addedSound: addedSound,
+      sourceMuted: sourceMuted,
     ),
     tiktok => VideoEngine.planTikTokExport(
       video: video,
@@ -40,6 +42,7 @@ enum ExportProfile {
       encoder: encoder,
       crop: crop,
       addedSound: addedSound,
+      sourceMuted: sourceMuted,
     ),
   };
 }

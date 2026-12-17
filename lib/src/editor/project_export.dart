@@ -14,14 +14,16 @@ final class ProjectExport {
     this.video,
     this.key,
     this.frame,
-    this.layers,
-    this.withoutLayers,
-  );
+    this.layers, {
+    required this.sourceMuted,
+    required this.withoutLayers,
+  });
 
   final VideoInfo video;
   final ClipFileKey key;
   final ProjectFraming frame;
   final List<Caption> layers;
+  final bool sourceMuted;
   final bool withoutLayers;
   late final clock = TimeMap(
     layers: layers,
@@ -40,10 +42,24 @@ final class ProjectExport {
     if (key == null || !identical(controller.source, video)) return null;
     if (withoutLayers) {
       if (posting || !controller.canExportWithoutLayers) return null;
-      return ProjectExport._(video, key, frame, const [], true);
+      return ProjectExport._(
+        video,
+        key,
+        frame,
+        const [],
+        sourceMuted: false,
+        withoutLayers: true,
+      );
     }
     if (!controller.ready || controller.framing != frame) return null;
-    return ProjectExport._(video, key, frame, controller.layers, false);
+    return ProjectExport._(
+      video,
+      key,
+      frame,
+      controller.layers,
+      sourceMuted: controller.sourceMuted,
+      withoutLayers: false,
+    );
   }
 
   bool matches(
@@ -58,6 +74,7 @@ final class ProjectExport {
       (withoutLayers
           ? controller.canExportWithoutLayers
           : controller.ready &&
+                controller.sourceMuted == sourceMuted &&
                 controller.framing == frame &&
                 identical(controller.layers, layers));
 

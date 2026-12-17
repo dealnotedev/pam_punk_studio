@@ -431,13 +431,14 @@ final class VideoEngine {
     HevcEncoder encoder = HevcEncoder.x265,
     VideoCrop? crop,
     bool addedSound = false,
+    bool sourceMuted = false,
   }) => ExportPlan.forClip(
     crop: crop,
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
     sourceBitRate: video.sourceVideoBitRate,
-    hasAudio: video.hasAudio || addedSound,
+    hasAudio: (video.hasAudio && !sourceMuted) || addedSound,
     encoder: encoder,
   );
 
@@ -447,12 +448,13 @@ final class VideoEngine {
     HevcEncoder encoder = HevcEncoder.x265,
     VideoCrop? crop,
     bool addedSound = false,
+    bool sourceMuted = false,
   }) => ExportPlan.forTikTok(
     crop: crop,
     duration: duration,
     frameSize: video.frameSize,
     frameRate: video.averageFrameRate,
-    hasAudio: video.hasAudio || addedSound,
+    hasAudio: (video.hasAudio && !sourceMuted) || addedSound,
     encoder: encoder,
   );
 
@@ -1133,11 +1135,9 @@ final class VideoEngine {
             checkCancelled: task._checkCancelled,
           ) ??
           false;
-      final mix =
-          audio ??
-          (clock != null && video.hasAudio ? AudioMix(const []) : null);
-      final sound = await mix?.prepare(
-        timedSource: video.hasAudio ? clock?.audio : null,
+      final mix = audio ?? AudioMix(const []);
+      final sound = await mix.prepare(
+        timedSource: video.hasAudio && !mix.sourceMuted ? clock?.audio : null,
         work: work,
         start: first,
         end: last,
@@ -1176,7 +1176,9 @@ final class VideoEngine {
       );
       task._checkCancelled();
       // Prepared PNGs, effect data and PCM streams are now on this volume.
-      if (job.overlayArguments.isNotEmpty || sound != null) checkSpace();
+      if (job.overlayArguments.isNotEmpty || sound?.inputs.isNotEmpty == true) {
+        checkSpace();
+      }
       var activePlan = plan;
       if (activePlan.encoder.isHardware &&
           activePlan.encoder != hardware.encoder) {
@@ -1402,17 +1404,8 @@ final class VideoEngine {
       ],
       '-fps_mode',
       'cfr',
-      if (writesOutput &&
-          (video.hasAudio || sound != null) &&
-          plan.audioBitRate > 0) ...[
-        if (sound != null)
-          ...sound.mapping
-        else ...[
-          '-map',
-          '0:a:0',
-          '-af',
-          'atrim=start=0',
-        ],
+      if (writesOutput && sound != null && plan.audioBitRate > 0) ...[
+        ...sound.mapping,
         '-c:a',
         'aac',
         '-b:a',

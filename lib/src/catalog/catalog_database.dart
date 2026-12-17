@@ -51,7 +51,7 @@ final class CatalogDatabase {
     return (_factory ?? _defaultFactory).openDatabase(
       await path,
       options: OpenDatabaseOptions(
-        version: 5,
+        version: 6,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
@@ -72,7 +72,13 @@ final class CatalogDatabase {
               'ALTER TABLE clips ADD COLUMN created_at_us INTEGER',
             );
           }
-          if (oldVersion < 5) await _createProjectSchema(db);
+          if (oldVersion < 5) {
+            await _createProjectSchema(db);
+          } else if (oldVersion < 6) {
+            await db.execute(
+              'ALTER TABLE projects ADD COLUMN $_sourceMuteColumn',
+            );
+          }
         },
         onCreate: (db, _) async {
           await db.execute('''
@@ -127,6 +133,9 @@ final class CatalogDatabase {
     await db.execute('CREATE INDEX clip_tags_by_tag ON clip_tags (tag_id)');
   }
 
+  static const _sourceMuteColumn =
+      'source_muted INTEGER NOT NULL DEFAULT 0 CHECK (source_muted IN (0, 1))';
+
   static Future<void> _createProjectSchema(Database db) async {
     // Projects can exist without ratings or tags and survive catalog removal.
     await db.execute('''
@@ -141,6 +150,7 @@ final class CatalogDatabase {
         crop_x REAL,
         crop_y REAL,
         updated_at_us INTEGER NOT NULL,
+        $_sourceMuteColumn,
         UNIQUE (path_key, size_bytes, modified_at_us)
       )
     ''');

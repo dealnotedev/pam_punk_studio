@@ -294,6 +294,27 @@ void main() {
     }
   });
 
+  test('a stretched beep survives reopening and preset placement', () async {
+    final c = controller();
+    await c.open(first);
+    c.addSound(
+      id: 'censor',
+      label: 'Censor beep',
+      start: seconds(2),
+      end: seconds(3),
+      duration: seconds(1),
+    );
+    c.update(c.selected!.trimTo(seconds(1), seconds(9)));
+    final beep = c.selected!;
+    expect(beep.end - beep.start, seconds(8));
+    await c.open(null);
+    await c.open(first);
+    expect(c.layers.single, beep);
+    expect(c.addPreset('Long beep', [beep]), isTrue);
+    expect(c.selected!.end - c.selected!.start, seconds(8));
+    await c.flush();
+  });
+
   test(
     'audio is independent of foreground order, deduplicated and saved',
     () async {
@@ -964,6 +985,47 @@ void main() {
   });
 
   test(
+    'source mute has its own history and invalidates a pending export',
+    () async {
+      final c = controller();
+      await c.open(first);
+      expect(c.sourceMuted, isFalse);
+      c.setSourceMuted(true);
+      c.setSourceMuted(true);
+      final snapshot = ProjectExport.capture(
+        c,
+        first,
+        c.framing,
+        withoutLayers: false,
+        posting: false,
+      )!;
+      expect(snapshot.sourceMuted, isTrue);
+      expect(snapshot.matches(c, first, c.framing), isTrue);
+      c.undo();
+      expect(c.sourceMuted, isFalse);
+      expect(c.canUndo, isFalse);
+      expect(snapshot.matches(c, first, c.framing), isFalse);
+      c.redo();
+      expect(c.sourceMuted, isTrue);
+      await c.open(second);
+      expect(c.sourceMuted, isFalse);
+      final reopened = controller();
+      await reopened.open(first);
+      expect(reopened.sourceMuted, isTrue);
+      expect(reopened.layers, isEmpty);
+      insert(reopened);
+      reopened.select(null);
+      reopened.setFraming(start: seconds(1), end: seconds(9), crop: null);
+      expect(reopened.sourceMuted, isTrue);
+      reopened.setSourceMuted(false);
+      await reopened.open(first, reload: true);
+      expect(reopened.sourceMuted, isFalse);
+      expect(reopened.layers.single.text, 'My caption');
+      expect(reopened.framing.start, seconds(1));
+    },
+  );
+
+  test(
     'trim, crop and layers share history, including an empty reopened edit',
     () async {
       final c = controller();
@@ -1231,6 +1293,7 @@ void main() {
       expect(capture(post: true), isNull);
       final snapshot = capture()!;
       expect(snapshot.layers, isEmpty);
+      expect(snapshot.sourceMuted, isFalse);
       expect(snapshot.clock.plan, isNull);
       expect(snapshot.clock.start, frame.start);
       expect(await snapshot.verifySource(store), isTrue);

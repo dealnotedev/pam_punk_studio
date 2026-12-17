@@ -70,6 +70,7 @@ import 'preview_speed_control.dart';
 import 'preview_viewport.dart';
 import 'project_dialogs.dart';
 import 'project_export.dart';
+import 'source_audio_button.dart';
 import 'source_player.dart';
 import 'sounds/sound_drawer.dart';
 import 'sounds/sound_library.dart';
@@ -237,6 +238,7 @@ class _ClipEditorState extends State<ClipEditor> {
         duration,
         _plannedEncoder,
         crop: _framing.applied,
+        sourceMuted: _captions.sourceMuted,
         addedSound:
             _captions.ready &&
             _soundLayers.any(
@@ -721,6 +723,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final project = PreviewProject(
       layers: _captions.layers,
       sounds: _sources,
+      sourceMuted: _captions.sourceMuted,
       start: frame.start,
       end: frame.end,
     );
@@ -800,7 +803,7 @@ class _ClipEditorState extends State<ClipEditor> {
       if (!mounted || _exiting) return;
       // A failed file move can reopen the same recording without changing
       // the editor's selected video or triggering a project reload.
-      _player.updateLayers(_captions.layers, _sources);
+      _updatePreviewLayers();
       final l10n = context.l10n;
       _notify(l10n.videoRecycleFailed(filename, localizedFailure(error, l10n)));
     }
@@ -1057,7 +1060,7 @@ class _ClipEditorState extends State<ClipEditor> {
               await _sounds?.restore(_captions.historySoundIds);
             } finally {
               if (mounted && !_exiting && identical(video, _draftSource)) {
-                _player.updateLayers(_captions.layers, _sources, force: true);
+                _updatePreviewLayers(force: true);
                 setState(() {});
               }
             }
@@ -1162,7 +1165,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (restored == null) {
       _addSound(sound);
     } else {
-      _player.updateLayers(_captions.layers, _sources, force: true);
+      _updatePreviewLayers(force: true);
       _selectLayer(restored);
       _showTool(EditorTool.sounds, inspect: true);
     }
@@ -1299,11 +1302,18 @@ class _ClipEditorState extends State<ClipEditor> {
     _showTool(EditorTool.time, inspect: true);
   }
 
+  void _updatePreviewLayers({bool force = false}) => _player.updateLayers(
+    _captions.layers,
+    _sources,
+    sourceMuted: _captions.sourceMuted,
+    force: force,
+  );
+
   void _timingChanged() {
     final edits = _captions.layers.where((l) => l.isTime).toList();
     _soundLayers = _captions.layers.where((l) => l.isSound).toList();
     if (_viewModel.state.current.openingPath == null) {
-      _player.updateLayers(_captions.layers, _sources);
+      _updatePreviewLayers();
     }
     if (listEquals(_previousTiming, edits)) return;
     final previous = _previousTiming;
@@ -2013,7 +2023,9 @@ class _ClipEditorState extends State<ClipEditor> {
       outputDirectory: VideoEngine.exportDirectory,
       timing: clock.plan,
       effects: EffectFrame.track(layers, plan.width / plan.height),
-      audio: withoutLayers ? null : soundTrack(layers, _sources),
+      audio: withoutLayers
+          ? null
+          : soundTrack(layers, _sources, sourceMuted: snapshot.sourceMuted),
       overlays: captionOverlays(
         layers: layers,
         stickers: _stickers.sources,
@@ -3026,6 +3038,12 @@ class _ClipEditorState extends State<ClipEditor> {
                 : _captions.loadState.failed
                 ? _handleProjectLoadError
                 : _enterEditing,
+            sourceAudio: video.hasAudio && _captions.ready
+                ? SourceAudioButton(
+                    muted: _captions.sourceMuted,
+                    onChanged: _canEdit ? _captions.setSourceMuted : null,
+                  )
+                : null,
             crop: _cropControls(video),
             loading: _captions.loading,
             layerCount: _captions.layers.length,

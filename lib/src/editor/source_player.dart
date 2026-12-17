@@ -50,6 +50,7 @@ final class SourcePlayer implements EditorPlayback {
   String? _ffmpeg;
   List<Caption> _layers = const [];
   Map<String, SoundSource> _sounds = const {};
+  bool _sourceMuted = false;
   Completer<void>? _first;
   bool _disposed = false;
   Future<void>? _closing;
@@ -143,6 +144,7 @@ final class SourcePlayer implements EditorPlayback {
     if (project != null) {
       _layers = project.layers;
       _sounds = project.sounds;
+      _sourceMuted = project.sourceMuted;
     }
     final pending = _first = Completer<void>();
     // Callers that do not wait for a frame handle errors on the error stream.
@@ -188,6 +190,7 @@ final class SourcePlayer implements EditorPlayback {
       map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
       layers: _layers,
       sources: _sounds,
+      sourceMuted: _sourceMuted,
       position: at,
       rate: rate,
       volume: volume,
@@ -199,11 +202,13 @@ final class SourcePlayer implements EditorPlayback {
   void updateLayers(
     List<Caption> layers,
     Map<String, SoundSource> sounds, {
+    bool? sourceMuted,
     bool force = false,
   }) {
     _layers = layers;
     _sounds = sounds;
-    _preview.update(layers, sounds, force: force);
+    _sourceMuted = sourceMuted ?? _sourceMuted;
+    _preview.update(layers, sounds, sourceMuted: _sourceMuted, force: force);
   }
 
   void showEdit(
@@ -219,6 +224,7 @@ final class SourcePlayer implements EditorPlayback {
       map: map,
       layers: _layers,
       sources: _sounds,
+      sourceMuted: _sourceMuted,
       position: position,
       rate: rate,
       volume: volume,
@@ -273,6 +279,7 @@ final class SourcePlayer implements EditorPlayback {
     if (clearLayers) {
       _layers = const [];
       _sounds = const {};
+      _sourceMuted = false;
     }
     if (_duration.current > Duration.zero) _duration.set(Duration.zero);
     _size.value = null;

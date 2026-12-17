@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_cursor.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_track.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -69,6 +70,82 @@ void main() {
     expect(bed(400), closeTo(.3, .001));
     expect(bed(860), closeTo(.5, .001));
     expect(bed(950), 1);
+  });
+
+  test('a trimmed censor beep covers the entire word and fades outside it', () {
+    final beep = SoundSource(
+      id: SoundSource.censorId,
+      label: 'Censor beep',
+      category: 'Comedy',
+      samples: _source(1000).samples,
+    );
+    final layer = _cue.copyWith(
+      soundId: beep.id,
+      soundOffset: _ms(50),
+      end: _ms(130),
+      fadeIn: Duration.zero,
+      fadeOut: Duration.zero,
+      duck: 1,
+    );
+    final sources = {beep.id: beep};
+    final mix = soundTrack([layer], sources);
+    final pcm = Int16List(30 * 96);
+    mix.render(pcm, 100 * 48);
+    expect(pcm.first, 0);
+    expect(pcm[15 * 96], 500);
+    expect(pcm.last.abs(), lessThan(5));
+    for (final ms in [100, 101, 115, 129, 130]) {
+      expect(mix.background(ms * 48.0), 0);
+    }
+    expect(mix.background(95 * 48), 1);
+    expect(mix.background(98 * 48), closeTo(.4, .001));
+    expect(mix.background(135 * 48), 1);
+    expect(
+      soundTrack([layer.copyWith(duck: .75)], sources).background(115 * 48),
+      .25,
+    );
+    expect(
+      soundTrack([layer.copyWith(muted: true)], sources).background(115 * 48),
+      1,
+    );
+  });
+
+  test('the sustained beep keeps phase and ducking through seeks and worker updates', () {
+    final sound = buildSoundPack().singleWhere(
+      (s) => s.id == SoundSource.censorId,
+    );
+    final cue = SoundCue(
+      samples: sound.samples,
+      start: _ms(250),
+      end: _ms(60347),
+      censor: true,
+      duck: 1,
+    );
+    final workerCue = SoundCue.fromParameters(sound.samples, cue.parameters);
+    for (final mix in [
+      AudioMix([cue]),
+      AudioMix([workerCue]),
+    ]) {
+      final pcm = Int16List(96 * 20);
+      final steady = Int16List.sublistView(sound.samples, 400 * 96, 420 * 96);
+      for (final ms in [740, 1240, 2240, 60250]) {
+        mix.render(pcm, ms * 48.0);
+        expect(pcm, steady, reason: 'Discontinuity at $ms ms');
+        expect(mix.background(ms * 48.0), 0);
+      }
+      mix.render(pcm, 60250 * 48, rate: .5);
+      for (var i = 0; i < pcm.length ~/ 2; i++) {
+        final index = (i ~/ 2) * 2;
+        final expected = i.isEven
+            ? steady[index]
+            : ((steady[index] + steady[index + 2]) / 2).round();
+        expect(pcm[i * 2], expected);
+      }
+      mix.render(pcm, 60346 * 48);
+      expect(pcm[94].abs(), lessThan(50));
+      expect(pcm.skip(96), everyElement(0));
+      expect(mix.background(60360 * 48), 1);
+    }
   });
 
   test('overlapping high gain stereo cues saturate without wrapping', () {
@@ -152,4 +229,28 @@ void main() {
       expect(plan(true).audioBitRate, greaterThan(0));
     }
   });
+
+  test(
+    'both profiles only budget for added sounds when the source is muted',
+    () {
+      const video = VideoInfo(
+        path: 'recording.mp4',
+        duration: Duration(seconds: 4),
+        hasAudio: true,
+        frameSize: (width: 1280, height: 720),
+      );
+      for (final profile in ExportProfile.values) {
+        ExportPlan plan(bool muted, bool effects) => profile.planFor(
+          video,
+          video.duration,
+          HevcEncoder.x265,
+          sourceMuted: muted,
+          addedSound: effects,
+        )!;
+        expect(plan(true, false).audioBitRate, 0);
+        expect(plan(true, true).audioBitRate, greaterThan(0));
+        expect(plan(false, false).audioBitRate, greaterThan(0));
+      }
+    },
+  );
 }

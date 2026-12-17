@@ -560,6 +560,44 @@ void main() {
     },
   );
 
+  testWidgets('both beep handles can extend the tone past its sample', (
+    tester,
+  ) async {
+    await show(tester, soundPeaks: (_) => const [1, 1, 1]);
+    const name = 'Censor beep';
+    controller.addSound(
+      id: 'censor',
+      label: name,
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 3),
+      duration: const Duration(seconds: 1),
+    );
+    await tester.pump();
+    final original = controller.selected!;
+    Future<void> drag(double from, double to) async {
+      final gesture = await tester.startGesture(at(tester, from, row: name));
+      await gesture.moveTo(at(tester, to, row: name));
+      await gesture.up();
+      await tester.pump();
+    }
+
+    await drag(3, 8.5);
+    final longer = controller.selected!;
+    expect(longer.end, const Duration(milliseconds: 8500));
+    expect(longer.validSound, isTrue);
+    await drag(2, 0);
+    expect(controller.selected!.start, Duration.zero);
+    expect(controller.selected!.end, longer.end);
+    expect(controller.selected!.validSound, isTrue);
+    controller.undo();
+    expect(controller.selected, longer);
+    controller.undo();
+    expect(controller.selected, original);
+    controller.redo();
+    expect(controller.selected, longer);
+    await controller.flush();
+  });
+
   testWidgets(
     'sound handles trim the source and moving the bar keeps the cut',
     (tester) async {

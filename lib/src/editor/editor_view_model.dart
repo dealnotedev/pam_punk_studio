@@ -18,11 +18,13 @@ final class PreviewProject {
     required Duration end,
     required this.layers,
     this.sounds = const {},
+    this.sourceMuted = false,
   }) : selection = TimeMap(layers: layers, start: start, end: end);
 
   final TimeMap selection;
   final List<Caption> layers;
   final Map<String, SoundSource> sounds;
+  final bool sourceMuted;
 }
 
 abstract interface class EditorPlayback {

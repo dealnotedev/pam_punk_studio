@@ -5,6 +5,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/crop_controls.dart';
+import 'package:pam_punk_studio/src/editor/source_audio_button.dart';
 import 'package:pam_punk_studio/src/editor/timeline_header.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
@@ -135,6 +136,7 @@ void main() {
         await tester.pumpWidget(
           _host(
             TimelineHeader(
+              sourceAudio: SourceAudioButton(muted: false, onChanged: (_) {}),
               crop: CropControls(controller: framing, enabled: true),
               onEdit: () {},
               loading: false,
@@ -150,8 +152,11 @@ void main() {
           ),
         );
         expect(tester.takeException(), isNull);
+        final audio = tester.getRect(find.byType(SourceAudioButton));
         final crop = tester.getRect(find.byType(CropControls));
         final trim = tester.getRect(find.byType(TrimControls));
+        expect(audio.center.dy, closeTo(crop.center.dy, 1));
+        expect(audio.right, lessThan(crop.left));
         expect(crop.center.dy, closeTo(trim.center.dy, 1));
         expect(trim.left - crop.right, inInclusiveRange(4, 14));
         expect(find.bySemanticsLabel('Set end here'), findsOneWidget);

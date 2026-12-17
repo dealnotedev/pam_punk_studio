@@ -4,11 +4,13 @@
 
 ## Sound FX
 
-The [sound pack](../lib/src/editor/sounds/sound_pack.dart) synthesizes 40 stereo cues locally. Impacts, Moves, Game, Comedy, Reactions and Voices use combinations of oscillators, filtered noise, envelopes and short reflections. Crowd and voice cues are stylized synthetic sounds. No samples or network connection are required to generate the pack.
+The [sound pack](../lib/src/editor/sounds/sound_pack.dart) synthesizes 41 stereo cues locally. Impacts, Moves, Game, Comedy, Reactions and Voices use combinations of oscillators, filtered noise, envelopes and short reflections. Crowd and voice cues are stylized synthetic sounds. No samples or network connection are required to generate the pack.
 
 Choose **Edit video**, then **+ → Sound FX** above the filmstrip. Hover or focus a tile to listen. A short delay prevents a sweep across the library from firing every cue. Click a tile to place it on the recording. Moving the timeline strip preserves the chosen part of the sound. Trimming its left edge changes the source offset. The inspector waveform and **Source in** and **Source out** controls edit the part of the sound that plays at the insertion point. The playhead line follows playback within that interval.
 
-Volume ranges from 0 to 200%. The two fades are linear. **Ducking** controls how much the original audio is reduced while this cue plays. The deepest requested reduction wins during overlaps. It ramps in over 12 ms and out over 80 ms within the cue. Mute and zero volume disable both the sound and its attenuation. The reset button restores the mix without changing timing.
+Volume ranges from 0 to 200%. The two fades are linear. **Ducking** controls how much the original audio is reduced while this cue plays. The deepest requested reduction wins during overlaps. Most sounds ramp in over 12 ms and out over 80 ms within the cue. Mute and zero volume disable both the sound and its attenuation. The reset button restores the mix without changing timing.
+
+**Comedy → Censor beep** inserts a one-second tone. Drag either edge on the timeline or enter **Sound start** and **Sound end** to cover any part of the recording. The tone stays at 1 kHz without gaps as you extend it. Its waveform shows the full interval, so it needs no **Source in** or **Source out** settings. At the default 100% ducking, the original audio fades out over the 5 ms before the beep and fades back in over the 5 ms after it. Lower **Ducking** to hear some of the recording under the tone.
 
 Import MP3 or WAV files up to 16 MiB and 15 seconds each. The [library](../lib/src/editor/sounds/sound_library.dart) accepts up to 128 imports totaling five minutes. It keeps a decoded local copy under `%LOCALAPPDATA%\Pam Punk Studio\sounds`. Moving the original is safe. Reimporting the same bytes restores a missing sound. Export pauses for an unresolved audible sound inside the trim until you relink, mute or remove it.
 
@@ -29,6 +31,8 @@ Choose **+ → Fun Presets** and click a tile to insert the group and preview it
 When you insert a preset, the editor [saves its layers and group settings](../README.md#save-and-reopen-an-edit) in the SQLite catalog. Deleting the recipe leaves those layers intact.
 
 ## Playback and export
+
+The timeline speaker toggles **Mute original audio in preview and export** for the entire recording. Added sounds remain audible. With no audible cues in the trim, the encoder omits the audio stream. The project saves this setting even when it has no layers, and **Undo** and **Redo** include it.
 
 Changes to cue volume, ducking, fades and timing update the active mixer. The worker reuses registered samples while the recording continues playing. If the preview is muted, raise the preview volume to audition sounds. After reconnecting a device, retry playback or focus the tile again.
 

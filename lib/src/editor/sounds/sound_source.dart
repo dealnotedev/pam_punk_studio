@@ -18,6 +18,9 @@ final class SoundSource {
 
   static const sampleRate = 48000;
   static const channels = 2;
+  static const censorId = 'censor';
+  static double defaultDuck(String id) => id == censorId ? 1 : .45;
+
   final String id;
   final String label;
   final String category;

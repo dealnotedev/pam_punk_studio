@@ -7,6 +7,7 @@ import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/themes.dart';
 import 'crop_controls.dart';
+import 'source_audio_button.dart';
 import 'trim_controls.dart';
 
 class TimelineHeader extends StatelessWidget {
@@ -17,6 +18,7 @@ class TimelineHeader extends StatelessWidget {
     required this.layerCount,
     this.outsideCount = 0,
     required this.trimControls,
+    this.sourceAudio,
     this.crop,
     this.position,
     this.loadFailed = false,
@@ -27,6 +29,7 @@ class TimelineHeader extends StatelessWidget {
   final int layerCount;
   final int outsideCount;
   final TrimControls trimControls;
+  final SourceAudioButton? sourceAudio;
   final CropControls? crop;
   final Widget? position;
   final bool loadFailed;
@@ -57,7 +60,9 @@ class TimelineHeader extends StatelessWidget {
           MediaQuery.textScalerOf(context).scale(13) / 13,
         );
         final room =
-            constraints.maxWidth - (crop == null ? 0 : CropControls.width + 10);
+            constraints.maxWidth -
+            (sourceAudio == null ? 0 : SourceAudioButton.width + 10) -
+            (crop == null ? 0 : CropControls.width + 10);
         final showTitle = room >= (hasLayers ? 590 : 500) * scale;
         final heading = Row(
           mainAxisSize: MainAxisSize.min,
@@ -84,6 +89,7 @@ class TimelineHeader extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           spacing: 10,
           children: [
+            ?sourceAudio,
             ?crop,
             Flexible(
               child: ConstrainedBox(

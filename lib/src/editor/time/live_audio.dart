@@ -109,6 +109,7 @@ final class LiveAudioMixer {
 
   /// Includes both sides of jumps and other boundaries in the queue horizon.
   Iterable<int> lookAhead(double frame, double until) sync* {
+    if (mix.sourceMuted) return;
     for (var i = _passAt(frame); i < _passes.length; i++) {
       final pass = _passes[i];
       if (pass.begin >= until) break;
@@ -132,7 +133,12 @@ final class LiveAudioMixer {
   }) {
     if (frame >= length) return false;
     final count = out.length ~/ 2;
-    final cues = mix.overlaps(frame.floor(), (frame + count * rate).ceil());
+    final cues = mix.overlaps(
+      frame.floor(),
+      (frame + count * rate).ceil(),
+      includeDucking: true,
+    );
+    if (mix.sourceMuted) linear = null;
     // Most preview frames contain just the recording. Bypass pass sampling
     // when FFmpeg has already produced a complete monitor-rate block.
     if (linear != null && !cues && frame + count * rate <= length) {
@@ -162,13 +168,14 @@ final class LiveAudioMixer {
         index++;
       }
       final pass = _passes[index];
-      final source = pass.silent ? 0.0 : pass.at(now);
+      final silent = mix.sourceMuted || pass.silent;
+      final source = silent ? 0.0 : pass.at(now);
       final left = source.floor();
       final fraction = source - left;
       final bed = cues ? mix.background(now) : 1.0;
       for (var ch = 0; ch < 2; ch++) {
         final pos = i * 2 + ch;
-        final a = linear?[pos] ?? (pass.silent ? 0 : read(left, ch));
+        final a = linear?[pos] ?? (silent ? 0 : read(left, ch));
         var sample = out[pos].toDouble();
         if (a != null) {
           available = true;
@@ -210,6 +217,7 @@ final class LiveAudio {
   bool _suspended = false;
   AudioFailure? _failure;
   AudioFailure? get failure => _failure;
+  bool get sourceMuted => _mixer?.mix.sourceMuted ?? false;
 
   void _unavailable(AudioFailure reason) {
     if (reason == AudioFailure.worker) {
@@ -233,7 +241,10 @@ final class LiveAudio {
     if (_disposed) return;
     final previous = _mixer;
     final mixer = LiveAudioMixer(map, mix);
-    if (previous != null && previous._sameTiming(mixer)) {
+    if (previous != null && previous.mix.sourceMuted != mix.sourceMuted) {
+      // Flush already queued audio and release both kinds of source decoder.
+      _releaseWorker();
+    } else if (previous != null && previous._sameTiming(mixer)) {
       if (previous.mix.cues.isEmpty && mix.cues.isEmpty) return;
     } else {
       reset();
@@ -277,8 +288,12 @@ final class LiveAudio {
         mixer == null ||
         volume <= 0 ||
         rate <= 0 ||
-        frame >= mixer.length ||
-        (!video.hasAudio && mixer.mix.cues.isEmpty)) {
+        frame >= mixer.length) {
+      reset();
+      return;
+    }
+    final playSource = video.hasAudio && !mixer.mix.sourceMuted;
+    if (!playSource && mixer.mix.cues.isEmpty) {
       reset();
       return;
     }
@@ -289,6 +304,7 @@ final class LiveAudio {
       _output,
       _unavailable,
       _onSampleTransfer,
+      playSource: playSource,
     );
     worker.update(mixer, frame, rate, volume, prime);
   }

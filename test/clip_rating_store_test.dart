@@ -62,7 +62,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 5);
+      expect(await database.getVersion(), 6);
       final row = (await database.query('clips')).single;
       expect(row, {
         'id': isA<int>(),
@@ -334,7 +334,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 5);
+      expect(await upgraded.getVersion(), 6);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
@@ -344,6 +344,40 @@ void main() {
       expect((await upgraded.query('clip_tags')).single['clip_id'], 12);
     },
   );
+
+  test('version five projects keep their layers and source audio', () async {
+    final original = openStore();
+    const key = (pathKey: 'recording', sizeBytes: 42, modifiedAtUs: 1);
+    const layer = Caption(
+      id: 1,
+      text: 'Title',
+      start: Duration.zero,
+      end: Duration(seconds: 1),
+    );
+    final project = CaptionProject(layers: [layer]);
+    await CaptionStore(database: original.database).writeProject(key, project);
+    // Recreate the previous schema in the temporary test catalog.
+    await original.database.use((db) async {
+      await db.execute('ALTER TABLE projects DROP COLUMN source_muted');
+      await db.setVersion(5);
+    });
+    await original.close();
+
+    final editor = CaptionStore(database: openStore().database);
+    final restored = (await editor.readProject(key))!;
+    expect(restored.projectId, project.projectId);
+    expect(restored.layers, [layer]);
+    expect(restored.sourceMuted, isFalse);
+    await editor.writeProject(
+      key,
+      CaptionProject(
+        projectId: restored.projectId,
+        layers: restored.layers,
+        sourceMuted: true,
+      ),
+    );
+    expect((await editor.readProject(key))!.sourceMuted, isTrue);
+  });
 
   for (final version in [2, 3, 4]) {
     test(

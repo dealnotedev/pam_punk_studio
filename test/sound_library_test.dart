@@ -46,7 +46,7 @@ void main() {
     final library = SoundLibrary(directory: cache, ffmpeg: 'unused');
     await Future.wait([library.open(), library.open()]);
     final sounds = library.sources;
-    expect(sounds, hasLength(40));
+    expect(sounds, hasLength(41));
     expect(sounds.values.map((s) => s.category).toSet(), {
       'Impacts',
       'Moves',

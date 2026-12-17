@@ -124,6 +124,41 @@ Int16List _render(
 }
 
 void main() {
+  test('source mute ignores linear and cached samples but keeps the cue', () {
+    final mix = AudioMix([
+      SoundCue(
+        samples: Int16List.fromList([200, -300, 400, -500]),
+        start: _frames(1),
+        end: _frames(3),
+      ),
+    ], sourceMuted: true);
+    final map = TimeMap(layers: const [], start: _start, end: _start * 2);
+    for (final mixer in [
+      LiveAudioMixer(map, mix),
+      _mixer(TimeEdit.defaults(TimeKind.reverse), mix: mix),
+    ]) {
+      expect(mixer.lookAhead(0, 100), isEmpty);
+      final out = Int16List(8);
+      void render(int frame) {
+        mixer.render(
+          out,
+          frame: frame.toDouble(),
+          rate: 1,
+          volume: .5,
+          read: (_, _) => fail('Read a muted source'),
+          linear: mixer.linearStart == null
+              ? null
+              : (Int16List(8)..fillRange(0, 8, 6000)),
+        );
+      }
+
+      render(0);
+      expect(out, [0, 0, 100, -150, 200, -250, 0, 0]);
+      render(4);
+      expect(out, everyElement(0));
+    }
+  });
+
   test('monitor mixes a pitch-corrected stream, ducking and cue on the output clock', () {
     final map = TimeMap(layers: const [], start: _start, end: _start * 2);
     final mixer = LiveAudioMixer(
@@ -369,6 +404,13 @@ void main() {
     audio.prime(position: Duration.zero, rate: 2, volume: 0);
     audio.sync(position: Duration.zero, playing: true, rate: 2, volume: 0);
     audio.sync(position: Duration.zero, playing: false, rate: 2, volume: 100);
+    audio.configure(
+      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      mix: AudioMix(const [], sourceMuted: true),
+    );
+    expect(audio.sourceMuted, isTrue);
+    audio.prime(position: Duration.zero, rate: 1, volume: 100);
+    audio.sync(position: Duration.zero, playing: true, rate: 1, volume: 100);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await audio.dispose();
   });
@@ -551,7 +593,7 @@ void main() {
 
   for (final reverse in [false, true]) {
     test(
-      'cue drag and undo preserve ${reverse ? 'paged' : 'linear'} source audio',
+      'cue edits preserve ${reverse ? 'paged' : 'linear'} audio until the source is muted',
       () async {
         final work = await Directory.systemTemp.createTemp('pam live edits ');
         addTearDown(() => work.delete(recursive: true));
@@ -589,7 +631,7 @@ void main() {
           ],
         );
         final cue = Int16List(480000)..fillRange(0, 480000, 1000);
-        void edit(double gain) => audio.configure(
+        void edit(double gain, {bool sourceMuted = false}) => audio.configure(
           map: clock(),
           mix: AudioMix([
             SoundCue(
@@ -598,7 +640,7 @@ void main() {
               end: video.duration,
               gain: gain,
             ),
-          ]),
+          ], sourceMuted: sourceMuted),
         );
         Future<Int16List> next() async {
           expect(
@@ -649,6 +691,28 @@ void main() {
         final last = await next();
         expect(last[0] + last[1], 0);
         expect(uploads, [cue.lengthInBytes]);
+
+        // Switching source mute must discard all queued or cached audio.
+        Future<void> toggleMute(bool muted) async {
+          edit(1, sourceMuted: muted);
+          while (await events.moveNext().timeout(const Duration(seconds: 4))) {
+            if (events.current == 'reset') break;
+          }
+          audio.sync(position: _start, playing: true, rate: 1, volume: 100);
+        }
+
+        await toggleMute(true);
+        for (var i = 0; i < 6; i++) {
+          expect(await next(), everyElement(1000));
+        }
+        await toggleMute(false);
+        // The cue can play while the source decoder restarts.
+        var restored = await next();
+        while (sourceAt(restored) == 0) {
+          restored = await next();
+        }
+        expect(sourceAt(restored), inInclusiveRange(1000, 8999));
+        expect(restored[0] + restored[1], 2000);
       },
     );
   }

@@ -48,6 +48,7 @@ void main() {
       ('boom', 'Big boom', 'Impacts'),
       ('bass', 'Bass drop', 'Impacts'),
       ('coin', 'Coin', 'Game'),
+      ('censor', 'Censor beep', 'Comedy'),
     ])
       id: SoundSource(
         id: id,
@@ -183,6 +184,27 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Censor beep inserts and resets with full ducking', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.insert);
+    await tap(tester, find.byTooltip('Sound category'));
+    await tap(tester, find.text('Comedy'));
+    await tap(tester, find.text('Censor beep'));
+    expect(controller.selected!.soundId, SoundSource.censorId);
+    expect(controller.selected!.duck, 1);
+    expect(find.text('Source out'), findsNothing);
+    await enterTime(tester, 1, '6.25');
+    expect(controller.selected!.end, const Duration(milliseconds: 6250));
+    expect(tester.widget<Waveform>(find.byType(Waveform)).end, 1);
+    await tap(tester, find.byType(Slider).last);
+    expect(controller.selected!.duck, .5);
+    await tap(tester, find.byTooltip('Reset mix'));
+    expect(controller.selected!.duck, 1);
+    expect(controller.selected!.end, const Duration(milliseconds: 6250));
+    await controller.flush();
+  });
 
   testWidgets('the sound palette opens the mix after adding a sound', (
     tester,

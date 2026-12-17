@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart' show StringCharacters, immutable;
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 import '../effects/effect_kind.dart';
+import '../sounds/sound_source.dart';
 import '../time/time_edit.dart';
 
 enum CaptionMotion { none, fade, slide, pop, bounce, shake, spin }
@@ -110,6 +111,7 @@ final class Caption {
   bool get isSticker => stickerId != null;
   bool get isEffect => effect != null;
   bool get isSound => soundId != null;
+  bool get isCensor => soundId == SoundSource.censorId;
   bool get isTime => timing != null;
   bool get isForeground => isText || isSticker;
 
@@ -188,15 +190,16 @@ final class Caption {
         duck <= 1;
   }
 
-  /// Trim an edge in clip time, leaving the sound fixed under the cut.
-  /// Moving the whole interval instead uses copyWith and preserves its offset.
+  /// A recorded cue stays fixed under the cut. The generated beep can instead
+  /// fill any interval, so its source span follows the timeline handles.
   Caption trimTo(Duration from, Duration to) {
     if (!isSound) return copyWith(start: from, end: to);
     final length = to - from;
     return copyWith(
       start: from,
       end: to,
-      soundOffset: soundOffset + (from - start),
+      soundDuration: isCensor ? length : soundDuration,
+      soundOffset: isCensor ? Duration.zero : soundOffset + (from - start),
       fadeIn: fadeIn > length ? length : fadeIn,
       fadeOut: fadeOut > length ? length : fadeOut,
     );

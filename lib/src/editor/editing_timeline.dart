@@ -14,6 +14,7 @@ import 'clip_timeline.dart';
 import 'crop_controls.dart';
 import 'editing_workspace.dart';
 import 'group_actions.dart';
+import 'source_audio_button.dart';
 import 'text/caption.dart';
 import 'text/caption_controller.dart';
 import 'text/caption_drawer.dart';
@@ -409,7 +410,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
     final theme = Theme.of(context);
     final time = timecode(TimelinePlayhead.of(context, _clip.position));
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsetsDirectional.only(top: 4, end: 6, bottom: 4),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Column(
@@ -515,6 +516,19 @@ class _EditingTimelineState extends State<EditingTimeline> {
               Expanded(
                 child: Row(
                   children: [
+                    if (_controller.source?.hasAudio == true) ...[
+                      ListenableBuilder(
+                        listenable: _controller,
+                        builder: (context, _) => SourceAudioButton(
+                          muted: _controller.sourceMuted,
+                          onChanged: _clip.enabled && _controller.ready
+                              ? _controller.setSourceMuted
+                              : null,
+                        ),
+                      ),
+                      const Gap(8),
+                    ] else
+                      const Gap(6),
                     Expanded(
                       child: Align(
                         alignment: AlignmentDirectional.centerStart,

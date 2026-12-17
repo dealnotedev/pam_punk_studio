@@ -167,6 +167,7 @@ final class TimePreview {
     required Duration position,
     required double rate,
     required double volume,
+    bool sourceMuted = false,
     bool adjust = false,
     bool play = true,
     bool loop = false,
@@ -186,7 +187,7 @@ final class TimePreview {
     _loop = loop;
     _rate = rate;
     _volume = volume;
-    update(layers, sources, force: true);
+    update(layers, sources, sourceMuted: sourceMuted, force: true);
     _start(
       start,
       play: continuing ? playing : play,
@@ -198,14 +199,20 @@ final class TimePreview {
   void update(
     List<Caption> layers,
     Map<String, SoundSource> sources, {
+    required bool sourceMuted,
     bool force = false,
   }) {
     if (!active) return;
     _layers = clock!.project(layers);
     final sounds = _layers.where((l) => l.isSound).toList();
-    if (force || !listEquals(sounds, _sounds)) {
+    if (force ||
+        sourceMuted != _audio.sourceMuted ||
+        !listEquals(sounds, _sounds)) {
       _sounds = sounds;
-      _audio.configure(map: clock!, mix: soundTrack(sounds, sources));
+      _audio.configure(
+        map: clock!,
+        mix: soundTrack(sounds, sources, sourceMuted: sourceMuted),
+      );
     }
   }
 

@@ -15,6 +15,7 @@ typedef CueParameters = ({
   int fadeOut,
   double gain,
   double duck,
+  bool censor,
 });
 
 final class SoundCue {
@@ -27,18 +28,32 @@ final class SoundCue {
     Duration fadeOut = Duration.zero,
     this.gain = 1,
     this.duck = 0,
+    this.censor = false,
   }) : first = audioFrame(start),
        offset = audioFrame(offset),
-       last = math.min(
-         audioFrame(end),
-         audioFrame(start) + samples.length ~/ 2 - audioFrame(offset),
+       last = censor && samples.length >= 2
+           ? audioFrame(end)
+           : math.min(
+               audioFrame(end),
+               audioFrame(start) + samples.length ~/ 2 - audioFrame(offset),
+             ),
+       // Trimming through the sustained tone removes its synthesized fades.
+       fadeIn = math.max(
+         audioFrame(fadeIn),
+         censor && offset > Duration.zero ? _cutFade : 0,
        ),
-       fadeIn = audioFrame(fadeIn),
-       fadeOut = audioFrame(fadeOut);
+       fadeOut = math.max(
+         audioFrame(fadeOut),
+         censor && audioFrame(end - start + offset) != samples.length ~/ 2
+             ? _cutFade
+             : 0,
+       );
 
+  static const _cutFade = 144; // 3 ms at 48 kHz.
   final Int16List samples;
   final int first, last, offset, fadeIn, fadeOut;
   final double gain, duck;
+  final bool censor;
 
   CueParameters get parameters => (
     first: first,
@@ -48,16 +63,34 @@ final class SoundCue {
     fadeOut: fadeOut,
     gain: gain,
     duck: duck,
+    censor: censor,
   );
 
   SoundCue.fromParameters(this.samples, CueParameters p)
     : first = p.first,
-      last = math.min(p.last, p.first + samples.length ~/ 2 - p.offset),
+      last = p.censor && samples.length >= 2
+          ? p.last
+          : math.min(p.last, p.first + samples.length ~/ 2 - p.offset),
       offset = p.offset,
       fadeIn = p.fadeIn,
       fadeOut = p.fadeOut,
       gain = p.gain,
-      duck = p.duck;
+      duck = p.duck,
+      censor = p.censor;
+
+  int _sampleIndex(int frame) {
+    final position = frame - first + offset;
+    if (!censor) return position * 2;
+    final frames = samples.length ~/ 2;
+    final middle = frames ~/ 2;
+    if (last - first + offset <= frames || position < middle) {
+      return position * 2;
+    }
+    // Sustain one steady 1 kHz cycle (48 frames) without replaying the
+    // attack or the release. Absolute phase also works after a seek.
+    final cycle = math.min(48, frames - middle);
+    return (middle + (position - middle) % cycle) * 2;
+  }
 
   double level(double at) {
     final attack = fadeIn > 0 ? math.min(1.0, (at - first) / fadeIn) : 1.0;
@@ -73,7 +106,7 @@ final class AudioInputs {
 }
 
 final class AudioMix {
-  AudioMix(Iterable<SoundCue> cues)
+  AudioMix(Iterable<SoundCue> cues, {this.sourceMuted = false})
     : cues = List.unmodifiable(
         cues
             .where(
@@ -83,17 +116,31 @@ final class AudioMix {
           ..sort((a, b) => a.first.compareTo(b.first)),
       );
 
+  final bool sourceMuted;
   final List<SoundCue> cues;
-  bool overlaps(int from, int until) =>
-      cues.any((c) => c.first < until && c.last > from);
+  static const _censorRamp = 240; // 5 ms at 48 kHz.
+  bool overlaps(int from, int until, {bool includeDucking = false}) =>
+      cues.any((c) {
+        final edge = includeDucking && c.censor ? _censorRamp : 0;
+        return c.first - edge < until && c.last + edge > from;
+      });
 
-  /// Simultaneous sounds share the deepest duck. A 12 ms attack and 80 ms
-  /// release inside the cue keep a seek into silence free of stale attenuation.
+  /// Simultaneous sounds share the deepest duck. Ordinary cues use a 12 ms
+  /// attack and 80 ms release inside the cue. The beep covers its full span.
   double background(double frame) {
+    if (sourceMuted) return 0;
     var amount = 0.0;
     for (final c in cues) {
-      if (c.first > frame) break;
-      if (c.last <= frame || c.duck == 0) continue;
+      if (c.first > frame + _censorRamp) break;
+      if (c.duck == 0 || c.last + _censorRamp <= frame) continue;
+      if (c.censor) {
+        // Fade outside the beep to cover the entire word, even on short trims.
+        final distance = math.max(c.first - frame, frame - c.last);
+        final gain = 1 - (distance / _censorRamp).clamp(0.0, 1.0);
+        amount = math.max(amount, c.duck * gain);
+        continue;
+      }
+      if (c.first > frame || c.last <= frame) continue;
       final attack = (frame - c.first) / 576;
       final release = (c.last - frame) / 3840;
       amount = math.max(
@@ -123,13 +170,14 @@ final class AudioMix {
         final at = start + i * rate;
         final index = at.floor();
         final frac = at - index;
-        final j = (index - c.first + c.offset) * 2;
-        final step = index + 1 < c.last ? 2 : 0;
+        final j = c._sampleIndex(index);
+        final next = frac > 0 && index + 1 < c.last
+            ? c._sampleIndex(index + 1)
+            : j;
         final scale = c.level(at);
         for (var k = 0; k < 2; k++) {
           final a = c.samples[j + k];
-          mixed[i * 2 + k] +=
-              (a + (c.samples[j + k + step] - a) * frac) * scale;
+          mixed[i * 2 + k] += (a + (c.samples[next + k] - a) * frac) * scale;
         }
       }
     }
@@ -158,8 +206,12 @@ final class AudioMix {
     final from = audioFrame(start);
     final count = audioFrame(end - start);
     final until = from + count;
+    final includeOriginal = original && !sourceMuted;
     if (!overlaps(from, until)) {
-      if (timedSource == null) return null;
+      if (!includeOriginal) return null;
+      if (timedSource == null) {
+        return const AudioInputs([], ['-map', '0:a:0', '-af', 'atrim=start=0']);
+      }
       return _timedMapping(work, const [], '$timedSource[studio_audio]');
     }
     final pcm = await File.fromUri(work.uri.resolve('sounds.pcm'))
@@ -203,7 +255,7 @@ final class AudioMix {
     final graph = StringBuffer(
       '[$input:a]$stereo,apad=whole_len=$count,atrim=end_sample=$count',
     );
-    if (original) {
+    if (includeOriginal) {
       final source =
           timedSource ?? '[0:a:0]atrim=start=0,aresample=48000:first_pts=0';
       graph.write(
@@ -247,7 +299,7 @@ final class AudioMix {
       );
     }
     graph.write('[studio_audio]');
-    if (timedSource != null) {
+    if (includeOriginal && timedSource != null) {
       return _timedMapping(work, inputs, graph.toString());
     }
     return AudioInputs(inputs, [

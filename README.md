@@ -39,6 +39,8 @@ The gallery looks for your recording folders at startup. Choose **Add clips fold
 
 Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** on the editor background to play or pause the selection. With a button focused, **Space** activates that button. For a still image, pause on a frame and choose **Copy frame**.
 
+To remove the recording’s audio, click the speaker beside the crop controls or beside the source time in **Edit video**. This mutes the original audio in the editor and in both export profiles. Added sounds still play. If there are no audible sounds in the selection, the MP4 has no audio track. The volume control over the picture only affects preview playback.
+
 Choose **Export** above the preview. If you’re editing layers, choose **Done** in the title bar first. The panel shows the source range and **Edited length** including speed changes, freezes and repeats. Press **Esc** to dismiss it.
 
 With **Discord · 20 MB**, the panel updates the planned resolution and frame rate as you trim. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
@@ -63,7 +65,7 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 | [Stickers](#add-stickers-pictures-and-gifs) | Pick from 37 animated designs or import pictures, GIFs and WebP animations. |
 | [Effects](#add-video-effects) | Combine 19 effects, including zooms, camera shake and glitches. |
 | [Speed & Time](#change-video-speed-and-time) | Slow down a play, ramp the speed, freeze a frame or repeat the action. |
-| [Sound FX](#add-sound-fx) | Mix 40 sounds or import your own. Lower the game audio while a cue plays. |
+| [Sound FX](#add-sound-fx) | Mix 41 sounds or import your own. Lower the game audio while a cue plays. |
 | [Fun Presets](#insert-or-save-a-fun-preset) | Start with 34 editable reactions or save your own for another recording. |
 
 - **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Drag the title bar of a library or its settings to uncover the video.
@@ -125,7 +127,8 @@ The **0.25×–2×** controls above the video only change playback. To change th
 
 ### Add Sound FX
 
-- Choose **+ → Sound FX** to search 40 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file up to 15 seconds and 16 MiB.
+- Choose **+ → Sound FX** to search 41 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file up to 15 seconds and 16 MiB.
+- To cover a word or phrase, choose **Comedy → Censor beep**. The beep starts at one second. Drag either edge on the timeline to shorten or extend it, or set **Sound start** and **Sound end**. With **Ducking** at its default 100%, the original recording drops out for the entire beep. Other sound layers keep playing.
 - **Imported** shows how much of the 128-sound and five-minute limits you have used. Choose **Remove from library** on a sound to free its slot and duration. A local archive preserves playback in existing projects and presets. This action leaves the original file in place and does not reclaim disk space.
 - Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
 - Set **Volume**, **Fade in** and **Fade out**. **Ducking** lowers the original soundtrack while the cue plays. A 70% setting leaves 30% of the original level. **Mute sound** keeps the layer for later. **Preview sound** plays its interval with the other layers.
@@ -142,10 +145,10 @@ Near the end of a selection, review the proposed earlier start to keep the whole
 
 ### Save and reopen an edit
 
-Pam Punk Studio saves the trim, crop and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a rated or tagged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
+Pam Punk Studio saves the trim, crop, original audio mute setting and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a rated or tagged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
 
 - If loading fails, open **Project load error** above the timeline and choose **Retry**. You can cancel and leave the saved edits untouched.
-- For a damaged project, **Start fresh** asks you to confirm **Delete saved edits**. This permanently deletes the trim, crop and layers for that recording. The original video stays intact.
+- For a damaged project, **Start fresh** asks you to confirm **Delete saved edits**. This permanently deletes the trim, crop, original audio mute setting and layers for that recording. The original video stays intact.
 - **Export without layers** lets you confirm the current trim and crop and save a local MP4 with the original soundtrack. The export excludes time edits, added sounds and all visual layers. It leaves the project untouched and cannot post to TikTok.
 - If saving fails when you close the app, choose **Retry** or **Cancel** to keep editing. Unsaved edits stay in memory.
 - If another window saved the same project, closing the app lets you **Discard conflicting edits** or **Cancel**. Discarding loses your unsaved changes to the affected clips and keeps the other window’s edits. The app saves changes to unrelated clips first.
@@ -177,7 +180,7 @@ You can also drag a video into the window or choose **Open video**.
 
 The gallery lists folders with recordings, newest first, and skips the export folder. Click the video count to open a folder in File Explorer.
 
-Pam Punk Studio stores ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 5. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+Pam Punk Studio stores ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 6. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
 
 | Table | What it stores |
 | --- | --- |

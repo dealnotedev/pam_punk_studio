@@ -9,6 +9,7 @@ final class CaptionProject {
     this.start = Duration.zero,
     this.end,
     this.crop,
+    this.sourceMuted = false,
   }) : layers = List.unmodifiable(layers),
        projectId = projectId ?? _newId();
 
@@ -19,6 +20,7 @@ final class CaptionProject {
   /// A null end follows the end of the source recording.
   final Duration? end;
   final VideoCrop? crop;
+  final bool sourceMuted;
 
   bool fits(VideoInfo video) {
     final last = end ?? video.duration;
@@ -45,6 +47,7 @@ final class CaptionProject {
     'crop_ratio': crop?.aspectRatioLabel,
     'crop_x': crop?.x,
     'crop_y': crop?.y,
+    'source_muted': sourceMuted ? 1 : 0,
     'updated_at_us': updated,
   };
 
@@ -54,9 +57,11 @@ final class CaptionProject {
           'project_id': String id,
           'start_us': int start,
           'end_us': int? end,
+          'source_muted': int muted,
           'updated_at_us': int _,
         }
         when id.trim().isNotEmpty &&
+            (muted == 0 || muted == 1) &&
             start >= 0 &&
             (end == null || end > start)) {
       return CaptionProject(
@@ -64,6 +69,7 @@ final class CaptionProject {
         start: Duration(microseconds: start),
         end: end == null ? null : Duration(microseconds: end),
         crop: _crop(header),
+        sourceMuted: muted == 1,
         layers: _decodeLayers(rows),
       );
     }

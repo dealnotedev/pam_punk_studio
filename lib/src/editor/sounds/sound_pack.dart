@@ -277,6 +277,17 @@ List<SoundSource> buildSoundPack() {
   });
 
   const comedy = 'Comedy';
+  cue(
+    comedy,
+    SoundSource.censorId,
+    'Censor beep',
+    1000,
+    (m) {
+      m.tone(0, 1, 1000, .05, decay: 0, attack: .004, release: .006);
+    },
+    room: .01,
+    volume: .85,
+  );
   cue(comedy, 'boing', 'Spring boing', 1000, (m) {
     m.tone(
       0,

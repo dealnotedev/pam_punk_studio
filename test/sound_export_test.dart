@@ -5,14 +5,42 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_track.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_export.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/audio_mix.dart';
+import 'package:pam_punk_studio/src/media/time_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'a muted recording never falls back to source audio outside a cue',
+    () async {
+      final work = await Directory.systemTemp.createTemp('muted trim ');
+      addTearDown(() => work.delete(recursive: true));
+      final mix = AudioMix([
+        SoundCue(samples: _tone(720, 960), start: _ms(900), end: _ms(1200)),
+      ], sourceMuted: true);
+      for (final timed in [null, '[0:a:0]areverse']) {
+        final sound = await mix.prepare(
+          work: work,
+          start: Duration.zero,
+          end: _ms(900),
+          original: true,
+          timedSource: timed,
+          input: 1,
+          checkCancelled: () {},
+        );
+        expect(sound, isNull);
+        expect(await work.list().isEmpty, isTrue);
+      }
+    },
+  );
+
   test(
     'sound files skip excluded cues and contain only the trimmed sparse PCM',
     () async {
@@ -108,6 +136,121 @@ void main() {
   // generates the fixtures and decodes the result for independent checks.
   if (!const bool.fromEnvironment('PAM_TEST_SOUND_EXPORT')) return;
 
+  test(
+    'a stretched beep stays continuous with or without original audio',
+    () async {
+      final folder = await Directory.systemTemp.createTemp('source mute ');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/source.mp4';
+      await _run('ffmpeg', [
+        '-f',
+        'lavfi',
+        '-i',
+        'color=black:s=640x360:r=30:d=2',
+        '-f',
+        'lavfi',
+        '-i',
+        'aevalsrc=0.16*sin(2*PI*300*t):s=48000:d=2',
+        '-c:a',
+        'aac',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        path,
+      ]);
+      final engine = _engine(fast: false);
+      final video = await engine.probe(path);
+      expect(video.hasAudio, isTrue);
+      final beep = buildSoundPack().singleWhere(
+        (s) => s.id == SoundSource.censorId,
+      );
+      final layer = Caption(
+        id: 1,
+        text: beep.label,
+        soundId: beep.id,
+        soundDuration: beep.duration,
+        start: _ms(500),
+        end: _ms(1500),
+        duck: SoundSource.defaultDuck(beep.id),
+      ).trimTo(_ms(500), _ms(1750));
+      for (final (name, muted, withBeep) in [
+        ('silent', true, false),
+        ('beep only', true, true),
+        ('censored word', false, true),
+      ]) {
+        final result = '${folder.path}/$name.mp4';
+        final mix = soundTrack(
+          [if (withBeep) layer],
+          {beep.id: beep},
+          sourceMuted: muted,
+        );
+        final end = video.duration;
+        final plan = VideoEngine.planExport(
+          video,
+          end,
+          sourceMuted: muted,
+          addedSound: withBeep,
+        )!;
+        await engine
+            .encode(
+              video: video,
+              start: Duration.zero,
+              end: end,
+              plan: plan,
+              outputPath: result,
+              audio: mix,
+              timing: muted && withBeep
+                  ? TimePlan([
+                      TimePass(
+                        from: Duration.zero,
+                        to: end,
+                        start: Duration.zero,
+                        end: end,
+                        reverse: true,
+                      ),
+                    ])
+                  : null,
+            )
+            .result;
+        expect((await engine.probe(result)).hasAudio, withBeep, reason: name);
+        if (!withBeep) continue;
+        final pcm = Int16List.sublistView(
+          await _run('ffmpeg', [
+            '-i',
+            result,
+            '-map',
+            '0:a:0',
+            '-ac',
+            '2',
+            '-ar',
+            '48000',
+            '-f',
+            's16le',
+            '-',
+          ]),
+        );
+        for (final ms in [200, 520, 950, 1450, 1620, 1850]) {
+          final inside = ms >= 500 && ms < 1750;
+          for (var ch = 0; ch < 2; ch++) {
+            final offset = audioFrame(_ms(ms));
+            expect(
+              _amplitude(pcm, offset, ch, 1000),
+              closeTo(inside ? .19 : 0, .012),
+              reason: '$name at $ms ms',
+            );
+            expect(
+              _amplitude(pcm, offset, ch, 300),
+              closeTo(muted || inside ? 0 : .16 / math.sqrt2, .012),
+              reason: '$name at $ms ms',
+            );
+          }
+        }
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   for (final scenario in [
     (
       name: 'two-pass with text and ducking',
@@ -136,6 +279,30 @@ void main() {
 }
 
 Duration _ms(int n) => Duration(milliseconds: n);
+
+VideoEngine _engine({required bool fast}) {
+  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
+      .absolute
+      .path;
+  return VideoEngine.withTools(
+    ffmpeg: '$bin/ffmpeg.exe',
+    ffprobe: '$bin/ffprobe.exe',
+    hardware: fast ? null : HardwareSupport.none,
+  );
+}
+
+// Measure 100 ms windows with an integer number of cycles per tone.
+double _amplitude(Int16List pcm, int offset, int channel, int hz) {
+  const count = 4800;
+  double re = 0, im = 0;
+  for (var i = 0; i < count; i++) {
+    final sample = pcm[2 * (offset + i) + channel] / 32768;
+    final phase = 2 * math.pi * hz * i / 48000;
+    re += sample * math.cos(phase);
+    im += sample * math.sin(phase);
+  }
+  return 2 * math.sqrt(re * re + im * im) / count;
+}
 
 Future<Uint8List> _run(String tool, List<String> args) async {
   final result = await Process.run(tool, [
@@ -197,15 +364,8 @@ Future<void> _exercise({
     'ultrafast',
     source,
   ]);
-  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
-      .absolute
-      .path;
   final fast = bed && !text;
-  final engine = VideoEngine.withTools(
-    ffmpeg: '$bin/ffmpeg.exe',
-    ffprobe: '$bin/ffprobe.exe',
-    hardware: fast ? null : HardwareSupport.none,
-  );
+  final engine = _engine(fast: fast);
   final video = await engine.probe(source);
   expect(video.hasAudio, bed);
   final encoder = (await engine.hardware).encoder ?? HevcEncoder.x265;
@@ -324,18 +484,10 @@ Future<void> _exercise({
   // completes a whole number of cycles, so the other tones cancel out.
   void check(int ms, {double level = 1, int first = 0, bool second = false}) {
     final offset = audioFrame(_ms(ms) - start);
-    const count = 4800;
     for (var ch = 0; ch < 2; ch++) {
       void tone(int hz, double amplitude) {
-        double re = 0, im = 0;
-        for (var i = 0; i < count; i++) {
-          final sample = pcm[2 * (offset + i) + ch] / 32768;
-          final phase = 2 * math.pi * hz * i / 48000;
-          re += sample * math.cos(phase);
-          im += sample * math.sin(phase);
-        }
         expect(
-          2 * math.sqrt(re * re + im * im) / count,
+          _amplitude(pcm, offset, ch, hz),
           closeTo(amplitude, .012),
           reason: '$encoder at $ms ms, channel $ch, $hz Hz',
         );

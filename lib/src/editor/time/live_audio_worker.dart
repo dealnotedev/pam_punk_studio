@@ -17,6 +17,7 @@ final class _Clock {
 typedef _Init = ({
   SendPort reply,
   VideoInfo video,
+  bool playSource,
   String ffmpeg,
   PcmOutput? output,
 });
@@ -39,8 +40,9 @@ final class _Worker {
     String ffmpeg,
     PcmOutput? output,
     this._onError,
-    this._onSampleTransfer,
-  ) {
+    this._onSampleTransfer, {
+    required bool playSource,
+  }) {
     final port = ReceivePort();
     port.listen((message) {
       if (message == null) {
@@ -69,6 +71,7 @@ final class _Worker {
       _start((
         reply: port.sendPort,
         video: video,
+        playSource: playSource,
         ffmpeg: ffmpeg,
         output: output,
       )),
@@ -242,7 +245,7 @@ final class _Session {
       AudioMix([
         for (final (id, parameters) in update.cues)
           SoundCue.fromParameters(_bank[id]!, parameters),
-      ]),
+      ], sourceMuted: !init.playSource),
     );
   }
 
@@ -257,7 +260,7 @@ final class _Session {
       _missingDevice = null;
     }
     _clock = clock;
-    if (init.video.hasAudio) {
+    if (init.playSource) {
       if (mixer.linearStart case final start?) {
         _stream ??= LinearPcm(
           ffmpeg: init.ffmpeg,

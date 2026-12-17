@@ -142,7 +142,7 @@ class SoundInspector extends StatelessWidget {
                 layer.copyWith(
                   gain: 1,
                   muted: false,
-                  duck: .45,
+                  duck: SoundSource.defaultDuck(layer.soundId!),
                   fadeIn: Duration.zero,
                   fadeOut: Duration.zero,
                 ),
@@ -267,16 +267,41 @@ class _SourceTrimState extends State<_SourceTrim> {
     final l10n = context.l10n;
     final layer = widget.layer;
     final peaks = widget.peaks;
-    final duration = layer.soundDuration.inMicroseconds;
     final span = layer.end - layer.start;
-    final from = layer.soundOffset;
+    final duration =
+        (layer.isCensor ? span : layer.soundDuration).inMicroseconds;
+    final from = layer.isCensor ? Duration.zero : layer.soundOffset;
     final to = from + span;
     const inset = 6.0;
+    final waveform = peaks == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: inset),
+            child: RepaintBoundary(
+              child: StreamBuilder<Duration>(
+                stream: widget.positions,
+                builder: (_, snapshot) {
+                  final time = snapshot.data ?? widget.position;
+                  final position = time - layer.start + from;
+                  return Waveform(
+                    peaks: peaks,
+                    trim: !layer.isCensor,
+                    start: from.inMicroseconds / duration,
+                    end: to.inMicroseconds / duration,
+                    muted: layer.muted,
+                    position: layer.visibleAt(time)
+                        ? position.inMicroseconds / duration
+                        : null,
+                  );
+                },
+              ),
+            ),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        if (peaks != null)
+        if (waveform != null)
           Container(
             height: 52,
             decoration: BoxDecoration(
@@ -285,6 +310,7 @@ class _SourceTrimState extends State<_SourceTrim> {
             ),
             child: LayoutBuilder(
               builder: (context, box) {
+                if (layer.isCensor) return waveform;
                 const grip = 12.0;
                 final width = box.maxWidth - 2 * inset;
                 // Use one hit region for pointer feedback and the gesture.
@@ -309,31 +335,7 @@ class _SourceTrimState extends State<_SourceTrim> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 4,
-                            horizontal: inset,
-                          ),
-                          child: RepaintBoundary(
-                            child: StreamBuilder<Duration>(
-                              stream: widget.positions,
-                              builder: (_, snapshot) {
-                                final time = snapshot.data ?? widget.position;
-                                final position = time - layer.start + from;
-                                return Waveform(
-                                  peaks: peaks,
-                                  trim: true,
-                                  start: from.inMicroseconds / duration,
-                                  end: to.inMicroseconds / duration,
-                                  muted: layer.muted,
-                                  position: layer.visibleAt(time)
-                                      ? position.inMicroseconds / duration
-                                      : null,
-                                );
-                              },
-                            ),
-                          ),
-                        ),
+                        waveform,
                         if (!body.isEmpty)
                           Positioned.fromRect(
                             rect: body,
@@ -348,38 +350,45 @@ class _SourceTrimState extends State<_SourceTrim> {
               },
             ),
           ),
-        LayoutBuilder(
-          builder: (context, box) {
-            final half = (box.maxWidth - 8) / 2;
-            final stack = half < MediaQuery.textScalerOf(context).scale(120);
-            return Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final start in [true, false])
-                  SizedBox(
-                    width: stack ? box.maxWidth : half,
-                    child: TimecodeField(
-                      label: start
-                          ? l10n.soundSourceStart
-                          : l10n.soundSourceEnd,
-                      value: start ? from : to,
-                      enabled: widget.controller.ready,
-                      bounds: _bounds(
-                        layer,
-                        start ? _Handle.start : _Handle.end,
-                      ),
-                      onChanged: (time) => _edit(
-                        layer,
-                        start ? _Handle.start : _Handle.end,
-                        time - (start ? from : to),
+        if (layer.isCensor)
+          Text(
+            l10n.censorTimingHint,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).textColorSecondary),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, box) {
+              final half = (box.maxWidth - 8) / 2;
+              final stack = half < MediaQuery.textScalerOf(context).scale(120);
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final start in [true, false])
+                    SizedBox(
+                      width: stack ? box.maxWidth : half,
+                      child: TimecodeField(
+                        label: start
+                            ? l10n.soundSourceStart
+                            : l10n.soundSourceEnd,
+                        value: start ? from : to,
+                        enabled: widget.controller.ready,
+                        bounds: _bounds(
+                          layer,
+                          start ? _Handle.start : _Handle.end,
+                        ),
+                        onChanged: (time) => _edit(
+                          layer,
+                          start ? _Handle.start : _Handle.end,
+                          time - (start ? from : to),
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            );
-          },
-        ),
+                ],
+              );
+            },
+          ),
       ],
     );
   }
