@@ -200,33 +200,34 @@ final class _Mix {
     air(at + .009, .11, hz * 1.8, gain * .4, decay: 5, pan: pan);
   }
 
-  // Uneven puffs of air excite a resonance that tightens as the burst ends.
-  void flutter(double at, double duration, double gain) {
-    final body = _Band(), edge = _Band(), rasp = _Band();
-    var cycle = 0.0, pitch = 51.0, jitter = 0.0, flow = 0.0;
+  // A rounded pressure wave with a much shorter, noisy opening.
+  void puff(
+    double at,
+    double period,
+    double gain, {
+    required bool sharp,
+    double rasp = .88,
+  }) {
+    final low = _Band(), mid = _Band(), high = _Band();
+    final width = period * (sharp ? .264 : .31);
     _layer(
       at,
-      duration,
+      .011,
       gain,
-      (_, u) {
-        cycle += pitch / _rate;
-        if (cycle >= 1) {
-          cycle--;
-          pitch = u < .74
-              ? 48 + 4 * math.cos(_tau * u / .9) + 3 * _noise()
-              : 106 + 10 * _noise();
-          jitter = 20 * _noise();
-        }
-        final puff = math.exp(-cycle * 28);
-        flow += .018 * (puff - flow);
-        final pressure = puff - flow + (.035 + .58 * puff) * _noise();
-        final hz = 156 + 237 * u * u + 73 * math.exp(-u * 16) + jitter;
-        return body.filter(pressure, hz, .21) +
-            .51 * edge.filter(pressure, 380 + 120 * u, .6) +
-            .49 * rasp.filter(pressure, 1670, .62);
+      (t, _) {
+        final x = (t - .003) / width;
+        final pressure = (1 - 2 * x * x - .59 * x) * math.exp(-x * x);
+        final noise = _noise();
+        final pop = math.exp(-53 * x * x) * (1 + .52 * noise);
+        final hiss = math.exp(-5 * x * x) * noise;
+        final edge =
+            1.09 * low.filter(pop + .4 * hiss, 615, .79) +
+            rasp * mid.filter(pop + .27 * hiss, 1780, .65) +
+            .13 * high.filter(pop + hiss, 5380, .42);
+        return pressure + (sharp ? edge : .44 * edge);
       },
-      attack: .001,
-      release: .155,
+      attack: .0003,
+      release: .001,
     );
   }
 
@@ -234,7 +235,7 @@ final class _Mix {
   // so the paths exchange energy, then absorb treble on each round trip.
   void hall() {
     final lines = [
-      for (final length in [1777, 1951, 2179, 2473, 2777, 3049, 3343, 3701])
+      for (final length in [1933, 2207, 2393, 2621, 2833, 3037, 3253, 3719])
         Float64List(length),
     ];
     final echoes = Float64List(lines.length);
@@ -256,8 +257,13 @@ final class _Mix {
         line[frame % line.length] =
             _bus[index + i % 2] + .84 * (reflection - echoes[i]);
       }
-      _bus[index] += .13 * left;
-      _bus[index + 1] += .13 * right;
+      // Keep the attack centered, then widen the reflections as they swell.
+      final t = frame / _rate;
+      final swell = math.max(0.0, 1 - (t - .39).abs() / .12);
+      final wet = (.105 + .04 * swell) * math.min(1.0, t / .215);
+      final spread = .16 * (left - right) * ((t - .30) / .16).clamp(0.0, 1.0);
+      _bus[index] += wet * (left + spread);
+      _bus[index + 1] += wet * (right - spread);
     }
   }
 

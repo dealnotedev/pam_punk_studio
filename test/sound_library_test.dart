@@ -60,7 +60,7 @@ void main() {
       final loaded = sounds[cue.id]!;
       expect(cue.id, matches(RegExp(r'^[a-z]+$')));
       expect(loaded.imported, isFalse);
-      expect(loaded.duration.inMilliseconds, inInclusiveRange(200, 3000));
+      expect(loaded.duration.inMilliseconds, inInclusiveRange(200, 3200));
       expect(loaded.samples.length, loaded.duration.inMilliseconds * 96);
       expect(loaded.peaks, hasLength(128));
       expect(loaded.peaks, contains(1));
@@ -112,6 +112,22 @@ void main() {
     expect(peak(fart, 0, 300), 1);
     expect(peak(fart, 700, 1000), inInclusiveRange(.05, .3));
     expect(peak(fart, 1600, 2000), inInclusiveRange(.001, .05));
+    expect(peak(fart, 2500, 2800), inInclusiveRange(.0001, .005));
+
+    // The dry burst is centered. The echo spreads out as it decays.
+    double stereoWidth(int fromMs, int toMs) {
+      const stride = SoundSource.sampleRate ~/ 1000 * SoundSource.channels;
+      var mid = 0.0, side = 0.0;
+      for (var i = fromMs * stride; i < toMs * stride; i += 2) {
+        final left = fart.samples[i], right = fart.samples[i + 1];
+        mid += (left + right) * (left + right);
+        side += (left - right) * (left - right);
+      }
+      return math.sqrt(side / mid);
+    }
+
+    expect(stereoWidth(0, 120), lessThan(.12));
+    expect(stereoWidth(500, 900), greaterThan(.5));
   });
 
   test('rejects mislabeled, unsupported and oversized files before invoking the decoder', () async {

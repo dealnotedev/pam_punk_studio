@@ -376,12 +376,56 @@ List<SoundSource> buildSoundPack() {
     }
     m.clap(0, .6, -.1);
   });
-  cue(comedy, 'fartreverb', 'Fart reverb', 2400, (m) {
-    m.flutter(0, .335, 4.2);
-    m.air(0, .085, 490, 1.5, decay: 3);
-    m.air(.23, .16, 530, .93, attack: .035);
+  cue(comedy, 'fartreverb', 'Fart reverb', 3200, (m) {
+    // Short groups of pulses with small variations in timing and pressure.
+    for (final (start, period, count, gain) in const [
+      (.001, .0054, 4, .68),
+      (.026, .0055, 3, 1.0),
+      (.043, .0064, 7, 1.0),
+      (.089, .0048, 3, .9),
+      (.106, .0046, 3, .84),
+      (.121, .0041, 3, .89),
+      (.133, .0045, 7, .94),
+      (.165, .0045, 6, 1.0),
+      (.194, .0039, 4, .7),
+      (.211, .0042, 4, .65),
+      (.228, .0033, 5, .54),
+    ]) {
+      for (var i = 0; i < count; i++) {
+        final at = start + i * period + .00034 * m._noise();
+        m.puff(at, period, gain * (1 + .16 * m._noise()), sharp: i.isEven);
+      }
+    }
+
+    // As the pressure drops, a much raspier double pulse takes over.
+    var at = .246;
+    while (at < .477) {
+      final level = .795 * math.exp(-15 * (at - .246));
+      m.puff(at, .0032, level, sharp: true, rasp: 1.72);
+      m.puff(at + .0032, .0034, level * .47, sharp: false, rasp: 1.72);
+      at += (at < .327 ? .00935 : .008) + .00066 * m._noise();
+    }
+
+    m.air(0, .056, 645, 1.89, decay: 2.5);
+    m.air(0, .208, 2220, .136, decay: 1.4);
+    m.tone(.003, .084, 206, .29, end: 196, decay: 1.1);
+    m.tone(.004, .06, 471, .24, end: 421, decay: 1.6);
+    m.tone(.078, .068, 309, .31, end: 294, decay: 0, attack: .021);
+    m.tone(.084, .066, 125, .27, end: 132, decay: 0, attack: .02);
+    m.tone(.089, .05, 181, .4, end: 176, decay: 0, attack: .012);
+    m.tone(.182, .066, 161, .3, end: 210, decay: 0, attack: .015);
+    m.tone(
+      .222,
+      .31,
+      218,
+      .144,
+      end: 221,
+      attack: .059,
+      decay: .4,
+      release: .093,
+    );
     m.hall();
-  }, room: .06);
+  }, room: .04);
   cue(comedy, 'squeak', 'Rubber squeak', 530, (m) {
     m.tone(0, .16, 830, .47, end: 1680, decay: .3, wave: _Wave.chip);
     m.tone(.15, .34, 1730, .55, end: 800, decay: 1.8, vibrato: 67, rate: 24);
