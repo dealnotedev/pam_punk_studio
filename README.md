@@ -62,7 +62,7 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 | Add layer | What you can do |
 | --- | --- |
 | [Text](#add-text-to-the-video) | Animate captions with separate entrance and exit motions. |
-| [Stickers](#add-stickers-pictures-and-gifs) | Pick from 37 animated designs or import pictures, GIFs and WebP animations. |
+| [Stickers](#add-stickers-pictures-and-gifs) | Pick from 38 animated designs or import pictures, GIFs and WebP animations. |
 | [Effects](#add-video-effects) | Combine 19 effects, including zooms, camera shake and glitches. |
 | [Speed & Time](#change-video-speed-and-time) | Slow down a play, ramp the speed, freeze a frame or repeat the action. |
 | [Sound FX](#add-sound-fx) | Mix 41 sounds or import your own. Lower the game audio while a cue plays. |
@@ -92,8 +92,8 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 
 ### Add stickers, pictures and GIFs
 
-- Choose **+ → Stickers** to browse 37 original animated designs. Hover over a tab icon to see its name or a sticker to preview its loop.
-- Select the diamond tab, **Specials**, for a nod from **Yes Cat** or a head shake from **No Cat**. You'll also find **Facepalm**, **Rain Cat** and **Tongue Cat** there.
+- Choose **+ → Stickers** to browse 38 animated designs. Hover over a tab icon to see its name or a sticker to preview its loop.
+- Select the diamond tab, **Specials**, and hover over **Mercy Zener** to see her glance from side to side and tilt her head in confusion. **Yes Cat** nods and **No Cat** shakes its head. You'll also find **Facepalm**, **Rain Cat** and **Tongue Cat** there.
 - Scroll through **Studio** to find **1 HP** for a close call, **Key smash** for a frantic play or **This is fine** when everything goes wrong. Click a sticker to add it or its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
 - Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images keep their frame delays when you seek, trim or export.
 - Turn off **Animate sticker** in the selected sticker's settings to show its first frame for the entire interval. This also works for animated GIF and WebP imports. Each copy has its own switch. **In** and **Out** motion still applies. Existing projects and saved presets keep their original playback.

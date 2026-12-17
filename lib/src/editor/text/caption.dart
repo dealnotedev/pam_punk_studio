@@ -6,6 +6,7 @@ import 'package:pam_punk_ui/pam_punk_ui.dart';
 
 import '../effects/effect_kind.dart';
 import '../sounds/sound_source.dart';
+import '../stickers/sticker_source.dart';
 import '../time/time_edit.dart';
 
 enum CaptionMotion { none, fade, slide, pop, bounce, shake, spin }
@@ -114,6 +115,19 @@ final class Caption {
   bool get isCensor => soundId == SoundSource.censorId;
   bool get isTime => timing != null;
   bool get isForeground => isText || isSticker;
+
+  /// Give built-in reactions one full cycle when the clip has room.
+  static Duration insertionDuration({
+    StickerSource? sticker,
+    EffectKind? effect,
+  }) {
+    if (effect != null) return effect.duration;
+    const standard = Duration(seconds: 2);
+    if (sticker == null || sticker.collection == StickerCollection.imported) {
+      return standard;
+    }
+    return sticker.period > standard ? sticker.period : standard;
+  }
 
   static List<Caption> _timeTrack(Iterable<Caption> layers) =>
       layers.where((layer) => layer.isTime).toList()

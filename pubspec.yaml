@@ -41,6 +41,7 @@ flutter:
     - assets/emoji/catalog.json
     - assets/emoji/LICENSE.txt
     - assets/fonts/noto_emoji/OFL.txt
+    - assets/stickers/mercy_zener.webp
   fonts:
     - family: Noto Color Emoji
       fonts:

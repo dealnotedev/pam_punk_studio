@@ -8,6 +8,7 @@ import 'package:pam_punk_studio/src/app/ui/punk_text_field.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_library.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_source.dart';
@@ -32,6 +33,15 @@ class _MemoryStore extends CaptionStore {
   Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
 }
 
+class _LongSticker extends Fake implements StickerSource {
+  _LongSticker(this.collection);
+
+  @override
+  final StickerCollection collection;
+  @override
+  Duration get period => const Duration(seconds: 8);
+}
+
 class _Library extends StickerLibrary {
   _Library() : super(builtIns: stickerPack);
 
@@ -49,6 +59,9 @@ class _Library extends StickerLibrary {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(prepareStickerPack);
+
   late CaptionController controller;
   late FocusNode focus;
   var previews = 0;
@@ -118,9 +131,13 @@ void main() {
                 onRemoveImport: library?.imports.remove,
                 onSticker: (id) {
                   library!.recent.add(id);
+                  const start = Duration(seconds: 1);
+                  final duration = Caption.insertionDuration(
+                    sticker: library.sources[id],
+                  );
                   controller.add(
-                    start: const Duration(seconds: 1),
-                    end: const Duration(seconds: 3),
+                    start: start,
+                    end: start + duration,
                     text: library.labelFor(id),
                     stickerId: id,
                   );
@@ -498,6 +515,7 @@ void main() {
       expect(find.text('No Cat'), findsOneWidget);
       expect(find.text('Rain Cat'), findsOneWidget);
       expect(find.text('Tongue Cat'), findsOneWidget);
+      expect(find.text('Mercy Zener'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Studio'));
       await tester.pumpAndSettle();
       expect(find.text('Facepalm'), findsNothing);
@@ -505,6 +523,7 @@ void main() {
       expect(find.text('No Cat'), findsNothing);
       expect(find.text('Rain Cat'), findsNothing);
       expect(find.text('Tongue Cat'), findsNothing);
+      expect(find.text('Mercy Zener'), findsNothing);
       expect(find.text(studio.first.label).hitTestable(), findsOneWidget);
       await controller.flush();
     });
@@ -574,6 +593,33 @@ void main() {
     expect(find.text('Sticker start').hitTestable(), findsOneWidget);
     await tap(tester, find.byTooltip('Flip horizontally'));
     expect(controller.selected!.flipX, isTrue);
+    await controller.flush();
+  });
+
+  test('only long built-in stickers extend the default sticker length', () {
+    const standard = Duration(seconds: 2);
+    final imported = _LongSticker(StickerCollection.imported);
+    final builtIn = _LongSticker(StickerCollection.specials);
+    expect(Caption.insertionDuration(), standard);
+    expect(Caption.insertionDuration(sticker: studio.first), standard);
+    expect(Caption.insertionDuration(sticker: imported), standard);
+    expect(Caption.insertionDuration(sticker: builtIn), builtIn.period);
+    for (final effect in EffectKind.values) {
+      expect(Caption.insertionDuration(effect: effect), effect.duration);
+    }
+  });
+
+  testWidgets('inserting Mercy Zener includes her full reaction', (
+    tester,
+  ) async {
+    final library = _Library();
+    await load(tester, library: library, mode: LayerToolMode.insert);
+    await tap(tester, find.bySemanticsLabel('Specials'));
+    await tap(tester, find.text('Mercy Zener'));
+    final layer = controller.selected!;
+    final sticker = library.sources[layer.stickerId]!;
+    expect(sticker.label, 'Mercy Zener');
+    expect(layer.end - layer.start, sticker.period);
     await controller.flush();
   });
 
