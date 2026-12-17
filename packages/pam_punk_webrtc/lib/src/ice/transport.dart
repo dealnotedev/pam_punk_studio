@@ -20,11 +20,14 @@ abstract interface class IceTransport {
 }
 
 final class UdpTransport implements IceTransport {
-  UdpTransport._(this._socket);
-  static Future<UdpTransport> bind(InternetAddress address) async =>
-      UdpTransport._(
-        await RawDatagramSocket.bind(address, 0, reuseAddress: false),
-      );
+  /// Take ownership of a configured socket before it has a listener.
+  UdpTransport.wrap(this._socket);
+  static Future<UdpTransport> bind(
+    InternetAddress address, {
+    int port = 0,
+  }) async => UdpTransport.wrap(
+    await RawDatagramSocket.bind(address, port, reuseAddress: false),
+  );
 
   final RawDatagramSocket _socket;
   final _queue =

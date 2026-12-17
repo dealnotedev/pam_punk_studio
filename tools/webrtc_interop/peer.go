@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"time"
 
 	"github.com/pion/dtls/v3"
 	"github.com/pion/dtls/v3/pkg/crypto/elliptic"
 	"github.com/pion/ice/v4"
+	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -19,6 +22,7 @@ type peer struct {
 	opened   chan struct{}
 	incoming chan webrtc.DataChannelMessage
 	address  net.IP
+	protocol webrtc.ICEProtocol
 	selected *iceReport
 }
 
@@ -30,9 +34,46 @@ type iceReport struct {
 	Loopback   bool   `json:"loopback"`
 }
 
-func newPeer(ctx context.Context, fail context.CancelCauseFunc, role string, address net.IP) (*peer, error) {
+// Only connections originating on the chosen interface can reach the mux.
+type localListener struct{ net.Listener }
+
+func (l localListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if conn.RemoteAddr().(*net.TCPAddr).IP.Equal(l.Addr().(*net.TCPAddr).IP) {
+			return conn, nil
+		}
+		conn.Close()
+	}
+}
+
+func newTCPMux(ip net.IP) (ice.TCPMux, error) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip})
+	if err != nil {
+		return nil, err
+	}
+	logs := logging.NewDefaultLoggerFactory()
+	logs.Writer = os.Stderr
+	return ice.NewTCPMuxDefault(ice.TCPMuxParams{
+		Listener: localListener{listener}, Logger: logs.NewLogger("ice"),
+		FirstStunBindTimeout: 2 * time.Second,
+	}), nil
+}
+
+func newPeer(ctx context.Context, fail context.CancelCauseFunc, role string, address net.IP, mux ice.TCPMux) (*peer, error) {
 	var settings webrtc.SettingEngine
-	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	protocol := webrtc.ICEProtocolUDP
+	if mux == nil {
+		settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	} else {
+		protocol = webrtc.ICEProtocolTCP
+		settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeTCP4})
+		settings.SetICETCPMux(mux)
+		settings.DisableActiveTCP(role == "receiver")
+	}
 	settings.SetIncludeLoopbackCandidate(address.IsLoopback())
 	settings.SetIPFilter(address.Equal)
 	settings.SetRemoteIPFilter(address.Equal)
@@ -61,7 +102,7 @@ func newPeer(ctx context.Context, fail context.CancelCauseFunc, role string, add
 		return nil, err
 	}
 	p := &peer{
-		role: role, pc: pc, dc: dc, address: address,
+		role: role, pc: pc, dc: dc, address: address, protocol: protocol,
 		opened:   make(chan struct{}),
 		incoming: make(chan webrtc.DataChannelMessage, windowBytes/chunkBytes),
 	}
@@ -118,8 +159,8 @@ func (p *peer) waitOpen(ctx context.Context) error {
 	if pair == nil || pair.Local == nil || pair.Remote == nil ||
 		!p.address.Equal(net.ParseIP(pair.Local.Address)) ||
 		!p.address.Equal(net.ParseIP(pair.Remote.Address)) ||
-		pair.Local.Protocol != webrtc.ICEProtocolUDP || pair.Remote.Protocol != webrtc.ICEProtocolUDP {
-		return errors.New("expected a UDP ICE pair on the selected local IPv4")
+		pair.Local.Protocol != p.protocol || pair.Remote.Protocol != p.protocol {
+		return fmt.Errorf("expected a %s ICE pair on the selected local IPv4", p.protocol)
 	}
 	p.selected = &iceReport{
 		Role: transport.Role().String(), Protocol: pair.Local.Protocol.String(),

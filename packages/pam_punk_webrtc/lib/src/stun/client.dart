@@ -15,17 +15,35 @@ typedef StunSender = void Function(
   int port,
 );
 
-/// UDP transactions on an application-owned socket. Call [receive] for each
+/// Pion uses an increasing number of RTOs per attempt. RFC 8489 doubles
+/// the interval and waits 16 initial RTOs after the final request.
+enum StunRetryPolicy { pion, rfc8489 }
+
+final class StunIntegrityException extends StateError {
+  StunIntegrityException() : super('STUN response authentication failed');
+}
+
+/// Transactions on an application-owned socket. Call [receive] for each
 /// inbound STUN response. Requests, indications and non-STUN traffic remain
 /// available to other users of the socket. [close] never closes that socket.
 final class StunClient {
-  StunClient({required this._send});
+  StunClient({required this._send, this.reliable = false});
 
   final StunSender _send;
+  final bool reliable;
   final _transactions = <String, _Transaction>{};
   bool _closed = false;
 
   int get pending => _transactions.length;
+  bool get isClosed => _closed;
+  bool isPending(Uint8List id) => _transactions.containsKey(base64.encode(id));
+
+  /// Send without registering a transaction, e.g. a TURN indication.
+  void send(StunMessage message, InternetAddress address, int port) {
+    if (_closed) throw StateError('STUN client closed');
+    RangeError.checkValueInInterval(port, 1, 65535, 'port');
+    _send(message.bytes, address, port);
+  }
 
   /// Retransmits the original packet with exponential backoff. The default
   /// RFC 8489 schedule sends at 0, .5, 1.5, 3.5, 7.5, 15.5 and 31.5 seconds,
@@ -46,6 +64,7 @@ final class StunClient {
     bool allowUnauthenticatedError = false,
     Duration initialRto = const Duration(milliseconds: 500),
     int attempts = 7,
+    StunRetryPolicy retryPolicy = StunRetryPolicy.rfc8489,
     Duration? timeout,
   }) {
     if (_closed) return Future.error(StateError('STUN client closed'));
@@ -89,7 +108,11 @@ final class StunClient {
     _transactions[id] = transaction;
 
     void expire() {
-      _fail(id, TimeoutException('STUN transaction timed out'));
+      _fail(
+        id,
+        transaction.integrityFailure ??
+            TimeoutException('STUN transaction timed out'),
+      );
     }
 
     var sent = 0;
@@ -103,20 +126,35 @@ final class StunClient {
       // The injected transport can complete or cancel a request synchronously.
       if (_transactions[id] != transaction) return;
       sent++;
+      if (reliable) {
+        transaction.retry = Timer(
+          timeout ?? const Duration(seconds: 39, milliseconds: 500),
+          expire,
+        );
+        return;
+      }
       final last = sent == attempts;
       transaction.retry = Timer(
-        initialRto * (last ? 16 : 1 << (sent - 1)),
+        initialRto *
+            (retryPolicy == StunRetryPolicy.pion
+                ? sent
+                : last
+                ? 16
+                : 1 << (sent - 1)),
         last ? expire : transmit,
       );
     }
 
-    if (timeout != null) transaction.deadline = Timer(timeout, expire);
+    if (timeout != null && !reliable) {
+      transaction.deadline = Timer(timeout, expire);
+    }
     transmit();
     return transaction.completer.future;
   }
 
   /// Returns true only for a matching, validated success or error response.
-  /// An invalid or unexpected response never consumes an outstanding request.
+  /// On UDP, invalid replies never consume outstanding requests. On reliable
+  /// transports, a matched authentication failure ends the transaction.
   bool receive(StunMessage message, InternetAddress address, int port) {
     if (_closed ||
         (message.messageClass != StunClass.success &&
@@ -146,7 +184,13 @@ final class StunClient {
     final key = tx.key;
     final hasSha1 = message.get(StunAttr.messageIntegrity) != null;
     final hasSha256 = message.get(StunAttr.messageIntegritySha256) != null;
-    if (hasSha1 && hasSha256) return false;
+    bool rejectIntegrity() {
+      final error = tx.integrityFailure = StunIntegrityException();
+      if (reliable) _fail(id, error);
+      return false;
+    }
+
+    if (hasSha1 && hasSha256) return rejectIntegrity();
     if (key != null) {
       final challenge =
           tx.allowUnauthenticatedError &&
@@ -158,7 +202,7 @@ final class StunClient {
           !hasSha256;
       if (!challenge &&
           !message.checkIntegrityKey(key, useSha256: tx.useSha256)) {
-        return false;
+        return rejectIntegrity();
       }
     } else if (hasSha1 || hasSha256) {
       // No key is available to validate a signed response.
@@ -184,10 +228,10 @@ final class StunClient {
     );
   }
 
-  void close() {
+  void close({Object? error}) {
     _closed = true;
     for (final id in _transactions.keys.toList()) {
-      _fail(id, StateError('STUN client closed'));
+      _fail(id, error ?? StateError('STUN client closed'));
     }
   }
 }
@@ -210,6 +254,7 @@ final class _Transaction {
   final bool useSha256;
   final bool requireFingerprint;
   final bool allowUnauthenticatedError;
+  StunIntegrityException? integrityFailure;
   final completer = Completer<StunMessage>();
   Timer? retry;
   Timer? deadline;

@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../stun/client.dart';
@@ -11,6 +12,8 @@ import '../stun/message.dart';
 import '../stun/uri.dart';
 import 'candidate.dart';
 import 'configuration.dart';
+import 'mdns.dart';
+import 'tcp.dart';
 import 'transport.dart';
 import 'turn.dart';
 
@@ -42,11 +45,14 @@ final class IceRoute {
       foundation: IceCandidate.foundationFor(
         IceCandidateType.prflx,
         address.address,
+        tcpType: base.tcpType,
       ),
       type: IceCandidateType.prflx,
       address: address.address,
       port: port,
       priority: base.peerReflexivePriority,
+      tcpType: base.tcpType,
+      tcpPriorityOffset: base.tcpPriorityOffset,
       relatedAddress: base.address,
       relatedPort: base.port,
     );
@@ -72,6 +78,8 @@ final class IceGatherer {
     this.onPacket,
     this.onFailure, {
     this.lookup = InternetAddress.lookup,
+    this.ufrag = '',
+    this.onCandidate,
   });
   final WebRtcConfiguration config;
   final IcePacketHandler onPacket;
@@ -87,51 +95,157 @@ final class IceGatherer {
 
   /// One interface must be usable even if a different adapter cannot bind
   /// or an optional STUN server times out.
-  Future<List<IceCandidate>> gather() async {
-    final addresses = config.bindAddresses.isNotEmpty
-        ? config.bindAddresses
-        : (await NetworkInterface.list())
-              .expand((n) => n.addresses)
-              .where((ip) => isIceAddress(ip) && !ip.isLoopback)
-              .toSet()
-              .take(32)
-              .toList();
-    if (addresses.isEmpty) {
+  Future<List<IceCandidate>> gather({bool refresh = false}) async {
+    final firstRoute = refresh ? routes.length : 0;
+    final needInterfaces =
+        config.bindAddresses.isEmpty ||
+        config.interfaceFilter != null ||
+        config.addressRewriteRules.any((r) => r.interfaceName != null);
+    final names = <InternetAddress, String>{};
+    if (needInterfaces) {
+      for (final nic in await NetworkInterface.list(includeLoopback: true)) {
+        if (config.interfaceFilter?.call(nic.name) == false) continue;
+        for (final ip in nic.addresses) {
+          names[ip] = nic.name;
+        }
+      }
+    }
+    final addresses =
+        (config.bindAddresses.isNotEmpty ? config.bindAddresses : names.keys)
+            .where(
+              (ip) =>
+                  isIceAddress(ip) &&
+                  (config.ipFilter?.call(ip) ?? true) &&
+                  (config.interfaceFilter == null || names.containsKey(ip)) &&
+                  (config.bindAddresses.isNotEmpty ||
+                      config.includeLoopback ||
+                      !ip.isLoopback),
+            )
+            .where((ip) => !_seenAddresses.contains(ip))
+            .take(32 - _seenAddresses.length)
+            .toList();
+    if (refresh && addresses.isEmpty) return const [];
+    _seenAddresses.addAll(addresses);
+    _interfaces.addAll(names);
+    if (addresses.isEmpty && routes.isEmpty) {
       throw const SocketException('No usable ICE interfaces');
     }
     if (_closed) throw StateError('ICE gathering closed');
-    if (config.iceTransportPolicy != IceTransportPolicy.relay) {
+    final types = config.candidateTypes;
+    if (types.contains(IceCandidateType.host) ||
+        types.contains(IceCandidateType.srflx)) {
       await Future.wait([
-        for (final (i, ip) in addresses.indexed)
-          _guard('Host', () async {
-            final transport = await UdpTransport.bind(ip);
-            await _register(transport, IceCandidateType.host, i);
-          }),
+        for (final (i, ip) in addresses.indexed) ...[
+          if (config.networkTypes.contains(IceNetworkType.forAddress(ip)))
+            _guard('UDP host', () async {
+              if (config.udpMuxes.isNotEmpty) {
+                for (final mux in config.udpMuxes.where(
+                  (m) => m.address == ip,
+                )) {
+                  await _register(mux.attach(ufrag), IceCandidateType.host, i);
+                }
+              } else {
+                await _register(await _bindUdp(ip), IceCandidateType.host, i);
+              }
+            }),
+          if (types.contains(IceCandidateType.host) &&
+              config.networkTypes.contains(
+                IceNetworkType.forAddress(ip, tcp: true),
+              )) ...[
+            if (!config.lite &&
+                !config.disableActiveTcp &&
+                config.tcpType != IceTcpType.passive)
+              _register(
+                TcpTransport.active(
+                  ip,
+                  timeout: config.connectionTimeout,
+                  cancelled: _cancelled.future,
+                ),
+                IceCandidateType.host,
+                i,
+              ),
+            if (config.advertiseTcp && config.tcpType != IceTcpType.active)
+              _guard('TCP host', () async {
+                if (config.tcpMuxes.isNotEmpty) {
+                  for (final mux in config.tcpMuxes.where(
+                    (m) => m.address == ip,
+                  )) {
+                    await _register(
+                      mux.attach(ufrag),
+                      IceCandidateType.host,
+                      i,
+                    );
+                  }
+                } else {
+                  await _register(
+                    await TcpTransport.bind(
+                      ip,
+                      timeout: config.connectionTimeout,
+                      cancelled: _cancelled.future,
+                    ),
+                    IceCandidateType.host,
+                    i,
+                  );
+                }
+              }),
+          ],
+        ],
       ]);
     }
     if (_closed) throw StateError('ICE gathering closed');
-    _serverClock.start();
+    _serverClock
+      ..reset()
+      ..start();
     await Future.wait([
       for (final server in config.iceServers)
         for (final url in server.urls)
           if (url.scheme == 'stun'
-              ? config.iceTransportPolicy != IceTransportPolicy.relay
-              : config.iceTransportPolicy != IceTransportPolicy.directOnly)
+              ? types.contains(IceCandidateType.srflx)
+              : types.contains(IceCandidateType.relay))
             _guard('ICE server', () => _gatherServer(server, url, addresses)),
     ]);
     _serverClock.stop();
     if (_closed) throw StateError('ICE gathering closed');
-    // A complete SDP answer fits 64 candidates. Reserve a place for every
-    // active transport (32 hosts and at most two relays per server URL)
-    // before filling spare slots with the highest priority mapped addresses.
-    final active = routes.where((r) => !r.closed);
+    final active = routes.skip(firstRoute).where((r) => !r.closed);
+    if (config.mdnsMode == IceMdnsMode.queryAndGather) {
+      final hosts = active
+          .where((r) => r.base.type == IceCandidateType.host)
+          .map((r) => r.transport.address)
+          .toSet();
+      if (hosts.isNotEmpty) {
+        final publisher = await IceMdnsPublisher.bind(
+          hosts,
+          hostname: config.mdnsHostName,
+          cancelled: _cancelled.future,
+        );
+        if (_closed) {
+          await publisher.close();
+          throw StateError('ICE gathering closed');
+        }
+        _publisher = publisher;
+        _publishers.add(publisher);
+      }
+    }
+    final advertised = <IceCandidate>[];
+    for (final route in active) {
+      if (route.base.isTcp && !config.advertiseTcp) continue;
+      final candidates = _applyRules(route);
+      for (final candidate in candidates) {
+        if (!types.contains(candidate.type)) continue;
+        advertised.add(_signal(route, candidate));
+      }
+    }
     int byPriority(IceCandidate a, IceCandidate b) =>
         b.priority.compareTo(a.priority);
-    final mapped = active.expand((r) => r.mapped).toList()..sort(byPriority);
-    final seen = <(String, int)>{};
+    advertised.sort(byPriority);
+    final seen = <(String, int, IceTcpType?)>{};
     final candidates = <IceCandidate>[];
-    for (final candidate in [for (final r in active) r.base, ...mapped]) {
-      if (seen.add((candidate.address, candidate.port))) {
+    // Preserve available relay paths when the SDP candidate budget is tight.
+    for (final candidate in [
+      ...advertised.where((c) => c.type == IceCandidateType.relay),
+      ...advertised,
+    ]) {
+      if (seen.add((candidate.address, candidate.port, candidate.tcpType))) {
         candidates.add(candidate);
         if (candidates.length == 64) break;
       }
@@ -141,6 +255,131 @@ final class IceGatherer {
     }
     candidates.sort(byPriority);
     return List.unmodifiable(candidates);
+  }
+
+  final _interfaces = <InternetAddress, String>{};
+  final String ufrag;
+  final void Function(IceCandidate)? onCandidate;
+  final _seenAddresses = <InternetAddress>{};
+  final _publishers = <IceMdnsPublisher>[];
+  IceMdnsPublisher? _publisher;
+
+  Future<UdpTransport> _bindUdp(InternetAddress ip) async {
+    if (config.portMin == 0) return UdpTransport.bind(ip);
+    final count = config.portMax - config.portMin + 1;
+    final start = Random.secure().nextInt(count);
+    for (var i = 0; i < count && !_closed; i++) {
+      try {
+        return await UdpTransport.bind(
+          ip,
+          port: config.portMin + (start + i) % count,
+        );
+      } on SocketException {
+        if (i == count - 1) rethrow;
+      }
+    }
+    throw const SocketException('ICE port allocation cancelled');
+  }
+
+  List<IceCandidate> _applyRules(IceRoute route) {
+    final original = route.base;
+    final output = [original, ...route.mapped];
+    for (final rule in config.addressRewriteRules) {
+      if (!config.candidateTypes.contains(rule.type) ||
+          (rule.type == IceCandidateType.relay) !=
+              (original.type == IceCandidateType.relay) ||
+          (original.isTcp && rule.type != IceCandidateType.host)) {
+        continue;
+      }
+      final ip = route.transport.address;
+      if (!rule.matches(ip, _interfaces[ip], original)) continue;
+      final external = rule.external.where((addr) => addr.type == ip.type);
+      if (external.isEmpty) continue;
+      if (rule.mode == IceAddressRewriteMode.replace) {
+        output.removeWhere((c) => c.type == rule.type);
+      }
+      for (final addr in external) {
+        final alias = IceCandidate(
+          type: rule.type,
+          address: addr.address,
+          port: rule.newPort == 0 ? original.port : rule.newPort,
+          tcpType: original.tcpType,
+          tcpPriorityOffset: config.tcpPriorityOffset,
+          foundation: IceCandidate.foundationFor(
+            rule.type,
+            addr.address,
+            tcpType: original.tcpType,
+          ),
+          priority: rule.type == original.type
+              ? original.priority
+              : IceCandidate.priorityFor(
+                  rule.type,
+                  localPreference: (original.priority >> 8) & 0xffff,
+                ),
+          relatedAddress: rule.type == IceCandidateType.host
+              ? null
+              : original.address,
+          relatedPort: rule.type == IceCandidateType.host
+              ? null
+              : original.port,
+        );
+        route.mapped.add(alias);
+        output.add(alias);
+      }
+    }
+    return output;
+  }
+
+  IceCandidate _signal(IceRoute route, IceCandidate c) {
+    final host = c.type == IceCandidateType.host;
+    final mask = _publisher != null;
+    final hideRelated =
+        !host &&
+        (mask ||
+            config.iceTransportPolicy == IceTransportPolicy.relay ||
+            (!config.revealRelatedAddresses &&
+                (c.type == IceCandidateType.relay ||
+                    !config.candidateTypes.contains(IceCandidateType.host) ||
+                    config.addressRewriteRules.isNotEmpty)));
+    if (!mask && !hideRelated) return c;
+    final address = mask && host
+        ? _publisher!.nameFor(route.transport.address)
+        : c.address;
+    return IceCandidate(
+      type: c.type,
+      address: address,
+      port: c.port,
+      priority: c.priority,
+      tcpType: c.tcpType,
+      tcpPriorityOffset: c.tcpPriorityOffset,
+      extensions: c.extensions,
+      foundation: mask && host
+          ? IceCandidate.foundationFor(c.type, address, tcpType: c.tcpType)
+          : c.foundation,
+      relatedAddress: hideRelated
+          ? (c.address.contains(':') ? '::' : '0.0.0.0')
+          : c.relatedAddress,
+      relatedPort: hideRelated ? 0 : c.relatedPort,
+    );
+  }
+
+  Future<void> addVirtualCandidate(
+    IceCandidate candidate,
+    IceTransport transport,
+  ) async {
+    if (_closed ||
+        candidate.component != 1 ||
+        candidate.isMdns ||
+        candidate.port != transport.port ||
+        InternetAddress(candidate.address) != transport.address ||
+        !config.candidateTypes.contains(candidate.type) ||
+        !config.networkTypes.contains(
+          IceNetworkType.forAddress(transport.address, tcp: candidate.isTcp),
+        ) ||
+        config.ipFilter?.call(transport.address) == false) {
+      throw ArgumentError('Incompatible virtual ICE candidate');
+    }
+    await _register(transport, candidate.type, 0, candidateOverride: candidate);
   }
 
   Future<void> _gatherServer(
@@ -161,7 +400,10 @@ final class IceGatherer {
     if (url.scheme == 'stun') {
       await Future.wait([
         for (final route in routes.where(
-          (r) => r.base.type == IceCandidateType.host,
+          (r) =>
+              r.base.type == IceCandidateType.host &&
+              !r.base.isTcp &&
+              addresses.contains(r.transport.address),
         ))
           for (final endpoint in endpoints.where(route.accepts).take(4))
             _guard('STUN binding', () => _discover(route, endpoint, url.port)),
@@ -171,7 +413,16 @@ final class IceGatherer {
     // Each address family has independent permissions, routes and allocation.
     final attempts = <Future<void>>[];
     for (final family in [InternetAddressType.IPv4, InternetAddressType.IPv6]) {
-      final locals = addresses.where((a) => a.type == family).toList();
+      final locals = addresses
+          .where(
+            (a) =>
+                a.type == family &&
+                config.networkTypes.contains(IceNetworkType.forAddress(a)) &&
+                config.turnTransportProtocols.contains(
+                  IceNetworkType.forAddress(a, tcp: url.transport == 'tcp'),
+                ),
+          )
+          .toList();
       final targets = endpoints
           .where(
             (e) =>
@@ -237,6 +488,8 @@ final class IceGatherer {
             serverPort: url.port,
             url: url,
             context: server.securityContext,
+            dtlsDialer: server.dtlsDialer,
+            proxyDialer: server.proxyDialer,
             username: server.username!,
             password: server.credential!,
             timeout: config.gatherTimeout,
@@ -248,7 +501,14 @@ final class IceGatherer {
           }
           allocated = true;
           cancel();
-          await _register(relay, IceCandidateType.relay, routes.length);
+          await _register(
+            relay,
+            IceCandidateType.relay,
+            routes.where((r) => r.base.type == IceCandidateType.relay).length,
+            relayProtocol: url.isSecure
+                ? (url.transport == 'udp' ? 'dtls' : 'tls')
+                : url.transport,
+          );
         } on Exception catch (error) {
           lastError = error;
         } finally {
@@ -286,29 +546,62 @@ final class IceGatherer {
   Future<void> _register(
     IceTransport transport,
     IceCandidateType type,
-    int index,
-  ) async {
+    int index, {
+    String? relayProtocol,
+    IceCandidate? candidateOverride,
+  }) async {
     if (_closed) {
       await transport.close();
       return;
     }
     final ip = transport.address.address;
-    final candidate = IceCandidate(
-      foundation: IceCandidate.foundationFor(type, ip),
-      address: ip,
-      port: transport.port,
-      priority: IceCandidate.priorityFor(type, localPreference: 65535 - index),
-      type: type,
-      // Never disclose the address behind a TURN allocation through raddr.
-      relatedAddress: type == IceCandidateType.relay
-          ? (transport.address.type == InternetAddressType.IPv4
-                ? '0.0.0.0'
-                : '::')
-          : null,
-      relatedPort: type == IceCandidateType.relay ? 0 : null,
+    final tcp = transport is TcpTransport ? transport.tcpType : null;
+    final preference = IceCandidate.localPreferenceFor(
+      transport.address,
+      step: index,
+      relayProtocol: relayProtocol,
     );
+    final mapped =
+        config.revealRelatedAddresses &&
+            transport is TurnTransport &&
+            config.iceTransportPolicy != IceTransportPolicy.relay
+        ? transport.mapped
+        : null;
+    final candidate =
+        candidateOverride ??
+        IceCandidate(
+          foundation: IceCandidate.foundationFor(type, ip, tcpType: tcp),
+          tcpType: tcp,
+          tcpPriorityOffset: config.tcpPriorityOffset,
+          address: ip,
+          port: transport.port,
+          priority: IceCandidate.priorityFor(
+            type,
+            localPreference: preference,
+            tcpType: tcp,
+            tcpPriorityOffset: config.tcpPriorityOffset,
+          ),
+          type: type,
+          // Related relay addresses are opt-in and never exposed in relay-only mode.
+          relatedAddress: type == IceCandidateType.relay
+              ? mapped?.address.address ??
+                    (transport.address.type == InternetAddressType.IPv4
+                        ? '0.0.0.0'
+                        : '::')
+              : null,
+          relatedPort: type == IceCandidateType.relay
+              ? mapped?.port ?? 0
+              : null,
+        );
     final route = IceRoute(transport, candidate);
     routes.add(route);
+    if (onCandidate != null &&
+        config.mdnsMode != IceMdnsMode.queryAndGather &&
+        config.addressRewriteRules.isEmpty &&
+        (!candidate.isTcp || config.advertiseTcp) &&
+        config.candidateTypes.contains(candidate.type)) {
+      onCandidate!(_signal(route, candidate));
+    }
     transport.listen(
       (data, address, port) {
         if (!_closed && !route.closed) onPacket(route, data, address, port);
@@ -365,12 +658,17 @@ final class IceGatherer {
         relatedPort: route.base.port,
       ),
     );
+    if (config.mdnsMode != IceMdnsMode.queryAndGather &&
+        config.addressRewriteRules.isEmpty) {
+      onCandidate?.call(_signal(route, route.mapped.last));
+    }
   }
 
   Future<void> close() async {
     _closed = true;
     if (!_cancelled.isCompleted) _cancelled.complete();
     await Future.wait([
+      for (final publisher in _publishers) publisher.close(),
       for (final r in routes)
         if (!r.closed) r.close(),
     ]);

@@ -5,12 +5,54 @@ import 'dart:typed_data';
 
 import 'transport.dart';
 
+/// Open a TCP tunnel to the selected TURN address. The transport takes
+/// ownership of the returned socket and performs any required TURN TLS
+/// handshake itself. Stop pending work when [cancelled] completes.
+typedef IceProxyDialer = Future<RawSocket> Function(
+  InternetAddress bindAddress,
+  InternetAddress server,
+  int serverPort,
+  Duration timeout,
+  Future<void> cancelled,
+);
+
+/// Allows a dialer that read a proxy handshake to transfer the socket's
+/// single subscription to TURN or to the platform TLS implementation.
+abstract final class IceProxyTunnel {
+  static final _subscriptions = Expando<StreamSubscription<RawSocketEvent>>();
+
+  /// Call after consuming the proxy response. Return the result directly
+  /// from [IceProxyDialer] and do not access the subscription again.
+  static RawSocket handoff(
+    RawSocket socket,
+    StreamSubscription<RawSocketEvent> subscription,
+  ) {
+    if (subscription.isPaused || _subscriptions[socket] != null) {
+      throw StateError('Expected an active, unclaimed proxy subscription');
+    }
+    socket.readEventsEnabled = false;
+    socket.writeEventsEnabled = false;
+    _subscriptions[socket] = subscription;
+    return socket;
+  }
+
+  static StreamSubscription<RawSocketEvent>? _take(RawSocket socket) {
+    final existing = _subscriptions[socket];
+    _subscriptions[socket] = null;
+    return existing;
+  }
+}
+
 /// TCP or TLS connection to a TURN server. The allocation still relays UDP.
 /// STUN carries its own length. ChannelData has a 4-byte header and is padded
 /// to a 4-byte boundary on stream transports (RFC 8656 section 12.5).
 final class TurnStreamTransport implements IceTransport {
-  TurnStreamTransport._(this._socket, this._server, this._serverPort)
-    : address = _socket.address,
+  TurnStreamTransport._(
+    this._socket,
+    this._server,
+    this._serverPort,
+    this._events,
+  ) : address = _socket.address,
       port = _socket.port;
 
   final RawSocket _socket;
@@ -22,6 +64,7 @@ final class TurnStreamTransport implements IceTransport {
   final int port;
 
   StreamSubscription<RawSocketEvent>? _events;
+  bool _listening = false;
   bool _closed = false;
   final _frames = TurnStreamFrames();
   final _pending = Queue<Uint8List>();
@@ -36,14 +79,17 @@ final class TurnStreamTransport implements IceTransport {
     required bool tls,
     required String host,
     SecurityContext? context,
+    IceProxyDialer? proxyDialer,
     Future<void>? cancelled,
   }) {
     final result = Completer<TurnStreamTransport>();
+    final dialCancelled = Completer<void>();
     ConnectionTask<RawSocket>? connecting;
     RawSocket? socket;
 
     void abort(Object error) {
       if (result.isCompleted) return;
+      dialCancelled.complete();
       result.completeError(error);
       connecting?.cancel();
       final open = socket;
@@ -52,30 +98,56 @@ final class TurnStreamTransport implements IceTransport {
 
     Future<void> open() async {
       try {
-        final task = connecting = await RawSocket.startConnect(
-          server,
-          serverPort,
-          sourceAddress: bindAddress,
-        );
-        if (result.isCompleted) task.cancel();
-        final raw = socket = await task.socket;
-        connecting = null;
+        final RawSocket raw;
+        if (proxyDialer != null) {
+          raw = await proxyDialer(
+            bindAddress,
+            server,
+            serverPort,
+            timeout,
+            dialCancelled.future,
+          );
+        } else {
+          final task = connecting = await RawSocket.startConnect(
+            server,
+            serverPort,
+            sourceAddress: bindAddress,
+          );
+          if (result.isCompleted) task.cancel();
+          raw = await task.socket;
+          connecting = null;
+        }
+        socket = raw;
+        final existing = proxyDialer == null ? null : IceProxyTunnel._take(raw);
         if (result.isCompleted) {
           await raw.close();
+          await existing?.cancel();
           return;
         }
         raw.setOption(SocketOption.tcpNoDelay, true);
-        // Connect to the exact DNS result chosen by ICE, preserving the
-        // original URI hostname for SNI and platform certificate validation.
+        // Authenticate the original URI hostname even when the actual TCP
+        // peer is a proxy with a different address and certificate.
         final stream = tls
-            ? await RawSecureSocket.secure(raw, host: host, context: context)
+            ? await RawSecureSocket.secure(
+                raw,
+                host: host,
+                context: context,
+                subscription: existing,
+              )
             : raw;
         if (result.isCompleted) {
           await stream.close();
           return;
         }
         stream.writeEventsEnabled = false;
-        result.complete(TurnStreamTransport._(stream, server, serverPort));
+        result.complete(
+          TurnStreamTransport._(
+            stream,
+            server,
+            serverPort,
+            tls ? null : existing,
+          ),
+        );
       } catch (error) {
         abort(error);
       }
@@ -98,35 +170,43 @@ final class TurnStreamTransport implements IceTransport {
 
   @override
   void listen(PacketHandler onPacket, void Function(Object) onError) {
-    if (_events != null || _closed) throw StateError('TURN stream unavailable');
+    if (_listening || _closed) throw StateError('TURN stream unavailable');
+    _listening = true;
     void fail(Object error) {
       if (_closed) return;
       unawaited(close());
       onError(error);
     }
 
-    _events = _socket.listen(
-      (event) {
-        if (_closed) return;
-        try {
-          if (event == RawSocketEvent.read) {
-            final data = _socket.read(65536);
-            if (data == null) return;
-            _frames.add(data, (frame) {
-              if (!_closed) onPacket(frame, _server, _serverPort);
-            });
-          } else if (event == RawSocketEvent.write) {
-            _drain();
-          } else {
-            fail(const SocketException.closed());
-          }
-        } catch (error) {
-          fail(error);
+    void receive(RawSocketEvent event) {
+      if (_closed) return;
+      try {
+        if (event == RawSocketEvent.read) {
+          final data = _socket.read(65536);
+          if (data == null) return;
+          _frames.add(data, (frame) {
+            if (!_closed) onPacket(frame, _server, _serverPort);
+          });
+        } else if (event == RawSocketEvent.write) {
+          _drain();
+        } else {
+          fail(const SocketException.closed());
         }
-      },
-      onDone: () => fail(const SocketException.closed()),
-      onError: fail,
-    );
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    void done() => fail(const SocketException.closed());
+    final existing = _events;
+    if (existing == null) {
+      _events = _socket.listen(receive, onDone: done, onError: fail);
+    } else {
+      existing
+        ..onData(receive)
+        ..onDone(done)
+        ..onError(fail);
+    }
     _socket.readEventsEnabled = true;
   }
 

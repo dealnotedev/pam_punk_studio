@@ -14,14 +14,17 @@ import 'transfer.dart';
 Future<void> main(List<String> arguments) async {
   try {
     final args = arguments.toList();
+    final tcp = args.isNotEmpty && args.last == '--tcp';
+    if (tcp) args.removeLast();
     final transport = harnessRelay(args);
     final relay = transport != null;
+    if (tcp && relay) throw ArgumentError('Select a single transport');
     final address = await harnessAddress(args);
     if (args.length != 3 ||
         args[1] != '--file' ||
         (relay && !address.isLoopback)) {
       stderr.writeln(
-        'Usage: chrome_interop <chrome-executable> --file path.mp4 [--interface IPv4|auto | --relay | --relay-tcp]',
+        'Usage: chrome_interop <chrome-executable> --file path.mp4 [--interface IPv4|auto] [--tcp | --relay | --relay-tcp]',
       );
       exitCode = 64;
       return;
@@ -41,7 +44,13 @@ Future<void> main(List<String> arguments) async {
         );
     final result = relay
         ? await withPionTurn(pion!, run, transport: transport)
-        : await run(WebRtcConfiguration(bindAddresses: [address]));
+        : await run(
+            WebRtcConfiguration(
+              bindAddresses: [address],
+              networkTypes: tcp ? {IceNetworkType.tcp4} : {IceNetworkType.udp4},
+              tcpType: tcp ? IceTcpType.passive : null,
+            ),
+          );
     stdout.writeln(jsonEncode(result));
   } catch (error) {
     stderr.writeln('Dart to Chrome: $error');

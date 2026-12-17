@@ -223,7 +223,6 @@ final class DataOffer {
   }) {
     if (!_fingerprint.hasMatch(fingerprint) ||
         !_ufrag.hasMatch(ufrag) ||
-        ufrag.length > 32 ||
         !_password.hasMatch(password)) {
       throw const FormatException('Invalid local ICE or DTLS credentials');
     }

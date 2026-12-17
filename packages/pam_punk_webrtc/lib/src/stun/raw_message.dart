@@ -4,6 +4,30 @@
 
 part of 'message.dart';
 
+enum StunDecodeIssue {
+  header,
+  cookie,
+  length,
+  type,
+  attribute,
+  order,
+  duplicate,
+  role,
+}
+
+/// Structured wire errors without embedding a potentially sensitive packet.
+final class StunDecodeException extends FormatException {
+  const StunDecodeException(
+    this.issue,
+    String detail, {
+    this.attributeType,
+    int? at,
+  }) : super(detail, null, at);
+  final StunDecodeIssue issue;
+  final int? attributeType;
+  bool get isInvalidCookie => issue == StunDecodeIssue.cookie;
+}
+
 /// RFC 8489 interleaves the 12 method bits and two class bits.
 final class StunMessageType {
   StunMessageType(this.method, this.messageClass) {
@@ -68,14 +92,29 @@ final class StunRawMessage {
       Uint8List.sublistView(bytes, 8, _header).asUnmodifiableView();
 
   factory StunRawMessage.decode(Uint8List data, {bool allowTrailing = false}) {
-    if (!StunMessage.isMessage(data)) {
-      throw const FormatException('Invalid STUN header');
+    if (data.length < _header || data.first & 0xc0 != 0) {
+      throw const StunDecodeException(
+        StunDecodeIssue.header,
+        'Invalid STUN header',
+      );
     }
-    final end = _header + ByteData.sublistView(data).getUint16(2);
+    final fields = ByteData.sublistView(data);
+    if (fields.getUint32(4) != _cookie) {
+      throw const StunDecodeException(
+        StunDecodeIssue.cookie,
+        'Invalid STUN magic cookie',
+        at: 4,
+      );
+    }
+    final end = _header + fields.getUint16(2);
     if (end > data.length ||
         (!allowTrailing && end != data.length) ||
         end % 4 != 0) {
-      throw const FormatException('Invalid STUN length');
+      throw const StunDecodeException(
+        StunDecodeIssue.length,
+        'Invalid STUN length',
+        at: 2,
+      );
     }
     return StunRawMessage._parse(data.sublist(0, end).asUnmodifiableView());
   }
@@ -96,7 +135,12 @@ final class StunRawMessage {
       final end = start + size;
       offset = (end + 3) & ~3;
       if (offset > bytes.length) {
-        throw const FormatException('Truncated STUN attribute');
+        throw StunDecodeException(
+          StunDecodeIssue.attribute,
+          'Truncated STUN attribute',
+          attributeType: kind,
+          at: start,
+        );
       }
       if ((sha1Seen && kind != _mi256 && kind != _fp) ||
           (sha256Seen && kind != _fp)) {
@@ -119,20 +163,45 @@ final class StunRawMessage {
   /// Validate syntax and ordering. Integrity and fingerprint still require the
   /// caller's key and policy, as with [StunMessage.decode].
   StunMessage validate() {
-    if (type.method == 0) throw const FormatException('Reserved STUN method');
+    if (type.method == 0) {
+      throw const StunDecodeException(
+        StunDecodeIssue.type,
+        'Reserved STUN method',
+        at: 0,
+      );
+    }
     if (!_validOrder) {
-      throw const FormatException('Invalid STUN integrity attribute order');
+      throw const StunDecodeException(
+        StunDecodeIssue.order,
+        'Invalid STUN integrity attribute order',
+      );
     }
     final seen = <int>{};
     for (final attr in attributes) {
       if (!seen.add(attr.type) && StunMessage._unique.contains(attr.type)) {
-        throw FormatException('Duplicate STUN attribute ${attr.type}');
+        throw StunDecodeException(
+          StunDecodeIssue.duplicate,
+          'Duplicate STUN attribute ${attr.type}',
+          attributeType: attr.type,
+        );
       }
-      attr._validate();
+      try {
+        attr._validate();
+      } on FormatException catch (error) {
+        throw StunDecodeException(
+          StunDecodeIssue.attribute,
+          error.message,
+          attributeType: attr.type,
+          at: attr.value.offsetInBytes - bytes.offsetInBytes,
+        );
+      }
     }
     if (seen.contains(StunAttr.iceControlled) &&
         seen.contains(StunAttr.iceControlling)) {
-      throw const FormatException('Conflicting ICE roles');
+      throw const StunDecodeException(
+        StunDecodeIssue.role,
+        'Conflicting ICE roles',
+      );
     }
     return StunMessage._(this);
   }

@@ -11,15 +11,25 @@ import (
 	"io"
 	"net"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )
 
 // The child process receives no file name, content or expected hash on stdin.
 // Wait for the parent to acknowledge the receipt before closing the channel.
-func runReceiver(parent context.Context, in io.Reader, out io.Writer, address net.IP) (result, error) {
+func runReceiver(parent context.Context, in io.Reader, out io.Writer, address net.IP, tcp bool) (result, error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
-	p, err := newPeer(ctx, cancel, "receiver", address)
+	var mux ice.TCPMux
+	if tcp {
+		var err error
+		mux, err = newTCPMux(address)
+		if err != nil {
+			return result{}, err
+		}
+		defer mux.Close()
+	}
+	p, err := newPeer(ctx, cancel, "receiver", address, mux)
 	if err != nil {
 		return result{}, err
 	}
@@ -36,29 +46,7 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 		return result{}, err
 	}
 
-	// A stalled pipe must not defeat the receiver process deadline.
-	lines := make(chan string, 2)
-	go func() {
-		defer close(lines)
-		scanner := bufio.NewScanner(in)
-		for range 2 {
-			if !scanner.Scan() {
-				return
-			}
-			lines <- scanner.Text()
-		}
-	}()
-	readSignal := func(v any) error {
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case line, ok := <-lines:
-			if !ok {
-				return errors.New("expected a signaling line")
-			}
-			return json.Unmarshal([]byte(line), v)
-		}
-	}
+	readSignal := signalReader(ctx, in)
 	var answer webrtc.SessionDescription
 	if err := readSignal(&answer); err != nil {
 		return result{}, err
@@ -76,15 +64,49 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 	if err != nil {
 		return result{}, err
 	}
-	var done control
-	if err := readSignal(&done); err != nil {
+	if err := readDone(readSignal); err != nil {
 		return result{}, err
-	}
-	if done != (control{Type: "done"}) {
-		return result{}, errors.New("expected receipt confirmation")
 	}
 	report.ICE = p.selected
 	return report, nil
+}
+
+// A stalled pipe must not defeat the process deadline. Both signaling
+// protocols read just two lines, a description and a receipt confirmation.
+func signalReader(ctx context.Context, in io.Reader) func(any) error {
+	lines := make(chan string, 2)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(in)
+		for range 2 {
+			if !scanner.Scan() {
+				return
+			}
+			lines <- scanner.Text()
+		}
+	}()
+	return func(v any) error {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case line, ok := <-lines:
+			if !ok {
+				return errors.New("expected a signaling line")
+			}
+			return json.Unmarshal([]byte(line), v)
+		}
+	}
+}
+
+func readDone(readSignal func(any) error) error {
+	var done control
+	if err := readSignal(&done); err != nil {
+		return err
+	}
+	if done != (control{Type: "done"}) {
+		return errors.New("expected receipt confirmation")
+	}
+	return nil
 }
 
 func receiveFile(ctx context.Context, p *peer) (result, error) {

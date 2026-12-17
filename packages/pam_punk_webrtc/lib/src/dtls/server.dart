@@ -28,7 +28,7 @@ enum _Step {
   final int? messageType;
 }
 
-/// A single DTLS 1.2 server session on an already nominated loopback pair.
+/// A single DTLS 1.2 server session on an already nominated ICE pair.
 /// No resumption, cookie exchange, renegotiation or client role.
 final class DtlsServer {
   DtlsServer({

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -13,8 +14,13 @@ import 'candidate.dart';
 import 'configuration.dart';
 import 'gather.dart';
 import 'mdns.dart';
+import 'transport.dart';
+import 'udp_mux.dart';
+
+part 'renomination.dart';
 
 part 'checks.dart';
+part 'connection.dart';
 
 enum IceRole { controlling, controlled }
 
@@ -35,13 +41,27 @@ enum IcePairState { waiting, inProgress, succeeded, failed }
 /// while the socket stays bound to the original host candidate.
 final class IceCandidatePair {
   IceCandidatePair._(_Pair pair, IceRole role)
-    : local = pair.local,
+    : id = pair.id,
+      local = pair.local,
+      bytesSent = pair.bytesSent,
+      bytesReceived = pair.bytesReceived,
+      packetsSent = pair.packetsSent,
+      packetsReceived = pair.packetsReceived,
+      requestsReceived = pair.requestsReceived,
+      responsesSent = pair.responsesSent,
+      nominated = pair.nominated,
+      totalRoundTripTime = pair.totalRtt,
       remote = pair.remote,
       state = pair.state,
       priority = pair.priority(role),
       roundTripTime = pair.rtt,
       requestsSent = pair.requests,
       responsesReceived = pair.responses;
+  final int id;
+  final int bytesSent, bytesReceived, packetsSent, packetsReceived;
+  final int requestsReceived, responsesSent;
+  final bool nominated;
+  final Duration totalRoundTripTime;
   final IceCandidate local;
   final IceCandidate remote;
   final IcePairState state;
@@ -52,9 +72,15 @@ final class IceCandidatePair {
 }
 
 final class _Pair {
-  _Pair(this.route, this.remote)
+  _Pair(this.id, this.route, this.remote)
     : local = route.base,
       address = InternetAddress(remote.address);
+  final int id;
+  int bytesSent = 0, bytesReceived = 0, packetsSent = 0, packetsReceived = 0;
+  int requestsReceived = 0, responsesSent = 0;
+  bool nominated = false, padded = false;
+  Duration totalRtt = Duration.zero;
+  Duration? validated, lastProbe;
   final IceRoute route;
   final IceCandidate remote;
   final InternetAddress address;
@@ -80,20 +106,49 @@ final class _Pair {
   }
 }
 
-/// Single-component full ICE for a UDP transport. Browser-masked addresses
+/// Single-component ICE for UDP and TCP transports. Browser-masked addresses
 /// are learned from mDNS or authenticated checks, never from unicast DNS.
 final class IceAgent {
-  IceAgent({
-    WebRtcConfiguration? configuration,
-    required this.onDatagram,
-    this.onError,
-  }) : configuration = configuration ?? WebRtcConfiguration();
+  IceAgent({WebRtcConfiguration? configuration, this.onDatagram, this.onError})
+    : _configuration = configuration ?? WebRtcConfiguration();
 
-  final WebRtcConfiguration configuration;
-  final void Function(Uint8List) onDatagram;
+  WebRtcConfiguration _configuration;
+  WebRtcConfiguration get configuration => _configuration;
+  final void Function(Uint8List)? onDatagram;
   final void Function(Object)? onError;
   final _events = StreamController<IceConnectionState>.broadcast();
-  late _IceGeneration _current = _IceGeneration(this);
+  final _pairEvents = StreamController<IceCandidatePair>.broadcast();
+  final _candidates = StreamController<IceCandidate?>.broadcast();
+  int _pairSequence = 0;
+  late _IceGeneration _current = _IceGeneration(
+    this,
+    localUfrag: configuration.localUfrag,
+    localPassword: configuration.localPassword,
+  );
+
+  /// A null candidate marks the end of a gathering round.
+  Stream<IceCandidate?> get candidates => _candidates.stream;
+  Stream<IceCandidatePair> get selectedPairs => _pairEvents.stream;
+  List<IceCandidate> get localCandidates => List.unmodifiable(_current._local);
+  List<IceCandidate> get remoteCandidates =>
+      List.unmodifiable(_current._remote);
+  int get bytesSent => _current._sent;
+  int get bytesReceived => _current._received;
+  Future<IceCandidatePair> renominate(IceCandidatePair pair) =>
+      _current._renominate(pair);
+  void sendToPair(IceCandidatePair pair, Uint8List bytes) =>
+      _current._sendToPair(pair, bytes);
+
+  /// Transfer ownership of a custom packet transport to this generation.
+  Future<void> addVirtualCandidate(
+    IceCandidate candidate,
+    IceTransport transport,
+  ) async {
+    if (state != IceConnectionState.initial) {
+      throw StateError('Already gathering');
+    }
+    await _current._gatherer.addVirtualCandidate(candidate, transport);
+  }
 
   String get ufrag => _current.ufrag;
   String get password => _current.password;
@@ -112,20 +167,64 @@ final class IceAgent {
   int get roleSwitches => _current._roleSwitches;
 
   Future<List<IceCandidate>> gather() => _current.gather();
+  IceConnection get connection => _current.connection;
+  ({String ufrag, String password})? get remoteCredentials =>
+      _current._credentials;
+
+  void setRemoteCredentials(String ufrag, String password) {
+    if (_current._stopped || _current._startedChecks) {
+      throw StateError('A new ICE generation is required');
+    }
+    if (!RegExp(r'^[A-Za-z0-9+/]{4,256}$').hasMatch(ufrag) ||
+        !RegExp(r'^[A-Za-z0-9+/]{22,256}$').hasMatch(password)) {
+      throw const FormatException('Invalid remote ICE credentials');
+    }
+    _current._credentials = (ufrag: ufrag, password: password);
+  }
+
+  void setRemoteIceLite(bool lite) {
+    if (_current._stopped || _current._startedChecks) {
+      throw StateError('ICE role already determined');
+    }
+    _current._remoteLite = lite;
+  }
+
+  Future<IceConnection> dial(String remoteUfrag, String remotePassword) =>
+      _connect(remoteUfrag, remotePassword, IceRole.controlling);
+  Future<IceConnection> accept(String remoteUfrag, String remotePassword) =>
+      _connect(remoteUfrag, remotePassword, IceRole.controlled);
+
+  Future<IceConnection> _connect(
+    String ufrag,
+    String password,
+    IceRole role,
+  ) async {
+    final generation = _current;
+    start(remoteUfrag: ufrag, remotePassword: password, role: role);
+    await generation._connected.future;
+    return generation.connection;
+  }
 
   /// Supply authenticated signaling data after gathering. Use controlling
   /// against a remote ICE-lite endpoint. More candidates can arrive later.
   void start({
-    required String remoteUfrag,
-    required String remotePassword,
-    required List<IceCandidate> candidates,
+    String? remoteUfrag,
+    String? remotePassword,
+    List<IceCandidate> candidates = const [],
     IceRole role = IceRole.controlled,
-  }) => _current.start(
-    remoteUfrag: remoteUfrag,
-    remotePassword: remotePassword,
-    candidates: candidates,
-    role: role,
-  );
+    bool? remoteLite,
+  }) {
+    if ((remoteUfrag == null) != (remotePassword == null)) {
+      throw const FormatException('Incomplete credentials');
+    }
+    _current.start(
+      remoteLite: remoteLite ?? _current._remoteLite,
+      remoteUfrag: remoteUfrag ?? remoteCredentials?.ufrag ?? '',
+      remotePassword: remotePassword ?? remoteCredentials?.password ?? '',
+      candidates: [..._current._early, ...candidates],
+      role: role,
+    );
+  }
 
   void addRemoteCandidate(IceCandidate candidate) =>
       _current.addRemoteCandidate(candidate);
@@ -134,12 +233,33 @@ final class IceAgent {
   /// Stop the old transport and gather with fresh local credentials.
   /// Exchange the new credentials, call [start] and await [connected] again.
   /// The previous pair is unavailable as soon as restart begins.
-  Future<List<IceCandidate>> restart() async {
+  /// New options apply only to this generation. Explicit credentials must
+  /// be fresh even if they come from a replacement configuration.
+  Future<List<IceCandidate>> restart({
+    WebRtcConfiguration? configuration,
+    String? localUfrag,
+    String? localPassword,
+  }) async {
     if (state == IceConnectionState.closed) {
       throw StateError('ICE agent closed');
     }
+    localUfrag ??= configuration?.localUfrag;
+    localPassword ??= configuration?.localPassword;
+    if ((localUfrag == null) != (localPassword == null) ||
+        (localUfrag != null &&
+            (!RegExp(r'^[A-Za-z0-9+/]{4,256}$').hasMatch(localUfrag) ||
+                !RegExp(r'^[A-Za-z0-9+/]{22,256}$').hasMatch(localPassword!) ||
+                localUfrag == ufrag ||
+                localPassword == password))) {
+      throw ArgumentError('Expected fresh ICE credentials');
+    }
     final old = _current;
-    _current = _IceGeneration(this);
+    _configuration = configuration ?? _configuration;
+    _current = _IceGeneration(
+      this,
+      localUfrag: localUfrag,
+      localPassword: localPassword,
+    );
     final cleanup = old.close(restarting: true);
     try {
       return await _current.gather();
@@ -148,9 +268,17 @@ final class IceAgent {
     }
   }
 
+  /// Complete after subscribers have drained the state and candidate streams.
+  Future<void> gracefulClose() async {
+    await close();
+    await Future.wait([_events.done, _pairEvents.done, _candidates.done]);
+  }
+
   Future<void> close() {
     final closing = _current.close();
     unawaited(_events.close());
+    unawaited(_pairEvents.close());
+    unawaited(_candidates.close());
     return closing;
   }
 }
@@ -158,18 +286,82 @@ final class IceAgent {
 // Keep transactions, timers, callbacks and credentials in their own
 // generation. A late response can never nominate a pair after a restart.
 final class _IceGeneration {
-  _IceGeneration(this._agent) {
+  _IceGeneration(this._agent, {String? localUfrag, String? localPassword})
+    : configuration = _agent.configuration {
+    ufrag = localUfrag ?? _token(12);
+    password = localPassword ?? _token(24);
     _connected.future.ignore();
   }
 
   final IceAgent _agent;
-  WebRtcConfiguration get configuration => _agent.configuration;
+  late final connection = IceConnection._(this);
+  ({String ufrag, String password})? _credentials;
+  bool _startedChecks = false;
+  final _early = <IceCandidate>[];
+  final WebRtcConfiguration configuration;
   final _random = Random.secure();
   final _clock = Stopwatch()..start();
   final _connected = Completer<IceCandidatePair>();
-  late final _gatherer = IceGatherer(configuration, _receive, _routeFailed);
-  late final String ufrag = _token(12);
-  late final String password = _token(24);
+  late final _gatherer = IceGatherer(
+    configuration,
+    _receive,
+    _routeFailed,
+    ufrag: ufrag,
+    onCandidate: _emitCandidate,
+  );
+  late final String ufrag, password;
+  final _local = <IceCandidate>[];
+  final _advertised = <(String, int, IceTcpType?)>{};
+  bool _refreshing = false;
+
+  void _emitCandidate(IceCandidate c) {
+    if (_stopped ||
+        _advertised.length >= 64 ||
+        !_advertised.add((c.address, c.port, c.tcpType))) {
+      return;
+    }
+    _agent._candidates.add(c);
+  }
+
+  Future<void> _refresh() async {
+    if (_stopped || _refreshing || _local.length >= 64) return;
+    _refreshing = true;
+    try {
+      final added = await _gatherer.gather(refresh: true);
+      if (_stopped || added.isEmpty) return;
+      for (final candidate in added) {
+        if (_local.length >= 64) break;
+        if (_local.any(
+          (c) =>
+              c.address == candidate.address &&
+              c.port == candidate.port &&
+              c.tcpType == candidate.tcpType,
+        )) {
+          continue;
+        }
+        _local.add(candidate);
+        _emitCandidate(candidate);
+      }
+      _agent._candidates.add(null);
+      for (final remote in _remote.where((c) => !c.isMdns)) {
+        _pairRemote(remote);
+      }
+    } on Exception catch (error) {
+      if (!_stopped) {
+        _gatherer.problems.add('ICE refresh failed (${error.runtimeType})');
+      }
+    } on StateError {
+      if (!_stopped) rethrow;
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  int _sent = 0, _received = 0, _nominationSequence = 0;
+  int? _lastRemoteNomination;
+  Timer? _renominationTimer, _monitor, _failed, _keepalive;
+  bool _renominating = false;
+  bool _remoteLite = false;
   late int _tieBreaker = _newTieBreaker();
   late String _remoteUfrag;
   late String _remotePassword;
@@ -217,6 +409,15 @@ final class _IceGeneration {
     try {
       final candidates = await _gatherer.gather();
       if (_stopped) throw StateError('ICE agent closed during gathering');
+      _local.addAll(candidates);
+      for (final c in candidates) {
+        _emitCandidate(c);
+      }
+      final interval = configuration.networkMonitorInterval;
+      if (interval != null) {
+        _monitor = Timer.periodic(interval, (_) => unawaited(_refresh()));
+      }
+      _agent._candidates.add(null);
       _transition(IceConnectionState.ready);
       return candidates;
     } catch (error) {
@@ -232,6 +433,7 @@ final class _IceGeneration {
     required String remotePassword,
     required List<IceCandidate> candidates,
     required IceRole role,
+    required bool remoteLite,
   }) {
     if (_state != IceConnectionState.ready) {
       throw StateError('ICE agent is not ready');
@@ -246,7 +448,18 @@ final class _IceGeneration {
     }
     _remoteUfrag = remoteUfrag;
     _remotePassword = remotePassword;
-    _role = role;
+    if (configuration.lite && remoteLite) {
+      throw StateError('Two lite agents cannot connect');
+    }
+    _remoteLite = remoteLite;
+    _credentials = (ufrag: remoteUfrag, password: remotePassword);
+    _startedChecks = true;
+    _early.clear();
+    _role = remoteLite
+        ? IceRole.controlling
+        : configuration.lite
+        ? IceRole.controlled
+        : role;
     _started = _clock.elapsed;
     _transition(IceConnectionState.checking);
     _deadline = Timer(
@@ -258,7 +471,8 @@ final class _IceGeneration {
     }
     // Contact the best remaining pair on each tick instead of sending a
     // burst to every combination of local and remote interfaces.
-    _pacer = Timer.periodic(const Duration(milliseconds: 50), (_) => _tick());
+    if (configuration.lite) return;
+    _pacer = Timer.periodic(configuration.checkInterval, (_) => _tick());
     scheduleMicrotask(_tick);
   }
 
@@ -273,12 +487,28 @@ final class _IceGeneration {
   }
 
   void addRemoteCandidate(IceCandidate remote) {
-    if (_state != IceConnectionState.checking) {
+    if (!_startedChecks && !_stopped) {
+      if (remote.component != 1) throw ArgumentError('Expected component 1');
+      if (_early.length >= 64) throw StateError('Too many remote candidates');
+      _early.add(remote);
+      return;
+    }
+    if (_stopped ||
+        (_state != IceConnectionState.checking && _selected == null)) {
       throw StateError('ICE checklist is not active');
     }
     _checkCandidate(remote, _remoteUfrag);
+    if (remote.isMdns
+        ? configuration.mdnsMode == IceMdnsMode.disabled
+        : configuration.remoteIpFilter?.call(InternetAddress(remote.address)) ==
+              false) {
+      return;
+    }
     if (_remote.any(
-      (c) => c.address == remote.address && c.port == remote.port,
+      (c) =>
+          c.address == remote.address &&
+          c.port == remote.port &&
+          c.tcpType == remote.tcpType,
     )) {
       return;
     }
@@ -299,10 +529,16 @@ final class _IceGeneration {
       !route.transport.address.isLoopback;
 
   Future<void> _resolve(IceCandidate candidate) async {
-    final resolver = _mdns ??= IceMdnsResolver();
+    final resolver = _mdns ??= IceMdnsResolver(
+      bindAddresses: _gatherer.routes
+          .where(_canQueryMdns)
+          .map((r) => r.transport.address)
+          .toSet(),
+    );
     final addresses = await resolver.resolve(candidate.address);
-    if (_state != IceConnectionState.checking) return;
+    if (_stopped) return;
     for (final address in addresses) {
+      if (configuration.remoteIpFilter?.call(address) == false) continue;
       // Never send a browser's locally resolved IP to a TURN server.
       _pairRemote(
         IceCandidate(
@@ -310,6 +546,7 @@ final class _IceGeneration {
           address: address.address,
           port: candidate.port,
           priority: candidate.priority,
+          tcpType: candidate.tcpType,
           type: IceCandidateType.host,
         ),
         fromMdns: true,
@@ -321,6 +558,10 @@ final class _IceGeneration {
     final address = InternetAddress(remote.address);
     for (final route in _gatherer.routes) {
       if (route.closed ||
+          route.base.isTcp != remote.isTcp ||
+          (remote.isTcp &&
+              (remote.tcpType != IceTcpType.passive ||
+                  route.base.tcpType != IceTcpType.active)) ||
           (fromMdns && !_canQueryMdns(route)) ||
           !route.accepts(address) ||
           (address == route.transport.address &&
@@ -338,7 +579,7 @@ final class _IceGeneration {
   }
 
   _Pair? _addPair(IceRoute route, IceCandidate remote) {
-    final pair = _Pair(route, remote);
+    final pair = _Pair(++_agent._pairSequence, route, remote);
     // Limit the checklist, retaining the highest priorities. Leave room
     // for a triggered check even with many remote addresses.
     if (_pairs.length >= 100) {
@@ -377,7 +618,9 @@ final class _IceGeneration {
         if (!message.isBindingRequest) {
           route.client.receive(message, address, port);
         } else if (_state == IceConnectionState.checking || _selected != null) {
-          _handleCheck(route, message, address, port);
+          if (configuration.remoteIpFilter?.call(address) != false) {
+            _handleCheck(route, message, address, port);
+          }
         }
       } on FormatException {
         // Unauthenticated malformed traffic cannot end an ICE session.
@@ -395,7 +638,16 @@ final class _IceGeneration {
       return;
     }
     try {
-      _agent.onDatagram(data);
+      selected.packetsReceived++;
+      selected.bytesReceived += data.length;
+      _received += data.length;
+      _markActive();
+      final callback = _agent.onDatagram;
+      if (callback == null) {
+        connection._push(data, selected);
+      } else {
+        callback(data);
+      }
     } catch (error) {
       _fail(error);
     }
@@ -406,7 +658,20 @@ final class _IceGeneration {
     if (pair == null || _stopped || !_hasConsent()) {
       throw StateError('No nominated ICE pair with consent');
     }
+    _write(pair, bytes);
+  }
+
+  void _write(_Pair pair, Uint8List bytes) {
+    if (StunMessage.isMessage(bytes)) {
+      throw ArgumentError('ICE reserves STUN for control traffic');
+    }
+    if (bytes.isEmpty || bytes.length > 65507) {
+      throw ArgumentError('Invalid ICE payload size');
+    }
     pair.route.transport.send(bytes, pair.address, pair.remote.port);
+    pair.bytesSent += bytes.length;
+    pair.packetsSent++;
+    _sent += bytes.length;
   }
 
   void _routeFailed(IceRoute route, Object error) {
@@ -438,11 +703,16 @@ final class _IceGeneration {
   }
 
   Future<void> _release(Object error) {
+    connection._stop(error);
     _deadline?.cancel();
     _pacer?.cancel();
     _expiry?.cancel();
     _idle?.cancel();
     _consentTimer?.cancel();
+    _renominationTimer?.cancel();
+    _monitor?.cancel();
+    _failed?.cancel();
+    _keepalive?.cancel();
     if (!_connected.isCompleted) _connected.completeError(error);
     return _closing ??= _closeTransports();
   }

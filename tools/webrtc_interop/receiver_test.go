@@ -17,7 +17,7 @@ func TestReceiverRejectsInvalidSignaling(t *testing.T) {
 	for _, input := range []string{"", "not json\n", "{\"type\":\"offer\",\"sdp\":\"x\"}\n"} {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		var output bytes.Buffer
-		_, err := runReceiver(ctx, strings.NewReader(input), &output, net.IPv4(127, 0, 0, 1))
+		_, err := runReceiver(ctx, strings.NewReader(input), &output, net.IPv4(127, 0, 0, 1), false)
 		cancel()
 		if err == nil {
 			t.Fatal("invalid signaling was accepted")
@@ -27,6 +27,40 @@ func TestReceiverRejectsInvalidSignaling(t *testing.T) {
 			offer.Type != webrtc.SDPTypeOffer || !strings.Contains(offer.SDP, "127.0.0.1") {
 			t.Fatalf("expected a single loopback offer, got %q", output.Bytes())
 		}
+	}
+}
+
+func TestReceiverPassiveTCP(t *testing.T) {
+	ip := net.IPv4(127, 0, 0, 1)
+	deadline, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(deadline)
+	defer cancel(nil)
+	makePeer := func(role string) *peer {
+		t.Helper()
+		mux, err := newTCPMux(ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { mux.Close() })
+		p, err := newPeer(ctx, cancel, role, ip, mux)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { p.pc.Close() })
+		return p
+	}
+	sender, receiver := makePeer("sender"), makePeer("receiver")
+	offer, _, err := connect(ctx, sender, receiver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(offer, "tcptype passive") || strings.Contains(offer, "tcptype active") ||
+		receiver.selected.Protocol != "tcp" || sender.selected.Protocol != "tcp" {
+		t.Fatal("expected a passive TCP offer and two selected TCP pairs")
+	}
+	if _, err := transfer(ctx, sender, receiver, new(sequence), 32769, chunkBytes, nil); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -55,7 +89,7 @@ func TestReceiverHonorsCancellationWhileWaitingForAnswer(t *testing.T) {
 	defer offer.Close()
 	result := make(chan error, 1)
 	go func() {
-		_, err := runReceiver(ctx, input, offer, net.IPv4(127, 0, 0, 1))
+		_, err := runReceiver(ctx, input, offer, net.IPv4(127, 0, 0, 1), false)
 		result <- err
 		offer.Close()
 	}()

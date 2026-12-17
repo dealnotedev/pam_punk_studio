@@ -1,0 +1,13 @@
+{
+  "candidates": [
+    "1020016950 1 udp 2130648831 192.0.2.1 49000 typ host",
+    "2168408278 1 tcp 1675566847 192.0.2.1 9 typ host tcptype active",
+    "2168408278 1 tcp 1671372543 192.0.2.1 49001 typ host tcptype passive",
+    "580341139 1 udp 2130651391 2001:db8::1 49000 typ host",
+    "2674146419 1 tcp 1675569407 2001:db8::1 9 typ host tcptype active",
+    "2674146419 1 tcp 1671375103 2001:db8::1 49001 typ host tcptype passive",
+    "3177549665 1 udp 1862215935 2001:db8:2::5 50123 typ prflx raddr 2001:db8::1 rport 49000"
+  ],
+  "request": "AAEAUCESpEJQaW9uSWNlQ2hlY2sABgAMYW5zd2VyOm9mZmVyACUAAIAqAAj+3LqYdlQyEAAkAARu/yj/wAEABAAAAAcACAAUbGg7b549qaxMBvabyNAxv96BMP2AKAAElHwTPQ==",
+  "success": "AQEAOCESpEJQaW9uSWNlQ2hlY2sAIAAUAALi2QETqfpQa29uSWNlQ2hlY24ACAAUj6q4i5A6H1cPAtUylXa4gvIO1Z2AKAAEm5R0JQ=="
+}

@@ -2,7 +2,7 @@
 
 The default mode runs two upstream [Pion v4.2.30](https://github.com/pion/webrtc/tree/v4.2.30) peers in one process over IPv4 UDP on 127.0.0.1. The [Dart interoperability test](../../packages/pam_punk_webrtc/test/live_pion_test.dart) runs Pion as the receiver and Dart as the sender. The offerer represents the phone and the answerer represents Studio. Both use a negotiated, reliable, ordered DataChannel named `transfer` on stream 0. The answerer is the DTLS server. The harness selects P-256, ECDHE-ECDSA with AES-128-GCM and extended master secret.
 
-The harness exchanges complete SDP descriptions and verifies both addresses of the selected UDP pair before file transfer. It also provides independent STUN and TURN helpers for testing the [Dart ICE agent](../../packages/pam_punk_webrtc/lib/ice.dart). All modes run on one machine without external signaling or public ICE services. These address restrictions apply to the harness. The Dart package can use remote peers and caller-supplied servers. The Go module is separate from the [production backend](../../backend/go.mod).
+The harness exchanges complete SDP descriptions and verifies the protocol and both addresses of the selected pair before file transfer. It also provides independent ICE, STUN and TURN helpers for testing the [Dart ICE agent](../../packages/pam_punk_webrtc/lib/ice.dart). All modes run on one machine without external signaling or public ICE services. These address restrictions apply to the harness. The Dart package can use remote peers and caller-supplied servers. The Go module is separate from the [production backend](../../backend/go.mod).
 
 ## Run
 
@@ -27,9 +27,10 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 | Default or `-size N` | Generate a repeating byte sequence starting at zero. Default 1 MiB. |
 | `-file path` | Read a local file as opaque bytes. The receiver hashes and discards the bytes. It never writes a copy. |
 | `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
-| `-receiver [-interface IPv4]` | Run just the Pion offerer. The Dart CLI starts it automatically with a 60-second deadline. |
-| `-stun [-interface IPv4]` | Start a UDP Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7). |
-| `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP and TLS listeners on 127.0.0.1. |
+| `-receiver [-interface IPv4] [-tcp]` | Run just the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. |
+| `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. |
+| `-stun [-interface IPv4]` | Start a Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7) over UDP and, on loopback, TCP, TLS and DTLS. |
+| `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP, TLS and DTLS listeners on 127.0.0.1. |
 
 `-interface` accepts a numeric IPv4 address assigned to this computer and defaults to 127.0.0.1. The receiver requires both candidates to use that address. The STUN responder binds there and accepts requests only from the same address. The TURN helper rejects `-interface`.
 
@@ -39,20 +40,38 @@ In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line t
 
 The receiver report includes an `ice` object with `role`, `protocol`, `localType`, `remoteType` and `loopback` from Pion’s perspective.
 
+## Standalone ICE
+
+The [ICE helper](ice.go) runs without SDP, DTLS or SCTP. Each mode describes Pion’s initial behavior. The [Dart tests](../../packages/pam_punk_webrtc/test/live_pion_ice_test.dart) exchange binary packets with Pion and check its selected route.
+
+| Mode | Pion behavior |
+| --- | --- |
+| `-ice tcp-passive` | Advertise one passive candidate through Pion’s TCP mux and accept an incoming connection. |
+| `-ice tcp-active` | Start with an empty candidate list. Pion creates its active candidate after receiving the remote passive address. |
+| `-ice udp-controlling` | Start as controlling. Use a controlled, ICE-lite or initially conflicting controlling peer. |
+| `-ice udp-controlled` | Start as controlled. A second controlled peer can exercise role conflict handling. |
+| `-ice udp-lite` | Respond to checks and nomination from a full controlling peer. |
+| `-ice udp-renominate` | Offer two UDP sockets on 127.0.0.1. Require the controlling peer to switch the nominated route between echoes. |
+
+The first stdout line is a JSON object with `ufrag`, `password`, `candidates`, `role` and `lite`. Reply on stdin with the same fields. Each candidate is the raw Pion string without an `a=candidate:` prefix. Credentials are ephemeral. After nomination, send one packet up to 1,500 bytes over ICE and verify the echo. In renomination mode, switch the pair and repeat with a second packet. Send `{"type":"done"}` on stdin after the last echo. Pion reports `network`, `localPorts`, `bytes` and, for TCP, `tcpType`.
+
 ## STUN and TURN helpers
 
 Each [helper](servers.go) requests ephemeral ports and writes one JSON line to stdout when ready. Keep stdin open for the duration of the test. Closing stdin or reaching `-timeout` stops the server without a transfer report.
 
-- `-stun` returns `{"port":49152}` with the assigned port. The responder checks the request fingerprint when present and returns the original transaction ID, XOR-MAPPED-ADDRESS and FINGERPRINT.
-- `-turn` returns `{"port":49152,"tcpPort":49153,"tlsPort":49154,"caPem":"…","username":"…","password":"…"}`. All three listeners share one fresh username and password. Pass the values directly to the client and keep them out of logs. Listeners, authenticated clients, relay sockets and peer permissions are restricted to 127.0.0.1.
+- `-stun` returns `{"port":49152,"tcpPort":49153,"tlsPort":49154,"caPem":"…","dtlsPort":49155,"dtlsSha256":"…"}` on loopback. Other interfaces return only the UDP `port`. The responder checks the request fingerprint when present and returns the original transaction ID, XOR-MAPPED-ADDRESS and FINGERPRINT. Stream clients send raw STUN messages using the length in the STUN header.
+- `-turn` returns `{"port":49152,"tcpPort":49153,"tlsPort":49154,"caPem":"…","dtlsPort":49155,"dtlsSha256":"…","username":"…","password":"…"}`. All four listeners share one fresh username and password. Pass the values directly to the client and keep them out of logs. Listeners, authenticated clients, relay sockets and peer permissions are restricted to 127.0.0.1.
 
 | Client connection | Port field | Example ICE server URL |
 | --- | --- | --- |
 | UDP | `port` | `turn:127.0.0.1:49152?transport=udp` |
 | TCP | `tcpPort` | `turn:127.0.0.1:49153?transport=tcp` |
 | TLS over TCP | `tlsPort` | `turns:127.0.0.1:49154?transport=tcp` |
+| DTLS over UDP | `dtlsPort` | `turns:127.0.0.1:49155?transport=udp` |
 
-For TLS, load the public CA certificate in `caPem` into a dedicated test client trust store and verify the server identity against 127.0.0.1. The helper creates a new CA and server certificate in memory for each process. Private keys stay in memory and the system trust store is untouched. [Go tests](servers_test.go) exercise authenticated UDP allocations, denied off-host permissions and bidirectional UDP traffic through each client connection.
+For TLS, load the public CA certificate in `caPem` into a dedicated test client trust store and verify the server identity against 127.0.0.1. The helper creates a new CA and server certificate in memory for each process. Private keys stay in memory and the system trust store is untouched.
+
+For [DTLS 1.2](dtls.go), compare the SHA-256 digest of the self-signed leaf certificate in DER format with the lowercase hexadecimal `dtlsSha256` value. The helper uses a separate P-256 key, requires extended master secret and selects `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`. Each decrypted datagram contains a complete STUN or TURN message. [Go tests](servers_test.go) exercise authenticated UDP allocations, denied off-host permissions and bidirectional UDP traffic through each client connection. They also verify that a one-byte TURN payload arrives in a single DTLS ChannelData datagram without stream padding.
 
 ## Run the Dart tests
 
@@ -63,7 +82,7 @@ go build -trimpath -o build/webrtc-interop.exe .
 $env:PION_INTEROP = (Resolve-Path build/webrtc-interop.exe).Path
 Set-Location ../../packages/pam_punk_webrtc
 dart pub get --enforce-lockfile
-dart test test/live_pion_test.dart test/live_ice_servers_test.dart
+dart test test/live_pion_test.dart test/live_pion_ice_test.dart test/live_ice_servers_test.dart
 dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --interface auto
 dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --relay
 ```
@@ -71,6 +90,12 @@ dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studi
 The first MP4 run selects the first private IPv4 address on this computer. Omit `--interface auto` to use loopback if there is no such interface. The second run starts a separate TURN helper and forces the Dart sender to use a relay. Neither run exercises NAT between two networks.
 
 ## Reproduce the fixtures
+
+The [ICE vector test](ice_vectors_test.go) generates [ice.json](../../packages/pam_punk_webrtc/test/fixtures/pion/ice.json) in memory using the pinned `pion/ice` and `pion/stun` modules. It compares the exact JSON bytes with the checked-in file. The [Dart test](../../packages/pam_punk_webrtc/test/pion_ice_vectors_test.dart) checks UDP and TCP candidates for both address families, computed priorities and foundations, a signed controlling nomination and the signed IPv6 XOR-MAPPED-ADDRESS reply. The base64 messages use a fixed public test credential and transaction ID. To write a separate copy for review, run the following from the Go module.
+
+```powershell
+go test -count=1 -run '^TestPionICEVectors$' -args -ice-vectors-out ice-review.json
+```
 
 Run `go run . -fixtures build/fixtures` and compare the output with [the checked-in references](../../packages/pam_punk_webrtc/test/fixtures/pion/). Review differences before changing them. A normal test run generates the same files in a temporary directory and compares their bytes.
 

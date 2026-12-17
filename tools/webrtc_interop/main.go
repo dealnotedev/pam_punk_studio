@@ -18,19 +18,26 @@ func main() {
 	path := flag.String("file", "", "stream a local file instead of a synthetic payload")
 	output := flag.String("fixtures", "", "write sanitized SDP and a fixed synthetic transfer to a directory")
 	receiver := flag.Bool("receiver", false, "receive from an external sender using JSON lines for signaling")
-	stunServer := flag.Bool("stun", false, "serve Pion STUN Binding on an ephemeral UDP port until stdin closes or the deadline expires")
-	turnServer := flag.Bool("turn", false, "serve authenticated Pion TURN over UDP, TCP and TLS on loopback until stdin closes or the deadline expires")
+	iceMode := flag.String("ice", "", "standalone ICE echo: tcp-passive, tcp-active, udp-controlling, udp-controlled, udp-lite or udp-renominate")
+	tcp := flag.Bool("tcp", false, "use passive ICE-TCP for -receiver")
+	stunServer := flag.Bool("stun", false, "serve Pion STUN Binding over UDP and, on loopback, TCP, TLS and DTLS")
+	turnServer := flag.Bool("turn", false, "serve authenticated Pion TURN over UDP, TCP, TLS and DTLS on loopback until stdin closes or the deadline expires")
 	address := flag.String("interface", "127.0.0.1", "local IPv4 for both endpoints in -receiver or -stun mode")
 	timeout := flag.Duration("timeout", 30*time.Second, "deadline for negotiation and transfer")
 	flag.Parse()
 	var modes int
 	flag.Visit(func(f *flag.Flag) {
-		if (f.Name == "file" || f.Name == "fixtures") && f.Value.String() == "" {
-			fmt.Fprintf(os.Stderr, "-%s requires a nonempty path.\n", f.Name)
+		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice") && f.Value.String() == "" {
+			fmt.Fprintf(os.Stderr, "-%s requires a nonempty value.\n", f.Name)
 			os.Exit(2)
 		}
 		switch f.Name {
 		case "timeout":
+		case "tcp":
+			if !*receiver {
+				fmt.Fprintln(os.Stderr, "-tcp requires -receiver.")
+				os.Exit(2)
+			}
 		case "interface":
 			if !*receiver && !*stunServer {
 				fmt.Fprintln(os.Stderr, "-interface requires -receiver or -stun.")
@@ -45,7 +52,7 @@ func main() {
 		}
 	})
 	if modes > 1 || flag.NArg() != 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -stun or -turn and a positive timeout.")
+		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -stun or -turn and a positive timeout.")
 		os.Exit(2)
 	}
 	ip, err := localIPv4(*address)
@@ -56,17 +63,19 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	var report result
 	switch {
+	case *iceMode != "":
+		err = runICE(ctx, os.Stdin, os.Stdout, *iceMode)
 	case *stunServer:
 		err = runSTUN(ctx, os.Stdin, os.Stdout, ip)
 	case *turnServer:
 		err = runTURN(ctx, os.Stdin, os.Stdout)
 	case *receiver:
-		report, err = runReceiver(ctx, os.Stdin, os.Stdout, ip)
+		report, err = runReceiver(ctx, os.Stdin, os.Stdout, ip, *tcp)
 	default:
 		report, err = run(ctx, *size, *path, *output)
 	}
 	cancel()
-	if err == nil && !*stunServer && !*turnServer {
+	if err == nil && !*stunServer && !*turnServer && *iceMode == "" {
 		err = json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if err != nil {
@@ -114,12 +123,12 @@ func run(parent context.Context, size int, path, output string) (result, error) 
 
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
-	sender, err := newPeer(ctx, cancel, "sender", net.IPv4(127, 0, 0, 1))
+	sender, err := newPeer(ctx, cancel, "sender", net.IPv4(127, 0, 0, 1), nil)
 	if err != nil {
 		return result{}, err
 	}
 	defer sender.pc.Close()
-	receiver, err := newPeer(ctx, cancel, "receiver", net.IPv4(127, 0, 0, 1))
+	receiver, err := newPeer(ctx, cancel, "receiver", net.IPv4(127, 0, 0, 1), nil)
 	if err != nil {
 		return result{}, err
 	}

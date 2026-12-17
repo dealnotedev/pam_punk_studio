@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -12,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/dtls/v3"
+	"github.com/pion/dtls/v3/pkg/crypto/elliptic"
+	dtlsnet "github.com/pion/dtls/v3/pkg/net"
 	"github.com/pion/stun/v4"
 	"github.com/pion/turn/v5"
 )
@@ -45,12 +49,12 @@ func TestPeersOnOnePrivateInterface(t *testing.T) {
 		defer stop()
 		ctx, cancel := context.WithCancelCause(deadline)
 		defer cancel(nil)
-		sender, err := newPeer(ctx, cancel, "sender", ip)
+		sender, err := newPeer(ctx, cancel, "sender", ip, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer sender.pc.Close()
-		receiver, err := newPeer(ctx, cancel, "receiver", ip)
+		receiver, err := newPeer(ctx, cancel, "receiver", ip, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +172,7 @@ func checkHelperTransports(t *testing.T, info serverInfo, check func(*testing.T,
 	for _, tc := range []struct {
 		network string
 		port    int
-	}{{"UDP", info.Port}, {"TCP", info.TCPPort}, {"TLS", info.TLSPort}} {
+	}{{"UDP", info.Port}, {"TCP", info.TCPPort}, {"TLS", info.TLSPort}, {"DTLS", info.DTLSPort}} {
 		t.Run(tc.network, func(t *testing.T) {
 			addr := fmt.Sprintf("127.0.0.1:%d", tc.port)
 			dialer := &net.Dialer{Timeout: 3 * time.Second}
@@ -195,11 +199,55 @@ func checkHelperTransports(t *testing.T, info serverInfo, check func(*testing.T,
 					t.Fatal(err)
 				}
 				conn = turn.NewSTUNConn(stream)
+			case "DTLS":
+				conn = dialDTLS(t, info)
 			}
 			defer conn.Close()
 			check(t, info, addr, conn)
 		})
 	}
+}
+
+func dialDTLS(t *testing.T, info serverInfo) net.PacketConn {
+	t.Helper()
+	ip := net.IPv4(127, 0, 0, 1)
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { socket.Close() })
+	verify := func(raw [][]byte, _ [][]*x509.Certificate) error {
+		if len(raw) != 1 || fmt.Sprintf("%x", sha256.Sum256(raw[0])) != info.DTLSSHA256 {
+			return fmt.Errorf("unexpected DTLS certificate pin")
+		}
+		cert, err := x509.ParseCertificate(raw[0])
+		if err != nil {
+			return err
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(cert)
+		_, err = cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: ip.String()})
+		return err
+	}
+	client, err := dtls.ClientWithOptions(socket, &net.UDPAddr{IP: ip, Port: info.DTLSPort},
+		dtls.WithCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256),
+		dtls.WithEllipticCurves(elliptic.P256),
+		dtls.WithExtendedMasterSecret(dtls.RequireExtendedMasterSecret),
+		// The ephemeral self-signed certificate is authenticated by the
+		// helper's out-of-band pin and verified in an isolated trust pool.
+		dtls.WithInsecureSkipVerify(true),
+		dtls.WithVerifyPeerCertificate(verify),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := client.HandshakeContext(ctx); err != nil {
+		client.Close()
+		t.Fatal(err)
+	}
+	return dtlsnet.PacketConnFromConn(client)
 }
 
 func checkTURNRelay(t *testing.T, info serverInfo, addr string, conn net.PacketConn) {
@@ -238,6 +286,44 @@ func checkTURNRelay(t *testing.T, info serverInfo, addr string, conn net.PacketC
 	}
 	checkPacket(t, relay, peer, "outbound TURN payload")
 	checkPacket(t, peer, relay, "inbound TURN payload")
+	if conn.LocalAddr().Network() == "udp" && addr == fmt.Sprintf("127.0.0.1:%d", info.DTLSPort) {
+		checkUnpaddedDTLS(t, conn, relay, peer, info.DTLSPort)
+	}
+}
+
+func checkUnpaddedDTLS(t *testing.T, conn, relay, peer net.PacketConn, port int) {
+	t.Helper()
+	// Pion starts ChannelBind asynchronously on the first write. Its client
+	// pads ChannelData by default. Send a raw five-byte datagram to prove
+	// this listener does not wait for another frame or stream padding.
+	channels := relay.(interface {
+		FindChannelNumberByAddr(net.Addr) (uint16, bool)
+		IsChannelActive(uint16) bool
+	})
+	channel, ok := channels.FindChannelNumberByAddr(peer.LocalAddr())
+	if !ok {
+		t.Fatal("missing TURN channel")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !channels.IsChannelActive(channel) {
+		if time.Now().After(deadline) {
+			t.Fatal("DTLS ChannelBind did not complete")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	server := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
+	data := []byte{byte(channel >> 8), byte(channel), 0, 1, 0xa5}
+	if _, err := conn.WriteTo(data, server); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var buf [16]byte
+	n, from, err := peer.ReadFrom(buf[:])
+	if err != nil || n != 1 || buf[0] != 0xa5 || from.String() != relay.LocalAddr().String() {
+		t.Fatalf("unexpected unpadded DTLS relay result: %d bytes, %v", n, err)
+	}
 }
 
 func checkPacket(t *testing.T, src, dst net.PacketConn, payload string) {

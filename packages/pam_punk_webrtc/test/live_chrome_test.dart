@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:pam_punk_webrtc/ice.dart';
 import 'package:test/test.dart';
 
 import '../tool/chrome_interop.dart' show runChrome;
@@ -17,6 +18,27 @@ void main() {
     return;
   }
   final receiver = File('tool/chrome/receiver.js');
+  test('Direct ICE TCP delivers the Studio MP4 to Chrome', () async {
+    final file = File('../../docs/images/studio-demo.mp4');
+    final config = WebRtcConfiguration(
+      bindAddresses: [InternetAddress.loopbackIPv4],
+      networkTypes: {IceNetworkType.tcp4},
+      tcpType: IceTcpType.passive,
+    );
+    final report = await runChrome(
+      chrome: chrome,
+      file: file,
+      receiver: receiver,
+      configuration: config,
+    );
+    expect((report['pair'] as Map)['protocol'], 'tcp');
+    expect(report['width'], 720);
+    expect(
+      report['sha256'],
+      (await sha256.bind(file.openRead()).single).toString(),
+    );
+  }, timeout: const Timeout(Duration(seconds: 75)));
+
   final pion = Platform.environment['PION_INTEROP'];
   if (pion != null) {
     for (final transport in ['udp', 'tcp']) {

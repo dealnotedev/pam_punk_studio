@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:pam_punk_webrtc/ice.dart';
 import 'package:test/test.dart';
 
 import '../tool/harness_ice.dart' show withPionTurn;
@@ -18,7 +19,29 @@ void main() {
     return;
   }
 
-  for (final transport in ['udp', 'tcp', 'tls']) {
+  test('Direct ICE TCP delivers the Studio MP4 to Pion', () async {
+    final file = File('../../docs/images/studio-demo.mp4');
+    final config = WebRtcConfiguration(
+      bindAddresses: [InternetAddress.loopbackIPv4],
+      networkTypes: {IceNetworkType.tcp4},
+      tcpType: IceTcpType.active,
+    );
+    late Map<String, Object> selected;
+    final report = await runInterop(
+      pion: pion,
+      file: file,
+      size: await file.length(),
+      configuration: config,
+      onSelected: (p) => selected = p,
+    );
+    expect(selected['protocol'], 'tcp');
+    expect(
+      report.sha256,
+      (await sha256.bind(file.openRead()).single).toString(),
+    );
+  }, timeout: const Timeout(Duration(seconds: 75)));
+
+  for (final transport in ['udp', 'tcp', 'tls', 'dtls']) {
     test(
       'Dart sends the Studio MP4 to Pion through TURN over $transport',
       () async {

@@ -132,16 +132,16 @@ async function selectedPair(pc) {
   // With a masked local address Chrome can learn its peer-reflexive candidate
   // from the mapped address in Dart's authenticated STUN response.
   if (pair?.state !== "succeeded" || transport.dtlsState !== "connected" ||
-      local?.protocol !== "udp" ||
+      !["udp", "tcp"].includes(local?.protocol) ||
       !(relay ? ["relay"] : ["host", "prflx"]).includes(local.candidateType) ||
       remote?.candidateType !== (relay ? "relay" : "host") ||
       !pc.remoteDescription.sdp.split(/\r?\n/).some(line => {
         const fields = line.split(" ");
-        return line.startsWith("a=candidate:") && fields[4] === remote.address &&
+        return line.startsWith("a=candidate:") && fields[2].toLowerCase() === local.protocol && fields[4] === remote.address &&
             Number(fields[5]) === remote.port && fields[7] === remote.candidateType;
       }) ||
       !(pair.bytesReceived > 0) || !(pair.bytesSent > 0)) {
-    throw new Error("Expected a connected UDP pair to the signaled Dart endpoint");
+    throw new Error("Expected a connected ICE pair to the signaled Dart endpoint");
   }
   return {
     protocol: local.protocol, state: pair.state, dtlsState: transport.dtlsState,

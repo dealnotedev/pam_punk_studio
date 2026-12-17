@@ -35,30 +35,56 @@ extension _ConnectivityChecks on _IceGeneration {
     }
     // Pion prefers a direct path and gives higher-priority candidates time
     // to succeed before nominating a relay.
-    int minWait(IceCandidateType type) => switch (type) {
-      IceCandidateType.host => 0,
-      IceCandidateType.srflx => 500,
-      IceCandidateType.prflx => 1000,
-      IceCandidateType.relay => 2000,
-    };
+    int minWait(IceCandidateType type) =>
+        configuration.acceptanceMinWait[type]?.inMilliseconds ??
+        switch (type) {
+          IceCandidateType.host => 0,
+          IceCandidateType.srflx => 500,
+          IceCandidateType.prflx => 1000,
+          IceCandidateType.relay => 2000,
+        };
     final delay = max(minWait(pair.local.type), minWait(pair.remote.type));
     return (_clock.elapsed - _started).inMilliseconds >= delay;
   }
 
-  StunMessage _request(_Pair pair, {bool nominate = false}) =>
-      StunMessage.bindingRequest(
-        username: '$_remoteUfrag:$ufrag',
-        password: _remotePassword,
-        priority: pair.route.base.peerReflexivePriority,
-        iceControlling: _role == IceRole.controlling ? _tieBreaker : null,
-        iceControlled: _role == IceRole.controlled ? _tieBreaker : null,
-        useCandidate: nominate,
-      );
+  StunAttribute _padding(int unpadded) => StunAttribute(
+    StunAttr.padding,
+    Uint8List(max(0, configuration.paddedCheckSize - unpadded - 4)),
+  );
 
-  Future<void> _check(_Pair pair, {bool nominate = false}) async {
-    final request = _request(pair, nominate: nominate);
+  StunMessage _request(
+    _Pair pair, {
+    bool nominate = false,
+    int? serial,
+    bool padded = false,
+  }) {
+    StunMessage build(List<StunAttribute> extra) => StunMessage.bindingRequest(
+      username: '$_remoteUfrag:$ufrag',
+      password: _remotePassword,
+      priority: pair.route.base.peerReflexivePriority,
+      iceControlling: _role == IceRole.controlling ? _tieBreaker : null,
+      iceControlled: _role == IceRole.controlled ? _tieBreaker : null,
+      useCandidate: nominate,
+      attributes: extra,
+    );
+    final attributes = [
+      if (serial != null)
+        StunAttribute.uint32(configuration.nominationAttribute, serial),
+    ];
+    if (padded) attributes.add(_padding(build(attributes).bytes.length));
+    return build(attributes);
+  }
+
+  Future<void> _check(_Pair pair, {bool nominate = false, int? serial}) async {
+    if (_stopped || configuration.lite || pair.route.closed) return;
+    final request = _request(
+      pair,
+      nominate: nominate,
+      serial: serial,
+      padded: pair.padded && pair.validated == null && !nominate,
+    );
     final id = pair.transaction = request.transactionId;
-    final sentAt = _clock.elapsed;
+    final sentAt = pair.lastProbe = _clock.elapsed;
     pair.requests++;
     pair.state = IcePairState.inProgress;
     try {
@@ -68,6 +94,7 @@ extension _ConnectivityChecks on _IceGeneration {
         pair.remote.port,
         password: _remotePassword,
         requireFingerprint: true,
+        attempts: pair.local.isTcp ? 1 : configuration.maxBindingRequests,
         initialRto: Duration(
           milliseconds: max(
             500,
@@ -76,13 +103,17 @@ extension _ConnectivityChecks on _IceGeneration {
         ),
         timeout: configuration.connectionTimeout,
       );
-      if (_state != IceConnectionState.checking || pair.transaction != id) {
+      if (_stopped || pair.transaction != id) {
         return;
       }
       pair.transaction = null;
       if (_nominating == pair) _nominating = null;
       if (reply.errorCode == 487) {
         // A late 487 for a superseded role is ignored via transaction ID.
+        if (_selected != null || _remoteLite) {
+          pair.state = IcePairState.failed;
+          return;
+        }
         _switchRole();
         pair.triggered = true;
         return;
@@ -97,7 +128,17 @@ extension _ConnectivityChecks on _IceGeneration {
       }
       pair.responses++;
       pair.rtt = _clock.elapsed - sentAt;
+      pair.totalRtt += pair.rtt!;
       pair.local = pair.route.validLocal(mapped.address, mapped.port);
+      if (configuration.paddedCheckSize > 0 &&
+          !pair.padded &&
+          !nominate &&
+          pair.validated == null) {
+        pair.padded = true;
+        await _check(pair);
+        return;
+      }
+      pair.validated = _clock.elapsed;
       pair.state = IcePairState.succeeded;
       _sortPairs();
       if (nominate || (_role == IceRole.controlled && pair.remoteNominated)) {
@@ -130,12 +171,47 @@ extension _ConnectivityChecks on _IceGeneration {
       return;
     }
     final selected = _selected;
-    if (selected != null) {
-      if (selected.route == route &&
-          selected.address == address &&
-          selected.remote.port == port &&
-          _hasConsent()) {
-        respond(request.success(address, port, password: password));
+    if (selected != null && !_hasConsent()) return;
+    StunMessage success() {
+      final reply = request.success(address, port, password: password);
+      if (configuration.paddedCheckSize == 0 ||
+          request.get(StunAttr.padding) == null) {
+        return reply;
+      }
+      return request.success(
+        address,
+        port,
+        password: password,
+        attributes: [_padding(reply.bytes.length)],
+      );
+    }
+
+    if (selected != null &&
+        selected.route == route &&
+        selected.address == address &&
+        selected.remote.port == port) {
+      selected.requestsReceived++;
+      if (configuration.bindingRequestHandler?.call(
+            request,
+            selected.local,
+            selected.remote,
+          ) ==
+          false) {
+        return;
+      }
+      respond(success());
+      selected.responsesSent++;
+      if (configuration.lite) {
+        _renewConsent();
+      } else {
+        _markActive();
+      }
+      final serial = _serial(request);
+      if (serial != null &&
+          _role == IceRole.controlled &&
+          request.iceControlling != null &&
+          serial > (_lastRemoteNomination ?? -1)) {
+        _lastRemoteNomination = serial;
       }
       return;
     }
@@ -156,7 +232,10 @@ extension _ConnectivityChecks on _IceGeneration {
       const high = 1 << 63;
       final localWins =
           (_tieBreaker ^ high) >= ((controlling ?? controlled!) ^ high);
-      if (localControls == localWins) {
+      if (configuration.lite ||
+          _remoteLite ||
+          _selected != null ||
+          localControls == localWins) {
         respond(request.error(487, password: password));
         return;
       }
@@ -172,26 +251,78 @@ extension _ConnectivityChecks on _IceGeneration {
     if (pair == null) {
       // An authenticated request can reveal the actual address behind a
       // .local name or an unadvertised mapping. Use its observed source.
+      final tcp = switch (route.base.tcpType) {
+        IceTcpType.active => IceTcpType.passive,
+        IceTcpType.passive => IceTcpType.active,
+        _ => null,
+      };
       final candidate = IceCandidate(
+        tcpType: tcp,
         type: IceCandidateType.prflx,
         address: address.address,
         port: port,
         foundation: IceCandidate.foundationFor(
           IceCandidateType.prflx,
           address.address,
+          tcpType: tcp,
         ),
         priority: priority,
       );
       pair = _addPair(route, candidate);
       if (pair == null) return;
+      if (_remote.length < 64 &&
+          !_remote.any(
+            (c) =>
+                c.address == candidate.address &&
+                c.port == port &&
+                c.isTcp == candidate.isTcp,
+          )) {
+        _remote.add(candidate);
+      }
     }
-    respond(request.success(address, port, password: password));
-    if (request.useCandidate && _role == IceRole.controlled) {
+    pair.requestsReceived++;
+    if (configuration.bindingRequestHandler?.call(
+          request,
+          pair.local,
+          pair.remote,
+        ) ==
+        false) {
+      return;
+    }
+    respond(success());
+    pair.responsesSent++;
+    final serial = _serial(request);
+    if ((request.useCandidate || serial != null) &&
+        _role == IceRole.controlled) {
+      if (serial != null) {
+        if (serial <= (_lastRemoteNomination ?? -1)) return;
+        _lastRemoteNomination = serial;
+      } else if (selected != null &&
+          (configuration.checkNominationPriority ||
+              _lastRemoteNomination != null) &&
+          selected.priority(_role) > pair.priority(_role)) {
+        return;
+      }
+      for (final previous in _pairs) {
+        previous.remoteNominated = false;
+      }
       pair.remoteNominated = true;
-      if (pair.state == IcePairState.succeeded) {
+      if (configuration.lite) {
+        pair.state = IcePairState.succeeded;
+        pair.validated = _clock.elapsed;
+      }
+      if (pair.state == IcePairState.succeeded && _fresh(pair)) {
         _select(pair);
         return;
       }
+    }
+    if (configuration.lite) return;
+    if (selected != null) {
+      if (pair.transaction == null && !_fresh(pair)) {
+        pair.triggered = true;
+        unawaited(_check(pair));
+      }
+      return;
     }
     // Cancel an ordinary transaction once if the peer is ready before a
     // retransmit. Duplicates must not keep restarting a triggered check.
@@ -220,20 +351,43 @@ extension _ConnectivityChecks on _IceGeneration {
   }
 
   void _select(_Pair pair) {
-    if (_state != IceConnectionState.checking) return;
+    if (_stopped || pair == _selected) return;
+    final transport = pair.route.transport;
+    if (transport is MuxRoute &&
+        !transport.select(pair.address, pair.remote.port)) {
+      pair.state = IcePairState.failed;
+      return;
+    }
+    _selected?.nominated = false;
     _selected = pair;
-    unawaited(_mdns?.close());
+    pair.nominated = true;
     _pacer?.cancel();
     _deadline?.cancel();
+    _consentTimer?.cancel();
+    _keepalive?.cancel();
     for (final other in _pairs) {
       if (other.transaction != null) {
         other.cancel();
-        other.state = IcePairState.failed;
+        other.state = IcePairState.waiting;
       }
     }
     _renewConsent();
-    _scheduleConsent();
-    _connected.complete(selectedPair!);
+    if (!configuration.lite) {
+      _scheduleConsent();
+      if (configuration.keepaliveInterval > Duration.zero) {
+        _keepalive = Timer.periodic(configuration.keepaliveInterval, (_) {
+          if (_hasConsent() &&
+              _clock.elapsed - _lastConsent >=
+                  configuration.keepaliveInterval) {
+            unawaited(_probe(pair, keepalive: true));
+          }
+        });
+      }
+    }
+    _scheduleRenomination();
+    final snapshot = selectedPair!;
+    _agent._pairEvents.add(snapshot);
+    if (!_connected.isCompleted) _connected.complete(snapshot);
   }
 
   static const _lifetime = Duration(seconds: 30);
@@ -250,12 +404,26 @@ extension _ConnectivityChecks on _IceGeneration {
   void _renewConsent() {
     _lastConsent = _clock.elapsed;
     _expiry?.cancel();
-    _idle?.cancel();
     _expiry = Timer(_lifetime, _expire);
-    _idle = Timer(
-      const Duration(seconds: 12),
-      () => _transition(IceConnectionState.disconnected),
-    );
+    _markActive();
+  }
+
+  // Receive-idle state and the absolute consent lifetime are independent.
+  void _markActive() {
+    _idle?.cancel();
+    _failed?.cancel();
+    final disconnect = configuration.disconnectedTimeout;
+    if (disconnect > Duration.zero) {
+      _idle = Timer(disconnect, () {
+        if (!_stopped) _transition(IceConnectionState.disconnected);
+      });
+    }
+    if (configuration.failedTimeout > Duration.zero) {
+      _failed = Timer(
+        disconnect + configuration.failedTimeout,
+        () => _fail(TimeoutException('ICE receive timeout')),
+      );
+    }
     _transition(IceConnectionState.connected);
   }
 
@@ -272,7 +440,7 @@ extension _ConnectivityChecks on _IceGeneration {
     );
   }
 
-  Future<void> _probe(_Pair pair) async {
+  Future<void> _probe(_Pair pair, {bool keepalive = false}) async {
     final started = _clock.elapsed;
     pair.requests++;
     try {
@@ -286,14 +454,16 @@ extension _ConnectivityChecks on _IceGeneration {
         initialRto: const Duration(seconds: 2),
         timeout: _lifetime,
       );
-      if (!_hasConsent()) return;
+      if (pair != _selected || !_hasConsent()) return;
       if (response.errorCode == 403) {
         _fail(StateError('ICE consent revoked'));
       } else if (response.isBindingSuccess &&
           response.xorMappedAddress != null) {
         pair.responses++;
         pair.rtt = _clock.elapsed - started;
-        _consentResponses++;
+        pair.totalRtt += pair.rtt!;
+        pair.validated = _clock.elapsed;
+        if (!keepalive) _consentResponses++;
         _renewConsent();
       }
     } on TimeoutException {

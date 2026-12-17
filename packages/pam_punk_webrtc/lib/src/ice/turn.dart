@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../stun/client.dart';
+import '../stun/connection.dart';
 import '../stun/message.dart';
 import '../stun/uri.dart';
 import 'configuration.dart';
@@ -15,7 +16,7 @@ import 'transport.dart';
 import 'turn_stream.dart';
 
 /// A UDP relay allocation with long-term authentication. Only the link
-/// between this client and its TURN server can use TCP or TLS.
+/// between this client and its TURN server can use TCP, TLS or DTLS.
 final class TurnTransport implements IceTransport {
   TurnTransport._(
     this._socket,
@@ -36,6 +37,8 @@ final class TurnTransport implements IceTransport {
   Uint8List _key = Uint8List(0);
   bool _allocated = false;
   StunAddress? _relay;
+  StunAddress? _mapped;
+  StunAddress? get mapped => _mapped;
   PacketHandler? _onPacket;
   void Function(Object)? _onError;
   Timer? _refresh;
@@ -59,13 +62,12 @@ final class TurnTransport implements IceTransport {
     required Duration timeout,
     StunUri? url,
     SecurityContext? context,
+    StunDtlsDialer? dtlsDialer,
+    IceProxyDialer? proxyDialer,
     Future<void>? cancelled,
   }) async {
     if (!isIceAddress(server) ||
-        (url != null &&
-            (url.port != serverPort ||
-                (url.scheme != 'turn' &&
-                    !(url.scheme == 'turns' && url.transport == 'tcp')))) ||
+        (url != null && (url.port != serverPort || !url.isTurn)) ||
         serverPort < 1 ||
         serverPort > 65535 ||
         username.isEmpty ||
@@ -74,18 +76,36 @@ final class TurnTransport implements IceTransport {
       throw const FormatException('Invalid TURN server configuration');
     }
     final clock = Stopwatch()..start();
-    final IceTransport socket = url != null && url.transport == 'tcp'
-        ? await TurnStreamTransport.connect(
-            bindAddress: bindAddress,
-            server: server,
-            serverPort: serverPort,
-            timeout: timeout,
-            tls: url.scheme == 'turns',
-            host: url.host,
-            context: context,
-            cancelled: cancelled,
-          )
-        : await UdpTransport.bind(bindAddress);
+    final IceTransport socket;
+    if (url != null && url.transport == 'tcp') {
+      socket = await TurnStreamTransport.connect(
+        bindAddress: bindAddress,
+        server: server,
+        serverPort: serverPort,
+        timeout: timeout,
+        tls: url.scheme == 'turns',
+        host: url.host,
+        context: context,
+        proxyDialer: proxyDialer,
+        cancelled: cancelled,
+      );
+    } else if (url != null && url.isSecure) {
+      if (dtlsDialer == null) {
+        throw UnsupportedError('Secure UDP TURN requires DTLS');
+      }
+      socket = _DtlsLink(
+        await StunDtlsRequest.connect(
+          dial: dtlsDialer,
+          uri: url,
+          bindAddress: bindAddress,
+          serverAddress: server,
+          timeout: timeout,
+          cancelled: cancelled,
+        ),
+      );
+    } else {
+      socket = await UdpTransport.bind(bindAddress);
+    }
     final turn = TurnTransport._(socket, server, serverPort, username, timeout);
     try {
       final remaining = timeout - clock.elapsed;
@@ -163,6 +183,7 @@ final class TurnTransport implements IceTransport {
       throw const FormatException('Invalid TURN relayed address');
     }
     _relay = relay;
+    _mapped = response.xorMappedAddress;
     _scheduleRefresh(response);
   }
 
@@ -436,6 +457,54 @@ final class TurnTransport implements IceTransport {
     }
     _key.fillRange(0, _key.length, 0);
     await _socket.close();
+  }
+}
+
+/// Preserve datagram boundaries for STUN and TURN ChannelData alike.
+final class _DtlsLink implements IceTransport {
+  _DtlsLink(this._transport) : _remote = _transport.remote;
+  final StunDtlsTransport _transport;
+  final StunAddress _remote;
+  StreamSubscription<Uint8List>? _subscription;
+  bool _closed = false;
+
+  @override
+  InternetAddress get address => _transport.local.address;
+  @override
+  int get port => _transport.local.port;
+
+  @override
+  void listen(PacketHandler onPacket, void Function(Object) onError) {
+    _subscription = _transport.packets.listen(
+      (bytes) {
+        if (!_closed) onPacket(bytes, _remote.address, _remote.port);
+      },
+      onError: (Object error) {
+        if (!_closed) onError(error);
+      },
+      onDone: () {
+        if (!_closed) onError(const SocketException.closed());
+      },
+    );
+  }
+
+  @override
+  void send(Uint8List bytes, InternetAddress address, int port) {
+    if (_closed || address != _remote.address || port != _remote.port) {
+      throw const SocketException('Unavailable TURN DTLS endpoint');
+    }
+    _transport.send(bytes);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    try {
+      await _subscription?.cancel();
+    } finally {
+      await _transport.close();
+    }
   }
 }
 

@@ -5,6 +5,7 @@ import 'data_channel/message.dart';
 import 'dtls/identity.dart';
 import 'dtls/server.dart';
 import 'ice/agent.dart';
+import 'ice/candidate.dart';
 import 'ice/configuration.dart';
 import 'ice/loopback_ice.dart';
 import 'ice/peer_ice.dart';
@@ -30,6 +31,9 @@ final class WebRtcPeer extends _BasePeer {
   Stream<IceConnectionState> get iceConnectionStates => _ice.agent.states;
   IceCandidatePair? get selectedPair => _ice.agent.selectedPair;
   IceRole get iceRole => _ice.agent.role;
+  Stream<IceCandidatePair> get selectedPairs => _ice.agent.selectedPairs;
+  void addRemoteCandidate(IceCandidate candidate) =>
+      _ice.agent.addRemoteCandidate(candidate);
   List<String> get gatheringErrors => _ice.agent.gatheringErrors;
   @override
   Duration get _timeout => configuration.connectionTimeout;

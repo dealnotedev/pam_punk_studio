@@ -159,12 +159,12 @@ final class StunMessage {
     fingerprint: fingerprint,
     attributes: [
       if (username != null) StunAttribute.text(StunAttr.username, username),
-      if (priority != null) StunAttribute.uint32(StunAttr.priority, priority),
+      if (useCandidate) StunAttribute(StunAttr.useCandidate, []),
       if (iceControlling != null)
         StunAttribute.uint64(StunAttr.iceControlling, iceControlling),
       if (iceControlled != null)
         StunAttribute.uint64(StunAttr.iceControlled, iceControlled),
-      if (useCandidate) StunAttribute(StunAttr.useCandidate, []),
+      if (priority != null) StunAttribute.uint32(StunAttr.priority, priority),
       ...attributes,
     ],
   );
@@ -174,6 +174,7 @@ final class StunMessage {
     int port, {
     String? password,
     bool fingerprint = true,
+    List<StunAttribute> attributes = const [],
   }) {
     if (!isBindingRequest) throw StateError('Expected a Binding request');
     return StunMessage(
@@ -182,12 +183,8 @@ final class StunMessage {
       integrityKey: password == null ? null : utf8.encode(password),
       fingerprint: fingerprint,
       attributes: [
-        StunAttribute.address(
-          StunAttr.xorMappedAddress,
-          address,
-          port,
-          transactionId: transactionId,
-        ),
+        StunAttribute.xorMappedAddress(address, port, transactionId),
+        ...attributes,
       ],
     );
   }
@@ -197,6 +194,7 @@ final class StunMessage {
     String? password,
     String? reason,
     bool fingerprint = true,
+    List<StunAttribute> attributes = const [],
   }) {
     if (messageClass != StunClass.request) {
       throw StateError('Expected a request');
@@ -211,6 +209,7 @@ final class StunMessage {
         StunAttribute.error(code, reason: reason),
         if (code == 420)
           StunAttribute.unknownAttributes(unknownRequiredAttributes),
+        ...attributes,
       ],
     );
   }
@@ -280,8 +279,7 @@ final class StunMessage {
 
   List<int> get unknownRequiredAttributes => {
     for (final attr in attributes)
-      if (attr.required && !StunAttr._knownRequired.contains(attr.type))
-        attr.type,
+      if (attr.required && !attr.known) attr.type,
   }.toList(growable: false);
 
   List<int> get unknownAttributes {
@@ -331,6 +329,14 @@ final class StunMessage {
   int? get iceControlled => uint64(StunAttr.iceControlled);
   int? get iceControlling => uint64(StunAttr.iceControlling);
   bool get useCandidate => get(StunAttr.useCandidate) != null;
+  Uint8List? get dtlsInStun => get(StunAttr.dtlsInStun);
+  List<int>? get dtlsInStunAck {
+    final bytes = get(StunAttr.dtlsInStunAck);
+    if (bytes == null) return null;
+    final data = ByteData.sublistView(bytes);
+    return [for (var i = 0; i < bytes.length; i += 4) data.getUint32(i)];
+  }
+
   int? get errorCode {
     final value = get(StunAttr.errorCode);
     return value == null ? null : (value[2] & 7) * 100 + value[3];

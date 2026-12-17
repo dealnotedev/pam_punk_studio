@@ -7,13 +7,37 @@ import 'dart:io';
 /// STUN/TURN server URI (RFC 7064 and RFC 7065). Parsing never initiates DNS.
 /// Transport support is determined by the caller.
 final class StunUri {
-  const StunUri._(this.scheme, this.host, this.port, this.transport);
+  const StunUri._(
+    this.scheme,
+    this.host,
+    this.port,
+    this.transport, [
+    this.username,
+    this.password,
+  ]);
 
   final String scheme;
   final String host;
   final int port;
   final String transport;
+
+  /// Pion keeps credentials separate from the URL. They are neither parsed
+  /// from userinfo nor included in [toString].
+  final String? username;
+  final String? password;
   bool get isSecure => scheme.endsWith('s');
+  bool get isTurn => scheme.startsWith('turn');
+
+  StunUri withCredentials(String username, String password) =>
+      StunUri._(scheme, host, port, transport, username, password);
+
+  static StunUri? tryParse(String text) {
+    try {
+      return StunUri.parse(text);
+    } on FormatException {
+      return null;
+    }
+  }
 
   static final _pattern = RegExp(
     r'^(stun|stuns|turn|turns):(\[[a-f0-9:.]+\]|[a-z0-9.-]+)'
@@ -21,8 +45,12 @@ final class StunUri {
     caseSensitive: false,
   );
   static final _label = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+  static final _numeric = RegExp(r'^(?:[0-9]+|0x[0-9a-f]+)$');
 
   factory StunUri.parse(String text) {
+    if (text.length > 320 || text.codeUnits.any((unit) => unit >= 128)) {
+      throw const FormatException('Invalid STUN server URI');
+    }
     final match = _pattern.firstMatch(text.toLowerCase());
     if (match == null || match.end != text.length) {
       throw const FormatException('Invalid STUN or TURN URI');
@@ -38,11 +66,15 @@ final class StunUri {
       final name = host.endsWith('.')
           ? host.substring(0, host.length - 1)
           : host;
-      if (name.length > 253 ||
-          !name.split('.').every(_label.hasMatch) ||
-          (RegExp(r'^[0-9.]+$').hasMatch(name) &&
-              InternetAddress.tryParse(name) == null)) {
+      final labels = name.split('.');
+      if (name.length > 253 || !labels.every(_label.hasMatch)) {
         throw const FormatException('Invalid STUN server host');
+      }
+      // Avoid different operating systems interpreting shortened, octal or
+      // hexadecimal numeric hosts as different IPv4 endpoints.
+      if (labels.every(_numeric.hasMatch) &&
+          InternetAddress.tryParse(name)?.rawAddress.join('.') != host) {
+        throw const FormatException('Expected dotted-decimal IPv4');
       }
     }
     if (scheme.startsWith('stun') && match[4] != null) {

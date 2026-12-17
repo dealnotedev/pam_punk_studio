@@ -31,9 +31,12 @@ final class FullPeerIce implements PeerIce {
       password: agent.password,
       candidates: candidates,
       fingerprint: fingerprint,
+      lite: agent.configuration.lite,
+      renomination: agent.configuration.renomination && _offer.renomination,
     );
     agent.start(
       remoteUfrag: _offer.ufrag,
+      remoteLite: _offer.iceLite,
       remotePassword: _offer.password,
       candidates: _offer.candidates,
       role: _offer.iceLite ? IceRole.controlling : IceRole.controlled,

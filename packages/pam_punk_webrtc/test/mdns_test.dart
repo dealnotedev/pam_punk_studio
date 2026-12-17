@@ -6,7 +6,7 @@ import 'package:pam_punk_webrtc/src/ice/mdns.dart';
 import 'package:test/test.dart';
 
 const _name = 'browser.local';
-const _v4 = [192, 0, 2, 42];
+final _v4 = Uint8List.fromList([192, 0, 2, 42]);
 final _v6 = InternetAddress('2001:db8::42').rawAddress;
 
 Future<RawDatagramSocket> _bind() async {
@@ -102,6 +102,141 @@ Uint8List _response(
 ]);
 
 void main() {
+  for (final ipv6 in [false, true]) {
+    test(
+      'Publisher responds to exact A and AAAA queries over ${ipv6 ? "IPv6" : "IPv4"}',
+      () async {
+        final records = [
+          InternetAddress.fromRawAddress(_v4),
+          InternetAddress.fromRawAddress(_v6),
+        ];
+        final publisher = await IceMdnsPublisher.loopback(
+          records,
+          hostname: _name,
+          ipv6: ipv6,
+        );
+        addTearDown(publisher.close);
+        final resolver = IceMdnsResolver.loopback(publisher.port, ipv6: ipv6);
+        addTearDown(resolver.close);
+        expect(publisher.nameFor(records.first), _name);
+        expect(
+          await resolver.resolve(_name.toUpperCase()),
+          unorderedEquals(records),
+        );
+        expect(
+          await resolver.resolve(
+            'unknown.local',
+            timeout: const Duration(milliseconds: 75),
+          ),
+          isEmpty,
+        );
+      },
+    );
+  }
+
+  test('Publisher isolates generated names, rejects invalid input, and expires with the session', () async {
+    final ip = InternetAddress.fromRawAddress(_v4);
+    final other = InternetAddress.fromRawAddress(_v6);
+    final publisher = await IceMdnsPublisher.loopback([ip, other]);
+    addTearDown(publisher.close);
+    final resolver = IceMdnsResolver.loopback(publisher.port);
+    addTearDown(resolver.close);
+    final name = publisher.nameFor(ip);
+    expect(
+      name,
+      matches(
+        RegExp(
+          r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.local$',
+        ),
+      ),
+    );
+    expect(publisher.nameFor(other), isNot(name));
+    expect(await resolver.resolve(name), [ip]);
+    expect(
+      () => publisher.nameFor(InternetAddress.loopbackIPv4),
+      throwsA(isA<SocketException>()),
+    );
+    await publisher.close();
+    expect(() => publisher.nameFor(ip), throwsA(isA<SocketException>()));
+    await expectLater(
+      IceMdnsPublisher.bind([ip], hostname: 'outside.example'),
+      throwsArgumentError,
+    );
+    await expectLater(
+      IceMdnsPublisher.bind([InternetAddress.loopbackIPv4]),
+      throwsArgumentError,
+    );
+    await expectLater(
+      IceMdnsPublisher.bind([]),
+      throwsA(isA<SocketException>()),
+    );
+  });
+
+  test(
+    'Publisher ignores malformed questions before replying to a valid request',
+    () async {
+      final publisher = await IceMdnsPublisher.loopback([
+        InternetAddress.fromRawAddress(_v4),
+      ], hostname: _name);
+      addTearDown(publisher.close);
+      final querySocket = await _bind();
+      final reply = querySocket
+          .where((event) => event == RawSocketEvent.read)
+          .map((_) => querySocket.receive()!)
+          .first;
+      final query = Uint8List.fromList([
+        0x12,
+        0x34,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7,
+        ...'browser'.codeUnits,
+        5,
+        ...'local'.codeUnits,
+        0,
+        0,
+        1,
+        0,
+        1,
+      ]);
+      for (final bytes in [
+        Uint8List.fromList(query)..[2] = 0x80,
+        Uint8List.fromList(query)..[5] = 2,
+        Uint8List.fromList(query)
+          ..[12] = 0xc0
+          ..[13] = 12,
+        Uint8List.fromList(query)..[query.length - 1] = 3,
+        Uint8List.fromList(query)..[query.length - 3] = 12,
+        Uint8List.fromList([...query, 0]),
+        query,
+      ]) {
+        if (bytes != query) bytes[1] = 0x35;
+        for (var attempt = 0; attempt < 10; attempt++) {
+          if (querySocket.send(
+                bytes,
+                InternetAddress.loopbackIPv4,
+                publisher.port,
+              ) >
+              0) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+      }
+      final packet = await reply.timeout(const Duration(seconds: 2));
+      expect(packet.data.take(2), [0x12, 0x34]);
+      expect(packet.data.skip(packet.data.length - 4), _v4);
+    },
+  );
+
   test('QU questions are separate, concurrent lookups reuse the same socket and ID', () async {
     final (:server, :resolver, :next) = await _fixture();
     final result = resolver.resolve('BROWser.LOCAL');

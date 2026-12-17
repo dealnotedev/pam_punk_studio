@@ -12,8 +12,11 @@ import 'transfer.dart';
 Future<void> main(List<String> arguments) async {
   try {
     final args = arguments.toList();
+    final tcp = args.isNotEmpty && args.last == '--tcp';
+    if (tcp) args.removeLast();
     final transport = harnessRelay(args, allowTls: true);
     final relay = transport != null;
+    if (tcp && relay) throw ArgumentError('Select a single transport');
     final address = await harnessAddress(args);
     if (relay && !address.isLoopback) {
       throw ArgumentError('The test TURN server uses loopback');
@@ -21,7 +24,7 @@ Future<void> main(List<String> arguments) async {
     if (args.length != 1 &&
         (args.length != 3 || !['--size', '--file'].contains(args[1]))) {
       throw const FormatException(
-        'Usage: pion_interop <pion-executable> [--size bytes | --file path] [--interface IPv4|auto | --relay | --relay-tcp | --relay-tls]',
+        'Usage: pion_interop <pion-executable> [--size bytes | --file path] [--interface IPv4|auto] [--tcp | --relay | --relay-tcp | --relay-tls | --relay-dtls]',
       );
     }
     final file = args.length == 3 && args[1] == '--file'
@@ -43,7 +46,13 @@ Future<void> main(List<String> arguments) async {
     );
     final result = relay
         ? await withPionTurn(args.first, run, transport: transport)
-        : await run(WebRtcConfiguration(bindAddresses: [address]));
+        : await run(
+            WebRtcConfiguration(
+              bindAddresses: [address],
+              networkTypes: tcp ? {IceNetworkType.tcp4} : {IceNetworkType.udp4},
+              tcpType: tcp ? IceTcpType.active : null,
+            ),
+          );
     timer.stop();
     stdout.writeln(
       jsonEncode({
@@ -75,8 +84,12 @@ Future<Report> runInterop({
       configuration ??
       WebRtcConfiguration(bindAddresses: [InternetAddress.loopbackIPv4]);
   final address = config.bindAddresses.single;
+  final tcp =
+      config.networkTypes.length == 1 &&
+      config.networkTypes.contains(IceNetworkType.tcp4);
   final receiver = await Process.start(File(pion).absolute.path, [
     '-receiver',
+    if (tcp) '-tcp',
     '-interface',
     address.address,
     '-timeout',
@@ -122,7 +135,8 @@ Future<Report> runInterop({
     final remote = await readSignal();
     final ice = remote['ice'] as Map<String, dynamic>;
     if (ice['loopback'] != address.isLoopback ||
-        ice['protocol'] != 'udp' ||
+        ice['protocol'] != (tcp ? 'tcp' : 'udp') ||
+        peer.selectedPair!.local.isTcp != tcp ||
         ice['role'] == peer.iceRole.name ||
         peer.selectedPair!.responsesReceived < 1 ||
         remote['sha256'] != local.sha256 ||

@@ -57,12 +57,14 @@ func serverContext(parent context.Context, in io.Reader) (context.Context, conte
 }
 
 type serverInfo struct {
-	Port     int    `json:"port"`
-	TCPPort  int    `json:"tcpPort,omitempty"`
-	TLSPort  int    `json:"tlsPort,omitempty"`
-	CAPEM    string `json:"caPem,omitempty"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
+	Port       int    `json:"port"`
+	TCPPort    int    `json:"tcpPort,omitempty"`
+	TLSPort    int    `json:"tlsPort,omitempty"`
+	DTLSPort   int    `json:"dtlsPort,omitempty"`
+	DTLSSHA256 string `json:"dtlsSha256,omitempty"`
+	CAPEM      string `json:"caPem,omitempty"`
+	Username   string `json:"username,omitempty"`
+	Password   string `json:"password,omitempty"`
 }
 
 func runSTUN(parent context.Context, in io.Reader, out io.Writer, ip net.IP) error {
@@ -83,27 +85,39 @@ func runSTUN(parent context.Context, in io.Reader, out io.Writer, ip net.IP) err
 		defer secure.Close()
 		go serveSTUNStream(ctx, tcp)
 		go serveSTUNStream(ctx, secure)
+		datagrams, err := openDTLS(ctx, &info, func(conn net.PacketConn) {
+			_ = serveSTUNPackets(ctx, conn, ip)
+		})
+		if err != nil {
+			return err
+		}
+		defer datagrams.Close()
 	}
 	if err := json.NewEncoder(out).Encode(info); err != nil {
 		return err
 	}
+	return serveSTUNPackets(ctx, conn, ip)
+}
+
+func serveSTUNPackets(ctx context.Context, conn net.PacketConn, ip net.IP) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
 	var packet [2048]byte
 	for {
-		n, remote, err := conn.ReadFromUDP(packet[:])
+		n, addr, err := conn.ReadFrom(packet[:])
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
 			return err
 		}
-		if !remote.IP.Equal(ip) {
+		remote, ok := addr.(*net.UDPAddr)
+		if !ok || !remote.IP.Equal(ip) {
 			continue
 		}
 		if response := bindingResponse(packet[:n], remote.IP, remote.Port); response != nil {
-			if _, err := conn.WriteToUDP(response, remote); err != nil && ctx.Err() == nil {
+			if _, err := conn.WriteTo(response, remote); err != nil && ctx.Err() == nil {
 				return err
 			}
 		}
@@ -251,7 +265,7 @@ func runTURN(parent context.Context, in io.Reader, out io.Writer) error {
 	allowPeer := func(_ net.Addr, peer net.IP) bool { return peer.Equal(ip) }
 	logs := logging.NewDefaultLoggerFactory()
 	logs.Writer = os.Stderr
-	server, err := turn.NewServer(turn.ServerConfig{
+	config := turn.ServerConfig{
 		LoggerFactory: logs,
 		Realm:         realm,
 		AuthHandler: func(req *turn.RequestAttributes) (string, []byte, bool) {
@@ -276,16 +290,36 @@ func runTURN(parent context.Context, in io.Reader, out io.Writer) error {
 			{Listener: tcp, PermissionHandler: allowPeer, RelayAddressGenerator: relay},
 			{Listener: secure, PermissionHandler: allowPeer, RelayAddressGenerator: relay},
 		},
-	})
+	}
+	server, err := turn.NewServer(config)
 	if err != nil {
 		return err
 	}
 	defer server.Close()
+	ctx, cancel := serverContext(parent, in)
+	defer cancel()
+	datagrams, err := openDTLS(ctx, &info, func(client net.PacketConn) {
+		// TURN's ListenerConfig wraps accepted connections in a stream
+		// parser. DTLS preserves datagrams, including unpadded ChannelData.
+		session := config
+		session.ListenerConfigs = nil
+		session.PacketConnConfigs = []turn.PacketConnConfig{{
+			PacketConn: client, PermissionHandler: allowPeer, RelayAddressGenerator: relay,
+		}}
+		dtlsServer, err := turn.NewServer(session)
+		if err != nil {
+			return
+		}
+		defer dtlsServer.Close()
+		<-ctx.Done()
+	})
+	if err != nil {
+		return err
+	}
+	defer datagrams.Close()
 	if err := json.NewEncoder(out).Encode(info); err != nil {
 		return err
 	}
-	ctx, cancel := serverContext(parent, in)
-	defer cancel()
 	<-ctx.Done()
 	return nil
 }

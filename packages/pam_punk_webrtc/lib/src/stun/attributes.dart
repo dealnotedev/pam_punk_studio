@@ -81,37 +81,75 @@ abstract final class StunAttr {
   static const dtlsInStun = 0xc070;
   static const dtlsInStunAck = 0xc071;
 
-  static const _knownRequired = {
-    mappedAddress,
-    changeRequest,
-    sourceAddress,
-    changedAddress,
-    username,
-    messageIntegrity,
-    errorCode,
-    unknownAttributes,
-    channelNumber,
-    lifetime,
-    xorPeerAddress,
-    data,
-    realm,
-    nonce,
-    xorRelayedAddress,
-    requestedAddressFamily,
-    evenPort,
-    requestedTransport,
-    dontFragment,
-    messageIntegritySha256,
-    passwordAlgorithm,
-    userhash,
-    xorMappedAddress,
-    reservationToken,
-    priority,
-    useCandidate,
-    padding,
-    responsePort,
-    connectionId,
+  static const _names = {
+    mappedAddress: 'MAPPED-ADDRESS',
+    changeRequest: 'CHANGE-REQUEST',
+    sourceAddress: 'SOURCE-ADDRESS',
+    changedAddress: 'CHANGED-ADDRESS',
+    username: 'USERNAME',
+    messageIntegrity: 'MESSAGE-INTEGRITY',
+    errorCode: 'ERROR-CODE',
+    unknownAttributes: 'UNKNOWN-ATTRIBUTES',
+    channelNumber: 'CHANNEL-NUMBER',
+    lifetime: 'LIFETIME',
+    xorPeerAddress: 'XOR-PEER-ADDRESS',
+    data: 'DATA',
+    realm: 'REALM',
+    nonce: 'NONCE',
+    xorRelayedAddress: 'XOR-RELAYED-ADDRESS',
+    requestedAddressFamily: 'REQUESTED-ADDRESS-FAMILY',
+    evenPort: 'EVEN-PORT',
+    requestedTransport: 'REQUESTED-TRANSPORT',
+    dontFragment: 'DONT-FRAGMENT',
+    messageIntegritySha256: 'MESSAGE-INTEGRITY-SHA256',
+    passwordAlgorithm: 'PASSWORD-ALGORITHM',
+    userhash: 'USERHASH',
+    xorMappedAddress: 'XOR-MAPPED-ADDRESS',
+    reservationToken: 'RESERVATION-TOKEN',
+    priority: 'PRIORITY',
+    useCandidate: 'USE-CANDIDATE',
+    padding: 'PADDING',
+    responsePort: 'RESPONSE-PORT',
+    connectionId: 'CONNECTION-ID',
+    passwordAlgorithms: 'PASSWORD-ALGORITHMS',
+    alternateDomain: 'ALTERNATE-DOMAIN',
+    software: 'SOFTWARE',
+    alternateServer: 'ALTERNATE-SERVER',
+    cacheTimeout: 'CACHE-TIMEOUT',
+    fingerprint: 'FINGERPRINT',
+    iceControlled: 'ICE-CONTROLLED',
+    iceControlling: 'ICE-CONTROLLING',
+    responseOrigin: 'RESPONSE-ORIGIN',
+    otherAddress: 'OTHER-ADDRESS',
+    origin: 'ORIGIN',
+    dtlsInStun: 'DTLS-IN-STUN',
+    dtlsInStunAck: 'DTLS-IN-STUN-ACKNOWLEDGEMENT',
   };
+
+  static String name(int type) => _names[type] ?? '0x${type.toRadixString(16)}';
+  static bool known(int type) => _names.containsKey(type);
+}
+
+abstract final class StunErrorCode {
+  static const tryAlternate = 300;
+  static const badRequest = 400;
+  static const unauthorized = 401;
+  static const forbidden = 403;
+  static const unknownAttribute = 420;
+  static const allocationMismatch = 437;
+  static const staleNonce = 438;
+  static const addressFamilyNotSupported = 440;
+  static const wrongCredentials = 441;
+  static const unsupportedTransportProtocol = 442;
+  static const peerAddressFamilyMismatch = 443;
+  static const connectionAlreadyExists = 446;
+  static const connectionTimeoutOrFailure = 447;
+  static const allocationQuotaReached = 486;
+  static const roleConflict = 487;
+  static const serverError = 500;
+  static const insufficientCapacity = 508;
+
+  static String? reason(int code) => StunAttribute._reasons[code];
 }
 
 typedef StunAddress = ({InternetAddress address, int port});
@@ -128,8 +166,55 @@ final class StunAttribute {
     );
   }
 
-  factory StunAttribute.text(int type, String text) =>
-      StunAttribute(type, utf8.encode(text));
+  factory StunAttribute.text(int type, String text, {int? maxBytes}) {
+    final encoded = utf8.encode(text);
+    if (maxBytes != null && encoded.length > maxBytes) {
+      throw FormatException('${StunAttr.name(type)} exceeds $maxBytes bytes');
+    }
+    return StunAttribute(type, encoded);
+  }
+
+  factory StunAttribute.username(String name) =>
+      StunAttribute.text(StunAttr.username, name, maxBytes: 513);
+  factory StunAttribute.realm(String realm) =>
+      StunAttribute.text(StunAttr.realm, realm, maxBytes: 763);
+  factory StunAttribute.nonce(String nonce) =>
+      StunAttribute.text(StunAttr.nonce, nonce, maxBytes: 763);
+  factory StunAttribute.software(String software) =>
+      StunAttribute.text(StunAttr.software, software, maxBytes: 763);
+
+  factory StunAttribute.mappedAddress(InternetAddress ip, int port) =>
+      StunAttribute.address(StunAttr.mappedAddress, ip, port);
+  factory StunAttribute.alternateServer(InternetAddress ip, int port) =>
+      StunAttribute.address(StunAttr.alternateServer, ip, port);
+  factory StunAttribute.responseOrigin(InternetAddress ip, int port) =>
+      StunAttribute.address(StunAttr.responseOrigin, ip, port);
+  factory StunAttribute.otherAddress(InternetAddress ip, int port) =>
+      StunAttribute.address(StunAttr.otherAddress, ip, port);
+  factory StunAttribute.xorMappedAddress(
+    InternetAddress ip,
+    int port,
+    Uint8List id,
+  ) => StunAttribute.address(
+    StunAttr.xorMappedAddress,
+    ip,
+    port,
+    transactionId: id,
+  );
+
+  /// Pion ICE sped.go keeps embedded DTLS opaque to the STUN codec.
+  factory StunAttribute.dtlsInStun(List<int> packet) =>
+      StunAttribute(StunAttr.dtlsInStun, packet);
+
+  factory StunAttribute.dtlsInStunAck(List<int> values) {
+    RangeError.checkValueInInterval(values.length, 0, 4, 'length');
+    final data = ByteData(values.length * 4);
+    for (var i = 0; i < values.length; i++) {
+      RangeError.checkValueInInterval(values[i], 0, 0xffffffff, 'ack');
+      data.setUint32(i * 4, values[i]);
+    }
+    return StunAttribute(StunAttr.dtlsInStunAck, data.buffer.asUint8List());
+  }
 
   factory StunAttribute.uint32(int type, int n) {
     RangeError.checkValueInInterval(n, 0, 0xffffffff, 'n');
@@ -184,6 +269,8 @@ final class StunAttribute {
   final int type;
   final Uint8List value;
   bool get required => type < 0x8000;
+  bool get optional => !required;
+  bool get known => StunAttr.known(type);
   int get length => value.length;
 
   @override
@@ -195,6 +282,9 @@ final class StunAttribute {
       type == other.type &&
       _sameBytes(value, other.value);
   int get _size => 4 + ((value.length + 3) & ~3);
+
+  @override
+  String toString() => '${StunAttr.name(type)} ($length bytes)';
 
   static const _reasons = {
     300: 'Try Alternate',
@@ -251,6 +341,7 @@ final class StunAttribute {
       StunAttr.messageIntegrity => n == 20,
       StunAttr.messageIntegritySha256 || StunAttr.userhash => n == 32,
       StunAttr.unknownAttributes => n.isEven,
+      StunAttr.dtlsInStunAck => n <= 16 && n % 4 == 0,
       StunAttr.username => n <= 513,
       StunAttr.realm || StunAttr.nonce || StunAttr.software => n <= 763,
       StunAttr.errorCode =>

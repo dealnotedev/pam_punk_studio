@@ -47,7 +47,7 @@ typedef DtlsRecord = ({int type, int epoch, int sequence, Uint8List body});
 /// A UDP datagram can contain several records, including a change of epoch.
 /// Discard a malformed tail before authentication. It cannot be trusted
 /// to terminate a working connection (RFC 6347 section 4.1.2.7).
-Iterable<DtlsRecord> records(Uint8List datagram) sync* {
+Iterable<DtlsRecord> records(Uint8List datagram, {bool client = false}) sync* {
   final data = ByteData.sublistView(datagram);
   var offset = 0;
   while (offset < datagram.length) {
@@ -63,14 +63,14 @@ Iterable<DtlsRecord> records(Uint8List datagram) sync* {
       return;
     }
     final body = Uint8List.sublistView(datagram, offset, offset + length);
-    // Chromium uses the legacy DTLS 1.0 record envelope on ClientHello.
+    // A legacy ClientHello or HelloVerifyRequest can use the 1.0 envelope.
     // The hello itself must still offer 1.2. Never allow this for epoch 1.
     if (version != dtls12 &&
         !(version == 0xfeff &&
             type == 22 &&
             epoch == 0 &&
             length >= 12 &&
-            body.first == 1 &&
+            body.first == (client ? 3 : 1) &&
             data.getUint16(offset + 4) == 0 &&
             body[9] == 0 &&
             data.getUint16(offset + 10) == length - 12)) {

@@ -33,8 +33,11 @@ Map<String, Object> describeIce(WebRtcPeer peer) {
   final urls = peer.configuration.iceServers.expand((s) => s.urls);
   return {
     'role': peer.iceRole.name,
+    'protocol': pair.local.isTcp ? 'tcp' : 'udp',
     if (pair.local.type == IceCandidateType.relay && urls.length == 1)
-      'turnTransport': urls.single.isSecure ? 'tls' : urls.single.transport,
+      'turnTransport': urls.single.isSecure
+          ? (urls.single.transport == 'udp' ? 'dtls' : 'tls')
+          : urls.single.transport,
     'localType': pair.local.type.name,
     'remoteType': pair.remote.type.name,
     'loopback': InternetAddress(pair.local.address).isLoopback,
@@ -49,6 +52,7 @@ String? harnessRelay(List<String> args, {bool allowTls = false}) {
     '--relay' => 'udp',
     '--relay-tcp' => 'tcp',
     '--relay-tls' when allowTls => 'tls',
+    '--relay-dtls' when allowTls => 'dtls',
     _ => null,
   };
   if (transport != null) args.removeLast();
@@ -80,6 +84,7 @@ Future<T> withPionTurn<T>(
       'udp' => 'turn:127.0.0.1:${info["port"]}',
       'tcp' => 'turn:127.0.0.1:${info["tcpPort"]}?transport=tcp',
       'tls' => 'turns:127.0.0.1:${info["tlsPort"]}',
+      'dtls' => 'turns:127.0.0.1:${info["dtlsPort"]}?transport=udp',
       _ => throw ArgumentError.value(transport, 'transport'),
     };
     // Only this helper process supplies the test CA. No global trust changes.
@@ -92,6 +97,12 @@ Future<T> withPionTurn<T>(
         IceServer(
           urls: [url],
           securityContext: context,
+          dtlsDialer: transport == 'dtls'
+              ? PinnedStunDtls(
+                  host: '127.0.0.1',
+                  sha256Hex: info['dtlsSha256'] as String,
+                ).connect
+              : null,
           username: info['username'] as String,
           credential: info['password'] as String,
         ),

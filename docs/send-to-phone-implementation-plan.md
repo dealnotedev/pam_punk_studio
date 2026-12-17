@@ -10,7 +10,7 @@ A user exports a clip, scans a QR code with a phone and receives the finished MP
 
 **Stage A results.** The [standalone Dart package and crypto measurements](../packages/pam_punk_webrtc/README.md), [source inventory](../packages/pam_punk_webrtc/PORTING.md) and [Pion reference harness](../tools/webrtc_interop/README.md) are available. The reference mode runs two Pion peers.
 
-**Early interoperability result.** The [Dart sender and Pion receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-pion-transfer) and the [Chrome receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-chrome-transfer) transferred the Studio MP4 with matching SHA-256 over direct UDP and via an isolated Pion TURN server. Chrome also decoded the first video frame. These runs used one PC. The [port mapping tests](../packages/pam_punk_webrtc/test/ice_path_test.dart) simulate NAT and a lost path. Real carrier NAT, phone delivery, Safari, sustained packet loss and production infrastructure still need testing.
+**Early interoperability result.** The [Dart sender and Pion receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-pion-transfer) and the [Chrome receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-chrome-transfer) transferred the Studio MP4 with matching SHA-256 over direct UDP, direct ICE-TCP and via an isolated Pion TURN server. Chrome also decoded the first video frame. These runs used one PC. The [port mapping tests](../packages/pam_punk_webrtc/test/ice_path_test.dart) simulate NAT and a lost path. Real carrier NAT, phone delivery, Safari, sustained packet loss and production infrastructure still need testing.
 
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
@@ -35,7 +35,7 @@ Studio (Windows)                   Existing host                      Phone
   create answer ─────────────────► relay one SDP answer ───────────► apply answer
   close signaling ◄─────────────── release session ────────────────► close signaling
 
-  ICE over UDP ◄────────── direct or via TURN, DTLS / SCTP ────────► browser WebRTC
+  UDP or TCP   ◄────────── direct or via TURN, DTLS / SCTP ────────► browser WebRTC
   frozen MP4 ────────────────────► ordered DataChannel ────────────► verify, share or save
   received ◄────────────────────── final receipt ◄────────────────── browser
 ```
@@ -57,7 +57,7 @@ Effort is in person-days for one engineer familiar with network protocols and th
 | A. Freeze the interfaces | — | Pin upstream, record port scope and licenses, create isolated package and harness, define wire fixtures. Run Dart AOT crypto vectors and a throughput benchmark on Windows. | 3–5 |
 | B. Pairing and receiver | A | Implement the Go process, WSS protocol and page in staging. Two browser peers exchange a synthetic file. Expiry, cancellation, duplicate claims and TikTok isolation pass. | 4–7 |
 | C. Prove phone delivery | B | Use the Pion **test sender** on a PC. Scan from real iPhone and Android devices, receive a Studio MP4, verify its digest, test sharing, downloading and importing into a target app. Record results before committing to the export codec. | 3–5 |
-| D. Network and SDP | A | Port binary readers, UDP, STUN, ICE, TURN and SDP. Test direct and relayed pairs with Pion and browsers. Verify that transfer stops when consent expires. | 6–10 |
+| D. Network and SDP | A | Port binary readers, UDP, TCP, STUN, ICE, TURN and SDP. Test direct and relayed pairs with Pion and browsers. Verify that transfer stops when consent expires. | 6–10 |
 | E. DTLS | A, D | Complete a mutually authenticated handshake against Pion, verify fingerprints and protected records, exercise loss and rejection cases. Measure AOT cost. | 10–18 |
 | F. SCTP | A | Port reliable ordered delivery and flow control over a test datagram interface. Exchange messages with Pion under loss, reordering and slow reads. Pass wraparound and reset tests. | 12–20 |
 | G. Dart DataChannel | C, E, F | Compose the stack. Replace the test sender with a Dart CLI using the package. Repeat C with identical fixtures and the same deployed page. Verify the direct transfer survives loss of signaling. | 4–8 |
@@ -120,7 +120,7 @@ try {
 **D · SDP and ICE.** The phone offers one `m=application` section using `UDP/DTLS/SCTP webrtc-datachannel`, `setup:actpass` and complete ICE gathering. Preserve MID and any valid single-entry BUNDLE group. Parse session and media attributes with correct precedence, ICE credentials, SHA-256 fingerprint, SCTP port and [message limits](https://www.rfc-editor.org/rfc/rfc8841.html#section-6). Default an absent limit to 65,536 bytes. A zero value still obeys local memory limits. Reject conflicting attributes, unsupported sections and oversized inputs. Test against captured, sanitized Chrome, Safari and Pion offers.
 
 - Supply both peers with the configured STUN and TURN endpoints and short-lived TURN credentials. Use [STUN](https://www.rfc-editor.org/rfc/rfc8489.html) Binding with transaction matching, short-term credentials, MESSAGE-INTEGRITY, FINGERPRINT, PRIORITY, role attributes and USE-CANDIDATE. The phone starts controlling, Studio controlled. Support triggered checks, nomination, duplicates, timeouts and role conflict handling. Use [packet demultiplexing](https://www.rfc-editor.org/rfc/rfc7983.html) for STUN and DTLS on the same socket.
-- Gather UDP host candidates on usable IPv4 and IPv6 interfaces, including routable addresses. Optional bind addresses narrow the selection. STUN discovery uses the same socket as connectivity checks. TURN allocations use separate sockets. Test multiple adapters and VPNs.
+- Gather UDP host candidates on usable IPv4 and IPv6 interfaces, including routable addresses. Allow direct ICE-TCP with active and passive roles. See [ICE compatibility](../packages/pam_punk_webrtc/ICE_PARITY.md) and [STUN compatibility](../packages/pam_punk_webrtc/STUN_PARITY.md) for tested options and differences from Pion. Optional bind addresses narrow the selection. STUN discovery uses the same socket as connectivity checks. TURN allocations use separate sockets. Test multiple adapters and VPNs.
 - Enforce transport policy, address family, candidate limits and authentication. Permit peers beyond the local prefix. Use the nominated pair for application data. Test direct and forced relay policies, expired credentials, blocked UDP and changes of network.
 - A browser may hide its IP behind a `.local` candidate. Try bounded mDNS queries or learn its peer-reflexive address from a valid inbound check via [ICE §7.3.1.3](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.3). Never resolve arbitrary SDP hostnames through unicast DNS. Maintain [consent freshness](https://www.rfc-editor.org/rfc/rfc7675.html#section-5.1) and stop sending when consent expires.
 
@@ -132,7 +132,7 @@ Implement [record and flight handling](https://www.rfc-editor.org/rfc/rfc6347.ht
 
 **G · DataChannel.** Both sides create [the same manually negotiated channel](https://www.w3.org/TR/webrtc/#rtcdatachannel) with label `transfer`, ID 0, ordered delivery and full reliability. Verify the [WebRTC payload identifiers](https://www.rfc-editor.org/rfc/rfc8831.html#section-6.6) for text, binary and empty messages. Test with Pion and real browsers, including receipt of the first message immediately after open.
 
-This is a data-only interoperability profile. Defer dynamic DCEP opening, multiple channels, partial reliability, unordered delivery, interleaving, direct ICE TCP candidates, TURN over DTLS and WebRTC renegotiation. Negotiate only implemented extensions. Track gaps against [RFC 8835](https://www.rfc-editor.org/rfc/rfc8835.html#section-3.4) before claiming general WebRTC support. No RTP, RTCP, encoders, decoders or media tracks belong in the package.
+This is a data-only interoperability profile. Defer dynamic DCEP opening, multiple channels, partial reliability, unordered delivery, interleaving and WebRTC renegotiation. TURN over DTLS currently requires a trusted certificate pin or a custom authenticated dialer. Negotiate only implemented extensions. Track gaps against [RFC 8835](https://www.rfc-editor.org/rfc/rfc8835.html#section-3.4) before claiming general WebRTC support. No RTP, RTCP, encoders, decoders or media tracks belong in the package.
 
 ## 4. Signaling and the HTTPS page
 
