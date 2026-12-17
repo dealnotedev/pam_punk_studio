@@ -8,8 +8,9 @@ The Dart transport and tests adapt portions of the following Pion projects. Each
 - [pion/dtls v3.1.16](https://github.com/pion/dtls/blob/83eed8638b5bd09fb566dd7c7b6c81fe06410713/LICENSE) for the DTLS transport.
 - [pion/ice v4.4.10](https://github.com/pion/ice/blob/8d07d4a52c623e7edc04f697d274bc113588ead3/LICENSE) and [pion/stun v4.0.1](https://github.com/pion/stun/blob/45d610324d90b26e95024a7febcaa86fdc7f83d7/LICENSE) for candidate gathering, connectivity checks and STUN messages.
 - [pion/turn v5.1.4](https://github.com/pion/turn/blob/bc5cb6ceb399661dbaab95867ce290cc309386b2/LICENSE) for the UDP relay client.
+- [pion/sdp v3.0.20](https://github.com/pion/sdp/blob/8921edc83d51945017b2e1a987733a23bb9a9004/LICENSE) for SDP parsing, serialization, JSEP, header extension mappings, codec metadata and test cases.
 
-The reference harness also uses [pion/sdp v3.0.20](https://github.com/pion/sdp/blob/8921edc83d51945017b2e1a987733a23bb9a9004/LICENSE) and [pion/webrtc v4.2.30](https://github.com/pion/webrtc/blob/f96e3a1e0146d3eaee1cf54385b1cb97e38e088f/LICENSE) as interoperability references. All eight revisions carry the same notice. The [port inventory](PORTING.md) maps the upstream files to their Dart counterparts.
+The reference harness also uses [pion/webrtc v4.2.30](https://github.com/pion/webrtc/blob/f96e3a1e0146d3eaee1cf54385b1cb97e38e088f/LICENSE) as an interoperability reference. All eight revisions carry the same notice. The [port inventory](PORTING.md) maps the upstream files to their Dart counterparts.
 
 ```text
 MIT License

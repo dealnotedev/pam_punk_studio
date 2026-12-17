@@ -18,6 +18,8 @@ The [standalone SCTP port](../packages/pam_punk_webrtc/SCTP_PARITY.md) drives th
 
 The [DataChannel port](../packages/pam_punk_webrtc/DATACHANNEL_PARITY.md) supports the original negotiated transfer channel and in-band opening by either endpoint. The Chrome tests open a second channel on the same association, exchange empty and nonempty text and binary messages, close that channel and finish the MP4 on the surviving stream.
 
+The [standalone SDP port](../packages/pam_punk_webrtc/SDP_PARITY.md) parses and writes complete session descriptions. Both Dart peers use it with a bounded data-only profile. The Go harness compares canonical bytes, size estimates and codec metadata with Pion. The WebRTC harness checks the resulting offers and answers in direct and relayed MP4 transfers.
+
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
 ## 1. First usable flow
@@ -89,7 +91,7 @@ Start from [pion/webrtc v4.2.30](https://github.com/pion/webrtc/releases/tag/v4.
 | --- | --- | --- |
 | [stun v4.0.1](https://github.com/pion/stun/tree/v4.0.1) | `stun/` | Binding requests and responses, attributes, integrity and fingerprints |
 | [ice v4.4.10](https://github.com/pion/ice/tree/v4.4.10) | `ice/` | Host candidates, pair checks, role handling, nomination, peer-reflexive discovery and consent |
-| [sdp v3.0.20](https://github.com/pion/sdp/tree/v3.0.20) | `sdp/` | Bounded parser, validation and data-only answer generation |
+| [sdp v3.0.20](https://github.com/pion/sdp/tree/v3.0.20) | `sdp/`, `ice/sdp_profile.dart` | Session and media model, parser, serializer, JSEP, codec metadata, bounded offer validation and data-only answers |
 | [dtls v3.1.16](https://github.com/pion/dtls/tree/v3.1.16) | `dtls/` | Records, handshake flights, certificates, protected application data, alerts and close |
 | [sctp v1.12.3](https://github.com/pion/sctp/tree/v1.12.3) | `sctp/` | Association, chunks, windows, retransmission, reassembly, stream reset and shutdown |
 | [datachannel v1.6.4](https://github.com/pion/datachannel/tree/v1.6.4) and [webrtc](https://github.com/pion/webrtc/tree/v4.2.30) | `data_channel/`, `web_rtc_peer.dart` | DCEP and negotiated channels, reliability policies, messages, bounded writes, state transitions and teardown |

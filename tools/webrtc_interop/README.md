@@ -27,6 +27,7 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 | Default or `-size N` | Generate a repeating byte sequence starting at zero. Default 1 MiB. |
 | `-file path` | Read a local file as opaque bytes. The receiver hashes and discards the bytes. It never writes a copy. |
 | `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
+| `-sdp` | Compare SDP with the pinned Go parser over a local JSON pipe. No network peer is created. |
 | `-receiver [-interface IPv4] [-tcp] [-receiver-dcep dart\|remote]` | Run the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. Select the DCEP opener to test in-band negotiation. |
 | `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. The optional mDNS case uses one private interface. |
 | `-dtls server` or `-dtls client` | Exchange one binary datagram with [pion/dtls v3.1.16](https://github.com/pion/dtls/tree/v3.1.16) on loopback, optionally followed by a resumed association. |
@@ -45,6 +46,12 @@ In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line t
 The receiver report includes an `ice` object with `role`, `protocol`, `localType`, `remoteType` and `loopback` from Pion’s perspective.
 
 Use `-receiver -receiver-dcep remote` to have Pion open stream 0 through DCEP. Use `-receiver -receiver-dcep dart` to have Dart open stream 1. In the latter case an unused, negotiated stream 0 adds the application section to the offer. The receiver checks that the transfer channel was opened in band with label `transfer`, protocol `pam-punk/1`, the expected stream ID and reliable ordered delivery.
+
+## Standalone SDP
+
+[The SDP helper](sdp.go) reads one JSON string per line containing a base64-encoded SDP document. It returns `null` on a Pion parse error, or an object with `wire` (base64 canonical SDP), `size` (the Pion allocation estimate) and `codecs` (payload IDs mapped to codec descriptions). Close stdin after the batch. Keep input lines below the Go scanner's 64 KiB limit. Use synthetic inputs because accepted descriptions are returned in full.
+
+The [live Dart test](../../packages/pam_punk_webrtc/test/live_pion_sdp_test.dart) uses the same `PION_INTEROP` executable as the other tests. It checks deterministic mutations of the shared fixtures and non-UTF-8 bytes. The [standalone SDP guide](../../packages/pam_punk_webrtc/SDP_PARITY.md) covers the two byte modes and the separate data-only profile.
 
 ## Standalone ICE
 
@@ -188,6 +195,15 @@ dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studi
 The first MP4 run selects the first private IPv4 address on this computer. Omit `--interface auto` to use loopback if there is no such interface. The second run starts a separate TURN helper and forces the Dart sender to use a relay. Neither run exercises NAT between two networks.
 
 ## Reproduce the fixtures
+
+The [SDP vector test](sdp_vectors_test.go) builds [sdp.json](../../packages/pam_punk_webrtc/test/fixtures/pion/sdp.json) with [pion/sdp v3.0.20](https://github.com/pion/sdp/tree/8921edc83d51945017b2e1a987733a23bb9a9004). It checks all 29 inputs from Pion’s `TestRoundTrip` plus boundary and malformed inputs. Each accepted session records the canonical CRLF text and the separate `MarshalSize()` result. For a media line without formats, Pion emits a trailing space that its size estimate omits. The fixture also covers directions, RTP header extensions, codec lookup and a JSEP builder with fixed session ID and version. The Dart tests can read it without Go or a running peer.
+
+Run the comparison from this directory. The second command writes a separate copy for review.
+
+```powershell
+go test -count=1 -run '^TestPionSDPVectors$'
+go test -count=1 -run '^TestPionSDPVectors$' -args -sdp-vectors-out sdp-review.json
+```
 
 The [ICE vector test](ice_vectors_test.go) generates [ice.json](../../packages/pam_punk_webrtc/test/fixtures/pion/ice.json) in memory using the pinned `pion/ice` and `pion/stun` modules. It compares the exact JSON bytes with the checked-in file. The [Dart test](../../packages/pam_punk_webrtc/test/pion_ice_vectors_test.dart) checks UDP and TCP candidates for both address families, computed priorities and foundations, a signed controlling nomination and the signed IPv6 XOR-MAPPED-ADDRESS reply. The base64 messages use a fixed public test credential and transaction ID. To write a separate copy for review, run the following from the Go module.
 

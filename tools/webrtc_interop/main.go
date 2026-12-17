@@ -17,6 +17,7 @@ func main() {
 	size := flag.Int("size", 1<<20, "synthetic payload size in bytes (1 byte to 48 MiB)")
 	path := flag.String("file", "", "stream a local file instead of a synthetic payload")
 	output := flag.String("fixtures", "", "write sanitized SDP and a fixed synthetic transfer to a directory")
+	sdpMode := flag.Bool("sdp", false, "read base64 JSON strings and report Pion SDP parsing results")
 	receiver := flag.Bool("receiver", false, "receive from an external sender using JSON lines for signaling")
 	receiverDCEP := flag.String("receiver-dcep", "", "DCEP channel opener for -receiver (dart or remote)")
 	dcMode := flag.String("datachannel", "", "standalone Pion DataChannel echo on loopback (accept, dial or negotiated)")
@@ -78,7 +79,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, "-interface requires -receiver, -ice udp-mdns or -stun.")
 				os.Exit(2)
 			}
-		case "receiver", "turn":
+		case "receiver", "turn", "sdp":
 			if f.Value.String() == "true" {
 				modes++
 			}
@@ -87,7 +88,7 @@ func main() {
 		}
 	})
 	if modes > 1 || flag.NArg() != 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -dtls, -sctp, -datachannel, -stun, -stun-chain or -turn and a positive timeout.")
+		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -sdp, -receiver, -ice, -dtls, -sctp, -datachannel, -stun, -stun-chain or -turn and a positive timeout.")
 		os.Exit(2)
 	}
 	ip, err := localIPv4(*address)
@@ -98,6 +99,13 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	var report result
 	switch {
+	case *sdpMode:
+		stop := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
+		err = runSDP(os.Stdin, os.Stdout)
+		stop()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 	case *dcMode != "":
 		err = runDataChannel(ctx, os.Stdin, os.Stdout, *dcMode, sctpMode.interleaving)
 	case sctpMode.role != "":
@@ -116,7 +124,7 @@ func main() {
 		report, err = run(ctx, *size, *path, *output)
 	}
 	cancel()
-	if err == nil && !stunMode && !*turnServer && *iceMode == "" && dtlsMode.role == "" && sctpMode.role == "" && *dcMode == "" {
+	if err == nil && !*sdpMode && !stunMode && !*turnServer && *iceMode == "" && dtlsMode.role == "" && sctpMode.role == "" && *dcMode == "" {
 		err = json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if err != nil {

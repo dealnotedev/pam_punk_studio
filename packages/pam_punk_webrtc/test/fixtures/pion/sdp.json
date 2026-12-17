@@ -1,0 +1,912 @@
+{
+  "sessions": [
+    {
+      "name": "SessionInformationSDPLFOnly",
+      "input": "v=0\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\ns=SDP Seminar\ni=A Seminar on the session description protocol\nt=3034423619 3042462419\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=A Seminar on the session description protocol\r\nt=3034423619 3042462419\r\n",
+      "size": 142
+    },
+    {
+      "name": "SessionInformationSDPExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\n\r\ns=SDP Seminar\r\n\r\ni=A Seminar on the session description protocol\r\n\r\nt=3034423619 3042462419\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=A Seminar on the session description protocol\r\nt=3034423619 3042462419\r\n",
+      "size": 142
+    },
+    {
+      "name": "SessionInformation",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=A Seminar on the session description protocol\r\nt=3034423619 3042462419\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=A Seminar on the session description protocol\r\nt=3034423619 3042462419\r\n",
+      "size": 142
+    },
+    {
+      "name": "URI",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nu=http://www.example.com/seminars/sdp.pdf\r\nt=3034423619 3042462419\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nu=http://www.example.com/seminars/sdp.pdf\r\nt=3034423619 3042462419\r\n",
+      "size": 136
+    },
+    {
+      "name": "EmailAddress",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ne=j.doe@example.com (Jane Doe)\r\nt=3034423619 3042462419\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ne=j.doe@example.com (Jane Doe)\r\nt=3034423619 3042462419\r\n",
+      "size": 125
+    },
+    {
+      "name": "PhoneNumber",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\np=+1 617 555-6011\r\nt=3034423619 3042462419\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\np=+1 617 555-6011\r\nt=3034423619 3042462419\r\n",
+      "size": 112
+    },
+    {
+      "name": "RepeatTimesSDPExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=604800 3600 0 90000\r\nr=259200 7200 0 75600\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=604800 3600 0 90000\r\nr=259200 7200 0 75600\r\n",
+      "size": 139
+    },
+    {
+      "name": "SessionConnectionInformation",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nc=IN IP4 224.2.17.12/127\r\nt=3034423619 3042462419\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nc=IN IP4 224.2.17.12/127\r\nt=3034423619 3042462419\r\n",
+      "size": 119
+    },
+    {
+      "name": "SessionBandwidth",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=X-YZ:128\r\nb=AS:12345\r\nt=3034423619 3042462419\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=X-YZ:128\r\nb=AS:12345\r\nt=3034423619 3042462419\r\n",
+      "size": 117
+    },
+    {
+      "name": "SessionEncryptionKey",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nk=prompt\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nk=prompt\r\n",
+      "size": 103
+    },
+    {
+      "name": "SessionEncryptionKeyExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nk=prompt\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nk=prompt\r\n",
+      "size": 103
+    },
+    {
+      "name": "SessionAttributes",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=rtpmap:96 opus/48000\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=rtpmap:96 opus/48000\r\n",
+      "size": 117
+    },
+    {
+      "name": "TimeZonesSDP2ExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=2882844526 -3600 2898848070 0\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=2882844526 -3600 2898848070 0\r\n",
+      "size": 126
+    },
+    {
+      "name": "MediaName",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\n",
+      "size": 176
+    },
+    {
+      "name": "MediaNameExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\n",
+      "size": 176
+    },
+    {
+      "name": "MediaTitle",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\ni=Vivamus a posuere nisl\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\ni=Vivamus a posuere nisl\r\n",
+      "size": 202
+    },
+    {
+      "name": "MediaConnectionInformation",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nc=IN IP4 203.0.113.1\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nc=IN IP4 203.0.113.1\r\n",
+      "size": 198
+    },
+    {
+      "name": "MediaConnectionInformationExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nc=IN IP4 203.0.113.1\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nc=IN IP4 203.0.113.1\r\n",
+      "size": 198
+    },
+    {
+      "name": "MediaDescriptionOutOfOrder",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\na=rtpmap:99 h263-1998/90000\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\nc=IN IP4 203.0.113.1\r\ni=Vivamus a posuere nisl\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\ni=Vivamus a posuere nisl\r\nc=IN IP4 203.0.113.1\r\na=rtpmap:99 h263-1998/90000\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\n",
+      "size": 312
+    },
+    {
+      "name": "MediaBandwidth",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nb=X-YZ:128\r\nb=AS:12345\r\nb=TIAS:12345\r\nb=RS:12345\r\nb=RR:12345\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nb=X-YZ:128\r\nb=AS:12345\r\nb=TIAS:12345\r\nb=RS:12345\r\nb=RR:12345\r\n",
+      "size": 238
+    },
+    {
+      "name": "MediaEncryptionKey",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nk=prompt\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nk=prompt\r\n",
+      "size": 186
+    },
+    {
+      "name": "MediaEncryptionKeyExtraCRLF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nk=prompt\r\n\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\nk=prompt\r\n",
+      "size": 186
+    },
+    {
+      "name": "MediaAttributes",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\na=rtpmap:99 h263-1998/90000\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\na=rtcp-fb:97 ccm fir\r\na=rtcp-fb:97 nack\r\na=rtcp-fb:97 nack pli\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nm=audio 54400 RTP/SAVPF 0 96\r\nm=message 5028 TCP/MSRP *\r\na=rtpmap:99 h263-1998/90000\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\na=rtcp-fb:97 ccm fir\r\na=rtcp-fb:97 nack\r\na=rtcp-fb:97 nack pli\r\n",
+      "size": 328
+    },
+    {
+      "name": "CanonicalUnmarshal",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=A Seminar on the session description protocol\r\nu=http://www.example.com/seminars/sdp.pdf\r\ne=j.doe@example.com (Jane Doe)\r\np=+1 617 555-6011\r\nc=IN IP4 224.2.17.12/127\r\nb=X-YZ:128\r\nb=AS:12345\r\nt=2873397496 2873404696\r\nt=3034423619 3042462419\r\nr=604800 3600 0 90000\r\nz=2882844526 -3600 2898848070 0\r\nk=prompt\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\na=recvonly\r\nm=audio 49170 RTP/AVP 0\r\ni=Vivamus a posuere nisl\r\nc=IN IP4 203.0.113.1\r\nb=X-YZ:128\r\nk=prompt\r\na=sendrecv\r\nm=video 51372 RTP/AVP 99\r\na=rtpmap:99 h263-1998/90000\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=A Seminar on the session description protocol\r\nu=http://www.example.com/seminars/sdp.pdf\r\ne=j.doe@example.com (Jane Doe)\r\np=+1 617 555-6011\r\nc=IN IP4 224.2.17.12/127\r\nb=X-YZ:128\r\nb=AS:12345\r\nt=2873397496 2873404696\r\nt=3034423619 3042462419\r\nr=604800 3600 0 90000\r\nz=2882844526 -3600 2898848070 0\r\nk=prompt\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\na=recvonly\r\nm=audio 49170 RTP/AVP 0\r\ni=Vivamus a posuere nisl\r\nc=IN IP4 203.0.113.1\r\nb=X-YZ:128\r\nk=prompt\r\na=sendrecv\r\nm=video 51372 RTP/AVP 99\r\na=rtpmap:99 h263-1998/90000\r\n",
+      "size": 610
+    },
+    {
+      "name": "MediaBfcpSDP",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 3238 UDP/BFCP *\r\na=sendrecv\r\na=setup:actpass\r\na=connection:new\r\na=floorctrl:c-s\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 3238 UDP/BFCP *\r\na=sendrecv\r\na=setup:actpass\r\na=connection:new\r\na=floorctrl:c-s\r\n",
+      "size": 188
+    },
+    {
+      "name": "MediaCubeSDP",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 2455 UDP/UDT/IX *\r\na=ixmap:0 ping\r\na=ixmap:2 xccp\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 2455 UDP/UDT/IX *\r\na=ixmap:0 ping\r\na=ixmap:2 xccp\r\n",
+      "size": 158
+    },
+    {
+      "name": "MediaTCPMRCPv2",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 1544 TCP/MRCPv2 1\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 1544 TCP/MRCPv2 1\r\n",
+      "size": 126
+    },
+    {
+      "name": "MediaTCPTLSMRCPv2",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 1544 TCP/TLS/MRCPv2 1\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 1544 TCP/TLS/MRCPv2 1\r\n",
+      "size": 130
+    },
+    {
+      "name": "MediaFEC",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 50178 UDP/FEC *\r\na=fec-repair-flow:encoding-id=8; fssi=E:1234,S:0,m:7\r\na=repair-window:500ms\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 50178 UDP/FEC *\r\na=fec-repair-flow:encoding-id=8; fssi=E:1234,S:0,m:7\r\na=repair-window:500ms\r\n",
+      "size": 201
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "valid": true,
+      "wire": "v=0\r\no= 0 0   \r\ns=\r\n",
+      "size": 20
+    },
+    {
+      "name": "version only",
+      "input": "v=0\n",
+      "valid": true,
+      "wire": "v=0\r\no= 0 0   \r\ns=\r\n",
+      "size": 20
+    },
+    {
+      "name": "missing version",
+      "input": "o=- 1 2 IN IP4 0.0.0.0\r\n",
+      "valid": false
+    },
+    {
+      "name": "bad version",
+      "input": "v=1\r\n",
+      "valid": false
+    },
+    {
+      "name": "version syntax",
+      "input": "v=a\r\n",
+      "valid": false
+    },
+    {
+      "name": "wrong delimiter",
+      "input": "v:0\r\n",
+      "valid": false
+    },
+    {
+      "name": "wrong second field",
+      "input": "v=0\ns=-\n",
+      "valid": false
+    },
+    {
+      "name": "wrong third field",
+      "input": "v=0\no=- 1 1 IN\nt=0 0\n",
+      "valid": false
+    },
+    {
+      "name": "missing time",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\n",
+      "size": 68
+    },
+    {
+      "name": "CR only",
+      "input": "v=0\ro=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\rs=SDP Seminar\rt=2873397496 2873404696\r",
+      "valid": false
+    },
+    {
+      "name": "leading blank lines and tabs",
+      "input": "\r\n\nv=0\no=-\t1  \t2 IN IP4 0.0.0.0\r\ns=-\nt=0\t0\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 1 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n",
+      "size": 41
+    },
+    {
+      "name": "zero at EOF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=0 0",
+      "valid": false
+    },
+    {
+      "name": "positive at EOF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=0 1",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=0 1\r\n",
+      "size": 75
+    },
+    {
+      "name": "line at EOF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=sendrecv",
+      "valid": false
+    },
+    {
+      "name": "media at EOF",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=audio 9 RTP/AVP 0",
+      "valid": false
+    },
+    {
+      "name": "blank name and absent address",
+      "input": "v=0\r\no=0 0 0 IN IP4 0\r\ns=\r\nc=IN IP4\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=0 0 0 IN IP4 0\r\ns=\r\nc=IN IP4\r\nt=0 0\r\n",
+      "size": 44
+    },
+    {
+      "name": "UTF-8 sizes and URI",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=Café Δ\r\nu=https://example.org/my file\r\nt=2873397496 2873404696\r\na=label:東京\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ni=Café Δ\r\nu=https://example.org/my%20file\r\nt=2873397496 2873404696\r\na=label:東京\r\n",
+      "size": 154
+    },
+    {
+      "name": "bad URI",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nu=http://example.org/%zz\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [- 1001 1 IN]",
+      "input": "v=0\r\no=- 1001 1 IN\r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 1001 1 IN IP4 0.0.0.0\r\ns=Test\r\nt=0 0\r\n",
+      "size": 47
+    },
+    {
+      "name": "origin [- 1001 1 IN IP4]",
+      "input": "v=0\r\no=- 1001 1 IN IP4\r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 1001 1 IN IP4 0.0.0.0\r\ns=Test\r\nt=0 0\r\n",
+      "size": 47
+    },
+    {
+      "name": "origin [- 1001 1 IN IP6]",
+      "input": "v=0\r\no=- 1001 1 IN IP6\r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 1001 1 IN IP6 ::\r\ns=Test\r\nt=0 0\r\n",
+      "size": 42
+    },
+    {
+      "name": "origin [- 1001 1 IN IP4 ]",
+      "input": "v=0\r\no=- 1001 1 IN IP4 \r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 1001 1 IN IP4 0.0.0.0\r\ns=Test\r\nt=0 0\r\n",
+      "size": 47
+    },
+    {
+      "name": "origin [- 1 1 IN IP6 2001:db8::20]",
+      "input": "v=0\r\no=- 1 1 IN IP6 2001:db8::20\r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 1 1 IN IP6 2001:db8::20\r\ns=Test\r\nt=0 0\r\n",
+      "size": 49
+    },
+    {
+      "name": "origin [- 1001 1 INVALID IP4 10.0.0.1]",
+      "input": "v=0\r\no=- 1001 1 INVALID IP4 10.0.0.1\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [- 1001 1 IN INVALID 10.0.0.1]",
+      "input": "v=0\r\no=- 1001 1 IN INVALID 10.0.0.1\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin []",
+      "input": "v=0\r\no=\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [user]",
+      "input": "v=0\r\no=user\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [user 1001 1]",
+      "input": "v=0\r\no=user 1001 1\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [user x 1 IN]",
+      "input": "v=0\r\no=user x 1 IN\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [user 0 -1 IN]",
+      "input": "v=0\r\no=user 0 -1 IN\r\ns=Test\r\nt=0 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "origin [- 18446744073709551615 9223372036854775808 IN]",
+      "input": "v=0\r\no=- 18446744073709551615 9223372036854775808 IN\r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 18446744073709551615 9223372036854775808 IN IP4 0.0.0.0\r\ns=Test\r\nt=0 0\r\n",
+      "size": 81
+    },
+    {
+      "name": "origin [- 18446744073709551616 1 IN]",
+      "input": "v=0\r\no=- 18446744073709551616 1 IN\r\ns=Test\r\nt=0 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=- 0 1 IN IP4 0.0.0.0\r\ns=Test\r\nt=0 0\r\n",
+      "size": 44
+    },
+    {
+      "name": "session c=BAD IP4 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nc=BAD IP4 0\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session c=IN BAD 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nc=IN BAD 0\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session c=IN IP6 ff15::101/3",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nc=IN IP6 ff15::101/3\r\nt=2873397496 2873404696\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nc=IN IP6 ff15::101/3\r\nt=2873397496 2873404696\r\n",
+      "size": 115
+    },
+    {
+      "name": "session b=CT:0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=CT:0\r\nt=2873397496 2873404696\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=CT:0\r\nt=2873397496 2873404696\r\n",
+      "size": 101
+    },
+    {
+      "name": "session b=X-extra:18446744073709551615",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=X-extra:18446744073709551615\r\nt=2873397496 2873404696\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=X-extra:18446744073709551615\r\nt=2873397496 2873404696\r\n",
+      "size": 125
+    },
+    {
+      "name": "session b=TIAS:18446744073709551616",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=TIAS:18446744073709551616\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session b=AS:",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=AS:\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session b=AS:1:2",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=AS:1:2\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session b=BAD:42",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=BAD:42\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session b=RR:-1",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=RR:-1\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session a=before-time",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\na=before-time\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "session r=1 1 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nr=1 1 0\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "late email",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\np=+1 617 555-6011\r\ne=j.doe@example.com (Jane Doe)\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "late connection",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nb=X-YZ:128\r\nb=AS:12345\r\nc=IN IP4 224.2.17.12/127\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "repeated email",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\ne=j.doe@example.com (Jane Doe)\r\ne=j.doe@example.com (Jane Doe)\r\nt=2873397496 2873404696\r\n",
+      "valid": false
+    },
+    {
+      "name": "late session key",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=candidate:0 1 UDP 2113667327 203.0.113.1 54400 typ host\r\nk=prompt\r\n",
+      "valid": false
+    },
+    {
+      "name": "second zone",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=2882844526 -3600 2898848070 0\r\nz=2882844526 -3600 2898848070 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "time after zone",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=2882844526 -3600 2898848070 0\r\nt=3034423619 3042462419\r\n",
+      "valid": false
+    },
+    {
+      "name": "invalid start",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=-1 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "invalid stop",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=0 NTP\r\n",
+      "valid": false
+    },
+    {
+      "name": "uint64 times",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=9223372036854775808 18446744073709551615\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=9223372036854775808 18446744073709551615\r\n",
+      "size": 112
+    },
+    {
+      "name": "timed r=",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed r=1",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=1\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed r=1 2",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=1 2\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=1 2\r\n",
+      "size": 100
+    },
+    {
+      "name": "timed r=3d 2h 0 21h",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=3d 2h 0 21h\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=259200 7200 0 75600\r\n",
+      "size": 116
+    },
+    {
+      "name": "timed r=90m 3s +1 -20s",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=90m 3s +1 -20s\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=5400 3 1 -20\r\n",
+      "size": 109
+    },
+    {
+      "name": "timed r=2882844526 -1h 2898848070 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=2882844526 -1h 2898848070 0\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=2882844526 -3600 2898848070 0\r\n",
+      "size": 126
+    },
+    {
+      "name": "timed r=5 2x 3",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=5 2x 3\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed r=1 2 wrong",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=1 2 wrong\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed r=9223372036854775808 1",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=9223372036854775808 1\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed z=not-time -1h",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=not-time -1h\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed z=1 bad",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=1 bad\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed z=1 2h 3",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=1 2h 3\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=1 7200\r\n",
+      "size": 103
+    },
+    {
+      "name": "timed z=2882844526 -1h 2898848070 30m",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=2882844526 -1h 2898848070 30m\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nz=2882844526 -3600 2898848070 1800\r\n",
+      "size": 129
+    },
+    {
+      "name": "timed a=empty:",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=empty:\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=empty\r\n",
+      "size": 102
+    },
+    {
+      "name": "timed a=:leading",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=:leading\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=:leading\r\n",
+      "size": 105
+    },
+    {
+      "name": "timed a=",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=\r\n",
+      "size": 97
+    },
+    {
+      "name": "timed x=unsupported",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nx=unsupported\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed m=bogus 9 RTP/AVP 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=bogus 9 RTP/AVP 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed m=audio 9 BAD 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=audio 9 BAD 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed m=video 9 RTP//AVP 99",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9 RTP//AVP 99\r\n",
+      "valid": false
+    },
+    {
+      "name": "timed m=audio 9 RTP/AVP",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=audio 9 RTP/AVP\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=audio 9 RTP/AVP \r\n",
+      "size": 112
+    },
+    {
+      "name": "timed m=text 9 RTP/AVPF 98",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=text 9 RTP/AVPF 98\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=text 9 RTP/AVPF 98\r\n",
+      "size": 115
+    },
+    {
+      "name": "timed m=video 9 RTP/SAVP 99",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9 RTP/SAVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9 RTP/SAVP 99\r\n",
+      "size": 116
+    },
+    {
+      "name": "timed m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+      "size": 143
+    },
+    {
+      "name": "port -1",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video -1 RTP/AVP 99\r\n",
+      "valid": false
+    },
+    {
+      "name": "port 0",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 0 RTP/AVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 0 RTP/AVP 99\r\n",
+      "size": 115
+    },
+    {
+      "name": "port 65535",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 65535 RTP/AVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 65535 RTP/AVP 99\r\n",
+      "size": 119
+    },
+    {
+      "name": "port 65536",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 65536 RTP/AVP 99\r\n",
+      "valid": false
+    },
+    {
+      "name": "port ---",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video --- RTP/AVP 99\r\n",
+      "valid": false
+    },
+    {
+      "name": "port 49170/2",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 49170/2 RTP/AVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 49170/2 RTP/AVP 99\r\n",
+      "size": 121
+    },
+    {
+      "name": "port 9/abc",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9/abc RTP/AVP 99\r\n",
+      "valid": false
+    },
+    {
+      "name": "port 9/-1",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9/-1 RTP/AVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9/-1 RTP/AVP 99\r\n",
+      "size": 118
+    },
+    {
+      "name": "port 9/2/3",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9/2/3 RTP/AVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9/2 RTP/AVP 99\r\n",
+      "size": 117
+    },
+    {
+      "name": "port +09",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video +09 RTP/AVP 99\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 9 RTP/AVP 99\r\n",
+      "size": 115
+    },
+    {
+      "name": "repeat with units",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=604800 3600 0 90000\r\nr=3d 2h 0 21h\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nr=604800 3600 0 90000\r\nr=259200 7200 0 75600\r\n",
+      "size": 139
+    },
+    {
+      "name": "repeated attributes and embedded colons",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=foo:1\r\na=foo:2\r\na=bar:a:b:c\r\nm=video 51372 RTP/AVP 99\r\na=foo:3\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\na=foo:1\r\na=foo:2\r\na=bar:a:b:c\r\nm=video 51372 RTP/AVP 99\r\na=foo:3\r\n",
+      "size": 159
+    },
+    {
+      "name": "invalid media connection",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nc=IN BAD 0\r\n",
+      "valid": false
+    },
+    {
+      "name": "invalid media bandwidth",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\nb=AS:nope\r\n",
+      "valid": false
+    },
+    {
+      "name": "session field in media",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\np=+1 617 555-6011\r\n",
+      "valid": false
+    },
+    {
+      "name": "media replacements",
+      "input": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\ni=Vivamus a posuere nisl\r\nc=IN IP4 203.0.113.1\r\nk=prompt\r\na=rtpmap:99 h263-1998/90000\r\nb=X-YZ:128\r\nb=AS:12345\r\nc=IN IP6 ::\r\ni=new\r\nk=clear:test\r\n",
+      "valid": true,
+      "wire": "v=0\r\no=jdoe 2890844526 2890842807 IN IP4 10.47.16.5\r\ns=SDP Seminar\r\nt=2873397496 2873404696\r\nm=video 51372 RTP/AVP 99\r\ni=new\r\nc=IN IP6 ::\r\nb=X-YZ:128\r\nb=AS:12345\r\nk=clear:test\r\na=rtpmap:99 h263-1998/90000\r\n",
+      "size": 206
+    }
+  ],
+  "directions": [
+    {
+      "input": "sendrecv",
+      "valid": true,
+      "wire": "sendrecv"
+    },
+    {
+      "input": "recvonly",
+      "valid": true,
+      "wire": "recvonly"
+    },
+    {
+      "input": "sendonly",
+      "valid": true,
+      "wire": "sendonly"
+    },
+    {
+      "input": "inactive",
+      "valid": true,
+      "wire": "inactive"
+    },
+    {
+      "input": "",
+      "valid": false
+    },
+    {
+      "input": "SendRecv",
+      "valid": false
+    },
+    {
+      "input": "sendonly ",
+      "valid": false
+    },
+    {
+      "input": "unknown",
+      "valid": false
+    }
+  ],
+  "extmaps": [
+    {
+      "input": "extmap:1 http://example.com/082005/ext.htm#ttime",
+      "valid": true,
+      "wire": "extmap:1 http://example.com/082005/ext.htm#ttime"
+    },
+    {
+      "input": "extmap:2/sendrecv http://example.com/082005/ext.htm#xmeta short",
+      "valid": true,
+      "wire": "extmap:2/sendrecv http://example.com/082005/ext.htm#xmeta short"
+    },
+    {
+      "input": "extmap:257/sendrecv http://example.com/082005/ext.htm#xmeta short",
+      "valid": false
+    },
+    {
+      "input": "extmap:2/blorg http://example.com/082005/ext.htm#xmeta short",
+      "valid": false
+    },
+    {
+      "input": "a=extmap:3/sendonly urn:ietf:params:rtp-hdrext:sdes:mid",
+      "valid": true,
+      "wire": "extmap:3/sendonly urn:ietf:params:rtp-hdrext:sdes:mid"
+    },
+    {
+      "input": "extmap:4/recvonly urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id",
+      "valid": true,
+      "wire": "extmap:4/recvonly urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"
+    },
+    {
+      "input": "extmap:5/inactive urn:ietf:params:rtp-hdrext:ssrc-audio-level vad",
+      "valid": true,
+      "wire": "extmap:5/inactive urn:ietf:params:rtp-hdrext:ssrc-audio-level vad"
+    },
+    {
+      "input": "extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level one two",
+      "valid": true,
+      "wire": "extmap:6 urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+    },
+    {
+      "input": "extmap:7/sendrecv/extra http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+      "valid": true,
+      "wire": "extmap:7 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"
+    },
+    {
+      "input": "extmap:8/ http://example.com/",
+      "valid": false
+    },
+    {
+      "input": "other:\t+009\t http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time  ",
+      "valid": true,
+      "wire": "extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"
+    },
+    {
+      "input": "extmap:246 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id",
+      "valid": true,
+      "wire": "extmap:246 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id"
+    },
+    {
+      "input": "extmap:247 urn:ietf:params:rtp-hdrext:sdes:mid",
+      "valid": false
+    },
+    {
+      "input": "extmap:0 urn:ietf:params:rtp-hdrext:sdes:mid",
+      "valid": false
+    },
+    {
+      "input": "extmap:99999999999999999999 urn:ietf:params:rtp-hdrext:sdes:mid",
+      "valid": false
+    },
+    {
+      "input": "extmap:1 http://example.com/%zz",
+      "valid": false
+    },
+    {
+      "input": "extmap:1",
+      "valid": false
+    },
+    {
+      "input": "extmap 1 example.com",
+      "valid": false
+    },
+    {
+      "input": "",
+      "valid": false
+    }
+  ],
+  "jsep": "v=0\r\no=- 123 456 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=identity\r\na=ice-options:trickle renomination sped\r\na=fingerprint:sha-256 AA:BB\r\na=group:BUNDLE audio\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 0\r\nc=IN IP4 0.0.0.0\r\na=mid:audio\r\na=sendrecv\r\na=ice-ufrag:test\r\na=ice-pwd:publicTestCredential0001\r\na=fingerprint:sha-256 CC:DD\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\na=rtpmap:0 PCMU/8000\r\na=ssrc:42 cname:source\r\na=ssrc:42 msid:stream track\r\na=ssrc:42 mslabel:stream\r\na=ssrc:42 label:track\r\na=candidate:1 1 UDP 2113667327 203.0.113.1 54400 typ host\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n",
+  "codecs": {
+    "input": "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=rtpmap:127 ignored/1\r\nm=video 51372 RTP/AVP 120 121 126 97 98\r\na=fmtp:126 profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1\r\na=fmtp:97 profile-level-id=42e01f;level-asymmetry-allowed=1\r\na=fmtp:98 profile-level-id=42e01e; packetization-mode=1\r\na=fmtp:120 max-fs=12288;max-fr=60\r\na=fmtp:121 max-fs=12288;max-fr=60\r\na=rtpmap:120 VP8/90000\r\na=rtpmap:121 VP9/90000\r\na=rtpmap:126 H264/90000\r\na=rtpmap:97 H264/90000\r\na=rtpmap:98 H264/90000\r\na=rtcp-fb:97 ccm fir\r\na=rtcp-fb:97 nack\r\na=rtcp-fb:97 nack pli\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* nack\r\nm=audio 9 RTP/SAVPF 0 111\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:111 ignored/1234/3\r\na=rtpmap:0 ignored/32000\r\na=rtpmap:256 overflow/1\r\na=rtpmap:100 Bad/4294967296\r\na=rtpmap:101  Bad/8000\r\na=rtpmap:102 NoClock\r\na=fmtp:103 first\r\na=fmtp:103 second\r\na=rtcp-fb:104 nack\r\na=rtcp-fb:104 nack\r\na=rtcp-fb:* transport-cc\r\n",
+    "map": {
+      "0": "0 PCMU/8000/ () [transport-cc, nack]",
+      "102": "102 NoClock/0/ () [transport-cc, nack]",
+      "103": "103 /0/ (first) [transport-cc, nack]",
+      "104": "104 /0/ () [nack, nack, transport-cc]",
+      "111": "111 opus/48000/2 () [transport-cc, nack]",
+      "120": "120 VP8/90000/ (max-fs=12288;max-fr=60) [transport-cc, nack]",
+      "121": "121 VP9/90000/ (max-fs=12288;max-fr=60) [transport-cc, nack]",
+      "126": "126 H264/90000/ (profile-level-id=42e01f;level-asymmetry-allowed=1;packetization-mode=1) [transport-cc, nack]",
+      "8": "8 PCMA/8000/ () [transport-cc, nack]",
+      "9": "9 G722/8000/ () [transport-cc, nack]",
+      "97": "97 H264/90000/ (profile-level-id=42e01f;level-asymmetry-allowed=1) [ccm fir, nack, nack pli, transport-cc]",
+      "98": "98 H264/90000/ (profile-level-id=42e01e; packetization-mode=1) [transport-cc, nack]"
+    },
+    "requested": [
+      111,
+      97,
+      0,
+      255,
+      9,
+      97,
+      104
+    ],
+    "selected": [
+      "111 opus/48000/2 () [transport-cc, nack]",
+      "97 H264/90000/ (profile-level-id=42e01f;level-asymmetry-allowed=1) [ccm fir, nack, nack pli, transport-cc]",
+      "0 PCMU/8000/ () [transport-cc, nack]",
+      "9 G722/8000/ () [transport-cc, nack]",
+      "97 H264/90000/ (profile-level-id=42e01f;level-asymmetry-allowed=1) [ccm fir, nack, nack pli, transport-cc]",
+      "104 /0/ () [nack, nack, transport-cc]"
+    ]
+  }
+}

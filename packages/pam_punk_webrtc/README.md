@@ -46,6 +46,24 @@ Future<void> sendGreeting(
 - Protect the SDP and credentials in signaling. TURN forwards encrypted datagrams and incurs traffic costs. Use short-lived credentials. Avoid logging the SDP, secrets and IP addresses.
 - Inspect `iceConnectionStates`, `selectedPair`, `iceRole` and `gatheringErrors` for diagnostics. The [standalone ICE API](ICE_PARITY.md) also supports ICE-lite, trickle, shared ports, path changes and fresh credentials through `restart()`. The [STUN API](STUN_PARITY.md) exposes messages, transactions and client connections independently of WebRTC.
 
+## Session descriptions
+
+The standalone [sdp.dart](lib/sdp.dart) library parses, edits and writes SDP. It exposes the session and media model, JSEP builders, header extension mappings, directions and codec lookups from [pion/sdp v3.0.20](SDP_PARITY.md). These helpers only describe media. The peer still carries data alone.
+
+```dart
+import 'package:pam_punk_webrtc/sdp.dart' as sdp;
+
+List<String> applicationMids(String text) {
+  final session = sdp.SessionDescription.parse(text);
+  return [
+    for (final section in session.mediaDescriptions)
+      if (section.mediaName.media == 'application') ?section.attribute('mid'),
+  ];
+}
+```
+
+Use `session.marshal()` for canonical CRLF text or `session.marshalBytes()` for bytes. Pass the original offer to `WebRtcPeer.answer`. Normalization can hide duplicate fields or an empty attribute value that the data-only profile must reject.
+
 ## Open channels through DCEP
 
 For in-band signaling, the phone can create a channel with `pc.createDataChannel('transfer', {protocol: 'pam-punk/1'})` before creating the offer. On Dart, signal the result of `await peer.answer(offer)`, then call `await peer.acceptDataChannel()`. After the application section is established, Dart can also open channels using `peer.openDataChannel(config)`. Several channels can share the same SCTP association. The negotiated channel shown above is still supported.
@@ -62,17 +80,17 @@ Import [sctp.dart](lib/sctp.dart) to create an association, open or accept strea
 
 ## Windows interoperability results
 
-Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. The table shows twelve prearranged stream 0 runs. The [full DataChannel matrix](DATACHANNEL_PARITY.md#verification) adds 24 in-band DCEP runs. All 36 transfers sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
+Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. The table shows twelve prearranged stream 0 runs after [integrating SDP](SDP_PARITY.md#verification). The [full DataChannel matrix](DATACHANNEL_PARITY.md#verification) adds 24 in-band DCEP runs. All 36 transfers sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
 
 | Route | Dart → Pion | Dart → Chrome |
 | --- | ---: | ---: |
-| UDP loopback | 286 ms | 1,619 ms |
-| UDP private IPv4 interface on this PC | 285 ms | 1,536 ms |
-| Direct ICE-TCP | 1,295 ms | 1,532 ms |
-| Pion TURN over UDP | 2,328 ms | 1,544 ms |
-| Pion TURN over TCP | 2,332 ms | 1,539 ms |
-| Pion TURN over TLS | 2,337 ms | Not tested |
-| Pion TURN over DTLS | 2,387 ms | Not tested |
+| UDP loopback | 284 ms | 1,549 ms |
+| UDP private IPv4 interface on this PC | 493 ms | 1,550 ms |
+| Direct ICE-TCP | 1,096 ms | 1,531 ms |
+| Pion TURN over UDP | 2,127 ms | 1,517 ms |
+| Pion TURN over TCP | 2,341 ms | 1,536 ms |
+| Pion TURN over TLS | 2,134 ms | Not tested |
+| Pion TURN over DTLS | 2,141 ms | Not tested |
 
 The direct TCP runs used an active Dart candidate against Pion and a passive Dart candidate against Chrome. The harness ran Pion TURN on loopback. Dart used a relay and Pion used a host candidate. In the Chrome relay runs both peers used a relay. The Dart tool trusts a temporary CA for TLS or pins the temporary DTLS server certificate for one run.
 
