@@ -59,9 +59,6 @@ class _Library extends StickerLibrary {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(prepareStickerPack);
-
   late CaptionController controller;
   late FocusNode focus;
   var previews = 0;
@@ -515,7 +512,6 @@ void main() {
       expect(find.text('No Cat'), findsOneWidget);
       expect(find.text('Rain Cat'), findsOneWidget);
       expect(find.text('Tongue Cat'), findsOneWidget);
-      expect(find.text('Mercy Zener'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Studio'));
       await tester.pumpAndSettle();
       expect(find.text('Facepalm'), findsNothing);
@@ -523,7 +519,6 @@ void main() {
       expect(find.text('No Cat'), findsNothing);
       expect(find.text('Rain Cat'), findsNothing);
       expect(find.text('Tongue Cat'), findsNothing);
-      expect(find.text('Mercy Zener'), findsNothing);
       expect(find.text(studio.first.label).hitTestable(), findsOneWidget);
       await controller.flush();
     });
@@ -607,20 +602,6 @@ void main() {
     for (final effect in EffectKind.values) {
       expect(Caption.insertionDuration(effect: effect), effect.duration);
     }
-  });
-
-  testWidgets('inserting Mercy Zener includes her full reaction', (
-    tester,
-  ) async {
-    final library = _Library();
-    await load(tester, library: library, mode: LayerToolMode.insert);
-    await tap(tester, find.bySemanticsLabel('Specials'));
-    await tap(tester, find.text('Mercy Zener'));
-    final layer = controller.selected!;
-    final sticker = library.sources[layer.stickerId]!;
-    expect(sticker.label, 'Mercy Zener');
-    expect(layer.end - layer.start, sticker.period);
-    await controller.flush();
   });
 
   testWidgets(

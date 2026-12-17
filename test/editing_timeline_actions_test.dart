@@ -416,29 +416,29 @@ void main() {
     await tester.pumpAndSettle();
     final divider = tester.getCenter(find.byType(Divider).last).dy;
     final bottom = tester.getRect(find.byType(EditingTimeline)).bottom;
-    Finder button(int i) => find.byTooltip('Select layer · Layer $i');
-    final first = tester.getCenter(button(8));
+    Finder title(int i) => find.bySemanticsLabel('Select layer · Layer $i');
+    final first = tester.getCenter(title(8));
 
     Future<void> scrollTo(int layer, double y) async {
       await tester.sendEventToBinding(
         PointerScrollEvent(
           position: first,
-          scrollDelta: Offset(0, tester.getCenter(button(layer)).dy - y),
+          scrollDelta: Offset(0, tester.getCenter(title(layer)).dy - y),
         ),
       );
       await tester.pumpAndSettle();
-      expect(tester.getCenter(button(layer)).dy, closeTo(y, .01));
-      expect(button(layer).hitTestable(), findsOneWidget);
+      expect(tester.getCenter(title(layer)).dy, closeTo(y, .01));
+      expect(title(layer).hitTestable(), findsOneWidget);
     }
 
     await scrollTo(7, divider + 2);
     await scrollTo(3, bottom - 2);
     controller.select(controller.layers.first.id);
     await tester.pumpAndSettle();
-    expect(tester.getRect(button(1)).bottom, lessThan(bottom));
+    expect(tester.getRect(title(1)).bottom, lessThan(bottom));
     controller.select(controller.layers.last.id);
     await tester.pumpAndSettle();
-    expect(tester.getCenter(button(8)), first);
+    expect(tester.getCenter(title(8)), first);
     await controller.flush();
   });
 

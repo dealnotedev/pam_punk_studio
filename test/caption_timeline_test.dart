@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
@@ -13,6 +14,8 @@ import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
+
+import 'punk_glyph_finder.dart';
 
 const _duration = Duration(seconds: 10);
 
@@ -93,7 +96,7 @@ void main() {
     const gutter = CaptionTimeline.labelWidth;
     const inset = ClipTimeline.trackInset;
     final width = box.width - gutter - 2 * inset;
-    final y = tester.getCenter(find.byTooltip('Select layer · $row')).dy;
+    final y = tester.getCenter(find.bySemanticsLabel('Select layer · $row')).dy;
     return Offset(
       box.left + gutter + inset + seconds * width / _duration.inSeconds,
       y,
@@ -154,9 +157,52 @@ void main() {
       controller.update(layer);
       await tester.pump();
       seeks.clear();
-      await tester.tap(find.byTooltip('Select layer · Star'));
+      await tester.tap(findPunkGlyph(PunkGlyph.sticker));
       await tester.pump();
       expect(seeks, [expected]);
+    }
+    await controller.flush();
+  });
+
+  testWidgets('the layer icon shares row selection and the title keeps focus', (
+    tester,
+  ) async {
+    await show(tester);
+    final layer = controller.selected!;
+    controller.select(null);
+    await tester.pump();
+    final icon = findPunkGlyph(PunkGlyph.text);
+    expect(
+      find.ancestor(of: icon, matching: find.byType(InkWell)),
+      findsNothing,
+    );
+    expect(
+      find.ancestor(of: icon, matching: find.byType(Tooltip)),
+      findsNothing,
+    );
+    await tester.tap(icon);
+    await tester.pump();
+    expect(controller.selected, layer);
+    expect(seeks, [layer.start]);
+
+    final title = find.bySemanticsLabel('Select layer · Hello');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(
+      tester.getSemantics(title),
+      isSemantics(
+        isButton: true,
+        isSelected: true,
+        isFocused: true,
+        hasTapAction: true,
+      ),
+    );
+    for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.space]) {
+      controller.select(null);
+      await tester.pump();
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      expect(controller.selected, layer);
     }
     await controller.flush();
   });
@@ -188,17 +234,18 @@ void main() {
       await tester.pumpAndSettle();
       final box = tester.getRect(checkFirst);
       expect(box.size, const Size.square(19));
-      await tester.tapAt(box.centerRight + const Offset(60, 0));
-      await tester.pump();
-      expect(checked, isEmpty);
+      await tester.tap(find.byTooltip('Edit layer · Hello'));
+      expect(inspected, [first]);
       expect(controller.selected, latest);
       await tester.tap(checkFirst);
       expect(checked, [first.id]);
       expect(controller.selected, latest);
-      await tester.tap(find.byTooltip('Select layer · Hello'));
+      expect(seeks, isEmpty);
+      await tester.tap(find.text('#1 · Hello'));
       await tester.pump();
       expect(controller.selected, first);
-      await tester.tap(find.byTooltip('Edit layer · Hello'));
+      expect(seeks, [first.start]);
+      expect(checked, [first.id]);
       expect(inspected, [first]);
       controller.select(latest.id);
       await tester.pumpAndSettle();
@@ -210,6 +257,57 @@ void main() {
       await controller.flush();
     },
   );
+
+  testWidgets('unassigned row space selects once and leaves the track alone', (
+    tester,
+  ) async {
+    final chosen = <Caption>[];
+    final checked = <int>[];
+    await show(tester, onSelect: chosen.add, onCheck: checked.add);
+    final layer = controller.selected!;
+    final check = tester.getRect(find.bySemanticsLabel('Group layer · Hello'));
+    final track = at(tester, 4);
+    await tester.tapAt(check.centerRight + const Offset(2, 0));
+    await tester.tapAt(track - const Offset(0, 17));
+    expect(chosen, [layer, layer]);
+    expect(checked, isEmpty);
+    expect(seeks, isEmpty);
+
+    await tester.tapAt(track);
+    await tester.tapAt(at(tester, 9));
+    expect(chosen, [layer, layer]);
+    expect(seeks, [layer.start, const Duration(seconds: 9)]);
+    await controller.flush();
+  });
+
+  testWidgets('only clipped names need a tooltip on the layer title', (
+    tester,
+  ) async {
+    await show(tester);
+    controller.update(controller.selected!.copyWith(text: 'Hi'));
+    const name = 'This is fine';
+    controller.add(
+      text: name,
+      stickerId: 'dumpster',
+      start: Duration.zero,
+      end: _duration,
+    );
+    await tester.pump();
+    final short = find.text('#1 · Hi');
+    final long = find.text('#2 · $name');
+    expect(
+      find.ancestor(of: short, matching: find.byType(Tooltip)),
+      findsNothing,
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(long));
+    addTearDown(mouse.removePointer);
+    await tester.pumpAndSettle();
+    expect(find.text(name), findsOneWidget);
+    await tester.tap(long);
+    expect(seeks, [Duration.zero]);
+    await controller.flush();
+  });
 
   testWidgets(
     'empty track space scrubs on the filmstrip scale without selecting or moving a layer',
@@ -319,10 +417,15 @@ void main() {
       final member = controller.selectedGroup.last;
       controller.select(title.id);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Select layer · World'), findsOneWidget);
+      expect(find.bySemanticsLabel('Select layer · World'), findsOneWidget);
       await tester.tap(find.byTooltip('Collapse group · Greeting'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Select layer · World'), findsNothing);
+      expect(find.bySemanticsLabel('Select layer · World'), findsNothing);
+      expect(controller.selected, title);
+      await tester.tap(find.text('Greeting'));
+      await tester.pumpAndSettle();
+      expect(controller.selected!.groupName, 'Greeting');
+      expect(find.byTooltip('Expand group · Greeting'), findsOneWidget);
       final group = find.bySemanticsLabel('Move group · Greeting');
       final drag = await tester.startGesture(tester.getCenter(group));
       await drag.moveBy(const Offset(50, 0));
@@ -340,7 +443,7 @@ void main() {
       expect(controller.layers, before);
       controller.select(member.id);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Select layer · World'), findsOneWidget);
+      expect(find.bySemanticsLabel('Select layer · World'), findsOneWidget);
       expect(find.byTooltip('Collapse group · Greeting'), findsOneWidget);
       await controller.flush();
     },
@@ -906,7 +1009,7 @@ void main() {
     expect(controller.selected!.start, const Duration(seconds: 2));
     controller.select(null);
     await tester.pump();
-    expect(find.text('#1 · Hello'), findsOneWidget);
+    await tester.tap(find.text('#1 · Hello'));
     await tester.dragFrom(at(tester, 3), const Offset(50, 0));
     expect(controller.selected, isNull);
     expect(seeks, isEmpty);

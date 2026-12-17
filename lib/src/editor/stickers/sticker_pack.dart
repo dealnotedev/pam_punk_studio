@@ -1,8 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/services.dart' show rootBundle;
-
 import 'sticker_source.dart';
 
 part 'comic_art.dart';
@@ -14,13 +12,6 @@ part 'mood_art.dart';
 part 'streamer_art.dart';
 part 'rain_cat_art.dart';
 part 'tongue_cat_art.dart';
-part 'mercy_zener_art.dart';
-
-/// Paint is synchronous. The picker needs all artwork, while a project or
-/// preset can skip the shared atlas when it only uses vector stickers.
-Future<void> prepareStickerPack({Iterable<String>? ids}) async {
-  if (ids == null || ids.contains(_mercyId)) await _mercyAtlasReady;
-}
 
 /// IDs are stored with the project. All artwork is drawn in local coordinates.
 final List<StickerSource> stickerPack = const [
@@ -95,14 +86,6 @@ final List<StickerSource> stickerPack = const [
     collection: StickerCollection.specials,
     frameCount: 7,
     period: Duration(milliseconds: 140),
-  ),
-  _Sticker(
-    _mercyId,
-    'Mercy Zener',
-    _mercyZener,
-    collection: StickerCollection.specials,
-    frameCount: 100,
-    period: Duration(seconds: 4),
   ),
 ];
 

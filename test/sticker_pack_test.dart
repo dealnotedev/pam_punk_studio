@@ -8,7 +8,6 @@ import 'package:pam_punk_studio/src/editor/stickers/sticker_source.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(prepareStickerPack);
 
   test(
     'every built-in sticker has a unique ID and loops inside its artboard',
@@ -22,7 +21,6 @@ void main() {
           'yescat' || 'nocat' => (const Duration(milliseconds: 160), 2),
           'tonguecat' => (const Duration(milliseconds: 140), 7),
           'facepalm' || 'raincat' => (const Duration(seconds: 2), 24),
-          'mercyzener' => (const Duration(seconds: 4), 100),
           _ => (const Duration(seconds: 1), 12),
         };
         expect(sticker.period, period, reason: sticker.id);

@@ -269,6 +269,9 @@ class _LayerTracksState extends State<_LayerTracks> {
     final active = row.isGroup
         ? row.layer.groupId == _selectedGroup
         : row.layer.id == _selected;
+    final select = _timeline.enabled
+        ? () => (row.selectGroup ?? widget.onSelect)(row.layer)
+        : null;
     return DecoratedBox(
       key: row.key,
       decoration: BoxDecoration(
@@ -280,19 +283,35 @@ class _LayerTracksState extends State<_LayerTracks> {
           bottom: BorderSide(color: theme.border),
         ),
       ),
-      child: Row(
+      child: Stack(
+        fit: StackFit.expand,
+        alignment: Alignment.centerLeft,
         children: [
-          SizedBox(
-            width: _labelWidth,
-            child: row.isGroup ? _groupLabel(row) : _label(row, active),
+          MouseRegion(
+            cursor: select == null
+                ? MouseCursor.defer
+                : SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: select,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: _labelWidth,
+                  child: _label(row, active, select),
+                ),
+              ),
+            ),
           ),
-          Expanded(child: track),
+          // Keep the bar's raw pointer events out of the row tap recognizer.
+          Positioned(left: _labelWidth, right: 0, child: track),
         ],
       ),
     );
   }
 
-  Widget _groupLabel(_TrackRow row) {
+  Widget _groupLabel(_TrackRow row, Widget title) {
     final name = row.layer.groupName!;
     final id = row.layer.groupId!;
     final folded = _collapsed.contains(id);
@@ -320,29 +339,7 @@ class _LayerTracksState extends State<_LayerTracks> {
             _buildRows();
           }),
         ),
-        RippleIcon(
-          size: 16,
-          padding: 6,
-          iconWidget: PunkIcon(
-            PunkGlyph.layers,
-            size: 16,
-            color: theme.colorScheme.secondary,
-          ),
-          tooltip: l10n.layerGroupSelect(name),
-          onTap: _timeline.enabled ? () => _selectGroup(row.layer) : null,
-        ),
-        Expanded(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: theme.textColorPrimary,
-              fontSize: 13,
-            ),
-          ),
-        ),
+        Expanded(child: title),
         Text(
           '${row.count}',
           style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
@@ -352,11 +349,12 @@ class _LayerTracksState extends State<_LayerTracks> {
     );
   }
 
-  Widget _label(_TrackRow row, bool active) {
+  Widget _label(_TrackRow row, bool active, VoidCallback? select) {
     final layer = row.layer;
     final theme = Theme.of(context);
-    final title = layerName(context, layer);
-    final order = _stackOrder[layer.id];
+    final name = row.isGroup ? layer.groupName! : layerName(context, layer);
+    final title = _title(row, name, active, select);
+    if (row.isGroup) return _groupLabel(row, title);
     final selection = _timeline.selection;
     final outside =
         selection != null && !selection.intersects(layer.start, layer.end);
@@ -366,7 +364,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     final color = active ? theme.textColorPrimary : theme.textColorSecondary;
     final check = _timeline.onCheck;
     final inspect = _timeline.onInspect;
-    final groupLabel = context.l10n.layerGroupCheck(title);
+    final groupLabel = context.l10n.layerGroupCheck(name);
     return Row(
       children: [
         const Gap(7),
@@ -393,35 +391,7 @@ class _LayerTracksState extends State<_LayerTracks> {
         else
           const Gap(19),
         const Gap(4),
-        RippleIcon(
-          iconWidget: PunkIcon(
-            layerGlyph(layer),
-            size: 16,
-            color: row.color(theme, _timeline.enabled),
-          ),
-          tooltip: context.l10n.layerSelect(title),
-          size: 16,
-          padding: 6,
-          onTap: _timeline.enabled ? () => widget.onSelect(layer) : null,
-        ),
-        Expanded(
-          child: Tooltip(
-            message: order == null ? title : context.l10n.timelineStackOrder,
-            child: Text(
-              order == null ? title : '#$order · $title',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: color,
-                decoration: layer.muted || layer.bypassed
-                    ? TextDecoration.lineThrough
-                    : null,
-              ),
-            ),
-          ),
-        ),
+        Expanded(child: title),
         if (clipped)
           Tooltip(
             message: outside
@@ -440,10 +410,108 @@ class _LayerTracksState extends State<_LayerTracks> {
             iconWidget: PunkIcon(PunkGlyph.edit, size: 15, color: color),
             size: 15,
             padding: 6,
-            tooltip: '${context.l10n.funEdit} · $title',
+            tooltip: '${context.l10n.funEdit} · $name',
             onTap: _timeline.enabled ? () => inspect(layer) : null,
           ),
       ],
+    );
+  }
+
+  Widget _title(_TrackRow row, String name, bool active, VoidCallback? select) {
+    final theme = Theme.of(context);
+    final layer = row.layer;
+    final order = row.isGroup ? null : _stackOrder[layer.id];
+    final bold = row.isGroup || active;
+    final iconColor = row.isGroup
+        ? theme.colorScheme.secondary
+        : row.color(theme, _timeline.enabled);
+    final content = Row(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(6),
+          child: PunkIcon(
+            row.isGroup ? PunkGlyph.layers : layerGlyph(layer),
+            size: 16,
+            color: select == null
+                ? iconColor.withValues(alpha: iconColor.a * .45)
+                : iconColor,
+          ),
+        ),
+        Expanded(
+          child: _titleText(
+            name,
+            order: order,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+              color: bold ? theme.textColorPrimary : theme.textColorSecondary,
+              decoration: !row.isGroup && (layer.muted || layer.bypassed)
+                  ? TextDecoration.lineThrough
+                  : null,
+            ),
+          ),
+        ),
+      ],
+    );
+    // The row handles pointer taps. Keep one keyboard and screen reader target
+    // for its title, separate from the checkbox, disclosure and edit controls.
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: select != null,
+      selected: active,
+      label: row.isGroup
+          ? context.l10n.layerGroupSelect(name)
+          : context.l10n.layerSelect(name),
+      value: order == null ? null : '#$order',
+      onTap: select,
+      child: FocusableActionDetector(
+        enabled: select != null,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              select?.call();
+              return null;
+            },
+          ),
+        },
+        child: Builder(
+          builder: (context) => ColoredBox(
+            color: Focus.of(context).hasFocus
+                ? theme.colorScheme.secondary.withValues(alpha: .28)
+                : Colors.transparent,
+            child: ExcludeSemantics(child: content),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _titleText(String name, {int? order, required TextStyle style}) {
+    final label = order == null ? name : '#$order · $name';
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: DefaultTextStyle.of(context).style.merge(style),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: constraints.maxWidth);
+        final clipped = painter.didExceedMaxLines;
+        painter.dispose();
+        if (!clipped) return text;
+        return Tooltip(message: name, excludeFromSemantics: true, child: text);
+      },
     );
   }
 }

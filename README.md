@@ -62,14 +62,14 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 | Add layer | What you can do |
 | --- | --- |
 | [Text](#add-text-to-the-video) | Animate captions with separate entrance and exit motions. |
-| [Stickers](#add-stickers-pictures-and-gifs) | Pick from 38 animated designs or import pictures, GIFs and WebP animations. |
+| [Stickers](#add-stickers-pictures-and-gifs) | Pick from 37 animated designs or import pictures, GIFs and WebP animations. |
 | [Effects](#add-video-effects) | Combine 19 effects, including zooms, camera shake and glitches. |
 | [Speed & Time](#change-video-speed-and-time) | Slow down a play, ramp the speed, freeze a frame or repeat the action. |
 | [Sound FX](#add-sound-fx) | Mix 43 sounds or import your own. Lower the game audio while a cue plays. |
 | [Fun Presets](#insert-or-save-a-fun-preset) | Start with 34 editable reactions or save your own for another recording. |
 
 - **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Drag the title bar of a library or its settings to uncover the video.
-- **Edit an existing layer.** Click its icon or timing bar to select it, or click its **Edit layer** pencil to open its settings. Drag the middle of the bar to move it or either edge to adjust its duration. The start and end times follow the pointer. Text and stickers are numbered from the back of the stack, starting at **#1**.
+- **Edit an existing layer.** Click the layer name, icon or timing bar to select it. Click the **Edit layer** pencil to open its settings. Click the empty track to seek. Drag the middle of the bar to move it or either edge to adjust its duration. The start and end times follow the pointer. Text and stickers are numbered from the back of the stack, starting at **#1**.
 - **Zoom in on an edit.** Choose **Fit selection** beside the filmstrip to see the selected interval with a little context. In a narrow window, use **Timeline zoom**. Over the filmstrip, use **Ctrl+wheel** to zoom around the pointer and **Shift+wheel** to pan. You can also drag the time labels above the strip to pan. **Show full recording** restores the original view. Zooming and panning leave the edit and undo history intact.
 - **Adjust timing.** Click **Precise trim** at the right end of the toolbar to set the start, playhead and end times or reset the selection. Focus a time field to see any additional digits down to microseconds. The time beside the filmstrip always follows the source recording.
 - **Check the selection.** The shaded portions of layer bars fall outside the export. Hover over a warning to see whether the selection cuts off part or all of a layer. The simple timeline and export panel count fully excluded layers. Widening the selection brings them back.
@@ -80,7 +80,7 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 
 1. Check the boxes beside two or more ungrouped layers, such as a caption, a sticker and a sound. Checking a box leaves the active layer selected. Choose **Group** above the timeline, enter a name and click **Create group**.
 2. Drag the group’s bar to move the layers together while preserving their relative timing. Use the arrow beside the group name to collapse or expand its rows. You can still move a collapsed group.
-3. Select the group icon or a member and choose **Group → Edit group** to set **Group start** precisely, preview the group or open a member’s settings. The **Group** menu also offers **Rename group**, **Ungroup** and **Remove group**. Ungrouping keeps the individual layers. Removing the group deletes them together.
+3. Click the group name, its icon or a member and choose **Group → Edit group** to set **Group start** precisely, preview the group or open a member’s settings. The **Group** menu also offers **Rename group**, **Ungroup** and **Remove group**. Ungrouping keeps the individual layers. Removing the group deletes them together.
 
 ### Add text to the video
 
@@ -92,8 +92,8 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 
 ### Add stickers, pictures and GIFs
 
-- Choose **+ → Stickers** to browse 38 animated designs. Hover over a tab icon to see its name or a sticker to preview its loop.
-- Select the diamond tab, **Specials**, and hover over **Mercy Zener** to see her glance from side to side and tilt her head in confusion. **Yes Cat** nods and **No Cat** shakes its head. You'll also find **Facepalm**, **Rain Cat** and **Tongue Cat** there.
+- Choose **+ → Stickers** to browse 37 animated designs. Hover over a tab icon to see its name or a sticker to preview its loop.
+- Select the diamond tab, **Specials**, to find **Facepalm**, **Rain Cat** and **Tongue Cat**. Hover over **Yes Cat** to see it nod or **No Cat** to see it shake its head.
 - Scroll through **Studio** to find **1 HP** for a close call, **Key smash** for a frantic play or **This is fine** when everything goes wrong. Click a sticker to add it or its star to keep it in **Favorites**. **Recent** remembers the last 24 stickers used.
 - Choose **Import** to add a PNG, JPEG, WebP or GIF. Find it again under **Imported**. Animated images keep their frame delays when you seek, trim or export.
 - Turn off **Animate sticker** in the selected sticker's settings to show its first frame for the entire interval. This also works for animated GIF and WebP imports. Each copy has its own switch. **In** and **Out** motion still applies. Existing projects and saved presets keep their original playback.

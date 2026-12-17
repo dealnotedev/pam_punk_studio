@@ -915,7 +915,6 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _restoreStickers(Set<String> ids, {bool history = false}) async {
     final video = _draftSource;
-    await prepareStickerPack(ids: ids);
     var missing = false;
     // An earlier removal can still be queued behind an in-flight decode.
     if (history) await _stickers.pendingWrite;
@@ -1726,24 +1725,6 @@ class _ClipEditorState extends State<ClipEditor> {
         return;
       }
       _libraryFailure(error, stickers: true);
-    }
-    if (tool == EditorTool.stickers || tool == EditorTool.fun) {
-      try {
-        await prepareStickerPack(
-          ids: tool == EditorTool.stickers
-              ? null
-              : _fun.presets
-                    .expand((preset) => preset.layers)
-                    .map((layer) => layer.stickerId)
-                    .whereType<String>(),
-        );
-      } catch (error) {
-        debugPrint('Could not load built-in sticker artwork: $error');
-        if (mounted && request == _toolRequest) {
-          _notify(context.l10n.stickerFailed);
-        }
-        return;
-      }
     }
     if (mounted && _canEdit && _editing && request == _toolRequest) {
       _showTool(tool);
