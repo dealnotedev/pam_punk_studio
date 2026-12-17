@@ -200,6 +200,67 @@ final class _Mix {
     air(at + .009, .11, hz * 1.8, gain * .4, decay: 5, pan: pan);
   }
 
+  // Uneven puffs of air excite a resonance that tightens as the burst ends.
+  void flutter(double at, double duration, double gain) {
+    final body = _Band(), edge = _Band(), rasp = _Band();
+    var cycle = 0.0, pitch = 51.0, jitter = 0.0, flow = 0.0;
+    _layer(
+      at,
+      duration,
+      gain,
+      (_, u) {
+        cycle += pitch / _rate;
+        if (cycle >= 1) {
+          cycle--;
+          pitch = u < .74
+              ? 48 + 4 * math.cos(_tau * u / .9) + 3 * _noise()
+              : 106 + 10 * _noise();
+          jitter = 20 * _noise();
+        }
+        final puff = math.exp(-cycle * 28);
+        flow += .018 * (puff - flow);
+        final pressure = puff - flow + (.035 + .58 * puff) * _noise();
+        final hz = 156 + 237 * u * u + 73 * math.exp(-u * 16) + jitter;
+        return body.filter(pressure, hz, .21) +
+            .51 * edge.filter(pressure, 380 + 120 * u, .6) +
+            .49 * rasp.filter(pressure, 1670, .62);
+      },
+      attack: .001,
+      release: .155,
+    );
+  }
+
+  // Diffuse stereo reverb. Reflect the delayed signals about their mean
+  // so the paths exchange energy, then absorb treble on each round trip.
+  void hall() {
+    final lines = [
+      for (final length in [1777, 1951, 2179, 2473, 2777, 3049, 3343, 3701])
+        Float64List(length),
+    ];
+    final echoes = Float64List(lines.length);
+    for (var frame = 0; frame < _bus.length ~/ 2; frame++) {
+      var left = 0.0, right = 0.0;
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        echoes[i] += .78 * (line[frame % line.length] - echoes[i]);
+        if (i.isEven) {
+          left += echoes[i];
+        } else {
+          right += echoes[i];
+        }
+      }
+      final reflection = 2 * (left + right) / lines.length;
+      final index = frame * 2;
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        line[frame % line.length] =
+            _bus[index + i % 2] + .84 * (reflection - echoes[i]);
+      }
+      _bus[index] += .13 * left;
+      _bus[index + 1] += .13 * right;
+    }
+  }
+
   Int16List finish(double ambience, double volume) {
     // Short stereo reflections, DC blocking and a gentle saturation curve
     // leave room for the original recording in the final mix.

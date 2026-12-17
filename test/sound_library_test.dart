@@ -46,7 +46,7 @@ void main() {
     final library = SoundLibrary(directory: cache, ffmpeg: 'unused');
     await Future.wait([library.open(), library.open()]);
     final sounds = library.sources;
-    expect(sounds, hasLength(41));
+    expect(sounds, hasLength(43));
     expect(sounds.values.map((s) => s.category).toSet(), {
       'Impacts',
       'Moves',
@@ -92,6 +92,26 @@ void main() {
       expect(stereo, isTrue, reason: cue.id);
     }
     expect(await cache.exists(), isFalse);
+  });
+
+  test('the pipe keeps bouncing while the short comedy burst trails off', () {
+    final sounds = {for (final cue in buildSoundPack()) cue.id: cue};
+    final pipe = sounds['metalpipe']!;
+    final fart = sounds['fartreverb']!;
+    expect((pipe.category, pipe.label), ('Impacts', 'Metal pipe falling'));
+    expect((fart.category, fart.label), ('Comedy', 'Fart reverb'));
+
+    // Compare normalized peaks in the same time windows for both cues.
+    double peak(SoundSource cue, int fromMs, int toMs) {
+      int bin(int ms) => ms * cue.peaks.length ~/ cue.duration.inMilliseconds;
+      return cue.peaks.getRange(bin(fromMs), bin(toMs)).reduce(math.max);
+    }
+
+    expect(peak(pipe, 700, 1000), greaterThan(.5));
+    expect(peak(pipe, 1600, 2000), inInclusiveRange(.1, .5));
+    expect(peak(fart, 0, 300), 1);
+    expect(peak(fart, 700, 1000), inInclusiveRange(.05, .3));
+    expect(peak(fart, 1600, 2000), inInclusiveRange(.001, .05));
   });
 
   test('rejects mislabeled, unsupported and oversized files before invoking the decoder', () async {

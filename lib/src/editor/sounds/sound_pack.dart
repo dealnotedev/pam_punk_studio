@@ -43,6 +43,69 @@ List<SoundSource> buildSoundPack() {
       m.tone(.054, .55, hz, .42, decay: 7, wave: _Wave.bell);
     }
   }, room: .23);
+  cue(
+    impacts,
+    'metalpipe',
+    'Metal pipe falling',
+    2900,
+    (m) {
+      // The hollow thud gives way to two long, inharmonic ringing tones.
+      m.air(0, .63, 245, 10, end: 370, damping: .81, decay: 2.4);
+      m.air(0, .62, 178, 4.2, end: 134, damping: .18, decay: 1.7);
+      m.air(0, .53, 4630, 1.31, decay: 2.6);
+      m.air(.013, .42, 3110, .36, end: 3650, damping: .24, decay: 1.2);
+      m.tone(0, .58, 1112, .74, end: 1106, decay: 1.2);
+      m.tone(0, .57, 1618, .73, end: 1612, decay: 1.6);
+      m.tone(0, .47, 2096, .24, decay: 1);
+
+      // A brighter clang as the other end lands, then a low rebound.
+      m.tone(.4, .33, 2104, .49, attack: .22, decay: 0, release: .07);
+      m.air(.49, .26, 5800, .48, attack: .09, decay: .8, release: .06);
+      m.air(.69, .24, 246, 11, damping: .76, decay: 3.2);
+      m.tone(.75, .39, 1618, .72, end: 1599, attack: .1, decay: 2.4);
+      m.tone(.76, .27, 802, .31, end: 798, attack: .06, decay: 1.7);
+      m.air(.775, .45, 4290, .5, damping: .26, attack: .13, decay: 1.2);
+
+      // Each contact excites a slightly different set of resonances.
+      for (final (at, gain) in [
+        (.39, 1.0),
+        (.69, .7),
+        (.91, .71),
+        (1.042, .55),
+        (1.21, .49),
+        (1.35, .19),
+        (1.59, .14),
+        (1.68, .16),
+        (1.78, .085),
+        (1.92, .11),
+        (2.04, .058),
+        (2.24, .038),
+        (2.39, .033),
+        (2.54, .028),
+      ]) {
+        final pan = m.random() * .44 - .22;
+        m.air(at, .32, 5480, .72 * gain, pan: pan, decay: 2.4);
+        m.air(at, .4, 3460, .23 * gain, damping: .018, pan: pan, decay: 1.6);
+        m.air(at, .33, 4380, .46 * gain, damping: .1, pan: pan, decay: 2.2);
+        for (final hz in [1180.0, 1612.0, 2100.0, 2626.0]) {
+          final level = hz < 2000 && at < .6 ? .06 : .32 + .45 * m.random();
+          m.tone(
+            at + .034 * m.random(),
+            .41,
+            hz + m.random() * 22 - 11,
+            gain * level,
+            end: hz + m.random() * 20 - 10,
+            vibrato: 9,
+            rate: 17,
+            pan: pan,
+            decay: 2,
+          );
+        }
+      }
+    },
+    room: .32,
+    volume: .64,
+  );
   cue(impacts, 'punch', 'Knockout', 360, (m) {
     m.air(0, .1, 500, 1.4, end: 1350, attack: .07, decay: 0);
     m.tone(.075, .27, 214, 1.5, end: 64, bend: 12, decay: 8);
@@ -313,6 +376,12 @@ List<SoundSource> buildSoundPack() {
     }
     m.clap(0, .6, -.1);
   });
+  cue(comedy, 'fartreverb', 'Fart reverb', 2400, (m) {
+    m.flutter(0, .335, 4.2);
+    m.air(0, .085, 490, 1.5, decay: 3);
+    m.air(.23, .16, 530, .93, attack: .035);
+    m.hall();
+  }, room: .06);
   cue(comedy, 'squeak', 'Rubber squeak', 530, (m) {
     m.tone(0, .16, 830, .47, end: 1680, decay: .3, wave: _Wave.chip);
     m.tone(.15, .34, 1730, .55, end: 800, decay: 1.8, vibrato: 67, rate: 24);

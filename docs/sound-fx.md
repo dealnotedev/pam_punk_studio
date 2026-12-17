@@ -4,7 +4,9 @@
 
 ## Sound FX
 
-The [sound pack](../lib/src/editor/sounds/sound_pack.dart) synthesizes 41 stereo cues locally. Impacts, Moves, Game, Comedy, Reactions and Voices use combinations of oscillators, filtered noise, envelopes and short reflections. Crowd and voice cues are stylized synthetic sounds. No samples or network connection are required to generate the pack.
+The [sound pack](../lib/src/editor/sounds/sound_pack.dart) synthesizes 43 stereo cues locally. Impacts, Moves, Game, Comedy, Reactions and Voices use combinations of oscillators, filtered noise, envelopes and reverb. Crowd and voice cues are stylized synthetic sounds. No samples or network connection are required to generate the pack.
+
+Choose **Impacts → Metal pipe falling** for a hollow clang followed by a series of quieter bounces. **Comedy → Fart reverb** pairs a short burst with a long stereo echo.
 
 Choose **Edit video**, then **+ → Sound FX** above the filmstrip. Hover or focus a tile to listen. A short delay prevents a sweep across the library from firing every cue. Click a tile to place it on the recording. Moving the timeline strip preserves the chosen part of the sound. Trimming its left edge changes the source offset. The inspector waveform and **Source in** and **Source out** controls edit the part of the sound that plays at the insertion point. The playhead line follows playback within that interval.
 

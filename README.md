@@ -65,7 +65,7 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 | [Stickers](#add-stickers-pictures-and-gifs) | Pick from 38 animated designs or import pictures, GIFs and WebP animations. |
 | [Effects](#add-video-effects) | Combine 19 effects, including zooms, camera shake and glitches. |
 | [Speed & Time](#change-video-speed-and-time) | Slow down a play, ramp the speed, freeze a frame or repeat the action. |
-| [Sound FX](#add-sound-fx) | Mix 41 sounds or import your own. Lower the game audio while a cue plays. |
+| [Sound FX](#add-sound-fx) | Mix 43 sounds or import your own. Lower the game audio while a cue plays. |
 | [Fun Presets](#insert-or-save-a-fun-preset) | Start with 34 editable reactions or save your own for another recording. |
 
 - **Add a layer.** Position the playhead and click **+ Add layer** above the filmstrip, or **+** in a narrow window. **Text** starts a new caption immediately. For the other tools, click a tile to insert it. Drag the title bar of a library or its settings to uncover the video.
@@ -127,7 +127,7 @@ The **0.25×–2×** controls above the video only change playback. To change th
 
 ### Add Sound FX
 
-- Choose **+ → Sound FX** to search 41 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file up to 15 seconds and 16 MiB.
+- Choose **+ → Sound FX** to search 43 original sounds across six categories. Hover to listen and click to insert at the playhead. Choose **Import** to add an MP3 or WAV file up to 15 seconds and 16 MiB.
 - To cover a word or phrase, choose **Comedy → Censor beep**. The beep starts at one second. Drag either edge on the timeline to shorten or extend it, or set **Sound start** and **Sound end**. With **Ducking** at its default 100%, the original recording drops out for the entire beep. Other sound layers keep playing.
 - **Imported** shows how much of the 128-sound and five-minute limits you have used. Choose **Remove from library** on a sound to free its slot and duration. A local archive preserves playback in existing projects and presets. This action leaves the original file in place and does not reclaim disk space.
 - Slide the sound on the timeline or drag its edges to trim it. In the inspector, drag the waveform to choose another part of the same recording. **Source in** and **Source out** allow precise adjustments without moving the insertion point.
