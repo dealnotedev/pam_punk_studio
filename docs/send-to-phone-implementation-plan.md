@@ -12,6 +12,8 @@ A user exports a clip, scans a QR code with a phone and receives the finished MP
 
 **Early interoperability result.** The [Dart sender and Pion receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-pion-transfer) and the [Chrome receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-chrome-transfer) transferred the Studio MP4 with matching SHA-256 over direct UDP, direct ICE-TCP and via an isolated Pion TURN server. Chrome also decoded the first video frame. These runs used one PC. The [port mapping tests](../packages/pam_punk_webrtc/test/ice_path_test.dart) simulate NAT and a lost path. Real carrier NAT, phone delivery, Safari, sustained packet loss and production infrastructure still need testing.
 
+The [standalone DTLS 1.2 port](../packages/pam_punk_webrtc/DTLS_PARITY.md) now drives WebRTC and TURN over DTLS. Its interop matrix exercises the Dart client and server against Pion v3.1.16 across 18 cipher suites, ten signature schemes and eight SRTP negotiation profiles. The production WebRTC integration keeps the passive role and SDP fingerprint checks. Phone testing and independent cryptographic review remain open.
+
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
 ## 1. First usable flow

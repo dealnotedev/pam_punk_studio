@@ -1,6 +1,6 @@
 # pam_punk_webrtc
 
-A pure Dart port of a subset of Pion's data-only WebRTC transport for [Send to Phone](../../docs/send-to-phone-implementation-plan.md). The library runs on the Dart VM with `crypto`, `pointycastle` and `cipherlib`. It uses no Flutter, FFI, media engine, Go runtime or native WebRTC library.
+A pure Dart port of a subset of Pion's data-only WebRTC transport for [Send to Phone](../../docs/send-to-phone-implementation-plan.md). The library runs on the Dart VM with `crypto`, `pointycastle`, `pinenacl` and `cipherlib`. It uses no Flutter, FFI, media engine, Go runtime or native WebRTC library.
 
 ## Connect from Dart
 
@@ -46,23 +46,27 @@ Future<void> sendGreeting(
 - Protect the SDP and credentials in signaling. TURN forwards encrypted datagrams and incurs traffic costs. Use short-lived credentials. Avoid logging the SDP, secrets and IP addresses.
 - Inspect `iceConnectionStates`, `selectedPair`, `iceRole` and `gatheringErrors` for diagnostics. The [standalone ICE API](ICE_PARITY.md) also supports ICE-lite, trickle, shared ports, path changes and fresh credentials through `restart()`. The [STUN API](STUN_PARITY.md) exposes messages, transactions and client connections independently of WebRTC.
 
+## DTLS as a standalone transport
+
+Import [dtls.dart](lib/dtls.dart) to run a DTLS 1.2 client or server over an existing datagram transport, dial a UDP peer or accept several connections on one port. [DTLS compatibility](DTLS_PARITY.md) covers certificate and PSK authentication, supported cipher suites, the Pion test matrix, session resumption and remaining differences. WebRTC and secure TURN use the same engine.
+
 ## Windows interoperability results
 
 Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. All twelve runs sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
 
 | Route | Dart → Pion | Dart → Chrome |
 | --- | ---: | ---: |
-| UDP loopback | 286 ms | 1,338 ms |
-| UDP private IPv4 interface on this PC | 286 ms | 1,368 ms |
-| Direct ICE-TCP | 1,095 ms | 1,384 ms |
-| Pion TURN over UDP | 2,118 ms | 1,405 ms |
-| Pion TURN over TCP | 2,120 ms | 1,352 ms |
-| Pion TURN over TLS | 2,123 ms | Not tested |
-| Pion TURN over DTLS | 2,141 ms | Not tested |
+| UDP loopback | 286 ms | 1,307 ms |
+| UDP private IPv4 interface on this PC | 285 ms | 1,306 ms |
+| Direct ICE-TCP | 1,088 ms | 1,291 ms |
+| Pion TURN over UDP | 2,117 ms | 1,304 ms |
+| Pion TURN over TCP | 2,119 ms | 1,373 ms |
+| Pion TURN over TLS | 2,124 ms | Not tested |
+| Pion TURN over DTLS | 2,135 ms | Not tested |
 
 The direct TCP runs used an active Dart candidate against Pion and a passive Dart candidate against Chrome. The harness ran Pion TURN on loopback. Dart used a relay and Pion used a host candidate. In the Chrome relay runs both peers used a relay. The Dart tool trusts a temporary CA for TLS or pins the temporary DTLS server certificate for one run.
 
-These single runs include setup, transfer and verification. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 2,770 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
+These single runs include setup, transfer and verification. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 2,741 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
 
 ## Live Dart to Chrome transfer
 
@@ -135,7 +139,7 @@ Both tools default to loopback. Append `--interface auto` for a private IPv4 add
 
 - [DataPeer and DataChannel](lib/src/peer.dart) cover one offer and answer, ICE over UDP or TCP, a DTLS 1.2 server and SCTP port 5000. Subscribe to `messages` once, await each send and close in a `finally` block. The high-level peer is single-use. The old `LoopbackDataPeer` is available for ICE-lite regression tests.
 - The negotiated ordered channel has a 16 KiB message limit, reduced if the remote advertises less. The default full ICE connection deadline is 30 seconds after gathering. A stalled reader with more than 64 messages pending ends the session.
-- ICE uses one component. WebRTC renegotiation, loss-tolerant DTLS flights for the peer, full SCTP congestion control, graceful SCTP shutdown and independent security review remain open. See the [port inventory](PORTING.md) before deploying.
+- ICE uses one component. WebRTC renegotiation, full SCTP congestion control, graceful SCTP shutdown and independent security review remain open. See the [port inventory](PORTING.md) before deploying.
 
 ## Message codec and references
 

@@ -1,62 +1,29 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:pointycastle/asn1.dart';
 import 'package:pointycastle/export.dart';
 
+import 'certificate_reader.dart';
+import 'curve_tools.dart';
+import 'curves.dart';
+
 final _p256 = ECCurve_secp256r1();
 
-Uint8List _randomBytes(int count) {
-  final random = Random.secure();
-  return Uint8List.fromList(List.generate(count, (_) => random.nextInt(256)));
-}
-
 AsymmetricKeyPair<ECPublicKey, ECPrivateKey> _keyPair() {
-  final random = FortunaRandom()..seed(KeyParameter(_randomBytes(32)));
+  final random = dtlsFortuna();
   final generator = ECKeyGenerator()
     ..init(ParametersWithRandom(ECKeyGeneratorParameters(_p256), random));
   return generator.generateKeyPair();
 }
 
-ECPublicKey _publicKey(Uint8List bytes) {
-  if (bytes.length != 65 || bytes.first != 4) {
-    throw const FormatException('Expected an uncompressed P-256 point');
-  }
-  final curve = _p256.curve;
-  final ECPoint point;
-  try {
-    point = curve.decodePoint(bytes)!;
-  } on ArgumentError {
-    throw const FormatException('P-256 coordinate outside the field');
-  }
-  // Pointy Castle checks field bounds during decoding. RFC 8422 section
-  // 5.11 also requires the curve equation before any scalar multiplication.
-  final x = point.x!;
-  final y = point.y!;
-  if (y.square() != (x.square() + curve.a!) * x + curve.b!) {
-    throw const FormatException('Point outside P-256');
-  }
-  return ECPublicKey(point, _p256);
-}
-
 /// One ECDHE key pair per handshake, separate from the signing identity.
 final class EphemeralKey {
-  final _keys = _keyPair();
+  final _keys = DtlsKeyExchange(DtlsKeyExchange.p256);
 
-  Uint8List get publicKey => _keys.publicKey.Q!.getEncoded(false);
+  Uint8List get publicKey => _keys.publicKey;
 
-  Uint8List sharedSecret(Uint8List peerKey) {
-    final agreement = ECDHBasicAgreement()..init(_keys.privateKey);
-    var x = agreement.calculateAgreement(_publicKey(peerKey));
-    // The TLS premaster secret retains all leading zero bytes.
-    final secret = Uint8List(32);
-    for (var i = secret.length - 1; i >= 0; i--) {
-      secret[i] = x.toUnsigned(8).toInt();
-      x >>= 8;
-    }
-    return secret;
-  }
+  Uint8List sharedSecret(Uint8List peerKey) => _keys.sharedSecret(peerKey);
 }
 
 /// A session-local, self-signed ECDSA identity for the Pion DTLS profile.
@@ -70,13 +37,9 @@ final class DtlsIdentity {
       .join(':')
       .toUpperCase();
 
-  /// Signs the original input with ECDSA/SHA-256 and RFC 6979 nonces.
-  Uint8List sign(Uint8List message) {
-    final signer = ECDSASigner(SHA256Digest(), HMac(SHA256Digest(), 64))
-      ..init(true, PrivateKeyParameter(_keys.privateKey));
-    final sig = signer.generateSignature(message) as ECSignature;
-    return _sequence([ASN1Integer(sig.r), ASN1Integer(sig.s)]).encode();
-  }
+  /// Signs the original input with ECDSA and RFC 6979 nonces.
+  Uint8List sign(Uint8List message, {int scheme = 0x0403}) =>
+      dtlsSignEcdsa(_keys.privateKey, scheme, message);
 
   Uint8List _certificate() {
     final now = DateTime.now().toUtc();
@@ -92,7 +55,7 @@ final class DtlsIdentity {
     ]);
     final tbs = _sequence([
       _version(),
-      ASN1Integer(_unsigned(_randomBytes(16)) + BigInt.one),
+      ASN1Integer(dtlsUnsigned(dtlsRandom(16)) + BigInt.one),
       _signatureAlgorithm(),
       name,
       _sequence([
@@ -123,23 +86,25 @@ final class DtlsIdentity {
     bool selfSigned = true,
   }) {
     if (certificate.length > 8192 ||
-        !_equal(sha256.convert(certificate).bytes, fingerprint)) {
+        !dtlsEqual(sha256.convert(certificate).bytes, fingerprint)) {
       throw const FormatException('DTLS certificate fingerprint mismatch');
     }
-    final leaf = _Der.sequence(certificate);
+    final leaf = DtlsDer.sequence(certificate);
     final signed = leaf.read(ASN1Tags.SEQUENCE, encoded: true);
     final certificateAlgorithm = leaf.read(ASN1Tags.SEQUENCE, encoded: true);
     if (selfSigned &&
-        !_equal(certificateAlgorithm, _signatureAlgorithm().encode())) {
+        !dtlsEqual(certificateAlgorithm, _signatureAlgorithm().encode())) {
       throw const FormatException('Unsupported self-signature algorithm');
     }
     final selfSignature = leaf.bits();
     leaf.finish();
 
-    final tbs = _Der.sequence(signed);
-    tbs.expect(_version());
-    tbs.positiveInteger(20); // Serial number
-    if (!_equal(
+    final tbs = DtlsDer.sequence(signed);
+    if (!dtlsEqual(tbs.read(0xa0, encoded: true), _version().encode())) {
+      throw const FormatException('Expected a v3 certificate');
+    }
+    tbs.integer(20); // Serial number
+    if (!dtlsEqual(
       tbs.read(ASN1Tags.SEQUENCE, encoded: true),
       certificateAlgorithm,
     )) {
@@ -148,9 +113,11 @@ final class DtlsIdentity {
     tbs.read(ASN1Tags.SEQUENCE); // Issuer
     tbs.read(ASN1Tags.SEQUENCE); // Validity
     tbs.read(ASN1Tags.SEQUENCE); // Subject
-    final spki = _Der(tbs.read(ASN1Tags.SEQUENCE));
-    spki.expect(_keyAlgorithm());
-    final public = _publicKey(spki.bits());
+    final spki = DtlsDer(tbs.read(ASN1Tags.SEQUENCE));
+    if (!dtlsEqual(spki.read(0x30, encoded: true), _keyAlgorithm().encode())) {
+      throw const FormatException('Expected a P-256 certificate');
+    }
+    final public = decodeDtlsPoint(_p256, spki.bits());
     spki.finish();
     if (!tbs.done) tbs.read(0xa3); // Optional v3 extensions
     tbs.finish();
@@ -162,8 +129,8 @@ final class DtlsIdentity {
   }
 
   static void _verify(ECPublicKey key, Uint8List message, Uint8List signature) {
-    final der = _Der.sequence(signature);
-    final sig = ECSignature(der.positiveInteger(33), der.positiveInteger(33));
+    final der = DtlsDer.sequence(signature);
+    final sig = ECSignature(der.integer(33), der.integer(33));
     der.finish();
     final verifier = ECDSASigner(SHA256Digest())
       ..init(false, PublicKeyParameter(key));
@@ -171,18 +138,6 @@ final class DtlsIdentity {
       throw const FormatException('Invalid ECDSA signature');
     }
   }
-}
-
-BigInt _unsigned(Uint8List bytes) =>
-    bytes.fold(BigInt.zero, (n, b) => (n << 8) | BigInt.from(b));
-
-bool _equal(List<int> left, List<int> right) {
-  if (left.length != right.length) return false;
-  var diff = 0;
-  for (var i = 0; i < left.length; i++) {
-    diff |= left[i] ^ right[i];
-  }
-  return diff == 0;
 }
 
 ASN1Sequence _sequence(List<ASN1Object> fields) =>
@@ -206,77 +161,4 @@ ASN1Object _time(DateTime utc) {
       .replaceAll(RegExp(r'\D'), '');
   return ASN1Object(tag: ASN1Tags.GENERALIZED_TIME)
     ..valueBytes = Uint8List.fromList('${digits}Z'.codeUnits);
-}
-
-/// Reads the fixed-depth certificate and signature envelopes only. Opaque
-/// names and extensions cannot trigger recursive parsing of untrusted input.
-final class _Der {
-  _Der(this.bytes);
-  final Uint8List bytes;
-  int _at = 0;
-
-  factory _Der.sequence(Uint8List bytes) {
-    final outer = _Der(bytes);
-    final inner = outer.read(ASN1Tags.SEQUENCE);
-    outer.finish();
-    return _Der(inner);
-  }
-
-  bool get done => _at == bytes.length;
-
-  void finish() {
-    if (!done) throw const FormatException('Unexpected trailing DER data');
-  }
-
-  int _byte() {
-    if (done) throw const FormatException('Truncated DER header');
-    return bytes[_at++];
-  }
-
-  Uint8List read(int tag, {bool encoded = false}) {
-    final start = _at;
-    if (_byte() != tag) throw const FormatException('Unexpected DER tag');
-    var length = _byte();
-    if (length >= 128) {
-      final count = length & 127;
-      if (count != 1 && count != 2) {
-        throw const FormatException('Unsupported DER length');
-      }
-      length = count == 1 ? _byte() : (_byte() << 8) | _byte();
-      if (length < 128 || (count == 2 && length < 256)) {
-        throw const FormatException('Non-minimal DER length');
-      }
-    }
-    final value = _at;
-    _at += length;
-    if (_at > bytes.length) throw const FormatException('Truncated DER value');
-    return Uint8List.sublistView(bytes, encoded ? start : value, _at);
-  }
-
-  void expect(ASN1Object expected) {
-    if (!_equal(read(expected.tag!, encoded: true), expected.encode())) {
-      throw const FormatException(
-        'Unsupported certificate version or algorithm',
-      );
-    }
-  }
-
-  Uint8List bits() {
-    final content = read(ASN1Tags.BIT_STRING);
-    if (content.length < 2 || content.first != 0) {
-      throw const FormatException('Invalid DER bit string');
-    }
-    return Uint8List.sublistView(content, 1);
-  }
-
-  BigInt positiveInteger(int maxBytes) {
-    final value = read(ASN1Tags.INTEGER);
-    if (value.isEmpty ||
-        value.length > maxBytes ||
-        value.first >= 128 ||
-        (value.first == 0 && (value.length == 1 || value[1] < 128))) {
-      throw const FormatException('Expected a positive DER integer');
-    }
-    return _unsigned(value);
-  }
 }

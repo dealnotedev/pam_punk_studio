@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 The Pion community <https://pion.ly>
 // SPDX-License-Identifier: MIT
 
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:pam_punk_webrtc/dtls.dart';
 import 'package:pam_punk_webrtc/src/dtls/handshake.dart';
-import 'package:pam_punk_webrtc/src/dtls/identity.dart';
 import 'package:pam_punk_webrtc/src/dtls/records.dart';
 import 'package:pam_punk_webrtc/src/dtls/server.dart';
 import 'package:test/test.dart';
@@ -57,7 +58,42 @@ Uint8List _fragment(Uint8List hello, int start, int end) => Uint8List.fromList([
   ...vector24(hello.sublist(start, end)),
 ]);
 
+final _serverConfig = DtlsConfig(
+  credentials: DtlsCredentials.selfSigned(),
+  verifyCookie: false,
+);
+
+DtlsConnection _server([List<Uint8List>? output]) {
+  final connection = DtlsConnection(
+    isClient: false,
+    config: _serverConfig,
+    transmit: (data) => output?.add(data),
+  );
+  addTearDown(connection.close);
+  return connection;
+}
+
 void main() {
+  test('Handshake fields reject overflow before encoding or advancing', () {
+    final reader = Reader(_hex('01ffff'));
+    expect(reader.byte(), 1);
+    expect(() => reader.take(-1), throwsFormatException);
+    expect(() => reader.take(3), throwsFormatException);
+    expect(reader.short(), 0xffff);
+    reader.finish();
+    expect(u16(0xffff), [255, 255]);
+    expect(u24(0xffffff), [255, 255, 255]);
+    expect(() => u16(-1), throwsFormatException);
+    expect(() => u24(-1), throwsFormatException);
+    expect(() => vector16(Uint8List(1 << 16)), throwsFormatException);
+    final oversized = Uint8List(1 << 24);
+    expect(() => vector24(oversized), throwsFormatException);
+    expect(() => handshake(1, 0, oversized), throwsFormatException);
+    expect(() => handshake(1, 65536, []), throwsFormatException);
+    expect(() => handshake(256, 0, []), throwsFormatException);
+    expect(handshake(1, 0xabcd, [1, 2]), _hex('01000002abcd0000000000020102'));
+  });
+
   test(
     'Chrome legacy envelope is allowed only for the initial ClientHello',
     () {
@@ -70,23 +106,31 @@ void main() {
         expect(records(changed), isEmpty);
       }
       hello[1] = 0xff;
-      expect(() => ClientHello.parse(hello), throwsFormatException);
+      expect(
+        () => _server().receive(
+          plainRecord(22, 0, handshake(1, 0, hello))..[2] = 0xff,
+        ),
+        throwsFormatException,
+      );
     },
   );
 
   test('Out-of-order and overlapping fragments yield one canonical hello', () {
     final hello = _hello();
-    final decoder = HandshakeDecoder();
+    final output = <Uint8List>[];
+    final server = _server(output);
     final second = _fragment(hello, 16, hello.length);
-    expect(decoder.messages(second), isEmpty);
-    expect(decoder.messages(second), isEmpty);
-    final complete = decoder.messages(_fragment(hello, 0, 19)).single;
-    expect(complete.type, 1);
-    expect(complete.sequence, 0);
-    expect(complete.body, hello);
-    expect(ClientHello.parse(complete.body).random, Uint8List(32));
-    expect(decoder.messages(second), isEmpty);
-    expect(decoder.messages(handshake(11, 1, [1])).single.type, 11);
+    server.receive(plainRecord(22, 1, second));
+    server.receive(plainRecord(22, 2, second));
+    expect(output, isEmpty);
+    server.receive(plainRecord(22, 0, _fragment(hello, 0, 19)));
+    server.receive(plainRecord(22, 3, second));
+    expect(output.map((packet) => records(packet).single.body.first), [
+      2,
+      11,
+      12,
+      14,
+    ]);
   });
 
   test('Rejects conflicting overlaps and large or inconsistent lengths', () {
@@ -98,9 +142,13 @@ void main() {
       _fragment(hello, 12, 20)..[0] = 11,
       _fragment(hello, 12, 12),
     ]) {
-      final decoder = HandshakeDecoder();
-      expect(decoder.messages(_fragment(hello, 0, 12)), isEmpty);
-      expect(() => decoder.messages(bad).toList(), throwsFormatException);
+      final server = _server();
+      server.receive(plainRecord(22, 0, _fragment(hello, 0, 12)));
+      expect(
+        () => server.receive(plainRecord(22, 1, bad)),
+        throwsFormatException,
+      );
+      expect(server.isClosed, isTrue);
     }
   });
 
@@ -170,20 +218,24 @@ void main() {
   test(
     'Missing EMS, malformed lengths and invalid fragment bounds fail closed',
     () {
+      void receiveHello(Uint8List hello) {
+        _server().receive(plainRecord(22, 0, handshake(1, 0, hello)));
+      }
+
       expect(
-        () => ClientHello.parse(_hello(ems: false)),
-        throwsFormatException,
+        () => receiveHello(_hello(ems: false)),
+        throwsA(isA<HandshakeException>()),
       );
       final hello = _hello();
       for (var i = 0; i < hello.length; i++) {
         expect(
-          () => ClientHello.parse(hello.sublist(0, i)),
-          throwsFormatException,
+          () => receiveHello(hello.sublist(0, i)),
+          throwsA(anyOf(isA<FormatException>(), isA<HandshakeException>())),
         );
       }
       final fragment = handshake(1, 0, hello)..[8] = 1;
       expect(
-        () => HandshakeDecoder().messages(fragment).toList(),
+        () => _server().receive(plainRecord(22, 0, fragment)),
         throwsFormatException,
       );
     },
@@ -216,10 +268,9 @@ void main() {
         () => server.receive(plainRecord(23, 2, Uint8List(8))),
         throwsFormatException,
       );
-      expect(
-        () => server.receive(plainRecord(20, 3, Uint8List.fromList([1]))),
-        throwsFormatException,
-      );
+      // A failed handshake is terminal. A late CCS cannot reopen it.
+      server.receive(plainRecord(20, 3, Uint8List.fromList([1])));
+      expect(records(output.last).single.type, 21);
       expect(() => server.send(Uint8List(4)), throwsStateError);
     },
   );

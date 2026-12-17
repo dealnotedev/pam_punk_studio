@@ -98,6 +98,7 @@ abstract base class _BasePeer implements DataPeer {
         transmit: _ice.send,
         onConnected: sctp.start,
         onData: sctp.receive,
+        onError: _fail,
       );
       _deadline = Timer(_timeout, () {
         _fail(TimeoutException('ICE, DTLS or SCTP negotiation timed out'));

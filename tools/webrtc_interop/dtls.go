@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"os"
 	"time"
@@ -24,7 +28,24 @@ func dtlsIdentity(ip net.IP, chain bool) (tls.Certificate, error) {
 	if chain {
 		return helperChain(ip)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return selfSignedDTLS(ip, "ecdsa")
+}
+
+func selfSignedDTLS(ip net.IP, kind string) (tls.Certificate, error) {
+	var key crypto.Signer
+	var err error
+	switch kind {
+	case "ecdsa":
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case "ecdsa384":
+		key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	case "rsa":
+		key, err = rsa.GenerateKey(rand.Reader, 2048)
+	case "ed25519":
+		_, key, err = ed25519.GenerateKey(rand.Reader)
+	default:
+		return tls.Certificate{}, fmt.Errorf("unknown certificate type %q", kind)
+	}
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -36,7 +57,7 @@ func dtlsIdentity(ip net.IP, chain bool) (tls.Certificate, error) {
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, key.Public(), key)
 	if err != nil {
 		return tls.Certificate{}, err
 	}

@@ -71,14 +71,18 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 	return report, nil
 }
 
-// A stalled pipe must not defeat the process deadline. Both signaling
-// protocols read just two lines, a description and a receipt confirmation.
 func signalReader(ctx context.Context, in io.Reader) func(any) error {
-	lines := make(chan string, 2)
+	return signalReaderN(ctx, in, 2)
+}
+
+// A stalled pipe must not defeat the process deadline. Each exchange
+// reads two lines, a description and a receipt confirmation.
+func signalReaderN(ctx context.Context, in io.Reader, count int) func(any) error {
+	lines := make(chan string, count)
 	go func() {
 		defer close(lines)
 		scanner := bufio.NewScanner(in)
-		for range 2 {
+		for range count {
 			if !scanner.Scan() {
 				return
 			}

@@ -39,7 +39,15 @@ final class IceConnection {
     _readDeadline = deadline;
     _timeout?.cancel();
     if (deadline == null || _pending == null) return;
-    _timeout = Timer(deadline.difference(DateTime.now()), () {
+    // VM timers use whole milliseconds. Recheck the absolute deadline before
+    // failing a read so it cannot expire ahead of a write with the same limit.
+    final remaining = deadline.difference(DateTime.now()).inMicroseconds;
+    final delay = Duration(milliseconds: (remaining + 999) ~/ 1000);
+    _timeout = Timer(delay, () {
+      if (deadline.isAfter(DateTime.now())) {
+        setReadDeadline(deadline);
+        return;
+      }
       final read = _pending;
       _pending = null;
       read?.completeError(TimeoutException('ICE read deadline'));

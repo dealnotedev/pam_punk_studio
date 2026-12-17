@@ -29,6 +29,7 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 | `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
 | `-receiver [-interface IPv4] [-tcp]` | Run just the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. |
 | `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. The optional mDNS case uses one private interface. |
+| `-dtls server` or `-dtls client` | Exchange one binary datagram with [pion/dtls v3.1.16](https://github.com/pion/dtls/tree/v3.1.16) on loopback, optionally followed by a resumed association. |
 | `-stun [-interface IPv4]` | Start a Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7) over UDP and, on loopback, TCP, TLS and DTLS. |
 | `-stun-chain` | Run the loopback STUN responder with a fragmented, two-certificate DTLS handshake. Also accepts `-stun -stun-chain`. |
 | `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP, TLS and DTLS listeners on 127.0.0.1. |
@@ -57,6 +58,33 @@ The [ICE helper](ice.go) runs without SDP, DTLS or SCTP. Each mode describes Pio
 | `-ice udp-renominate` | Offer two UDP sockets on 127.0.0.1. Require the controlling peer to switch the nominated route between echoes. |
 
 The first stdout line is a JSON object with `ufrag`, `password`, `candidates`, `role` and `lite`. Reply on stdin with the same fields. Each candidate is the raw Pion string without an `a=candidate:` prefix. Credentials are ephemeral. After nomination, send one packet up to 1,500 bytes over ICE and verify the echo. In either renomination mode, switch the pair and repeat with a second packet. Send `{"type":"done"}` on stdin after the last echo. Pion reports `network`, `localPorts`, `bytes` and, for TCP, `tcpType`.
+
+## Standalone DTLS
+
+The [DTLS helper](dtls_echo.go) runs over UDP on 127.0.0.1 without ICE, SCTP or SDP. The role refers to Pion. In both roles the external peer sends the application datagram first. Protect the private JSON pipe and keep PSKs and exported key material out of logs.
+
+| Option | Behavior |
+| --- | --- |
+| `-suite ID` | Select one cipher suite by decimal or hexadecimal ID. Default `0xc02b`. The [Go tests](dtls_echo_test.go) exercise 18 suites including PSK CBC suites `0x00ae` and `0xc037`, which the pinned version omits from `CipherSuites()`. |
+| `-signature ID` | Restrict DTLS handshake signatures. Use `0x0403`, `0x0503`, `0x0603` for ECDSA or `0x0807` for Ed25519. With an RSA suite such as `0xc02f`, use `0x0401`, `0x0501`, `0x0601` for PKCS#1. IDs can also be decimal. |
+| `-peer-signature ID` | On an RSA server request only this client CertificateVerify scheme and check the received signature ID on the wire. Requires the client's SHA-256 pin. The server's own scheme defaults to `0x0401`. |
+| `-srtp ID` | Negotiate a single use_srtp profile (1–8) and the four MKI bytes `01 02 03 04`. This checks the extension only, with no media traffic. |
+| `-curve p256` | Select the ECDHE group. Also accepts `p384` and `x25519`. |
+| `-cert auto` | Generate an ephemeral RSA-2048 or ECDSA P-256 identity to match the suite. Other options are `rsa`, `ecdsa`, `ecdsa384` and `ed25519`. PSK suites require `auto` and generate a 32-byte key instead. |
+| `-mtu 1200` | Set the handshake MTU to 128–16384 bytes. Use 256 to exercise certificate fragmentation. |
+| `-alpn protocol` | Offer or accept one protocol name. Default off. |
+| `-no-cookie`, `-no-ems` | Skip HelloVerifyRequest on the Pion server or disable extended master secret respectively. Both protections are enabled by default. |
+| `-cid N` | Request an N-byte connection ID (1–255), use 0 to send only or omit to disable. The helper still requires the signaled source port. |
+| `-resume` | Repeat on a fresh UDP socket with the same identity and an in-memory session cache. Omit mutual authentication and CID. Pion disables caching on client certificate receipt. Its [abbreviated server flight](https://github.com/pion/dtls/blob/v3.1.16/flight4bhandler.go) omits CID, and a combined CID and resumption test timed out between two Pion peers. |
+
+The pinned [Pion DTLS 1.2 signature selector](https://github.com/pion/dtls/blob/v3.1.16/pkg/crypto/signaturehash/select_13.go) skips RSA-PSS when signing. To test Pion verification of an external server signature, use `-dtls client -suite 0xc02f -signature 0x0804` without requesting a client certificate. For an external client signature, use `-dtls server -suite 0xc02f -peer-signature 0x0804` and let the client accept both `0x0401` and `0x0804`. The same procedure applies to `0x0805` and `0x0806`.
+
+For each round, exchange newline-delimited JSON objects and complete the following steps.
+
+1. Read `{"round":1,"port":49152,"sha256":"…","psk":""}` from stdout. Authenticate the Pion leaf using its lowercase hexadecimal SHA-256 digest over DER. PSK suites return an empty digest and a base64-encoded `psk`. Use the ASCII client identity `client` and server hint `server`.
+2. Write `{"port":49153,"sha256":"…"}` to stdin with the peer's bound UDP port. The peer's leaf digest is required when Pion is a certificate client. In server mode supplying this digest requests mutual authentication. Omit the digest for PSK.
+3. Complete DTLS, send one nonempty binary application datagram and check its echo. Read the stdout report containing `round`, `bytes`, numeric `suite`, `alpn`, `exporter`, `resumed` and `cid`. Compare `exporter` to 32 base64-encoded bytes derived with label `EXTRACTOR-dtls` and empty context. The `cid` field reports reception of a CID record. When negotiated, `srtp` is the numeric selected profile and `mki` is the remote MKI in base64 (`AQIDBA==` for a match). With `-peer-signature`, `peerSignature` is the numeric client scheme.
+4. Write `{"type":"done"}` to stdin. With `-resume`, complete round two and require `resumed` to be true and the exporter to change. The timeout covers both rounds.
 
 ## STUN and TURN helpers
 
