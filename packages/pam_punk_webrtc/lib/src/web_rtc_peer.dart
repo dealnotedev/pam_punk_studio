@@ -18,7 +18,7 @@ import 'sctp/send_window.dart' show SctpSenderOptions;
 
 /// Full ICE answerer. The offerer normally controls nomination.
 final class WebRtcPeer extends _BasePeer {
-  WebRtcPeer({WebRtcConfiguration? configuration})
+  WebRtcPeer({WebRtcConfiguration? configuration, super.sctpSendMtu})
     : configuration = configuration ?? WebRtcConfiguration();
 
   final WebRtcConfiguration configuration;
@@ -72,6 +72,10 @@ final class WebRtcPeer extends _BasePeer {
   }
 
   IceCandidatePair? get selectedPair => _ice.agent.selectedPair;
+
+  /// Snapshot of connectivity checks, including attempts before nomination.
+  List<IceCandidatePair> get iceChecklist => _ice.agent.checklist;
+  int get unvalidatedDatagrams => _ice.agent.unvalidatedDatagrams;
   IceRole get iceRole => _ice.agent.role;
   Stream<IceCandidatePair> get selectedPairs => _ice.agent.selectedPairs;
   void addRemoteCandidate(IceCandidate candidate) =>
@@ -91,12 +95,21 @@ final class LoopbackDataPeer extends _BasePeer {
 }
 
 abstract base class _BasePeer implements DataPeer {
-  _BasePeer() {
+  _BasePeer({int? sctpSendMtu})
+    : sctpSendMtu = RangeError.checkValueInInterval(
+        sctpSendMtu ?? sctpMtu,
+        576,
+        sctpMtu,
+        'sctpSendMtu',
+      ) {
     // The caller can still be signaling the answer when the socket fails.
     _ready.future.ignore();
     _transport.future.ignore();
   }
 
+  /// Outbound SCTP data packet limit in bytes, before DTLS (576–1152).
+  /// Smaller values allow path diagnostics with the same message size.
+  final int sctpSendMtu;
   final _ready = Completer<RtcDataChannel>();
   final _transport = Completer<DataChannelTransport>();
   void _channelError(int id, Object error) {}
@@ -131,6 +144,7 @@ abstract base class _BasePeer implements DataPeer {
       sctp = _sctp = SctpAssociation(
         config: SctpConfig(
           mtu: sctpMtu,
+          dataMtu: sctpSendMtu,
           maxMessageSize: SctpAssociation.maxMessageSize,
           maxReassemblyQueueEntries: 1024,
           enableZeroChecksum: true,

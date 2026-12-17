@@ -33,6 +33,7 @@ void main() {
     WidgetTester tester,
     Size size, {
     bool configured = true,
+    bool phoneAvailable = true,
     bool locked = false,
     bool light = false,
     double scale = 1,
@@ -69,7 +70,12 @@ void main() {
               final encoder = speed == ExportSpeed.fast
                   ? HevcEncoder.nvenc
                   : HevcEncoder.x265;
-              final plan = profile.planFor(_video, end, encoder, crop: crop)!;
+              final plan = profile.planFor(
+                _video,
+                outputDuration ?? end,
+                encoder,
+                crop: crop,
+              )!;
               return ClipWorkspace(
                 gallery: const Column(
                   children: [WorkspaceToolbar(child: Text('Gallery'))],
@@ -111,12 +117,14 @@ void main() {
                   outsideCount: outsideCount,
                   profile: profile,
                   tikTokAvailable: configured,
+                  phoneAvailable: phoneAvailable,
                   onProfileChanged: locked
                       ? null
                       : (choice) => setState(() => profile = choice),
                   onClose: () => setState(() => open = false),
                   child: ExportPanel(
                     plan: plan,
+                    profile: profile,
                     speed: speed,
                     onSpeedChanged: (choice) => setState(() => speed = choice),
                     onExport: onExport ?? () {},
@@ -451,8 +459,85 @@ void main() {
     }
   });
 
+  test('phone planning preserves mute and added audio independently', () {
+    ExportPlan plan({required bool addedSound}) => ExportProfile.phone.planFor(
+      _video,
+      const Duration(seconds: 10),
+      HevcEncoder.x265,
+      sourceMuted: true,
+      addedSound: addedSound,
+    )!;
+    expect(plan(addedSound: false).audioBitRate, 0);
+    expect(plan(addedSound: true).audioBitRate, greaterThan(0));
+  });
+
   testWidgets(
-    'both profiles keep the editor crop and trim without a crop picker',
+    'phone export uses its own budget and action without a TikTok client',
+    (tester) async {
+      var exports = 0;
+      const edited = Duration(seconds: 5);
+      await load(
+        tester,
+        const Size(1280, 800),
+        configured: false,
+        outputDuration: edited,
+        onExport: () => exports++,
+      );
+      await openDrawer(tester);
+      final phone = find.text('Send to Phone');
+      expect(
+        tester.getSemantics(phone),
+        isSemantics(isSelected: false, isEnabled: true),
+      );
+      await tester.tap(phone);
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(phone), isSemantics(isSelected: true));
+      expect(find.text('Up to 48 MiB'), findsOneWidget);
+      expect(find.textContaining('Wi-Fi or mobile data'), findsOneWidget);
+      expect(find.textContaining('QR code'), findsOneWidget);
+      expect(find.textContaining('< 20 MB'), findsNothing);
+      expect(find.text('Export clip'), findsNothing);
+      expect(find.text('Post to TikTok'), findsNothing);
+      expect(find.text('Edited length · 00:05.000'), findsOneWidget);
+      await tester.tap(find.text('Fast'));
+      await tester.pumpAndSettle();
+      final summary = tester.widget<ExportPlanSummary>(
+        find.byType(ExportPlanSummary),
+      );
+      expect(summary.plan.isPhone, isTrue);
+      expect(summary.plan.sizeLimitBytes, 48 << 20);
+      expect(summary.plan.encoder, HevcEncoder.nvenc);
+      expect(summary.plan.frameRate, 60);
+      expect(summary.plan.height, 1080);
+      expect(exports, 0);
+      await tester.tap(find.text('Export and send'));
+      await tester.pumpAndSettle();
+      expect(exports, 1);
+      await tester.tap(find.text('Discord · 20 MB'));
+      await tester.pumpAndSettle();
+      expect(find.text('< 20 MB'), findsOneWidget);
+      expect(find.text('Up to 48 MiB'), findsNothing);
+      expect(find.text('Export and send'), findsNothing);
+      expect(find.textContaining('QR code'), findsNothing);
+      expect(find.textContaining('NVENC'), findsOneWidget);
+    },
+  );
+
+  testWidgets('builds without phone transfers keep both original profiles', (
+    tester,
+  ) async {
+    await load(tester, const Size(1280, 760), phoneAvailable: false);
+    await openDrawer(tester);
+    expect(find.text('Send to Phone'), findsNothing);
+    expect(find.text('Export clip'), findsOneWidget);
+    await tester.tap(find.text('TikTok'));
+    await tester.pumpAndSettle();
+    expect(find.text('Post to TikTok'), findsOneWidget);
+    expect(find.text('Send to Phone'), findsNothing);
+  });
+
+  testWidgets(
+    'all profiles keep the editor crop and trim without a crop picker',
     (tester) async {
       final crop = VideoCrop.vertical.positioned(.8, .5);
       await load(tester, const Size(1280, 800), crop: crop);
@@ -486,6 +571,11 @@ void main() {
       expectEditorFraming();
       await closeDrawer(tester);
       await openDrawer(tester);
+      expectEditorFraming();
+      await tester.tap(find.text('Send to Phone'));
+      await tester.pumpAndSettle();
+      expect(find.text('Up to 48 MiB'), findsOneWidget);
+      expect(find.text('Post to TikTok'), findsNothing);
       expectEditorFraming();
       await tester.tap(find.text('Discord · 20 MB'));
       await tester.pumpAndSettle();
@@ -615,7 +705,7 @@ void main() {
   });
 
   testWidgets(
-    'both profile buttons remain visible at large text sizes and respect the lock',
+    'all profile buttons remain visible at large text sizes and respect the lock',
     (tester) async {
       await load(tester, const Size(480, 640), locked: true, scale: 2);
       await openDrawer(tester);
@@ -629,9 +719,17 @@ void main() {
         tester.getSemantics(tikTok),
         isSemantics(isSelected: false, isEnabled: false),
       );
-      await tester.tap(tikTok);
+      final phone = find.text('Send to Phone');
+      await tester.ensureVisible(phone);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(phone),
+        isSemantics(isSelected: false, isEnabled: false),
+      );
+      await tester.tap(phone);
       await tester.pumpAndSettle();
       expect(find.text('Export clip'), findsOneWidget);
+      expect(find.text('Export and send'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -655,7 +753,17 @@ void main() {
         tester.getSemantics(tikTok),
         isSemantics(isSelected: true, isFocused: true),
       );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.text('Send to Phone')),
+        isSemantics(isSelected: true, isFocused: true),
+      );
+      expect(find.text('Export and send'), findsOneWidget);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
       await tester.pump();
@@ -666,7 +774,39 @@ void main() {
     },
   );
 
-  testWidgets('small windows show both profiles and close via the cross', (
+  testWidgets('large text stacks the phone option in a narrow overlay', (
+    tester,
+  ) async {
+    var exports = 0;
+    await load(
+      tester,
+      const Size(330, 520),
+      scale: 1.8,
+      onExport: () => exports++,
+    );
+    await openDrawer(tester);
+    final profiles = tester.widget<ExportToggle>(
+      find.byType(ExportToggle).first,
+    );
+    expect(profiles.axis, Axis.vertical);
+    for (final text in ['Discord · 20 MB', 'TikTok', 'Send to Phone']) {
+      final label = find.text(text);
+      await tester.ensureVisible(label);
+      await tester.pumpAndSettle();
+      expect(label.hitTestable(), findsOneWidget);
+      expect(tester.getRect(drawer).contains(tester.getCenter(label)), isTrue);
+    }
+    await tester.tap(find.text('Send to Phone'));
+    await tester.pumpAndSettle();
+    final action = find.text('Export and send');
+    await tester.ensureVisible(action);
+    await tester.pumpAndSettle();
+    await tester.tap(action);
+    expect(exports, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('small windows show all profiles and close via the cross', (
     tester,
   ) async {
     await load(tester, const Size(480, 420), configured: false);
@@ -676,6 +816,7 @@ void main() {
     expect(find.text('Discord · 20 MB'), findsOneWidget);
     expect(find.text('Export profile'), findsOneWidget);
     expect(find.text('TikTok'), findsOneWidget);
+    expect(find.text('Send to Phone'), findsOneWidget);
     await tester.tapAt(const Offset(12, 142));
     await tester.pumpAndSettle();
     expect(drawer, findsOneWidget);

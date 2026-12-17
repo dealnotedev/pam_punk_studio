@@ -87,6 +87,34 @@ void main() {
     });
   }
 
+  test('TikTok defaults to dealnote.dev and respects build overrides', () {
+    const overridden = bool.hasEnvironment('PAM_TIKTOK_API');
+    const endpoint = String.fromEnvironment('PAM_TIKTOK_API');
+    expect(
+      TikTokClient.apiOrigin,
+      overridden ? endpoint : 'https://dealnote.dev',
+    );
+  });
+
+  test('the production domain cannot reuse a session for an IP address', () {
+    final store = _SessionStore();
+    final session = TikTokSession(
+      origin: Uri.parse('https://192.0.2.1'),
+      token: 'test-token',
+      account: 'test-account',
+      expiresAt: DateTime.now().add(const Duration(hours: 1)),
+    );
+    expect(session.save(store), isTrue);
+    final stored = store.value;
+    final client = DesktopTikTokClient.configured(
+      'https://dealnote.dev',
+      sessionStore: store,
+    )!;
+    expect(client.connected, isFalse);
+    expect(client.accountId, isNull);
+    expect(store.value, stored);
+  });
+
   test(
     'only enables a configured HTTPS backend or explicit IPv4 loopback port',
     () {

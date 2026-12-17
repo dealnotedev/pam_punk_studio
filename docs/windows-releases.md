@@ -1,8 +1,16 @@
 # Windows releases
 
+## Send to Phone preview
+
+Run `./tools/build_release.ps1 -PhonePreview` to opt in to the Windows preview. The script uses `--dart-define=PAM_TRANSFER_ORIGIN=https://dealnote.dev` for Studio and labels the output directory `<version>-phone-preview-<timestamp>`. Keep these archives separate from stable releases. Regular release builds omit the action. Development builds use the production origin by default. An empty `PAM_TRANSFER_ORIGIN` disables it.
+
+Test **Export → Send to Phone → Export and send** with a local HEVC/AAC clip. The first QR should appear after encoding succeeds. A Discord export should offer **Send to Phone** only as a manual action. Cancel the first invitation, resend from the completed preview and verify that the MP4 remains unchanged. Test Wi-Fi and mobile data separately. See the [phone preview instructions](../README.md#send-to-phone-preview) and [TURN checks](../tools/phone_transfer/README.md#stage-j-production-turn).
+
+## Stable releases
+
 Run `./tools/build_release.ps1` from the repository root on Windows x64 with the Windows build prerequisites installed. Close any instances running from the project’s build output so Windows can replace the executables. The script builds Pam Punk Studio and its updater, then writes the archives and `SHA256SUMS.txt` to `build/releases/<version>-<timestamp>/`.
 
-The packaging script uses the same [Production HTTPS origin](../lib/src/tiktok/client.dart) as `flutter build windows`. The editor enables TikTok by default. Keep OAuth secrets and storage keys on the server. Run `flutter test --no-pub test/export_drawer_test.dart` to verify the TikTok panel without signing in or publishing a clip. Repeat with `--dart-define=PAM_TIKTOK_API=` to check the [Discord-only build](../README.md#build).
+The packaging script and `flutter build windows` use the same [TikTok service](../lib/src/tiktok/client.dart) at `https://dealnote.dev`. People upgrading from builds that used the IP address need to sign in once on the new origin. Keep OAuth secrets and storage keys on the server. Run `flutter test --no-pub test/export_drawer_test.dart` to verify the TikTok panel without signing in or publishing a clip. Repeat with `--dart-define=PAM_TIKTOK_API= --dart-define=PAM_TRANSFER_ORIGIN=` to check the [Discord-only build](../README.md#build).
 
 - `Release.zip` is the full Windows x64 distribution. Extract it into a dedicated, writable Pam Punk Studio folder and run `pam_punk_studio.exe` from there. Use this archive for first-time installations, upgrades from builds without the updater, and updates to the updater itself.
 - `update.zip` contains the current app build. The updater checks the download against the size and SHA-256 digest from GitHub before applying it.

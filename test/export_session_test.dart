@@ -55,6 +55,138 @@ void main() {
     await outputDirectory.delete(recursive: true);
   });
 
+  for (final encoder in [HevcEncoder.x265, HevcEncoder.nvenc]) {
+    test(
+      'phone ${encoder.name} retries above 48 MiB and accepts the exact limit',
+      () async {
+        const limit = 48 << 20;
+        final plan = VideoEngine.planPhoneExport(
+          _gpuVideo,
+          _clipDuration,
+          encoder: encoder,
+          crop: VideoCrop.vertical,
+        )!;
+        final invocations = <List<String>>[];
+        final session = _session(
+          outputDirectory,
+          (_, arguments, {workingDirectory}) async {
+            invocations.add(arguments);
+            _writeOutput(
+              arguments,
+              workingDirectory!,
+              bytes: invocations.length == 1 ? limit + 1 : limit,
+            );
+            return _EncodeProcess()..finish();
+          },
+          video: _gpuVideo,
+          plan: plan,
+          hardware: _nvidia,
+        );
+        addTearDown(session.dispose);
+        await session.start();
+
+        expect(session.status, ExportStatus.succeeded);
+        expect(await session.output!.length(), limit);
+        expect(invocations, hasLength(encoder.isHardware ? 2 : 3));
+        final result = session.progress!;
+        expect(result.attempt, 2);
+        expect(result.plan!.isPhone, isTrue);
+        expect(result.plan!.encoder, encoder);
+        expect(result.overallFraction, lessThan(1));
+        for (final arguments in invocations) {
+          expect(_argument(arguments, '-c:v'), encoder.codec);
+          expect(
+            _argument(arguments, '-vf'),
+            contains('exact=1,scale=1080:1920:'),
+          );
+          if (arguments.contains('mp4')) {
+            expect(_argument(arguments, '-tag:v'), 'hvc1');
+            expect(_argument(arguments, '-movflags'), '+faststart');
+            expect(_argument(arguments, '-c:a'), 'aac');
+            expect(_argument(arguments, '-b:a'), '128000');
+          }
+        }
+        if (encoder.isHardware) {
+          expect(_argument(invocations.first, '-tier:v'), 'main');
+          expect(
+            int.parse(_argument(invocations.last, '-b:v')),
+            lessThan(plan.hardwareRateControl.targetBitRate),
+          );
+        } else {
+          expect(_argument(invocations.first, '-crf'), '18');
+          expect(
+            _argument(invocations.last, '-x265-params'),
+            contains('pass=2'),
+          );
+        }
+      },
+    );
+  }
+
+  test(
+    'a phone export keeps the 48 MiB policy when GPU retries run out',
+    () async {
+      final plan = VideoEngine.planPhoneExport(
+        _gpuVideo,
+        _clipDuration,
+        encoder: HevcEncoder.nvenc,
+      )!;
+      final encoders = <String>[];
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          final encoder = _argument(arguments, '-c:v');
+          encoders.add(encoder);
+          _writeOutput(
+            arguments,
+            workingDirectory!,
+            bytes: encoder == 'hevc_nvenc' ? (48 << 20) + 1 : 32 << 20,
+          );
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: plan,
+        hardware: _nvidia,
+      );
+      addTearDown(session.dispose);
+      await session.start();
+
+      expect(encoders, [
+        ...List.filled(VideoEngine.maxAttempts, 'hevc_nvenc'),
+        'libx265',
+      ]);
+      expect(session.status, ExportStatus.succeeded);
+      expect(await session.output!.length(), 32 << 20);
+      expect(session.progress!.plan!.isPhone, isTrue);
+      expect(session.progress!.plan!.encoder, HevcEncoder.x265);
+      expect(session.progress!.plan!.crf, 18);
+    },
+  );
+
+  test(
+    'no oversized phone candidate is published after the final retry',
+    () async {
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          _writeOutput(arguments, workingDirectory!, bytes: (48 << 20) + 1);
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: VideoEngine.planPhoneExport(_gpuVideo, _clipDuration)!,
+      );
+      addTearDown(session.dispose);
+      await session.start();
+
+      expect(session.status, ExportStatus.failed);
+      expect(session.error, VideoFailure.fileSizeLimit);
+      expect(session.progress!.plan!.isPhone, isTrue);
+      expect(session.progress!.attempt, VideoEngine.maxAttempts);
+      expect(session.output, isNull);
+      expect(await outputDirectory.list().toList(), isEmpty);
+    },
+  );
+
   for (final (crop, dimensions, x, y) in [
     (null, '3840:2160', 0, 0),
     (VideoCrop.vertical, '1206:2144', 1317, 8),

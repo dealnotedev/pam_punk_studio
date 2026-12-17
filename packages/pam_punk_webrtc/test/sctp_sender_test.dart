@@ -291,6 +291,43 @@ void main() {
     expect(tx.isDrained, isTrue);
   });
 
+  test('Payload ACK counters distinguish gaps, reneging and retries', () async {
+    final tx = sender(options: _short, first: 0xfffffffe);
+    await tx.send(_bytes(340));
+    expect(tx.stats.cumulativeAckedBytes, 0);
+    expect(tx.stats.gapAckedBytes, 0);
+
+    // Four fragments cross the TSN wrap. The last contains only 40 bytes.
+    final gaps = _sack(0xfffffffe, gaps: [(2, 3)]);
+    tx.acknowledge(gaps);
+    tx.acknowledge(gaps);
+    expect(tx.stats.cumulativeAckedBytes, 100);
+    expect(tx.stats.gapAckedBytes, 140);
+    tx.acknowledge(_sack(0xfffffffe, gaps: [(3, 3)]));
+    expect(tx.stats.gapAckedBytes, 40);
+    sim.advance(25);
+    expect(tx.stats.retransmissions, greaterThan(0));
+    expect(tx.stats.cumulativeAckedBytes, 100);
+    tx.acknowledge(_sack(1));
+    tx.acknowledge(_sack(1));
+    expect(tx.stats.cumulativeAckedBytes, 340);
+    expect(tx.stats.gapAckedBytes, 0);
+  });
+
+  test('Skipping abandoned fragments never credits their payload', () async {
+    final tx = sender(options: _short, forwardTsn: true);
+    await tx.send(_bytes(150), maxRetransmits: 0);
+    await tx.send(_bytes(31));
+    tx.acknowledge(_sack(0, gaps: [(2, 3)]));
+    expect(tx.stats.gapAckedBytes, 81);
+    sim.advance(25);
+    expect(tx.stats.abandonedMessages, 1);
+    expect(tx.stats.gapAckedBytes, 31);
+    tx.acknowledgeShutdown(3);
+    expect(tx.stats.cumulativeAckedBytes, 31);
+    expect(tx.stats.gapAckedBytes, 0);
+  });
+
   test(
     'SACK ranges are atomic, including a late invalid range and reneging',
     () async {

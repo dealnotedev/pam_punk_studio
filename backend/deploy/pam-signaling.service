@@ -1,0 +1,21 @@
+[Unit]
+Description=Pam Punk Studio Send to Phone signaling and receiver
+ConditionPathExists=%h/pam-signaling/signaling.env
+
+[Service]
+Type=simple
+WorkingDirectory=%h/pam-signaling
+ExecStart=%h/pam-signaling/pam-signaling
+EnvironmentFile=%h/pam-signaling/signaling.env
+UnsetEnvironment=TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET PAM_STORAGE_KEY PAM_TIKTOK_AUDITED
+Environment=GOMEMLIMIT=64MiB
+Environment=GOMAXPROCS=1
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=35
+
+[Install]
+WantedBy=default.target

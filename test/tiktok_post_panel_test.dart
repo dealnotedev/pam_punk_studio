@@ -304,6 +304,7 @@ Future<void> _showDrawer(
                     onClose: () {},
                     child: ExportPanel(
                       plan: plan,
+                      profile: profile,
                       speed: speed,
                       onSpeedChanged: (choice) =>
                           setState(() => speed = choice),
@@ -1043,6 +1044,10 @@ void main() {
     await _tap(tester, 'Discord · 20 MB');
     expect(find.text('Export clip'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
+    await _tap(tester, 'Send to Phone');
+    expect(find.text('Export and send'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(client.posts, isEmpty);
     await _tap(tester, 'TikTok');
     expect(find.text('Bayou at dusk'), findsOneWidget);
     expect(_audienceField('Only me'), findsOneWidget);

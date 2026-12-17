@@ -63,6 +63,50 @@ final class _Link {
 }
 
 void main() {
+  test('The data packet budget can only reduce the association MTU', () {
+    expect(SctpConfig(mtu: 900).dataMtu, 900);
+    expect(() => SctpConfig(mtu: 900, dataMtu: 901), throwsRangeError);
+    expect(() => SctpConfig(dataMtu: 127), throwsRangeError);
+  });
+
+  for (final interleaving in [false, true]) {
+    final mode = interleaving ? 'I-DATA' : 'DATA';
+    test(
+      'A smaller outbound $mode MTU still allows full-size replies',
+      () async {
+        final link = _Link(
+          aConfig: SctpConfig(
+            dataMtu: 900,
+            mtu: sctpMtu,
+            enableInterleaving: interleaving,
+            ackMode: SctpAckMode.immediate,
+          ),
+          bConfig: SctpConfig(mtu: sctpMtu, ackMode: SctpAckMode.immediate),
+        );
+        await link.start();
+        final sent = <int>[], received = <int>[];
+        link.fromA = (p) {
+          sent.add(p.length);
+          return true;
+        };
+        link.fromB = (p) {
+          received.add(p.length);
+          return true;
+        };
+        final stream = link.a.openStream(0);
+        final payload = _bytes(sctpMessageLimit);
+        await stream.write(payload, ppid: 53);
+        final remote = await link.b.acceptStream();
+        expect((await remote.read())!.bytes, payload);
+        await remote.write(payload, ppid: 53);
+        expect((await stream.read())!.bytes, payload);
+        expect(sent, contains(900));
+        expect(sent, everyElement(lessThanOrEqualTo(900)));
+        expect(received, contains(sctpMtu));
+      },
+    );
+  }
+
   test(
     'Negotiates independent stream counts and fallback extensions',
     () async {

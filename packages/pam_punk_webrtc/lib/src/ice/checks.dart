@@ -16,6 +16,13 @@ final class _CheckRound {
   Timer? _retry;
   int _sent = 0;
 
+  // Keep the transaction IDs of probes already on the wire until their
+  // existing deadlines. An ordinary check need not send any more probes.
+  void stopRetries() {
+    _retry?.cancel();
+    if (_ids.isEmpty) cancel();
+  }
+
   void cancel() {
     _retry?.cancel();
     for (final id in _ids) {
@@ -72,7 +79,7 @@ final class _CheckRound {
       } catch (error, stack) {
         if (!result.isCompleted &&
             _ids.length == 1 &&
-            _sent > config.maxBindingRequests) {
+            _retry?.isActive == false) {
           result.completeError(error, stack);
           cancel();
         }
@@ -182,6 +189,7 @@ extension _ConnectivityChecks on _IceGeneration {
       }
       pair.transaction = null;
       if (_nominating == pair) _nominating = null;
+      pair.lastCheckError = reply.errorCode;
       if (reply.errorCode == 487) {
         // A late 487 for a superseded role is ignored via transaction ID.
         if (_selected != null || _remoteLite) {
@@ -192,16 +200,26 @@ extension _ConnectivityChecks on _IceGeneration {
         pair.triggered = true;
         return;
       }
-      final mapped = reply.xorMappedAddress;
-      if (!reply.isBindingSuccess ||
-          mapped == null ||
-          mapped.port == 0 ||
-          !pair.route.accepts(mapped.address)) {
+      if (!reply.isBindingSuccess) {
         pair.state = IcePairState.failed;
         return;
       }
+      // StunClient verified the transaction, peer address, port and integrity.
+      // XOR-MAPPED-ADDRESS describes our socket as the peer sees it. It need
+      // not have the same address family as the actual packet source.
+      final mapped = reply.xorMappedAddress;
+      if (mapped == null ||
+          mapped.port == 0 ||
+          !pair.route.acceptsMapping(mapped.address)) {
+        pair.rejectedMappings++;
+        pair.state = IcePairState.failed;
+        return;
+      }
+      pair.translatedMapping = mapped.address.type != pair.address.type;
       pair.recordResponse(result.rtt);
-      pair.local = pair.route.validLocal(mapped.address, mapped.port);
+      if (pair.route.base.type != IceCandidateType.relay) {
+        pair.local = pair.route.validLocal(mapped.address, mapped.port);
+      }
       if (configuration.paddedCheckSize > 0 &&
           !pair.padded &&
           !nominate &&
@@ -222,6 +240,33 @@ extension _ConnectivityChecks on _IceGeneration {
       pair.state = IcePairState.failed;
       if (_nominating == pair) _nominating = null;
     }
+  }
+
+  // Only the latest accepted nomination may select a pair when its reverse
+  // check completes. A nomination on the active socket can cancel a switch.
+  bool _recordNomination(_Pair pair, StunMessage request) {
+    if (_role != IceRole.controlled ||
+        request.iceControlling == null ||
+        request.iceControlled != null) {
+      return false;
+    }
+    final serial = _serial(request);
+    if (serial != null) {
+      if (serial <= (_lastRemoteNomination ?? -1)) return false;
+      _lastRemoteNomination = serial;
+    } else {
+      if (!request.useCandidate || _lastRemoteNomination != null) return false;
+      final selected = _selected;
+      if (selected != null &&
+          configuration.checkNominationPriority &&
+          selected.priority(_role) > pair.priority(_role)) {
+        return false;
+      }
+    }
+    for (final previous in _pairs) {
+      previous.remoteNominated = previous == pair;
+    }
+    return true;
   }
 
   void _handleCheck(
@@ -278,12 +323,9 @@ extension _ConnectivityChecks on _IceGeneration {
       } else {
         _markActive();
       }
-      final serial = _serial(request);
-      if (serial != null &&
-          _role == IceRole.controlled &&
-          request.iceControlling != null &&
-          serial > (_lastRemoteNomination ?? -1)) {
-        _lastRemoteNomination = serial;
+      final priority = request.priority;
+      if (priority != null && priority >= 1 && priority <= 0x7fffffff) {
+        _recordNomination(selected, request);
       }
       return;
     }
@@ -363,23 +405,10 @@ extension _ConnectivityChecks on _IceGeneration {
     }
     respond(success());
     pair.responsesSent++;
-    final serial = _serial(request);
-    if ((request.useCandidate || serial != null) &&
-        _role == IceRole.controlled) {
-      if (serial != null) {
-        if (serial <= (_lastRemoteNomination ?? -1)) return;
-        _lastRemoteNomination = serial;
-      } else if (selected != null &&
-          (!configuration.lite ||
-              configuration.checkNominationPriority ||
-              _lastRemoteNomination != null) &&
-          selected.priority(_role) > pair.priority(_role)) {
-        return;
-      }
-      for (final previous in _pairs) {
-        previous.remoteNominated = false;
-      }
-      pair.remoteNominated = true;
+    // Selection and validation are independent. A controlling browser may
+    // start sending on a second socket while our original path still works.
+    // Even if priority keeps that path selected, validate the return route.
+    if (_recordNomination(pair, request)) {
       if (configuration.lite) {
         pair.state = IcePairState.succeeded;
         pair.validated = _clock.elapsed;
@@ -391,7 +420,11 @@ extension _ConnectivityChecks on _IceGeneration {
     }
     if (configuration.lite) return;
     if (selected != null) {
-      if (pair.transaction == null && !_fresh(pair)) {
+      // An ordinary check may be waiting only for an old reply. Start a
+      // full triggered check when the peer actively probes this path.
+      if (!pair.triggered && pair.transaction != null) pair.cancel();
+      if (pair.transaction == null &&
+          (pair.state != IcePairState.succeeded || !_fresh(pair))) {
         pair.triggered = true;
         unawaited(_check(pair));
       }
@@ -440,6 +473,18 @@ extension _ConnectivityChecks on _IceGeneration {
     _consentTimer?.cancel();
     _keepalive?.cancel();
     for (final other in _pairs) {
+      // The controlling peer may already be sending on another socket.
+      // Honor replies to outstanding checks without changing the selection.
+      if (other != pair && _role == IceRole.controlled && !configuration.lite) {
+        other.remoteNominated = false;
+        if (!other.triggered) {
+          other.transaction?.stopRetries();
+        } else if (other.state == IcePairState.waiting) {
+          // The pacer just stopped. Dispatch any queued reverse check.
+          unawaited(_check(other));
+        }
+        continue;
+      }
       if (other.transaction != null) {
         other.cancel();
         other.state = IcePairState.waiting;

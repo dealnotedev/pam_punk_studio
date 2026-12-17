@@ -116,6 +116,8 @@ final class SctpSenderStats {
       ssthresh = tx._cc.threshold,
       outstandingBytes = tx._outstanding,
       bufferedAmount = tx.bufferedAmount,
+      cumulativeAckedBytes = tx._cumulativeAckedBytes,
+      gapAckedBytes = tx._gapAckedBytes,
       retransmissions = tx._retransmissions,
       fastRetransmissions = tx._fast,
       rackRetransmissions = tx._rackRetries,
@@ -129,6 +131,15 @@ final class SctpSenderStats {
       rto = tx.rto;
 
   final int cwnd, rwnd, ssthresh, outstandingBytes, bufferedAmount;
+
+  /// Payload bytes covered by the cumulative TSN, excluding skipped fragments.
+  /// Includes all streams and counts each fragment only once.
+  final int cumulativeAckedBytes;
+
+  /// Payload bytes currently acknowledged beyond the cumulative TSN.
+  /// May decrease on a cumulative ACK, reneging or abandonment.
+  final int gapAckedBytes;
+
   final int retransmissions,
       fastRetransmissions,
       rackRetransmissions,

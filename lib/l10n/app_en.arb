@@ -374,6 +374,7 @@
   "projectFrameConflict": "Some layers that play in sequence will appear together on the same frame.",
   "projectCancelJob": "Close Pam Punk Studio?",
   "projectCancelJobPrompt": "Closing now will cancel the current export or upload.",
+  "projectCancelTransferPrompt": "Closing now will stop the transfer to your phone. The exported video will stay on this PC.",
   "projectCloseAnyway": "Cancel job and close",
   "captionLoading": "Loading layers…",
   "videoFileType": "Videos",
@@ -659,6 +660,15 @@
   "exportDiscord": "Discord · 20 MB",
   "exportTikTok": "TikTok",
   "exportTikTokUnavailable": "TikTok export is unavailable in this build.",
+  "phoneExportAction": "Export and send",
+  "phoneExportHint": "Studio saves the MP4 on this PC and checks its size. Scan the QR code to receive it over Wi-Fi or mobile data.",
+  "phoneExportSizeLimit": "Shorten the clip to fit the 48 MiB phone limit.",
+  "phoneExportMaxSize": "Up to {size} MiB",
+  "@phoneExportMaxSize": {
+    "placeholders": {
+      "size": { "type": "String" }
+    }
+  },
   "exportClip": "Export clip",
   "encodingVideo": "Encoding video",
   "conversionProgress": "Conversion progress",
@@ -857,6 +867,47 @@
   "playExportedVideo": "Play exported video",
   "pauseExportedVideo": "Pause exported video",
   "showInExplorer": "Show in File Explorer",
+  "sendToPhone": "Send to Phone",
+  "phonePreparing": "Preparing video…",
+  "phoneScan": "Scan with your phone’s camera",
+  "phoneScanHint": "Scan the code and tap Receive clip. Use Wi-Fi to avoid mobile data charges.",
+  "phonePrivacyHint": "Keep the code private. The first person to scan it can receive your video.",
+  "phoneQrLabel": "One-time QR code for receiving this video",
+  "phoneExpiresIn": "Code expires in {time}",
+  "@phoneExpiresIn": {
+    "placeholders": {
+      "time": { "type": "String" }
+    }
+  },
+  "phoneConnecting": "Connecting to your phone…",
+  "phoneSending": "Sending video · {percent}%",
+  "@phoneSending": {
+    "placeholders": {
+      "percent": { "type": "int" }
+    }
+  },
+  "phoneVerifying": "Waiting for your phone to verify the video…",
+  "phoneKeepOpen": "Keep the page open on your phone.",
+  "phoneReceived": "Received on phone",
+  "phoneSaveHint": "On iPhone, tap Share, then Save Video to keep it in Photos.",
+  "phoneExpired": "QR code expired",
+  "phoneExpiredHint": "Choose Try again to get a new code.",
+  "phoneCancelled": "Transfer canceled",
+  "phoneUnconfirmed": "Could not confirm receipt",
+  "phoneUnconfirmedHint": "Your phone didn’t confirm receipt. Check the video on your phone before sending it again.",
+  "phoneFailed": "Transfer failed",
+  "phoneFileMissing": "Studio can’t open the exported video. Restore the file or export it again.",
+  "phoneFileChanged": "The file changed during the transfer. Export the video again.",
+  "phoneTooLarge": "The video exceeds the 48 MiB limit. Export a shorter clip.",
+  "phoneSignalingFailed": "Studio couldn’t reach the pairing service. Check your internet connection and try again.",
+  "phoneHandshakeFailed": "Studio couldn’t pair with your phone. Try again and scan the new code.",
+  "phoneDirectBlocked": "The devices couldn’t connect directly. Use the same Wi-Fi network and check that it allows devices to connect to each other.",
+  "phoneDirectInterrupted": "The direct transfer stopped. Choose Try again and scan the new code to send through a relay. Your video stays encrypted.",
+  "phoneRelayFailed": "The relay server couldn’t set up a connection. Use the same Wi-Fi network or try again later.",
+  "phoneInterrupted": "The connection was lost. Try again and keep the page open on your phone.",
+  "phoneIntegrityFailed": "The video on your phone didn’t match the original. Send it again.",
+  "phoneTryAgain": "Try again",
+  "phoneSendAgain": "Send again",
   "exportFolder": "Export folder",
   "openExportFolderTooltip": "Open export folder in File Explorer",
   "openExportFolderFailed": "Could not open the export folder. {details}",

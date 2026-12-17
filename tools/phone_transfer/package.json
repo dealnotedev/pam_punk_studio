@@ -1,0 +1,13 @@
+{
+  "name": "pam-phone-transfer-test",
+  "private": true,
+  "engines": {
+    "node": ">=22.4.0"
+  },
+  "scripts": {
+    "test": "node browser-test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

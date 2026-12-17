@@ -17,15 +17,8 @@
 	}
 }
 
-https://{$PAM_PUBLIC_IP} {
+(studio_api) {
 	bind {$PAM_PUBLIC_IP}
-	tls {
-		issuer acme https://acme-v02.api.letsencrypt.org/directory {
-			profile shortlived
-			disable_http_challenge
-		}
-	}
-
 	header {
 		-Server
 		Cache-Control "no-store"
@@ -44,6 +37,46 @@ https://{$PAM_PUBLIC_IP} {
 			transport http {
 				dial_timeout 2s
 				response_header_timeout 30s
+			}
+		}
+	}
+}
+
+# Released desktop clients still connect directly to this IP.
+https://{$PAM_PUBLIC_IP} {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+			disable_http_challenge
+		}
+	}
+	import studio_api
+	handle {
+		respond 404
+	}
+}
+
+https://dealnote.dev {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			disable_http_challenge
+		}
+	}
+	import studio_api
+
+	@transfer path /receive/ /receive/receiver.js /receive/receiver.css /v1/transfers/connect
+	handle @transfer {
+		reverse_proxy 127.0.0.1:18081 {
+			# Preserve the public Host and Origin for the signaling checks.
+			header_up -Cookie
+			header_up -Authorization
+			header_up X-Pam-Client-IP {remote_host}
+			# Allow a two-minute invitation and 30 seconds for negotiation.
+			stream_timeout 3m
+			stream_close_delay 3m
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 5s
 			}
 		}
 	}

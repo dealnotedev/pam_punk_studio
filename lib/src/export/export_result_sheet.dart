@@ -25,11 +25,13 @@ import 'export_preview.dart';
 import 'export_session.dart';
 
 typedef PostBuilder = Widget Function(File output, VoidCallback close);
+typedef SendToPhone = Future<void> Function(BuildContext context, File output);
 
 Future<bool?> showExportSheet(
   BuildContext context, {
   required ExportSession session,
   PostBuilder? postBuilder,
+  SendToPhone? sendToPhone,
 }) {
   assert(session.plan.isTikTok == (postBuilder != null));
   return showDialog<bool>(
@@ -39,16 +41,24 @@ Future<bool?> showExportSheet(
     animationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : null,
-    builder: (context) =>
-        _ExportSheet(session: session, postBuilder: postBuilder),
+    builder: (context) => _ExportSheet(
+      session: session,
+      postBuilder: postBuilder,
+      sendToPhone: sendToPhone,
+    ),
   );
 }
 
 class _ExportSheet extends StatefulWidget {
-  const _ExportSheet({required this.session, required this.postBuilder});
+  const _ExportSheet({
+    required this.session,
+    required this.postBuilder,
+    required this.sendToPhone,
+  });
 
   final ExportSession session;
   final PostBuilder? postBuilder;
+  final SendToPhone? sendToPhone;
 
   @override
   State<_ExportSheet> createState() => _ExportSheetState();
@@ -59,6 +69,8 @@ class _ExportSheetState extends State<_ExportSheet> {
   static const _sectionGap = 12.0;
 
   bool _revealing = false;
+  bool _sending = false;
+  bool _phoneOpened = false;
   bool _showDetails = false;
   Object? _revealError;
 
@@ -83,7 +95,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.isCurrentOf(context) == true) _dismissIfCancelled();
+    if (ModalRoute.isCurrentOf(context) == true) _handleResult();
   }
 
   @override
@@ -92,7 +104,8 @@ class _ExportSheetState extends State<_ExportSheet> {
     if (oldWidget.session == _session) return;
     oldWidget.session.removeListener(_onSessionChanged);
     _session.addListener(_onSessionChanged);
-    _dismissIfCancelled();
+    _phoneOpened = false;
+    _handleResult();
   }
 
   @override
@@ -103,16 +116,30 @@ class _ExportSheetState extends State<_ExportSheet> {
 
   void _onSessionChanged() {
     setState(() {});
-    _dismissIfCancelled();
+    _handleResult();
   }
 
-  void _dismissIfCancelled() {
-    if (_session.status != ExportStatus.cancelled) return;
+  void _handleResult() {
+    final session = _session;
+    final cancelled = session.status == ExportStatus.cancelled;
+    final send =
+        session.status == ExportStatus.succeeded &&
+        session.plan.isPhone &&
+        widget.sendToPhone != null &&
+        !_phoneOpened;
+    if (!cancelled && !send) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          _session.status == ExportStatus.cancelled &&
-          ModalRoute.isCurrentOf(context) == true) {
+      if (!mounted ||
+          _session != session ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      if (cancelled) {
         Navigator.of(context).pop(true);
+      } else if (!_phoneOpened && widget.sendToPhone != null) {
+        // Only the explicit Export and send action opens the first QR.
+        // The completed preview stays underneath for later manual sends.
+        unawaited(_send(session.output!));
       }
     });
   }
@@ -140,6 +167,17 @@ class _ExportSheetState extends State<_ExportSheet> {
     }
   }
 
+  Future<void> _send(File output) async {
+    if (_sending) return;
+    _phoneOpened = true;
+    setState(() => _sending = true);
+    try {
+      await widget.sendToPhone!(context, output);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -163,6 +201,9 @@ class _ExportSheetState extends State<_ExportSheet> {
       media = _ExportPlayer(output: output, aspectRatio: _aspectRatio);
     } else if (error != null) {
       final message = switch (error) {
+        VideoFailure.fileSizeLimit || VideoFailure.segmentTooLong
+            when _plan.isPhone =>
+          l10n.phoneExportSizeLimit,
         VideoFailure.fileSizeLimit ||
         VideoFailure.segmentTooLong when _plan.isTikTok => l10n.tiktokSizeLimit,
         FileSystemException(:final osError)
@@ -464,23 +505,60 @@ class _ExportSheetState extends State<_ExportSheet> {
 
   Widget _completedActions(AppLocalizations l10n, File output) {
     final summary = ExportPlanSummary(plan: _plan);
-    final button = CustomButton(
+    final explorer = CustomButton(
       style: CustomButtonStyle.primary,
       prefixIcon: PunkGlyph.folderOpen,
       text: l10n.showInExplorer,
       loading: _revealing,
       onTap: _revealing ? null : () => _reveal(output),
     );
+    final canSend =
+        widget.sendToPhone != null &&
+        !_plan.isTikTok &&
+        _session.status == ExportStatus.succeeded;
     return LayoutBuilder(
       builder: (context, box) {
-        if (box.maxWidth < ExportPreview.minOverlayWidth ||
-            MediaQuery.textScalerOf(context).scale(12) > 16) {
+        final narrow = box.maxWidth < ExportPreview.minOverlayWidth;
+        final textSize = MediaQuery.textScalerOf(context)
+            .scale(CustomButton.labelSize);
+        if (canSend) {
+          const gap = 8.0;
+          final buttonWidth =
+              CustomButton.beveledMinWidth * textSize / CustomButton.labelSize;
+          final stack = narrow || box.maxWidth < 2 * buttonWidth + gap;
+          final send = CustomButton(
+            style: CustomButtonStyle.outlined,
+            prefixIcon: PunkGlyph.phone,
+            text: l10n.sendToPhone,
+            onTap: _sending ? null : () => _send(output),
+          );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
             children: [
               summary,
-              Align(alignment: AlignmentDirectional.centerEnd, child: button),
+              const Gap(12),
+              if (stack) ...[
+                send,
+                const Gap(gap),
+                explorer,
+              ] else
+                Row(
+                  children: [
+                    Expanded(child: send),
+                    const Gap(gap),
+                    Expanded(child: explorer),
+                  ],
+                ),
+            ],
+          );
+        }
+        if (narrow || textSize > 16) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              summary,
+              const Gap(8),
+              Align(alignment: AlignmentDirectional.centerEnd, child: explorer),
             ],
           );
         }
@@ -488,7 +566,7 @@ class _ExportSheetState extends State<_ExportSheet> {
           spacing: 12,
           children: [
             Expanded(child: summary),
-            button,
+            explorer,
           ],
         );
       },
@@ -514,6 +592,14 @@ class _ExportPlayerState extends State<_ExportPlayer> {
   late final List<StreamSubscription<Object>> _updates;
   double _lastAudibleVolume = 100;
   bool _previewFailed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == false && _player.isPlaying) {
+      unawaited(_player.pause());
+    }
+  }
 
   @override
   void initState() {

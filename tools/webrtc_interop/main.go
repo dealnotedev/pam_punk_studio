@@ -1,4 +1,4 @@
-// Command webrtc-interop runs the Pion reference peers on one host.
+// Command webrtc-interop runs the Pion reference peers and phone test sender.
 package main
 
 import (
@@ -10,12 +10,16 @@ import (
 	"io"
 	"net"
 	"os"
+	ossignal "os/signal"
 	"time"
 )
 
 func main() {
 	size := flag.Int("size", 1<<20, "synthetic payload size in bytes (1 byte to 48 MiB)")
 	path := flag.String("file", "", "stream a local file instead of a synthetic payload")
+	sendFile := flag.String("send-file", "", "send one test MP4 to a phone via a private QR invitation")
+	origin := flag.String("origin", "https://dealnote.dev", "trusted receiver origin for -send-file")
+	invitationJSON := flag.Bool("invitation-json", false, "write the secret invitation to a private automation pipe instead of displaying a QR code")
 	output := flag.String("fixtures", "", "write sanitized SDP and a fixed synthetic transfer to a directory")
 	sdpMode := flag.Bool("sdp", false, "read base64 JSON strings and report Pion SDP parsing results")
 	receiver := flag.Bool("receiver", false, "receive from an external sender using JSON lines for signaling")
@@ -33,6 +37,7 @@ func main() {
 	address := flag.String("interface", "127.0.0.1", "local IPv4 for both endpoints in -receiver, -ice udp-mdns or -stun mode")
 	timeout := flag.Duration("timeout", 30*time.Second, "deadline for negotiation and transfer")
 	flag.Parse()
+	explicitTimeout := false
 	var modes int
 	stunMode := *stunServer || *stunChain
 	if stunMode {
@@ -43,12 +48,19 @@ func main() {
 		os.Exit(2)
 	}
 	flag.Visit(func(f *flag.Flag) {
-		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice" || f.Name == "dtls" || f.Name == "sctp" || f.Name == "datachannel") && f.Value.String() == "" {
+		if (f.Name == "file" || f.Name == "send-file" || f.Name == "fixtures" || f.Name == "ice" || f.Name == "dtls" || f.Name == "sctp" || f.Name == "datachannel") && f.Value.String() == "" {
 			fmt.Fprintf(os.Stderr, "-%s requires a nonempty value.\n", f.Name)
 			os.Exit(2)
 		}
 		switch f.Name {
-		case "timeout", "stun", "stun-chain":
+		case "timeout":
+			explicitTimeout = true
+		case "origin", "invitation-json":
+			if *sendFile == "" {
+				fmt.Fprintf(os.Stderr, "-%s requires -send-file.\n", f.Name)
+				os.Exit(2)
+			}
+		case "stun", "stun-chain":
 		case "interleaving":
 			if sctpMode.role == "" && *dcMode == "" {
 				fmt.Fprintln(os.Stderr, "-interleaving requires -sctp or -datachannel.")
@@ -88,7 +100,7 @@ func main() {
 		}
 	})
 	if modes > 1 || flag.NArg() != 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -sdp, -receiver, -ice, -dtls, -sctp, -datachannel, -stun, -stun-chain or -turn and a positive timeout.")
+		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -send-file, -fixtures, -sdp, -receiver, -ice, -dtls, -sctp, -datachannel, -stun, -stun-chain or -turn and a positive timeout.")
 		os.Exit(2)
 	}
 	ip, err := localIPv4(*address)
@@ -96,9 +108,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Invalid -interface:", err)
 		os.Exit(2)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	parent := context.Background()
+	if *sendFile != "" {
+		if !explicitTimeout {
+			*timeout = 5 * time.Minute
+		}
+		var stop context.CancelFunc
+		parent, stop = ossignal.NotifyContext(parent, os.Interrupt)
+		defer stop()
+	}
+	ctx, cancel := context.WithTimeout(parent, *timeout)
 	var report result
 	switch {
+	case *sendFile != "":
+		report, err = runPhone(ctx, *sendFile, *origin, *invitationJSON, os.Stdout, os.Stderr)
 	case *sdpMode:
 		stop := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
 		err = runSDP(os.Stdin, os.Stdout)

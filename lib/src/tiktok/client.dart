@@ -140,12 +140,11 @@ final class TikTokPost extends TikTokDestination {
 
 abstract interface class TikTokClient {
   // An explicit empty override keeps Discord-only builds available.
-  static final TikTokClient? shared = DesktopTikTokClient.configured(
-    const String.fromEnvironment(
-      'PAM_TIKTOK_API',
-      defaultValue: 'https://142.93.141.245',
-    ),
+  static const apiOrigin = String.fromEnvironment(
+    'PAM_TIKTOK_API',
+    defaultValue: 'https://dealnote.dev',
   );
+  static final TikTokClient? shared = DesktopTikTokClient.configured(apiOrigin);
 
   bool get connected;
   String? get accountId;

@@ -2,15 +2,12 @@
 # Pin the server's SSH public key independently of the network connection.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ipaddress]$Server,
+    [ValidatePattern('^(?=.{1,253}$)[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*$')][string]$Server = 'dealnote.dev',
     [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9+/]{68}$')][string]$HostPublicKey,
     [switch]$Check
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($Server.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
-    throw 'Expected an IPv4 address.'
-}
 $ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
 $identity = Join-Path $env:USERPROFILE '.ssh\id_ed25519'
 $known = Join-Path ([System.IO.Path]::GetTempPath()) ('pam-host-' + [Guid]::NewGuid().ToString('N'))

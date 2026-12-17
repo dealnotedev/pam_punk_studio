@@ -39,6 +39,8 @@ import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
 import '../gallery/missing_clips_controller.dart';
 import '../media/video_engine.dart';
+import '../phone_transfer/phone_transfer_dialog.dart';
+import '../phone_transfer/phone_transfer_session.dart';
 import '../platform/windows/windows_image_clipboard.dart';
 import '../platform/windows/windows_recycle_bin.dart';
 import '../tiktok/client.dart';
@@ -157,6 +159,7 @@ class _ClipEditorState extends State<ClipEditor> {
   VideoEngine? _engine;
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
+  PhoneTransferSession? _phoneTransfer;
   final _stickers = StickerLibrary(builtIns: stickerPack);
   final _fun = FunLibrary();
   SoundLibrary? _sounds;
@@ -341,11 +344,14 @@ class _ClipEditorState extends State<ClipEditor> {
     var closing = false;
     try {
       final l10n = context.l10n;
+      final transferring = _phoneTransfer?.value.active ?? false;
       if (_exporting &&
           !await confirmProjectAction(
             context,
             title: l10n.projectCancelJob,
-            message: l10n.projectCancelJobPrompt,
+            message: transferring
+                ? l10n.projectCancelTransferPrompt
+                : l10n.projectCancelJobPrompt,
             action: l10n.projectCloseAnyway,
           )) {
         return AppExitResponse.cancel;
@@ -354,6 +360,7 @@ class _ClipEditorState extends State<ClipEditor> {
         return AppExitResponse.cancel;
       }
       _audio.stop();
+      await _phoneTransfer?.cancel();
       await _player.stop();
       await _exportSession?.cancel();
       await _pendingRecycle?.then<void>(
@@ -381,6 +388,8 @@ class _ClipEditorState extends State<ClipEditor> {
   @override
   void dispose() {
     _settings.exportSpeed.removeListener(_onExportSpeedChanged);
+    _phoneTransfer?.dispose();
+    _phoneTransfer = null;
     final session = _exportSession;
     if (session != null) {
       // Notify the dialog outside the widget tree's disposal phase.
@@ -1229,9 +1238,8 @@ class _ClipEditorState extends State<ClipEditor> {
     if (_lastLoad != _captions.loadState) {
       setState(() {
         _lastLoad = _captions.loadState;
-        if (_lastLoad.failed && _profile == ExportProfile.tiktok) {
-          _profile = ExportProfile.discord;
-        }
+        // Recovery only allows an explicitly confirmed, local plain export.
+        if (_lastLoad.failed) _profile = ExportProfile.discord;
       });
     }
     final state = _viewModel.state.current;
@@ -1901,6 +1909,8 @@ class _ClipEditorState extends State<ClipEditor> {
     if (_busy ||
         !_exportOpen ||
         video == null ||
+        (withoutLayers && _profile != ExportProfile.discord) ||
+        (_profile == ExportProfile.phone && !phoneTransferEnabled) ||
         (_profile == ExportProfile.tiktok) != (submission != null) ||
         engine == null) {
       return;
@@ -2041,6 +2051,9 @@ class _ClipEditorState extends State<ClipEditor> {
       final dialog = showExportSheet(
         context,
         session: session,
+        sendToPhone: !plan.isTikTok && phoneTransferEnabled
+            ? _sendToPhone
+            : null,
         postBuilder: submission == null
             ? null
             : (file, close) => TikTokPostPanel.upload(
@@ -2055,6 +2068,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _notify(context.l10n.conversionCanceled);
       }
     } finally {
+      await _phoneTransfer?.cancel();
       await session.cancel();
       if (mounted) {
         setState(() {
@@ -2063,6 +2077,30 @@ class _ClipEditorState extends State<ClipEditor> {
         });
       }
       session.dispose();
+    }
+  }
+
+  Future<void> _sendToPhone(BuildContext sheet, File output) async {
+    final export = _exportSession;
+    if (!mounted ||
+        _exiting ||
+        _phoneTransfer != null ||
+        export == null ||
+        export.plan.isTikTok ||
+        export.status != ExportStatus.succeeded ||
+        export.output != output) {
+      return;
+    }
+    final transfer = _phoneTransfer = PhoneTransferSession(output);
+    try {
+      unawaited(transfer.start());
+      await showPhoneTransferDialog(sheet, transfer);
+    } finally {
+      await transfer.cancel();
+      if (_phoneTransfer == transfer) {
+        _phoneTransfer = null;
+        transfer.dispose();
+      }
     }
   }
 
@@ -3115,6 +3153,7 @@ class _ClipEditorState extends State<ClipEditor> {
       outputDuration: duration,
       outsideCount: recovery ? 0 : _outsideCount(state),
       profile: _profile,
+      phoneAvailable: phoneTransferEnabled && !recovery,
       tikTokAvailable: client != null && !recovery,
       onProfileChanged: _canEdit
           ? (profile) => setState(() => _profile = profile)
@@ -3131,6 +3170,7 @@ class _ClipEditorState extends State<ClipEditor> {
             ),
           ExportPanel(
             withoutLayers: recovery,
+            profile: _profile,
             plan: plan,
             speed: _effectiveExportSpeed,
             encoderLabel: _gpuDetectionPending

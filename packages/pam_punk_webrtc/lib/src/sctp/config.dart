@@ -31,6 +31,7 @@ final class SctpConfig {
     this.inboundStreams = 65535,
     this.outboundStreams = 65535,
     this.mtu = 1191,
+    int? dataMtu,
     this.maxMessageSize = 65536,
     this.maxReceiveBufferSize = 1024 * 1024,
     this.maxReassemblyQueueEntries = 0,
@@ -45,11 +46,12 @@ final class SctpConfig {
     this.maxControlRetransmissions = 8,
     this.sender = const SctpSenderOptions(),
     this.acceptBacklog = 16,
-  }) {
+  }) : dataMtu = dataMtu ?? mtu {
     for (final n in [localPort, remotePort, inboundStreams, outboundStreams]) {
       RangeError.checkValueInInterval(n, 1, 65535);
     }
     RangeError.checkValueInInterval(mtu, 128, 65532, 'mtu');
+    RangeError.checkValueInInterval(this.dataMtu, 128, mtu, 'dataMtu');
     RangeError.checkValueInInterval(
       maxMessageSize,
       1,
@@ -86,6 +88,10 @@ final class SctpConfig {
   );
 
   final int localPort, remotePort, inboundStreams, outboundStreams, mtu;
+
+  /// Limit for outbound DATA and I-DATA bundles. Control responses and
+  /// inbound reassembly are independent of this optional reduction.
+  final int dataMtu;
   final int maxMessageSize, maxReceiveBufferSize, maxReassemblyQueueEntries;
   final int maxControlRetransmissions, acceptBacklog;
   final bool enableInterleaving,

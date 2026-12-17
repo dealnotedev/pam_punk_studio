@@ -68,6 +68,17 @@ final class _Pair {
 }
 
 void main() {
+  test('WebRTC accepts only conservative SCTP send MTUs', () async {
+    for (final mtu in [null, 576, 900, 1152]) {
+      final peer = WebRtcPeer(sctpSendMtu: mtu);
+      expect(peer.sctpSendMtu, mtu ?? 1152);
+      await peer.close();
+    }
+    for (final mtu in [575, 1153]) {
+      expect(() => WebRtcPeer(sctpSendMtu: mtu), throwsRangeError);
+    }
+  });
+
   test(
     'Independent channels open in both directions with DTLS stream parity',
     () async {

@@ -83,6 +83,9 @@ final class IceCandidatePair {
       packetsReceived = pair.packetsReceived,
       requestsReceived = pair.requestsReceived,
       responsesSent = pair.responsesSent,
+      translatedMapping = pair.translatedMapping,
+      rejectedMappings = pair.rejectedMappings,
+      lastCheckError = pair.lastCheckError,
       nominated = pair.nominated,
       totalRoundTripTime = pair.totalRtt,
       remote = pair.remote,
@@ -107,6 +110,11 @@ final class IceCandidatePair {
   final int id;
   final int bytesSent, bytesReceived, packetsSent, packetsReceived;
   final int requestsReceived, responsesSent;
+
+  /// The peer reports a different IP family from the actual socket.
+  final bool translatedMapping;
+  final int rejectedMappings;
+  final int? lastCheckError;
   final bool nominated;
   final Duration totalRoundTripTime;
   final IceCandidate local;
@@ -125,6 +133,9 @@ final class _Pair {
   final int id;
   int bytesSent = 0, bytesReceived = 0, packetsSent = 0, packetsReceived = 0;
   int requestsReceived = 0, responsesSent = 0;
+  bool translatedMapping = false;
+  int rejectedMappings = 0;
+  int? lastCheckError;
   bool nominated = false, padded = false;
   Duration totalRtt = Duration.zero;
   Duration? validated, lastProbe;
@@ -230,6 +241,9 @@ final class IceAgent {
   IceGatheringState get gatheringState => _current._gatheringState;
   int get bytesSent => _current._sent;
   int get bytesReceived => _current._received;
+
+  /// Non-STUN packets discarded after selection for lack of a validated path.
+  int get unvalidatedDatagrams => _current._unvalidatedDatagrams;
   Future<IceCandidatePair> renominate(IceCandidatePair pair) =>
       _current._renominate(pair);
   void sendToPair(IceCandidatePair pair, Uint8List bytes) =>
@@ -508,6 +522,7 @@ final class _IceGeneration {
   }
 
   int _sent = 0, _received = 0, _nominationSequence = 0;
+  int _unvalidatedDatagrams = 0;
   int? _lastRemoteNomination;
   Timer? _renominationTimer, _monitor, _failed, _keepalive;
   bool _renominating = false;
@@ -857,7 +872,10 @@ final class _IceGeneration {
                     _fresh(p),
               )
               .firstOrNull;
-    if (incoming == null) return;
+    if (incoming == null) {
+      _unvalidatedDatagrams++;
+      return;
+    }
     try {
       incoming.lastPacketReceived = DateTime.now();
       incoming.packetsReceived++;

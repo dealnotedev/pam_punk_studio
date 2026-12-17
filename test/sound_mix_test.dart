@@ -210,7 +210,7 @@ void main() {
     expect(cursor.align(201, .25, 0), isTrue);
   });
 
-  test('both export profiles reserve an audio budget for an originally silent recording', () {
+  test('all export profiles budget for added audio on a silent recording', () {
     const video = VideoInfo(
       path: 'silent.mp4',
       duration: Duration(seconds: 4),
@@ -231,7 +231,7 @@ void main() {
   });
 
   test(
-    'both profiles only budget for added sounds when the source is muted',
+    'all profiles only budget for added sounds when the source is muted',
     () {
       const video = VideoInfo(
         path: 'recording.mp4',

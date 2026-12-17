@@ -2,7 +2,7 @@
 
 The default mode runs two upstream [Pion v4.2.30](https://github.com/pion/webrtc/tree/v4.2.30) peers in one process over IPv4 UDP on 127.0.0.1. The [Dart interoperability test](../../packages/pam_punk_webrtc/test/live_pion_test.dart) runs Pion as the receiver and Dart as the sender. The offerer represents the phone and the answerer represents Studio. The default transfer uses a negotiated, reliable, ordered DataChannel named `transfer` on stream 0. The answerer is the DTLS server. The harness selects P-256, ECDHE-ECDSA with AES-128-GCM and extended master secret.
 
-The harness exchanges complete SDP descriptions and verifies the protocol and both addresses of the selected pair before file transfer. It also provides independent ICE, STUN and TURN helpers for testing the [Dart ICE agent](../../packages/pam_punk_webrtc/lib/ice.dart). All modes run on one machine without external signaling or public ICE services. These address restrictions apply to the harness. The Dart package can use remote peers and caller-supplied servers. The Go module is separate from the [production backend](../../backend/go.mod).
+The local harness exchanges complete SDP descriptions and verifies the protocol and both addresses of the selected pair before file transfer. It also provides independent ICE, STUN and TURN helpers for testing the [Dart ICE agent](../../packages/pam_punk_webrtc/lib/ice.dart). Only [the phone test sender](#phone-test-sender) contacts external signaling and accepts a remote receiver. The Go module is separate from the [production backend](../../backend/go.mod).
 
 ## Run
 
@@ -20,12 +20,13 @@ go run . -file ../../docs/images/studio-demo.mp4
 
 If Go is installed under this repository's ignored `build/go-toolchain/go` folder, add its `bin` to the current shell's path before running the commands. The tests read fixtures outside the Go module, so use `-count=1` to pick up changes even when all Go sources are unchanged.
 
-The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
+The CLI accepts one mode and an optional `-timeout` (default 30 seconds, or 5 minutes for `-send-file`).
 
 | Mode | Behavior |
 | --- | --- |
 | Default or `-size N` | Generate a repeating byte sequence starting at zero. Default 1 MiB. |
 | `-file path` | Read a local file as opaque bytes. The receiver hashes and discards the bytes. It never writes a copy. |
+| `-send-file path [-origin URL] [-invitation-json]` | Create a temporary invitation for one browser and send an MP4 to it. |
 | `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
 | `-sdp` | Compare SDP with the pinned Go parser over a local JSON pipe. No network peer is created. |
 | `-receiver [-interface IPv4] [-tcp] [-receiver-dcep dart\|remote]` | Run the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. Select the DCEP opener to test in-band negotiation. |
@@ -46,6 +47,27 @@ In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line t
 The receiver report includes an `ice` object with `role`, `protocol`, `localType`, `remoteType` and `loopback` from Pion’s perspective.
 
 Use `-receiver -receiver-dcep remote` to have Pion open stream 0 through DCEP. Use `-receiver -receiver-dcep dart` to have Dart open stream 1. In the latter case an unused, negotiated stream 0 adds the application section to the offer. The receiver checks that the transfer channel was opened in band with label `transfer`, protocol `pam-punk/1`, the expected stream ID and reliable ordered delivery.
+
+## Phone test sender
+
+Use an authorized test clip of up to 48 MiB and a private PC. Run from this directory with the phone and PC on the same Wi-Fi network for the first test.
+
+```powershell
+go build -trimpath -o build/webrtc-interop.exe .
+.\build\webrtc-interop.exe -send-file ../../docs/images/studio-demo.mp4
+```
+
+1. The command connects to `https://dealnote.dev` using [signaling version 1](../../backend/signaling.md#signaling-version-1). To test another trusted deployment, pass `-origin https://transfer.example.org`. Use `-origin http://127.0.0.1:18081` only for browser tests on the same PC.
+2. Open the printed loopback address on the PC. Click **Show QR code** when the phone is ready. This starts signaling and the two-minute invitation, within the overall command timeout. The QR code is generated offline and served from memory. Keep it private. Anyone who claims it first can receive the clip. The local display is accessible to other users of the same machine.
+3. Within two minutes, scan the code with the phone's camera and tap **Receive clip**. The code disappears when the offer arrives. Press Ctrl+C to cancel. Run the command again to obtain a new invitation after cancellation, expiry or failure.
+4. Pion uses the ICE servers supplied by signaling, if configured. Direct connectivity depends on the network. The WebSocket closes after pairing and the clip travels over a reliable ordered DataChannel. The final JSON receipt reports byte count, chunk count and SHA-256 only after the browser verifies the file.
+5. Check the preview, **Share**, **Download** and import into the intended app. Record browser, OS, codec, size, timing and results. The receipt confirms delivery only. No post is necessary.
+
+The sender reports two durations on stderr. Setup runs from receipt of the offer to readiness to send after signaling closes. Transfer runs from the start of the file protocol through receipt of the verified digest. Neither duration includes scanning, browser offer gathering or saving. When available, the ICE summary includes the transport protocol and candidate types without peer addresses.
+
+For automation, `-invitation-json` replaces the QR display with a first JSON line on stdout containing `type` set to `invitation`, the secret receiver `url` and `expiresIn` in seconds. Read this line from a private pipe. Never print or save it, forward it to logs or include it in test results. The normal success receipt follows on a second line.
+
+The [sender tests](phone_test.go) use a local WebSocket fixture and two Pion peers. They exercise transfer after signaling closes, a short last chunk, QR expiry and receipt rejection without contacting a deployed service.
 
 ## Standalone SDP
 

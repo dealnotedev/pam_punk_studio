@@ -60,6 +60,7 @@ Future<_VirtualRelay> _relay() async {
 IceAgent _agent({
   bool lite = false,
   bool automatic = false,
+  bool? checkNominationPriority,
   void Function(Uint8List)? receive,
 }) {
   final agent = IceAgent(
@@ -67,6 +68,7 @@ IceAgent _agent({
       bindAddresses: [_loopback],
       networkTypes: {IceNetworkType.udp4},
       lite: lite,
+      checkNominationPriority: checkNominationPriority,
       renomination: true,
       automaticRenominationInterval: automatic
           ? const Duration(milliseconds: 50)
@@ -81,7 +83,289 @@ IceAgent _agent({
   return agent;
 }
 
+const _remotePassword = 'publicTestCredential0001';
+
+/// Simulate a browser sending checks from a second UDP port. The test can
+/// hold the authenticated response while the agent continues on its old path.
+Future<
+  ({UdpTransport socket, Future<void> Function(int, {int? serial}) nominate})
+>
+_browserPort(
+  IceAgent agent,
+  int target, {
+  Completer<void>? checked,
+  Future<void>? allowResponse,
+  InternetAddress? mappedAddress,
+  void Function(Uint8List)? receive,
+}) async {
+  final socket = await UdpTransport.bind(_loopback);
+  addTearDown(socket.close);
+  final client = StunClient(send: socket.send);
+  addTearDown(client.close);
+  socket.listen((bytes, ip, port) async {
+    if (!StunMessage.isMessage(bytes)) {
+      receive?.call(bytes);
+      return;
+    }
+    final message = StunMessage.decode(bytes);
+    if (!message.isBindingRequest) {
+      client.receive(message, ip, port);
+      return;
+    }
+    expect(message.checkIntegrity(_remotePassword), isTrue);
+    if (checked != null && !checked.isCompleted) checked.complete();
+    if (allowResponse != null) await allowResponse;
+    socket.send(
+      message
+          .success(mappedAddress ?? ip, port, password: _remotePassword)
+          .bytes,
+      ip,
+      port,
+    );
+  }, (error) => fail(error.toString()));
+
+  Future<void> nominate(int priority, {int? serial}) async {
+    final reply = await client.transact(
+      StunMessage.bindingRequest(
+        username: '${agent.ufrag}:remote',
+        password: agent.password,
+        iceControlling: 101,
+        priority: priority,
+        useCandidate: true,
+        attributes: [
+          if (serial != null)
+            StunAttribute.uint32(
+              agent.configuration.nominationAttribute,
+              serial,
+            ),
+        ],
+      ),
+      _loopback,
+      target,
+      password: agent.password,
+      requireFingerprint: true,
+      timeout: _deadline,
+    );
+    expect(reply.isBindingSuccess, isTrue);
+  }
+
+  return (socket: socket, nominate: nominate);
+}
+
+Future<IceCandidatePair> _waitForCheck(
+  IceAgent agent,
+  int port, {
+  IcePairState expected = IcePairState.succeeded,
+}) async {
+  final clock = Stopwatch()..start();
+  while (clock.elapsed < const Duration(seconds: 1)) {
+    final pair = agent.checklist.singleWhere((p) => p.remote.port == port);
+    if (pair.state == expected) return pair;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  fail('Alternate ICE path did not reach $expected');
+}
+
 void main() {
+  for (final strict in [true, false]) {
+    test('A lower-priority browser nomination validates the return path '
+        'before accepting data (priority check: $strict)', () async {
+      final received = <int>[];
+      final delivered = Completer<void>();
+      final agent = _agent(
+        checkNominationPriority: strict,
+        receive: (bytes) {
+          received.add(bytes.last);
+          if (bytes.last == 2) delivered.complete();
+        },
+      );
+      final target = (await agent.gather()).single.port;
+      agent.start(remoteUfrag: 'remote', remotePassword: _remotePassword);
+      final outbound = Completer<int>();
+      final first = await _browserPort(
+        agent,
+        target,
+        receive: (_) => outbound.complete(1),
+      );
+      await first.nominate(2000);
+      final old = await agent.connected.timeout(_deadline);
+      final checked = Completer<void>(), allow = Completer<void>();
+      final second = await _browserPort(
+        agent,
+        target,
+        checked: checked,
+        allowResponse: allow.future,
+        receive: (_) => outbound.complete(2),
+      );
+      await second.nominate(1000);
+      await checked.future.timeout(const Duration(seconds: 1));
+      expect(agent.selectedPair!.id, old.id);
+      second.socket.send(Uint8List.fromList([23, 1]), _loopback, target);
+      allow.complete();
+      await _waitForCheck(agent, second.socket.port);
+      second.socket.send(Uint8List.fromList([23, 2]), _loopback, target);
+      await delivered.future.timeout(_deadline);
+      expect(received, [2]);
+      expect(agent.unvalidatedDatagrams, 1);
+      expect(agent.checklist.where((p) => p.nominated), hasLength(1));
+      agent.send(Uint8List.fromList([23, 3]));
+      expect(await outbound.future.timeout(_deadline), strict ? 1 : 2);
+    });
+  }
+
+  test(
+    'A translated mapping can change family without changing the UDP socket',
+    () async {
+      final outbound = Completer<int>();
+      final incoming = Completer<int>();
+      final agent = _agent(
+        checkNominationPriority: false,
+        receive: (data) => incoming.complete(data.last),
+      );
+      final target = (await agent.gather()).single.port;
+      agent.start(remoteUfrag: 'remote', remotePassword: _remotePassword);
+      final active = await _browserPort(agent, target);
+      await active.nominate(2000);
+      await agent.connected.timeout(_deadline);
+      final translated = await _browserPort(
+        agent,
+        target,
+        mappedAddress: InternetAddress.loopbackIPv6,
+        receive: (data) => outbound.complete(data.last),
+      );
+      await translated.nominate(1000);
+      await _waitForCheck(agent, translated.socket.port);
+      final pair = agent.selectedPair!;
+      expect(pair.translatedMapping, isTrue);
+      expect(pair.rejectedMappings, 0);
+      expect(pair.local.type, IceCandidateType.prflx);
+      expect(pair.local.address, InternetAddress.loopbackIPv6.address);
+      expect(pair.remote.port, translated.socket.port);
+      expect(pair.remote.address, _loopback.address);
+      agent.send(Uint8List.fromList([23, 3]));
+      expect(await outbound.future.timeout(_deadline), 3);
+      translated.socket.send(Uint8List.fromList([23, 4]), _loopback, target);
+      expect(await incoming.future.timeout(_deadline), 4);
+    },
+  );
+
+  test('A translated mapping cannot bypass the loopback boundary', () async {
+    final agent = _agent(checkNominationPriority: false);
+    final target = (await agent.gather()).single.port;
+    agent.start(remoteUfrag: 'remote', remotePassword: _remotePassword);
+    final active = await _browserPort(agent, target);
+    await active.nominate(2000);
+    final selected = await agent.connected.timeout(_deadline);
+    final other = await _browserPort(
+      agent,
+      target,
+      mappedAddress: InternetAddress('2001:db8::1'),
+    );
+    await other.nominate(1000);
+    final rejected = await _waitForCheck(
+      agent,
+      other.socket.port,
+      expected: IcePairState.failed,
+    );
+    expect(rejected.rejectedMappings, 1);
+    expect(rejected.translatedMapping, isFalse);
+    expect(agent.selectedPair!.id, selected.id);
+  });
+
+  test('A late reverse check validates a return path without undoing a newer nomination', () async {
+    final payload = Completer<int>();
+    final agent = _agent(receive: (data) => payload.complete(data.last));
+    final target = (await agent.gather()).single.port;
+    agent.start(remoteUfrag: 'remote', remotePassword: _remotePassword);
+    final checked = Completer<void>(), allow = Completer<void>();
+    final first = await _browserPort(
+      agent,
+      target,
+      checked: checked,
+      allowResponse: allow.future,
+    );
+    final second = await _browserPort(agent, target);
+    await first.nominate(2000, serial: 1);
+    await checked.future.timeout(_deadline);
+    await second.nominate(1000, serial: 2);
+    expect(
+      (await agent.connected.timeout(_deadline)).remote.port,
+      second.socket.port,
+    );
+    allow.complete();
+    await _waitForCheck(agent, first.socket.port);
+    first.socket.send(Uint8List.fromList([23, 7]), _loopback, target);
+    expect(await payload.future.timeout(_deadline), 7);
+    expect(agent.selectedPair!.remote.port, second.socket.port);
+  });
+
+  test('An ordinary check sent before selection can validate a return path '
+      'without further probes or a new nomination', () async {
+    final payload = Completer<int>();
+    final agent = _agent(receive: (data) => payload.complete(data.last));
+    final target = (await agent.gather()).single.port;
+    final checked = Completer<void>(), allow = Completer<void>();
+    final other = await _browserPort(
+      agent,
+      target,
+      checked: checked,
+      allowResponse: allow.future,
+    );
+    final active = await _browserPort(agent, target);
+    agent.start(
+      remoteUfrag: 'remote',
+      remotePassword: _remotePassword,
+      candidates: [
+        IceCandidate(
+          foundation: 'other',
+          address: _loopback.address,
+          port: other.socket.port,
+          type: IceCandidateType.host,
+          priority: 2000,
+        ),
+      ],
+    );
+    await checked.future.timeout(_deadline);
+    await active.nominate(1000);
+    final selected = await agent.connected.timeout(_deadline);
+    IceCandidatePair alternate() =>
+        agent.checklist.singleWhere((p) => p.remote.port == other.socket.port);
+    final requests = alternate().requestsSent;
+    await Future<void>.delayed(agent.configuration.checkInterval * 3);
+    expect(alternate().requestsSent, requests);
+    allow.complete();
+    await _waitForCheck(agent, other.socket.port);
+    other.socket.send(Uint8List.fromList([23, 8]), _loopback, target);
+    expect(await payload.future.timeout(_deadline), 8);
+    expect(agent.selectedPair!.id, selected.id);
+    expect(alternate().requestsReceived, 0);
+  });
+
+  for (final numbered in [true, false]) {
+    test('A newer nomination on the active socket supersedes a pending switch '
+        '(numbered: $numbered)', () async {
+      final agent = _agent();
+      final target = (await agent.gather()).single.port;
+      agent.start(remoteUfrag: 'remote', remotePassword: _remotePassword);
+      final active = await _browserPort(agent, target);
+      await active.nominate(1000, serial: numbered ? 1 : null);
+      final selected = await agent.connected.timeout(_deadline);
+      final checked = Completer<void>(), allow = Completer<void>();
+      final other = await _browserPort(
+        agent,
+        target,
+        checked: checked,
+        allowResponse: allow.future,
+      );
+      await other.nominate(2000, serial: numbered ? 2 : null);
+      await checked.future.timeout(_deadline);
+      await active.nominate(1000, serial: numbered ? 3 : null);
+      allow.complete();
+      await _waitForCheck(agent, other.socket.port);
+      expect(agent.selectedPair!.id, selected.id);
+    });
+  }
+
   test('A virtual transport transfers ownership only after a successful registration', () async {
     final agent = _agent();
     final events = agent.candidates.take(3).toList();

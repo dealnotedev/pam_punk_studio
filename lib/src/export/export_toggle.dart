@@ -66,6 +66,7 @@ class ExportToggleOption extends StatelessWidget {
     required this.selected,
     this.compact = false,
     this.dense = false,
+    this.iconAboveLabel = false,
     required this.icon,
     required this.label,
     this.tooltip,
@@ -75,6 +76,7 @@ class ExportToggleOption extends StatelessWidget {
   final bool selected;
   final bool compact;
   final bool dense;
+  final bool iconAboveLabel;
   final PunkGlyph icon;
   final String label;
   final String? tooltip;
@@ -122,11 +124,15 @@ class ExportToggleOption extends StatelessWidget {
               ),
               child: compact
                   ? Center(heightFactor: 1, child: iconWidget)
-                  : Row(
+                  : Flex(
+                      direction: iconAboveLabel
+                          ? Axis.vertical
+                          : Axis.horizontal,
+                      mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         iconWidget,
-                        Gap(dense ? 4 : 6),
+                        Gap(dense || iconAboveLabel ? 4 : 6),
                         Flexible(
                           child: Text(
                             label,

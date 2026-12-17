@@ -442,6 +442,23 @@ final class VideoEngine {
     encoder: encoder,
   );
 
+  static ExportPlan? planPhoneExport(
+    VideoInfo video,
+    Duration duration, {
+    HevcEncoder encoder = HevcEncoder.x265,
+    VideoCrop? crop,
+    bool addedSound = false,
+    bool sourceMuted = false,
+  }) => ExportPlan.forPhone(
+    crop: crop,
+    duration: duration,
+    frameSize: video.frameSize,
+    frameRate: video.averageFrameRate,
+    sourceBitRate: video.sourceVideoBitRate,
+    hasAudio: (video.hasAudio && !sourceMuted) || addedSound,
+    encoder: encoder,
+  );
+
   static ExportPlan? planTikTokExport({
     required VideoInfo video,
     required Duration duration,

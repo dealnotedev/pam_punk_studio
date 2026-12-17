@@ -31,7 +31,11 @@ final class IceRoute {
   bool closed = false;
 
   bool accepts(InternetAddress address) =>
-      address.type == transport.address.type &&
+      address.type == transport.address.type && acceptsMapping(address);
+
+  // A peer behind an address translator can see our IPv4 socket as IPv6.
+  // This address is metadata from a signed reply, never a send destination.
+  bool acceptsMapping(InternetAddress address) =>
       address.isLoopback == transport.address.isLoopback &&
       isIceAddress(address);
 
@@ -61,7 +65,9 @@ final class IceRoute {
 
   Future<void> close() {
     closed = true;
-    client.close();
+    // A transport can disappear with STUN discovery still in flight. Treat
+    // those requests as a socket failure local to this route.
+    client.close(error: const SocketException.closed());
     return transport.close();
   }
 }
@@ -446,6 +452,7 @@ final class IceGatherer {
       await Future.wait([
         for (final route in routes.where(
           (r) =>
+              !r.closed &&
               r.base.type == IceCandidateType.host &&
               !r.base.isTcp &&
               addresses.contains(r.transport.address),

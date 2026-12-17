@@ -174,7 +174,7 @@ final class SctpAssociation {
       remote.credit,
       _emit,
       _fail,
-      mtu: config.mtu,
+      mtu: config.dataMtu,
       maxMessageSize: _maxMessageSize,
       options: config.sender,
       interleaving: negotiated.interleaving,
@@ -238,7 +238,7 @@ final class SctpAssociation {
     var size = 12;
     final batch = <Chunk>[];
     for (final c in chunks) {
-      if (size + c.paddedSize > config.mtu && batch.isNotEmpty) {
+      if (size + c.paddedSize > config.dataMtu && batch.isNotEmpty) {
         _write(batch);
         size = 12;
         batch.clear();

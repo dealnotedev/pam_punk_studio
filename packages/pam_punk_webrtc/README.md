@@ -2,6 +2,8 @@
 
 A pure Dart port of a subset of Pion's data-only WebRTC transport for [Send to Phone](../../docs/send-to-phone-implementation-plan.md). The library runs on the Dart VM with `crypto`, `pointycastle`, `pinenacl` and `cipherlib`. It uses no Flutter, FFI, media engine, Go runtime or native WebRTC library.
 
+For a real phone, use the [standalone Dart sender](../../tools/phone_transfer/README.md#stage-g-with-dart). That tool owns pairing, QR display and file transfer. This package owns the data channel and transport.
+
 ## Connect from Dart
 
 Use [WebRtcPeer](lib/src/web_rtc_peer.dart) for data-only WebRTC. It accepts an SDP offer containing one application section. You can pass additional remote candidates through `addRemoteCandidate`. The example uses an ordered, negotiated DataChannel with ID 0 on both sides and takes its ICE endpoints and temporary credentials from your own trusted signaling service.
@@ -122,7 +124,7 @@ Get-FileHash ..\..\docs\images\studio-demo.mp4 -Algorithm SHA256
 
 Keep the executable in the package's `build` directory so it can read `../tool/chrome/receiver.js`. For a source run, use `dart tool/chrome_interop.dart` with the same arguments. The [live Chrome tests](test/live_chrome_test.dart) run when `CHROME_EXECUTABLE` is set. They check the real Studio MP4 and rejection of a file with a valid digest but no decodable video.
 
-Chrome computes SHA-256 with Web Crypto, checks the size and digest, decodes a video frame from an in-memory Blob and inspects the selected ICE pair with `getStats()`. Only then does it send a receipt on the channel. Dart also compares the browser's HTTP test report to the receipt and its own digest. The browser keeps no downloaded copy. This is a local interoperability test, independent of the planned production signaling service.
+Chrome computes SHA-256 with Web Crypto, checks the size and digest, decodes a video frame from an in-memory Blob and inspects the selected ICE pair with `getStats()`. Only then does it send a receipt on the channel. Dart also compares the browser's HTTP test report to the receipt and its own digest. The browser keeps no downloaded copy. This local interoperability test runs independently of the production signaling service.
 
 ### Earlier ICE-lite measurements
 

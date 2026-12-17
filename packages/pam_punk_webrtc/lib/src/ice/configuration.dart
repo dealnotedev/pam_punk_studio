@@ -108,7 +108,7 @@ final class WebRtcConfiguration {
     this.automaticRenominationInterval,
     this.nominationAttribute = 0xc001,
     this.nominationValueGenerator,
-    this.checkNominationPriority = false,
+    bool? checkNominationPriority,
     this.bindingRequestHandler,
     this.tcpType,
     this.tcpPriorityOffset = 27,
@@ -134,7 +134,8 @@ final class WebRtcConfiguration {
     Set<IceNetworkType>? turnTransportProtocols,
     Set<IceCandidateType>? candidateTypes,
     Map<IceCandidateType, Duration> acceptanceMinWait = const {},
-  }) : networkMonitorInterval = gatheringPolicy == IceGatheringPolicy.once
+  }) : checkNominationPriority = checkNominationPriority ?? !lite,
+       networkMonitorInterval = gatheringPolicy == IceGatheringPolicy.once
            ? null
            : networkMonitorInterval ??
                  (gatheringPolicy == IceGatheringPolicy.continually
@@ -326,7 +327,11 @@ final class WebRtcConfiguration {
   /// Trust explicitly signaled UDP host endpoints in lite-to-lite sessions.
   /// Both peers must rely on authenticated signaling in lieu of ICE checks.
   final bool allowLitePair;
-  final bool lite, renomination, checkNominationPriority, disableActiveTcp;
+  final bool lite, renomination, disableActiveTcp;
+
+  /// Prefer the current pair over a lower-priority unnumbered nomination.
+  /// Defaults to true for full agents and false for lite agents.
+  final bool checkNominationPriority;
   final bool includeLoopback, revealRelatedAddresses, advertiseTcp;
   final int Function()? nominationValueGenerator;
   final IceBindingHandler? bindingRequestHandler;

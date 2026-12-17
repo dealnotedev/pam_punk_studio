@@ -73,6 +73,7 @@ final class SendWindow {
 
   int _nextTsn, _cumulative, _minRttTsn, _maxMessageSize;
   int _credit, _outstanding = 0, _buffered = 0, _retained = 0;
+  int _cumulativeAckedBytes = 0;
   int _timeouts = 0, _strikes = 0, _fast = 0, _rackRetries = 0, _probes = 0;
   int _retransmissions = 0, _abandoned = 0;
   Timer? _t3, _probeTimer, _rackTimer, _expiryTimer;
@@ -88,6 +89,14 @@ final class SendWindow {
   int get bufferedAmount => _buffered;
   int bufferedAmountFor(int id) => _perStream[id] ?? 0;
   SctpSenderStats get stats => SctpSenderStats._(this);
+  int get _gapAckedBytes {
+    var bytes = 0;
+    for (final f in _sent) {
+      if (f.acked && !f.message.abandoned) bytes += f.size;
+    }
+    return bytes;
+  }
+
   int get cwnd => _cc.cwnd;
   int get rwnd => max(0, _credit - _outstanding);
   Duration get rto => Duration(microseconds: _cc.rto);
@@ -445,7 +454,10 @@ final class SendWindow {
         }
       }
       f.acked = ack;
-      if (i < advance) _forget(f);
+      if (i < advance) {
+        if (!f.message.abandoned) _cumulativeAckedBytes += f.size;
+        _forget(f);
+      }
     }
     if (restart || advance > 0) {
       _t3?.cancel();

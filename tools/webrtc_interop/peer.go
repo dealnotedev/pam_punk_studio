@@ -86,6 +86,15 @@ func newPeerMode(ctx context.Context, fail context.CancelCauseFunc, role string,
 	settings.SetIPFilter(address.Equal)
 	settings.SetRemoteIPFilter(address.Equal)
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	p, err := openPeer(ctx, fail, role, mode, settings, nil)
+	if err != nil {
+		return nil, err
+	}
+	p.address, p.protocol = address, protocol
+	return p, nil
+}
+
+func openPeer(ctx context.Context, fail context.CancelCauseFunc, role, mode string, settings webrtc.SettingEngine, servers []webrtc.ICEServer) (*peer, error) {
 	settings.SetDTLSCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)
 	settings.SetDTLSEllipticCurves(elliptic.P256)
 	settings.SetDTLSExtendedMasterSecret(dtls.RequireExtendedMasterSecret)
@@ -98,12 +107,12 @@ func newPeerMode(ctx context.Context, fail context.CancelCauseFunc, role string,
 		webrtc.WithMediaEngine(nil),
 		webrtc.WithInterceptorRegistry(nil),
 	)
-	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: servers})
 	if err != nil {
 		return nil, err
 	}
 	p := &peer{
-		role: role, pc: pc, address: address, protocol: protocol,
+		role: role, pc: pc,
 		opened:   make(chan struct{}),
 		incoming: make(chan webrtc.DataChannelMessage, windowBytes/chunkBytes),
 	}

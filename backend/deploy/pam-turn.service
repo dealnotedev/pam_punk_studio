@@ -1,0 +1,21 @@
+[Unit]
+Description=Pam Punk Studio restricted STUN and TURN relay
+ConditionPathExists=%h/pam-turn/turn.env
+
+[Service]
+Type=simple
+WorkingDirectory=%h/pam-turn
+ExecStart=%h/pam-turn/pam-turn
+EnvironmentFile=%h/pam-turn/turn.env
+UnsetEnvironment=TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET PAM_STORAGE_KEY PAM_TIKTOK_AUDITED
+Environment=GOMEMLIMIT=64MiB GOMAXPROCS=1 GOTRACEBACK=none
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+LimitNOFILE=256
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

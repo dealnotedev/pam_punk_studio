@@ -81,6 +81,49 @@ IceAgent _agent(
 }
 
 void main() {
+  test('Losing one interface during STUN leaves other routes usable', () async {
+    final network = _Network();
+    final other = InternetAddress('127.0.0.2');
+    final server = await RawDatagramSocket.bind(_ip, 0);
+    addTearDown(server.close);
+    server.writeEventsEnabled = false;
+    final sub = server.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final packet = server.receive()!;
+      if (packet.address == other) {
+        network.sockets
+            .singleWhere((socket) => socket.address == other)
+            .fail(const SocketException('interface removed'));
+        return;
+      }
+      final request = StunMessage.decode(packet.data);
+      server.send(
+        request.success(_ip, 18000).bytes,
+        packet.address,
+        packet.port,
+      );
+    });
+    addTearDown(sub.cancel);
+    final agent = IceAgent(
+      configuration: WebRtcConfiguration(
+        network: network,
+        bindAddresses: [_ip, other],
+        networkTypes: {IceNetworkType.udp4},
+        iceServers: [
+          IceServer(urls: ['stun:127.0.0.1:${server.port}']),
+        ],
+      ),
+    );
+    addTearDown(agent.close);
+    final candidates = await agent.gather().timeout(_timeout);
+    expect(candidates.map((c) => c.type), [
+      IceCandidateType.host,
+      IceCandidateType.srflx,
+    ]);
+    expect(candidates.first.address, _ip.address);
+    expect(agent.state, IceConnectionState.ready);
+  });
+
   for (final type in [
     IceCandidateType.host,
     IceCandidateType.srflx,

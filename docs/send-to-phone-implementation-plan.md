@@ -10,7 +10,27 @@ A user exports a clip, scans a QR code with a phone and receives the finished MP
 
 **Stage A results.** The [standalone Dart package and crypto measurements](../packages/pam_punk_webrtc/README.md), [source inventory](../packages/pam_punk_webrtc/PORTING.md) and [Pion reference harness](../tools/webrtc_interop/README.md) are available. The reference mode runs two Pion peers.
 
-**Early interoperability result.** The [Dart sender and Pion receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-pion-transfer) and the [Chrome receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-chrome-transfer) transferred the Studio MP4 with matching SHA-256 over direct UDP, direct ICE-TCP and via an isolated Pion TURN server. Chrome also decoded the first video frame. These runs used one PC. The [port mapping tests](../packages/pam_punk_webrtc/test/ice_path_test.dart) simulate NAT and a lost path. Real carrier NAT, phone delivery, Safari, sustained packet loss and production infrastructure still need testing.
+**Stage B results, December 17, 2026.** The [Go signaling process and embedded receiver](../backend/signaling.md) were deployed directly to the production HTTPS host. The [browser test](../tools/phone_transfer/README.md) passed six cases through production WSS with two Chrome contexts on one Windows PC. It covered the Pion fixture, Studio MP4 preview and download, a synthetic transfer across the progress boundary, size rejection, a bad digest and cancellation. A duplicate scan was rejected. Downloads matched the original bytes after signaling and the sender closed.
+
+A separate production check kept the invitation socket open for 120 seconds, received `expired` and confirmed that replay returned `unavailable`. The existing TikTok service stayed available and rejected browser access. This initial deployment used host candidates only. Stage J activated the relay at `turn.dealnote.dev`.
+
+**Stage C in progress, December 17, 2026.** Production uses `https://dealnote.dev/receive/` and `wss://dealnote.dev/v1/transfers/connect`. The [Pion test sender](../tools/webrtc_interop/README.md) generates a private QR code on the PC. The [automated receiver](../tools/phone_transfer/README.md#stage-c-with-pion) verified H.264/AAC (617,823 bytes) and a Studio HEVC/AAC export (542,671 bytes) of the same 720 × 1280 clip. Both Chrome previews opened on one Windows PC, the sender received matching receipts and the downloaded bytes matched each input.
+
+Real iPhone results with the Windows Pion sender and production signaling follow. All transfers used direct WebRTC.
+
+| MP4 | Bytes | Chunks | SHA-256 receipt | Setup | Transfer and receipt |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Studio HEVC (`hvc1`) + AAC | 542,671 | 34 | Matched | Unmeasured | Unmeasured |
+| H.264 + AAC demo | 617,823 | 38 | Matched | 99 ms | 73 ms |
+| Studio HEVC + AAC repeat, saved to Photos | 542,671 | 34 | Matched | 97 ms | 71 ms |
+
+Setup starts when the sender receives the offer. The H.264 run selected UDP with a local host candidate and a remote peer-reflexive candidate. These times exclude scanning, browser gathering and saving. Two earlier invitations expired before a phone connected. **Show QR code** now starts the invitation when the tester is ready.
+
+On the iPhone, **Download** reported “Download complete” for HEVC, but the save location was unclear. The receiver now displays the filename and opens the download instructions on tap. During the H.264 test, **Download** offered Files or Drive. The tester then used **Share → Save Video** on the receiver and confirmed the clip appeared in Photos.
+
+The second successful HEVC transfer used a host-to-host UDP pair. The tester saved it to Photos and confirmed playback with sound. H.264 playback, Android compatibility and imports into target apps still need confirmation. Phone model, browser and OS versions and peak memory were not recorded. The codec decision remains open.
+
+**Early interoperability result.** The [Dart sender and Pion receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-pion-transfer) and the [Chrome receiver](../packages/pam_punk_webrtc/README.md#live-dart-to-chrome-transfer) transferred the Studio MP4 with matching SHA-256 over direct UDP, direct ICE-TCP and via an isolated Pion TURN server. Chrome also decoded the first video frame. These runs used one PC. The [port mapping tests](../packages/pam_punk_webrtc/test/ice_path_test.dart) simulate NAT and a lost path. At this point Android, carrier NAT, sustained packet loss and production relay tests were still pending.
 
 The [standalone DTLS 1.2 port](../packages/pam_punk_webrtc/DTLS_PARITY.md) now drives WebRTC and TURN over DTLS. Its interop matrix exercises the Dart client and server against Pion v3.1.16 across 18 cipher suites, ten signature schemes and eight SRTP negotiation profiles. The production WebRTC integration keeps the passive role and SDP fingerprint checks. Phone testing and independent cryptographic review remain open.
 
@@ -19,6 +39,60 @@ The [standalone SCTP port](../packages/pam_punk_webrtc/SCTP_PARITY.md) drives th
 The [DataChannel port](../packages/pam_punk_webrtc/DATACHANNEL_PARITY.md) supports the original negotiated transfer channel and in-band opening by either endpoint. The Chrome tests open a second channel on the same association, exchange empty and nonempty text and binary messages, close that channel and finish the MP4 on the surviving stream.
 
 The [standalone SDP port](../packages/pam_punk_webrtc/SDP_PARITY.md) parses and writes complete session descriptions. Both Dart peers use it with a bounded data-only profile. The Go harness compares canonical bytes, size estimates and codec metadata with Pion. The WebRTC harness checks the resulting offers and answers in direct and relayed MP4 transfers.
+
+**Stage G in progress, December 17, 2026.** The [standalone Dart sender](../tools/phone_transfer/README.md#stage-g-with-dart) uses the existing transport from D–F, the same production signaling and the same page as C. The AOT executable sent both stage C clips to Chrome on one Windows PC. The receiver confirmed both hashes, opened both previews and downloaded identical files after the sender exited. The Pion executable remains a separate reference. A separate run of 27 ICE, mDNS and description tests included the 30-second consent loss test. After losing consent the simulated peers rejected new sends.
+
+The tester reported iPhone playback with sound during an earlier Dart trial. A fresh run with the Windows Dart AOT sender and production signaling confirmed a direct host-to-host UDP transfer to the iPhone. The sender checked the HEVC/AAC receipt against the source, with 542,671 bytes in 34 chunks and SHA-256 `d699a74cfa0b6dff228568a56f07759ffe5086a24594136e4bc26f09f410515d`. Setup took 297 ms and transfer through receipt took 110 ms. Peak sender RSS was 30,068,736 bytes. The receipt confirms delivery to the browser. The earlier Photos check used Pion.
+
+The local browser test delayed the receiver's ready message until the isolated signaling process had exited. One early 20 MiB test failed before receipt and passed on retry. The cause was not established. Local HTTP runs now bind only IPv4 loopback. Production HTTPS runs use eligible network interfaces. Two consecutive passes on loopback with Dart 3.13.1 AOT gave matching receipts and downloads at all three sizes. The samples use the playable H.264 demo padded with an MP4 free space box. These Windows measurements include server shutdown in the transfer time. They do not measure Wi-Fi throughput or phone memory.
+
+| Size | Setup | Transfer and receipt | Payload rate | Peak Dart sender RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 440–455 ms | 50–172 ms | 48.8–167.8 Mbit/s | 22.91–22.98 MiB |
+| 20 MiB | 437–451 ms | 1,490–1,825 ms | 91.9–112.6 Mbit/s | 22.66–23.03 MiB |
+| 48 MiB | 439–441 ms | 3,371–4,007 ms | 100.5–119.4 Mbit/s | 23.05 MiB |
+
+**Stage H preview, December 17, 2026.** [Windows preview builds](windows-releases.md#send-to-phone-preview) can send the current local MP4 after export. Regular releases keep the action disabled while the remaining phone and network checks are open. The [Studio session test](../tools/phone_transfer/README.md#stage-h-with-studio) sent the 542,671-byte HEVC export twice through production signaling to Chrome on one Windows PC. Each attempt used a fresh invitation. Both verified receipts and both downloads matched the source. The source hash and modification time stayed unchanged. The [sheet tests](../test/export_result_sheet_test.dart) cover two sends for one encode, returning to the same preview with Escape and keeping the TikTok post panel separate.
+
+The Windows x64 preview was started from the extracted `Release.zip`. Its local export of the 720 × 1280 demo matched the HEVC file from G byte for byte. The tester scanned the Studio QR with an iPhone and confirmed **Received on phone** in Studio. The app exposes this status only after checking the byte count and SHA-256. No separate timing or save-to-Photos measurement was taken for this run. Both preview archives matched their checksums. Comparing all EXE, DLL and SO paths to the previous Windows build showed no new native binaries. Neither CLI nor a native WebRTC plugin was bundled.
+
+A follow-up test found that cancelling a visible invitation left the worker alive for five seconds. The sender now reads the WebSocket close frame before cancelling its subscription. The same check took 47 ms after the fix. The Studio session tests passed cancellation and two sends with production signaling on one Windows PC. Both Windows archives were rebuilt and checked. The iPhone scan above preceded this cleanup fix.
+
+**Stage I preview, December 17, 2026.** **Export → Send to Phone → Export and send** saves a local MP4 and opens one invitation when the file is ready. The encoder and sender share the inclusive 48 MiB limit. The phone profile budgets 95% of that for the MP4, accounts for the edited duration, audio and container data, and targets up to 1080p60. When needed it reduces resolution to 720p and can halve 60/59.94 fps. The export panel shows the planned result. The encoder checks the actual file size before publication. The transfer worker rechecks the file before requesting a ticket. A failed encode never starts pairing.
+
+The [Windows export check](../tools/phone_transfer/README.md#stage-i-phone-profile) produced an eight-second portrait HEVC (`hvc1`) and AAC clip of 23,001,993 bytes after a forced switch from NVENC to x265. Both sends through production signaling to Chrome on one Windows PC returned matching receipts and downloads. A second export verified a square crop without audio. Runtime tests checked rotation and non-square source pixels, a speed ramp with audio, text, effects and animated stickers. Discord retained its strict 20,000,000-byte limit. TikTok kept its separate upload flow. The preview uses the HEVC path tested on iPhone. Android and target app import checks remain open.
+
+**Stage J in progress, December 18, 2026.** The [production relay](../backend/turn/README.md) listens on `turn.dealnote.dev:3478` over IPv4 UDP and TCP. Signaling issues ten-minute credentials to paired clients. The relay forwards packets only between its own active allocations. LiveKit is unchanged. [Chrome checks](../tools/phone_transfer/README.md#stage-j-production-turn) verified receipts and downloads with both peers forced to relay, with Chrome using TURN over TCP and with only the sender forced to relay.
+
+With Wi-Fi off, the iPhone received the HEVC/AAC demo from the Dart sender over a confirmed relay-to-relay path. The data channel opened in 894 ms. The receipt matched all 542,671 bytes, 34 chunks and SHA-256 in another 1,966 ms. The tester confirmed playback with sound over mobile data. We did not record the phone's software versions or peak memory.
+
+Automatic selection on the same mobile connection established a direct UDP path (`srflx` on both peers) in 425 ms. Both sides timed out without a receipt. The cause remains open. The Windows preview now offers **Try again** after a direct transfer interruption when TURN is available. This creates a new QR code and requires a relay for that attempt. The Studio worker test simulated the interruption and verified a real retry through production TURN with Chrome. Separately, a failed STUN route on one Windows adapter no longer aborts gathering on other adapters.
+
+**Studio retry on iPhone, December 18, 2026.** The Windows preview exported a 4,409,415-byte HEVC MP4 at 1080 × 1080 and 60 fps without audio. The direct transfer stalled at 0% and Studio showed **The direct transfer stopped**. The tester chose **Try again** in the same dialog and scanned the new QR code on mobile data. Studio required TURN for this attempt and displayed **Received on phone** after verifying the byte count and SHA-256. The tester confirmed playback on the iPhone over 4G/5G.
+
+The production TURN payload counter rose by 800 bytes in the minute covering the direct attempt and by 4,843,494 bytes in the minute covering the retry. Active allocations returned to zero. These counters cover the whole relay. The receipt verifies the individual file.
+
+**Direct mobile diagnostics, December 18, 2026.** The [instrumented Dart sender](../tools/phone_transfer/README.md#direct-transfer-diagnostics) reproduced the timeout with the 542,671-byte HEVC clip and a direct UDP pair on the iPhone. With the default 1152-byte SCTP limit, the phone sent `ready` and SCTP acknowledged 2,328 payload bytes including the 80-byte `begin` message. This leaves 2,248 acknowledged video bytes, below one complete 16 KiB application chunk. Two attempts at a 900-byte limit timed out before the data channel opened. A third reached an open direct channel in 314 ms. The 80-byte `begin` message received no SCTP acknowledgment or `ready` response. The sender never started video in that run.
+
+Both open-channel failures showed eight retransmissions, four T3 timeouts and continuing ICE responses. A large video packet is therefore unnecessary to reproduce the stall. The default limits and Studio routing remain unchanged.
+
+**Receiver diagnostics, December 18, 2026.** Production supports [optional browser statistics](../tools/phone_transfer/README.md#receiver-statistics) over the paired signaling socket. A diagnostic QR discloses the test before the user taps **Receive clip**. Chrome sent four numeric samples in a direct test with the ready response delayed for observation. Ordinary and forced TURN checks ran without reporting. All three production runs verified the receipt, downloaded file and preview for the 542,671-byte clip.
+
+**Paired traces on iPhone over 4G.** The channel opened in 375 ms. The phone received the 80-byte `begin` and the PC received the 16-byte `ready`. Between 155 and 1,003 ms on the receiver clock, the browser changed its selected pair from `srflx/srflx` to `srflx/prflx`. The PC continued to report `srflx/srflx`. The phone's total inbound transport count grew from 1,201 to 11,967 bytes, while its new pair reported zero inbound payload bytes and eight outgoing packets totaling 544 bytes. No additional SCTP packets reached the sender's association. Six retransmissions and three T3 timeouts followed. The phone delivered no complete video chunk to the page. The CLI's overall deadline, which includes the wait for a scan, ended this run after 14.7 seconds of connection and transfer activity.
+
+**Dart ICE route handling, December 18, 2026.** [Two-port UDP tests](../packages/pam_punk_webrtc/test/ice_route_test.dart) reproduced a dropped return path. The controlled agent acknowledged a lower-priority nomination but skipped the reverse connectivity check. Selecting a path could also cancel outstanding checks on another socket. Dart now validates alternate paths independently of priority. Send to Phone follows the browser's latest accepted nomination after validation, including lower-priority paths. A delayed response can validate a return path without overriding a newer nomination. The sender still drops data from unvalidated paths. The original phone trace did not include these drop counters, so it cannot establish which packets reached Dart.
+
+Chrome verified the receipt, download and preview for the 542,671-byte clip on both direct UDP and forced TURN after the change. The SCTP packet limit, application chunk size and manual relay retry are unchanged.
+
+**iPhone 4G retest, December 18, 2026.** The first attempt with the nomination fix still timed out. The browser reported 16 responses sent on the new pair. Dart recorded 16 incoming checks on alternate paths, no successful alternate response and 15 non-STUN datagrams dropped for lack of validation. The sender stayed on the original pair. SCTP acknowledged 2,248 video bytes and recorded four T3 timeouts.
+
+The [connectivity check](../packages/pam_punk_webrtc/lib/src/ice/checks.dart) had applied the socket's IP family restriction to the address reported inside the authenticated STUN response. The peer can see the sender in a different IP family across a translator. The sender now accepts that mapping while checking the actual packet source, port, transaction, fingerprint and integrity as before. The observed mapping never becomes a destination.
+
+With this change, the Dart CLI opened a direct UDP channel in 262 ms. The sender saw a validated alternate path by 185 ms, then switched from `srflx/srflx` to `prflx/srflx` between the `begin` and `ready` samples (262–283 ms). The new pair reported a different mapped IP family. Dart dropped zero datagrams for lack of validation. SCTP recorded 254 SACKs, three retransmissions and zero T3 timeouts. The sender verified all 542,671 bytes in 34 chunks and the matching SHA-256 in 2.59 seconds from channel open. The tester confirmed iPhone playback over 4G. The last phone sample was at 83 ms, so the switch is documented by the sender trace. This test used the shared sender with `--direct-only`. The Studio preview includes the fix and still uses automatic route selection.
+
+**Studio on iPhone over 4G, December 18, 2026.** The updated Windows preview used automatic ICE selection for a 20,657,764-byte HEVC export at 1080 × 1080 and 60 fps with AAC audio. Studio displayed **Received on phone** after verifying the byte count and SHA-256. The tester confirmed Wi-Fi was off and the video played on 4G after the first scan. No retry was needed.
+
+The production TURN process stayed up throughout the test. Its aggregate payload counter increased by 800 bytes during connection setup and stayed flat through completion. This is consistent with ICE checks and direct video delivery. Studio did not log the selected pair for this individual session.
 
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
@@ -39,6 +113,8 @@ Studio (Windows)                   Existing host                      Phone
   create session ─── WSS ───────► pam-signaling
   show QR ───────────────────────────── camera scan ───────────────► open link
                                   /receive/ ───────── HTTPS ──────► load page
+                                  reserve ticket ◄───────────────── prepare on tap
+                                  ICE configuration ──────────────► gather candidates
   accept offer ◄────────────────── relay one SDP offer ◄──────────── create offer
   create answer ─────────────────► relay one SDP answer ───────────► apply answer
   close signaling ◄─────────────── release session ────────────────► close signaling
@@ -51,7 +127,8 @@ Studio (Windows)                   Existing host                      Phone
 | Module and proposed location | Interface and responsibilities |
 | --- | --- |
 | `packages/pam_punk_webrtc/` | Answer a data-only SDP offer on a permitted network, expose one ordered reliable channel, enforce transport limits and close cleanly. Independent of Flutter, Studio, the server, QR codes and MP4. |
-| `lib/src/phone_transfer/` | Own one transfer attempt, network selection, worker isolate, WSS, QR, file reading, hashing, progress, cancellation and UI state. Depend on the package by path. |
+| `packages/pam_punk_phone_transfer/` | Share WSS, WebRTC pairing, stable file reads, progress and receipt verification between the CLI and Studio. Depend on the transport by path. |
+| `lib/src/phone_transfer/` | Own one worker isolate per attempt, the private QR, countdown, progress, cancellation, retry and UI state. Depend on the shared sender by path. |
 | `backend/cmd/pam-signaling/` and `backend/internal/signaling/` | Serve the receiver and pair two connections in memory. Run as a separate loopback process behind [Caddy](../backend/deploy/Caddyfile). No TikTok credentials or SQLite access. |
 | `backend/internal/signaling/web/` | Embed HTML, CSS and JavaScript in the Go binary. Use the browser's WebRTC and file interfaces. Publish assets with the matching signaling version. |
 | `tools/webrtc_interop/` | Separate Go module with pinned Pion peers, fixture generator and a command-line test sender. Development and CI only. Keep Pion out of [the production Go module](../backend/go.mod) and the Windows distribution. |
@@ -63,7 +140,7 @@ Effort is in person-days for one engineer familiar with network protocols and th
 | Step | Depends on | Work and evidence required to finish | Days |
 | --- | --- | --- | ---: |
 | A. Freeze the interfaces | — | Pin upstream, record port scope and licenses, create isolated package and harness, define wire fixtures. Run Dart AOT crypto vectors and a throughput benchmark on Windows. | 3–5 |
-| B. Pairing and receiver | A | Implement the Go process, WSS protocol and page in staging. Two browser peers exchange a synthetic file. Expiry, cancellation, duplicate claims and TikTok isolation pass. | 4–7 |
+| B. Pairing and receiver | A | Implement the Go process, WSS protocol and page. Verify the production deployment with two browser peers exchanging a synthetic file. Expiry, cancellation, duplicate claims and TikTok isolation pass. | 4–7 |
 | C. Prove phone delivery | B | Use the Pion **test sender** on a PC. Scan from real iPhone and Android devices, receive a Studio MP4, verify its digest, test sharing, downloading and importing into a target app. Record results before committing to the export codec. | 3–5 |
 | D. Network and SDP | A | Port binary readers, UDP, TCP, STUN, ICE, TURN and SDP. Test direct and relayed pairs with Pion and browsers. Verify that transfer stops when consent expires. | 6–10 |
 | E. DTLS | A, D | Complete a mutually authenticated handshake against Pion, verify fingerprints and protected records, exercise loss and rejection cases. Measure AOT cost. | 10–18 |
@@ -150,13 +227,14 @@ Keep the existing [Go desktop request checks](../backend/internal/service/api.go
 
 Use a secure WebSocket for [signaling](https://webrtc.org/getting-started/peer-connections#signaling). The sender owns the socket that created the invitation. The receiver proves possession of its single-use QR ticket. Keep state in memory. Exchange one complete offer and one complete answer without trickle ICE.
 
-Provision the STUN and TURN service separately from HTTPS and WSS. It needs publicly reachable listeners and a UDP relay port range. Offer TURN over UDP, TCP and TLS for clients on different networks. Issue time-limited credentials to paired clients before gathering. Keep the signing secret server-side. Limit allocations, bandwidth and allowed destinations. Measure relay traffic and cost. The current Pion helpers run only in the test harness.
+Run STUN and TURN separately from HTTPS and WSS. The [production service](../backend/turn/README.md) exposes UDP and TCP on port 3478. Its virtual UDP relay ports stay inside the process. Both peers must allocate on this relay for a relayed path to work. Issue time-limited credentials to paired clients before gathering. Keep the signing secret server-side. Limit allocations, bandwidth and allowed destinations. Measure relay traffic and cost. TURN over TLS remains open for restricted networks.
 
 | Order | Message and direction | Required behavior |
 | --- | --- | --- |
 | 1 | Studio → server · `create` | Require protocol version 1. Return `created` with a 256-bit random base64url ticket and 120-second lifetime. Bind sender authority to this socket. Keep only a ticket digest for matching. |
 | 2 | Studio → camera · QR | Encode `https://<origin-host>/receive/#<ticket>` locally. The [fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment) stays out of the initial HTTP request. The page reads it once, clears it with `history.replaceState` and holds it in memory. A GET never consumes an invitation. |
-| 3 | Browser → server · `join` | After the tap, gather candidates and send version, ticket and complete SDP offer. Atomically claim an unexpired invitation for one receiver. Erase the ticket digest, start a 30-second negotiation deadline and forward only `offer` to Studio. |
+| 3a | Browser → server · `prepare` | After the tap, send version and ticket. Reserve this invitation for the browser socket without extending its lifetime. Return `prepared` with the configured ICE servers and temporary credentials before gathering. |
+| 3b | Browser → server · `join` | Send version, ticket and complete SDP offer. Atomically consume the invitation, erase the ticket digest, start a 30-second negotiation deadline and forward `offer` to Studio with its own ICE configuration. |
 | 4 | Studio → server → browser · `answer` | Relay one answer for the claimed session. Reject out-of-order frames. The receiver applies the answer and sends `applied`. |
 | 5 | Server → both · `paired` | Notify both, delete state and close both WSS connections. Continue ICE, DTLS, SCTP and all file activity independently. Establishment has its own bounded deadline. |
 | Any pending step | Either peer → server · `cancel` or disconnect | Invalidate the session, notify the remaining peer and free sockets and timers. Expiry, server restart and a lost reply require a new QR. Never interrupt an already working direct channel on signaling loss. |
@@ -212,8 +290,8 @@ Keep this protocol in Studio and the web page. Version it separately from signal
 
 Add separate CI jobs for the package, Go harness, backend and Flutter checks. Keep phone tests as a recorded release checklist. Use synthetic clips and temporary test credentials. Publish only sanitized results. The first acceptance record should include platform, browser, codec, bytes, connect time, transfer time, verification result, peak memory, share targets and recovery behavior.
 
-1. Deploy the page and signaling to staging first. Check the current and previous supported client versions, rejected version handling and cleanup on server restart. Ship the desktop feature disabled by default until G passes.
+1. Validate the page and signaling locally, then check the deployed production endpoint. Check the current and previous supported client versions, rejected version handling and cleanup on server restart. Ship the desktop feature disabled by default until G passes.
 2. Distribute an opt-in H build. Measure real device results before enabling the new export profile. Resolve security review findings and document supported networks, codec choices, size limits, user actions and privacy in the user guide and backend runbook.
 3. Roll out the compatible server before enabling the release client. To roll back, disable new invitations, let active channels finish, restore the prior signaling binary and page together, then disable the client entry point in the next build if needed. Keep local exports and TikTok operational.
 
-**Next validation.** Reuse the recorded control messages and paired descriptions in B. Exercise D–G with separate devices, real networks and temporary TURN credentials. Keep the reference harness separate from the released application.
+**Next validation.** Diagnose the direct mobile timeout and test sustained packet loss and restricted networks. Repeat both reference transfers on Android Chrome. Check playback, sharing, downloads and importing both encodings into target apps on each phone. Keep both CLI tools out of the released application.

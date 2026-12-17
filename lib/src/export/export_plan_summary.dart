@@ -47,6 +47,15 @@ class ExportPlanSummary extends StatelessWidget {
       plan.height,
       numbers.format(plan.frameRate),
     );
+    final sizeLimit = switch (plan.destination) {
+      ExportProfile.discord => l10n.exportSizeLimit(
+        numbers.format(plan.sizeLimitBytes / 1000000),
+      ),
+      ExportProfile.phone => l10n.phoneExportMaxSize(
+        numbers.format(plan.sizeLimitBytes / (1 << 20)),
+      ),
+      ExportProfile.tiktok => null,
+    };
     final primary = style?.copyWith(
       color: theme.textColorPrimary,
       fontWeight: FontWeight.w700,
@@ -60,11 +69,9 @@ class ExportPlanSummary extends StatelessWidget {
           spacing: 10,
           children: [
             Text(profile, style: primary),
-            if (!plan.isTikTok)
+            if (sizeLimit != null)
               Text(
-                l10n.exportSizeLimit(
-                  numbers.format(plan.sizeLimitBytes / 1000000),
-                ),
+                sizeLimit,
                 style: primary?.copyWith(color: theme.accentColor),
               ),
           ],

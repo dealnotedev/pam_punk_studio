@@ -16,10 +16,9 @@ import 'encoding_plan.dart';
 import 'export_card.dart';
 import 'export_toggle.dart';
 
-enum ExportProfile {
-  discord,
-  tiktok;
+export 'encoding_plan.dart' show ExportProfile;
 
+extension ExportProfilePlanning on ExportProfile {
   ExportPlan? planFor(
     VideoInfo video,
     Duration duration,
@@ -28,7 +27,7 @@ enum ExportProfile {
     bool addedSound = false,
     bool sourceMuted = false,
   }) => switch (this) {
-    discord => VideoEngine.planExport(
+    ExportProfile.discord => VideoEngine.planExport(
       video,
       duration,
       encoder: encoder,
@@ -36,9 +35,17 @@ enum ExportProfile {
       addedSound: addedSound,
       sourceMuted: sourceMuted,
     ),
-    tiktok => VideoEngine.planTikTokExport(
+    ExportProfile.tiktok => VideoEngine.planTikTokExport(
       video: video,
       duration: duration,
+      encoder: encoder,
+      crop: crop,
+      addedSound: addedSound,
+      sourceMuted: sourceMuted,
+    ),
+    ExportProfile.phone => VideoEngine.planPhoneExport(
+      video,
+      duration,
       encoder: encoder,
       crop: crop,
       addedSound: addedSound,
@@ -81,6 +88,7 @@ class ExportDrawer extends StatelessWidget {
     this.outsideCount = 0,
     required this.profile,
     required this.tikTokAvailable,
+    this.phoneAvailable = true,
     required this.onProfileChanged,
     required this.onClose,
     required this.child,
@@ -94,6 +102,7 @@ class ExportDrawer extends StatelessWidget {
   final int outsideCount;
   final ExportProfile profile;
   final bool tikTokAvailable;
+  final bool phoneAvailable;
   final ValueChanged<ExportProfile>? onProfileChanged;
   final VoidCallback? onClose;
   final Widget child;
@@ -215,7 +224,7 @@ class ExportDrawer extends StatelessWidget {
           const Divider(height: 24),
           Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
           const Gap(8),
-          _profileToggle(context),
+          LayoutBuilder(builder: _profileToggle),
         ],
       ),
     );
@@ -278,15 +287,23 @@ class ExportDrawer extends StatelessWidget {
     );
   }
 
-  Widget _profileToggle(BuildContext context) {
+  Widget _profileToggle(BuildContext context, BoxConstraints constraints) {
     final l10n = context.l10n;
     final changeProfile = onProfileChanged;
+    // Three labels fit across the card with their icons above them.
+    // Give each profile its own row when the labels need more room.
+    final vertical =
+        phoneAvailable &&
+        constraints.maxWidth < MediaQuery.textScalerOf(context).scale(310);
+    final iconAboveLabel = phoneAvailable && !vertical;
     return ExportToggle(
       label: l10n.exportProfile,
+      axis: vertical ? Axis.vertical : Axis.horizontal,
       options: [
         ExportToggleOption(
           selected: profile == ExportProfile.discord,
           icon: PunkGlyph.chat,
+          iconAboveLabel: iconAboveLabel,
           label: l10n.exportDiscord,
           onTap: changeProfile == null
               ? null
@@ -295,12 +312,23 @@ class ExportDrawer extends StatelessWidget {
         ExportToggleOption(
           selected: profile == ExportProfile.tiktok,
           icon: PunkGlyph.musicNote,
+          iconAboveLabel: iconAboveLabel,
           label: l10n.exportTikTok,
           tooltip: tikTokAvailable ? null : l10n.exportTikTokUnavailable,
           onTap: !tikTokAvailable || changeProfile == null
               ? null
               : () => changeProfile(ExportProfile.tiktok),
         ),
+        if (phoneAvailable)
+          ExportToggleOption(
+            selected: profile == ExportProfile.phone,
+            icon: PunkGlyph.phone,
+            iconAboveLabel: iconAboveLabel,
+            label: l10n.sendToPhone,
+            onTap: changeProfile == null
+                ? null
+                : () => changeProfile(ExportProfile.phone),
+          ),
       ],
     );
   }
