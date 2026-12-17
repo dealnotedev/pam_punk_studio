@@ -468,6 +468,12 @@ final class SctpAssociation {
   /// packet. Use [shutdown] to drain outstanding writes and notify the peer.
   void close() => _close(null);
 
+  /// Notify SCTP that the underlying transport has ended. A clean EOF
+  /// preserves already delivered messages. A transport error interrupts
+  /// all readers and writers with the original cause.
+  void transportClosed([Object? error]) =>
+      _close(error, graceful: error == null);
+
   void _close(Object? error, {bool graceful = false}) {
     if (isClosed) return;
     _finalStats = SctpStats._(this);

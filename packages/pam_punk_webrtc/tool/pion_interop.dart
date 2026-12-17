@@ -10,6 +10,8 @@ import 'harness_ice.dart';
 import 'harness_sctp.dart';
 import 'transfer.dart';
 
+enum PionChannelMode { negotiated, dcepDart, dcepRemote }
+
 Future<void> main(List<String> arguments) async {
   try {
     final args = arguments.toList();
@@ -19,13 +21,18 @@ Future<void> main(List<String> arguments) async {
     final relay = transport != null;
     if (tcp && relay) throw ArgumentError('Select a single transport');
     final address = await harnessAddress(args);
+    final mode = args.remove('--dcep-dart')
+        ? PionChannelMode.dcepDart
+        : args.remove('--dcep-remote')
+        ? PionChannelMode.dcepRemote
+        : PionChannelMode.negotiated;
     if (relay && !address.isLoopback) {
       throw ArgumentError('The test TURN server uses loopback');
     }
     if (args.length != 1 &&
         (args.length != 3 || !['--size', '--file'].contains(args[1]))) {
       throw const FormatException(
-        'Usage: pion_interop <pion-executable> [--size bytes | --file path] [--interface IPv4|auto] [--tcp | --relay | --relay-tcp | --relay-tls | --relay-dtls]',
+        'Usage: pion_interop <pion-executable> [--size bytes | --file path] [--dcep-dart | --dcep-remote] [--interface IPv4|auto] [--tcp | --relay | --relay-tcp | --relay-tls | --relay-dtls]',
       );
     }
     final file = args.length == 3 && args[1] == '--file'
@@ -40,6 +47,7 @@ Future<void> main(List<String> arguments) async {
     late Map<String, Object> ice, sctp;
     Future<Report> run(WebRtcConfiguration config) => runInterop(
       pion: args.first,
+      mode: mode,
       file: file,
       size: size,
       configuration: config,
@@ -60,6 +68,7 @@ Future<void> main(List<String> arguments) async {
       jsonEncode({
         'sender': 'dart',
         'receiver': 'pion',
+        'mode': mode.name,
         'ice': ice,
         'sctp': sctp,
         'bytes': result.bytes,
@@ -77,6 +86,7 @@ Future<void> main(List<String> arguments) async {
 Future<Report> runInterop({
   required String pion,
   required int size,
+  PionChannelMode mode = PionChannelMode.negotiated,
   File? file,
   WebRtcConfiguration? configuration,
   void Function(Map<String, Object>)? onSelected,
@@ -91,8 +101,14 @@ Future<Report> runInterop({
   final tcp =
       config.networkTypes.length == 1 &&
       config.networkTypes.contains(IceNetworkType.tcp4);
+  final dcep = switch (mode) {
+    PionChannelMode.negotiated => null,
+    PionChannelMode.dcepDart => 'dart',
+    PionChannelMode.dcepRemote => 'remote',
+  };
   final receiver = await Process.start(File(pion).absolute.path, [
     '-receiver',
+    if (dcep != null) ...['-receiver-dcep', dcep],
     if (tcp) '-tcp',
     '-interface',
     address.address,
@@ -121,11 +137,24 @@ Future<Report> runInterop({
     final sdp = offer['sdp'] as String;
     final answer = await peer.answer(
       transformOffer?.call(sdp) ?? sdp,
-      negotiatedChannelId: 0,
+      negotiatedChannelId: dcep == null ? 0 : null,
     );
     receiver.stdin.writeln(jsonEncode({'type': 'answer', 'sdp': answer}));
     await receiver.stdin.flush();
-    final channel = await peer.connected;
+    final channel = await switch (mode) {
+      PionChannelMode.negotiated => peer.connected,
+      PionChannelMode.dcepDart => peer.openDataChannel(
+        const DataChannelConfig(label: 'transfer', protocol: 'pam-punk/1'),
+      ),
+      PionChannelMode.dcepRemote => peer.acceptDataChannel(),
+    };
+    if (channel.id != (mode == PionChannelMode.dcepDart ? 1 : 0) ||
+        channel.config.label != 'transfer' ||
+        channel.config.negotiated != (dcep == null) ||
+        channel.config.channelType != DataChannelType.reliable ||
+        dcep != null && channel.config.protocol != 'pam-punk/1') {
+      throw StateError('Unexpected Pion transfer channel');
+    }
     onSelected?.call(describeIce(peer));
     final input = await file?.open();
     final Report local;
@@ -142,7 +171,8 @@ Future<Report> runInterop({
     await receiver.stdin.close();
     final remote = await readSignal();
     final ice = remote['ice'] as Map<String, dynamic>;
-    if (ice['loopback'] != address.isLoopback ||
+    if (remote['dcep'] != dcep ||
+        ice['loopback'] != address.isLoopback ||
         ice['protocol'] != (tcp ? 'tcp' : 'udp') ||
         pair.local.isTcp != tcp ||
         ice['role'] == role ||

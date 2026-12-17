@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:pam_punk_webrtc/ice.dart';
 import 'package:test/test.dart';
 
-import '../tool/chrome_interop.dart' show runChrome;
+import '../tool/chrome_interop.dart' show ChromeChannelMode, runChrome;
 import '../tool/harness_ice.dart' show withPionTurn;
 
 void main() {
@@ -42,6 +42,61 @@ void main() {
       (await sha256.bind(file.openRead()).single).toString(),
     );
   }, timeout: const Timeout(Duration(seconds: 75)));
+
+  for (final mode in [
+    ChromeChannelMode.dcepDart,
+    ChromeChannelMode.dcepRemote,
+  ]) {
+    final dartOpens = mode == ChromeChannelMode.dcepDart;
+    final opener = dartOpens ? 'Dart' : 'Chrome';
+    test(
+      '$opener opens a DCEP transfer channel alongside an unordered probe',
+      () async {
+        final file = File('../../docs/images/studio-demo.mp4');
+        final report = await runChrome(
+          chrome: chrome,
+          file: file,
+          receiver: receiver,
+          mode: mode,
+        );
+        expect(report['mode'], mode.name);
+        expect(report['channels'], {
+          'transfer': {
+            'label': 'transfer',
+            'protocol': 'pam-punk/1',
+            'id': dartOpens ? 1 : 0,
+            'negotiated': false,
+            'ordered': true,
+            'maxRetransmits': null,
+            'maxPacketLifeTime': null,
+          },
+          'probe': {
+            'label': 'probe',
+            'protocol': 'pam-punk/1',
+            'id': dartOpens ? 0 : 1,
+            'negotiated': false,
+            'ordered': false,
+            'maxRetransmits': dartOpens ? 3 : null,
+            'maxPacketLifeTime': dartOpens ? null : 3000,
+            'echoed': 4,
+            'closed': true,
+          },
+        });
+        final length = await file.length();
+        expect(report['bytes'], length);
+        expect(report['chunks'], (length / 16384).ceil());
+        expect(
+          report['sha256'],
+          (await sha256.bind(file.openRead()).single).toString(),
+        );
+        expect(report['width'], greaterThan(0));
+        expect(report['height'], greaterThan(0));
+        expect(report['duration'], greaterThan(0));
+        expect((report['pair'] as Map)['dtlsState'], 'connected');
+      },
+      timeout: const Timeout(Duration(seconds: 75)),
+    );
+  }
 
   final pion = Platform.environment['PION_INTEROP'];
   if (pion != null) {
@@ -90,6 +145,10 @@ void main() {
     expect(report['width'], greaterThan(0));
     expect(report['height'], greaterThan(0));
     expect(report['duration'], greaterThan(0));
+    final channels = report['channels'] as Map;
+    expect(channels.keys, ['transfer']);
+    expect(channels['transfer']['negotiated'], isTrue);
+    expect(channels['transfer']['id'], 0);
 
     final pair = report['pair'] as Map<String, dynamic>;
     expect(pair['state'], 'succeeded');

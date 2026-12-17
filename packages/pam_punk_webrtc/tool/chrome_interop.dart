@@ -21,11 +21,19 @@ Future<void> main(List<String> arguments) async {
     final relay = transport != null;
     if (tcp && relay) throw ArgumentError('Select a single transport');
     final address = await harnessAddress(args);
+    final mode = switch (args.lastOrNull) {
+      '--dcep-dart' => ChromeChannelMode.dcepDart,
+      '--dcep-remote' => ChromeChannelMode.dcepRemote,
+      _ => ChromeChannelMode.negotiated,
+    };
+    if (mode != ChromeChannelMode.negotiated) {
+      args.removeLast();
+    }
     if (args.length != 3 ||
         args[1] != '--file' ||
         (relay && !address.isLoopback)) {
       stderr.writeln(
-        'Usage: chrome_interop <chrome-executable> --file path.mp4 [--interface IPv4|auto] [--tcp | --relay | --relay-tcp]',
+        'Usage: chrome_interop <chrome-executable> --file path.mp4 [--dcep-dart | --dcep-remote] [--interface IPv4|auto] [--tcp | --relay | --relay-tcp]',
       );
       exitCode = 64;
       return;
@@ -37,6 +45,7 @@ Future<void> main(List<String> arguments) async {
     Future<Map<String, Object?>> run(WebRtcConfiguration configuration) =>
         runChrome(
           configuration: configuration,
+          mode: mode,
           chrome: args.first,
           file: File(args.last),
           receiver: File.fromUri(
@@ -61,8 +70,13 @@ Future<void> main(List<String> arguments) async {
 
 typedef _Json = Map<String, dynamic>;
 
+/// Which peer initiates the MP4 channel. In DCEP mode the other peer opens
+/// a second, partially reliable channel on the same association.
+enum ChromeChannelMode { negotiated, dcepDart, dcepRemote }
+
 Future<Map<String, Object?>> runChrome({
   WebRtcConfiguration? configuration,
+  ChromeChannelMode mode = ChromeChannelMode.negotiated,
   required String chrome,
   required File file,
   required File receiver,
@@ -71,6 +85,7 @@ Future<Map<String, Object?>> runChrome({
   checkTransferSize(size);
   final script = await receiver.readAsString();
   final session = _Session(
+    mode,
     configuration ??
         WebRtcConfiguration(bindAddresses: [InternetAddress.loopbackIPv4]),
   );
@@ -132,6 +147,7 @@ Future<void> _removeProfile(Directory profile) async {
 }
 
 final class _Session {
+  final ChromeChannelMode mode;
   final WebRtcPeer _peer;
   final _result = Completer<_Json>();
   final _failure = Completer<Never>();
@@ -139,7 +155,7 @@ final class _Session {
   bool _closed = false;
   String _stage = 'loading receiver';
 
-  _Session(WebRtcConfiguration configuration)
+  _Session(this.mode, WebRtcConfiguration configuration)
     : _peer = WebRtcPeer(configuration: configuration) {
     _failure.future.ignore();
   }
@@ -157,6 +173,93 @@ final class _Session {
     );
   }
 
+  Future<DataChannel> _openChannels() async {
+    if (mode == ChromeChannelMode.negotiated) return _peer.connected;
+    final dartOpensTransfer = mode == ChromeChannelMode.dcepDart;
+    const transfer = DataChannelConfig(
+      label: 'transfer',
+      protocol: 'pam-punk/1',
+    );
+    final probe = DataChannelConfig(
+      label: 'probe',
+      protocol: 'pam-punk/1',
+      channelType: dartOpensTransfer
+          ? DataChannelType.partialReliableRexmitUnordered
+          : DataChannelType.partialReliableTimedUnordered,
+      reliabilityParameter: dartOpensTransfer ? 3 : 3000,
+    );
+    final channels = await Future.wait([
+      _peer.openDataChannel(dartOpensTransfer ? transfer : probe, id: 1),
+      _peer.acceptDataChannel(),
+    ], eagerError: true);
+    final fileChannel = channels[dartOpensTransfer ? 0 : 1];
+    final sideChannel = channels[dartOpensTransfer ? 1 : 0];
+    _checkChannel(fileChannel, dartOpensTransfer ? 1 : 0, transfer);
+    _checkChannel(sideChannel, dartOpensTransfer ? 0 : 1, probe);
+    _stage = 'DCEP probe';
+    await _probeAndClose(sideChannel).timeout(const Duration(seconds: 10));
+    return fileChannel;
+  }
+
+  void _checkChannel(
+    RtcDataChannel channel,
+    int id,
+    DataChannelConfig expected,
+  ) {
+    final actual = channel.config;
+    if (channel.id != id ||
+        actual.negotiated ||
+        actual.label != expected.label ||
+        actual.protocol != expected.protocol ||
+        actual.channelType != expected.channelType ||
+        actual.reliabilityParameter != expected.reliabilityParameter) {
+      throw StateError('Unexpected DCEP parameters on ${expected.label}');
+    }
+  }
+
+  Future<void> _probeAndClose(RtcDataChannel channel) async {
+    // The four echoes may arrive in any order. Include the type in the key
+    // so an empty string cannot be mistaken for an empty binary message.
+    const text = 'Echo \u2603';
+    final bytes = Uint8List.fromList([0, 1, 127, 128, 255]);
+    final expected = {'t:$text', 't:', 'b:${base64.encode(bytes)}', 'b:'};
+    final echoes = StreamIterator(channel.messages);
+    try {
+      await channel.sendText(text);
+      await channel.sendBytes(bytes);
+      await channel.sendBytes(Uint8List(0));
+      await channel.sendText('');
+      while (expected.isNotEmpty) {
+        if (!await echoes.moveNext()) {
+          throw StateError('Chrome closed the probe channel early');
+        }
+        final key = switch (echoes.current) {
+          TextMessage(:final text) => 't:$text',
+          BinaryMessage(:final bytes) => 'b:${base64.encode(bytes)}',
+        };
+        if (!expected.remove(key)) throw StateError('Unexpected DCEP echo');
+      }
+      _stage = 'closing DCEP probe';
+      await Future.wait<void>([
+        echoes.moveNext().then((more) {
+          if (more) throw StateError('Unexpected extra DCEP echo');
+        }),
+        channel.close(),
+        channel.done,
+      ], eagerError: true);
+      final size = utf8.encode(text).length + bytes.length;
+      if (channel.state != DataChannelState.closed ||
+          channel.messagesSent != 4 ||
+          channel.messagesReceived != 4 ||
+          channel.bytesSent != size ||
+          channel.bytesReceived != size) {
+        throw StateError('Unexpected probe counters or reset state');
+      }
+    } finally {
+      await echoes.cancel();
+    }
+  }
+
   Future<Map<String, Object?>> _transfer(
     File file,
     int size,
@@ -164,11 +267,12 @@ final class _Session {
   ) async {
     final DataChannel channel;
     try {
-      channel = await _peer.connected;
+      channel = await _openChannels();
     } on TimeoutException {
       throw TimeoutException('Connection timed out during $_stage');
     }
     final opened = timer.elapsedMilliseconds;
+    _stage = 'MP4 transfer';
     final input = await file.open();
     final Report sent;
     try {
@@ -177,6 +281,7 @@ final class _Session {
       await input.close();
     }
     final sctp = describeSctp(_peer);
+    _stage = 'Chrome report';
     final received = await _result.future;
     if (received['bytes'] != sent.bytes ||
         received['chunks'] != sent.chunks ||
@@ -190,6 +295,8 @@ final class _Session {
       'receiver': 'chrome',
       'ice': ice,
       'sctp': sctp,
+      'mode': mode.name,
+      'channels': received['channels'],
       'bytes': sent.bytes,
       'chunks': sent.chunks,
       'sha256': sent.sha256,
@@ -264,6 +371,7 @@ final class _Session {
         final config = _peer.configuration;
         final relay = config.iceTransportPolicy == IceTransportPolicy.relay;
         return {
+          'mode': mode.name,
           'iceTransportPolicy': relay ? 'relay' : 'all',
           'iceServers': [
             if (relay)
@@ -278,10 +386,10 @@ final class _Session {
       case 'offer' when !_offered:
         _offered = true;
         _stage = 'SDP';
-        final answer = await _peer.answer(
-          signal['sdp'] as String,
-          negotiatedChannelId: 0,
-        );
+        final offer = signal['sdp'] as String;
+        final answer = mode == ChromeChannelMode.negotiated
+            ? await _peer.answer(offer, negotiatedChannelId: 0)
+            : await _peer.answer(offer);
         _stage = 'ICE';
         return {'type': 'answer', 'sdp': answer};
       case 'state':

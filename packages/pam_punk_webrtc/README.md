@@ -4,7 +4,7 @@ A pure Dart port of a subset of Pion's data-only WebRTC transport for [Send to P
 
 ## Connect from Dart
 
-Use [WebRtcPeer](lib/src/web_rtc_peer.dart) for data-only WebRTC. It accepts an SDP offer containing one application section. You can pass additional remote candidates through `addRemoteCandidate`. Create a negotiated, ordered DataChannel with ID 0 on the offering side. The example takes its ICE endpoints and temporary credentials from your own trusted signaling service.
+Use [WebRtcPeer](lib/src/web_rtc_peer.dart) for data-only WebRTC. It accepts an SDP offer containing one application section. You can pass additional remote candidates through `addRemoteCandidate`. The example uses an ordered, negotiated DataChannel with ID 0 on both sides and takes its ICE endpoints and temporary credentials from your own trusted signaling service.
 
 ```dart
 import 'package:pam_punk_webrtc/pam_punk_webrtc.dart';
@@ -46,6 +46,12 @@ Future<void> sendGreeting(
 - Protect the SDP and credentials in signaling. TURN forwards encrypted datagrams and incurs traffic costs. Use short-lived credentials. Avoid logging the SDP, secrets and IP addresses.
 - Inspect `iceConnectionStates`, `selectedPair`, `iceRole` and `gatheringErrors` for diagnostics. The [standalone ICE API](ICE_PARITY.md) also supports ICE-lite, trickle, shared ports, path changes and fresh credentials through `restart()`. The [STUN API](STUN_PARITY.md) exposes messages, transactions and client connections independently of WebRTC.
 
+## Open channels through DCEP
+
+For in-band signaling, the phone can create a channel with `pc.createDataChannel('transfer', {protocol: 'pam-punk/1'})` before creating the offer. On Dart, signal the result of `await peer.answer(offer)`, then call `await peer.acceptDataChannel()`. After the application section is established, Dart can also open channels using `peer.openDataChannel(config)`. Several channels can share the same SCTP association. The negotiated channel shown above is still supported.
+
+The standalone [datachannel.dart](lib/datachannel.dart) entry point offers the lower-level `RtcDataChannel` API. See the [compatibility and test matrix](DATACHANNEL_PARITY.md) for both opening roles, channel types, deadlines, reset and differences from Pion.
+
 ## DTLS as a standalone transport
 
 Import [dtls.dart](lib/dtls.dart) to run a DTLS 1.2 client or server over an existing datagram transport, dial a UDP peer or accept several connections on one port. [DTLS compatibility](DTLS_PARITY.md) covers certificate and PSK authentication, supported cipher suites, the Pion test matrix, session resumption and remaining differences. WebRTC and secure TURN use the same engine.
@@ -56,27 +62,27 @@ Import [sctp.dart](lib/sctp.dart) to create an association, open or accept strea
 
 ## Windows interoperability results
 
-Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. All twelve runs sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
+Dart 3.14.0 AOT, Pion WebRTC v4.2.30 and Chrome 159.0.8154.58 on one PC, December 17, 2026. The table shows twelve prearranged stream 0 runs. The [full DataChannel matrix](DATACHANNEL_PARITY.md#verification) adds 24 in-band DCEP runs. All 36 transfers sent [studio-demo.mp4](../../docs/images/studio-demo.mp4) in 38 messages. All receipts matched the original 617,823 bytes and SHA-256 `30e852d431650942765a14c87faaf153b1ceb2ca20d3078d6248ff5b6df53e7f`. Chrome decoded a 720 × 1280 frame and reported a 3.5 s duration each time.
 
 | Route | Dart → Pion | Dart → Chrome |
 | --- | ---: | ---: |
-| UDP loopback | 293 ms | 1,559 ms |
-| UDP private IPv4 interface on this PC | 490 ms | 1,591 ms |
-| Direct ICE-TCP | 1,100 ms | 1,619 ms |
-| Pion TURN over UDP | 2,320 ms | 1,626 ms |
-| Pion TURN over TCP | 2,332 ms | 1,545 ms |
-| Pion TURN over TLS | 2,126 ms | Not tested |
-| Pion TURN over DTLS | 2,137 ms | Not tested |
+| UDP loopback | 286 ms | 1,619 ms |
+| UDP private IPv4 interface on this PC | 285 ms | 1,536 ms |
+| Direct ICE-TCP | 1,295 ms | 1,532 ms |
+| Pion TURN over UDP | 2,328 ms | 1,544 ms |
+| Pion TURN over TCP | 2,332 ms | 1,539 ms |
+| Pion TURN over TLS | 2,337 ms | Not tested |
+| Pion TURN over DTLS | 2,387 ms | Not tested |
 
 The direct TCP runs used an active Dart candidate against Pion and a passive Dart candidate against Chrome. The harness ran Pion TURN on loopback. Dart used a relay and Pion used a host candidate. In the Chrome relay runs both peers used a relay. The Dart tool trusts a temporary CA for TLS or pins the temporary DTLS server certificate for one run.
 
 Pion negotiated I-DATA with I-FORWARD-TSN on all seven paths. Chrome negotiated DATA with FORWARD-TSN on all five. File messages used reliable ordered delivery in both modes. The harness verified the application receipt and completed SCTP shutdown before reporting success.
 
-These single runs include setup, transfer, verification and shutdown. The Chrome timer includes browser launch and frame decoding. A separate Pion run transferred 48 MiB in 3,072 messages over the private interface in 2,293 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
+These single runs include setup, transfer, verification and shutdown. The Chrome timer includes browser launch and frame decoding. A separate run opened the transfer channel from Dart using DCEP and sent 48 MiB in 3,072 messages to Pion over the private interface in 2,024 ms. The results cover same-machine interoperability. The [port mapping tests](test/ice_path_test.dart) simulate two translated UDP endpoints. Public internet connectivity, real NATs, phone browsers and mobile throughput remain unverified.
 
 ## Live Dart to Chrome transfer
 
-The [Dart controller](tool/chrome_interop.dart) launches headless Chrome with a temporary profile. It serves the [receiver](tool/chrome/receiver.js) on an ephemeral HTTP port on 127.0.0.1. Only the page, signaling and test diagnostics use HTTP. The sender opens the file after the channel connects. Chrome receives the MP4 on a negotiated WebRTC DataChannel. Direct runs need only Dart and Chrome. The optional relay run starts a temporary Pion TURN server.
+The [Dart controller](tool/chrome_interop.dart) launches headless Chrome with a temporary profile. It serves the [receiver](tool/chrome/receiver.js) on an ephemeral HTTP port on 127.0.0.1. Only the page, signaling and test diagnostics use HTTP. The sender opens the file after the channel connects. Chrome receives the MP4 on a reliable, ordered WebRTC DataChannel. With DCEP enabled, a second channel checks unordered partial reliability and reciprocal stream reset. Direct runs need only Dart and Chrome. The optional relay run starts a temporary Pion TURN server.
 
 Run from the repository root in PowerShell.
 
@@ -139,12 +145,14 @@ dart compile exe tool/pion_interop.dart -o build/pion_interop.exe
 
 The sender accepts a local file or a synthetic payload between 1 byte and 48 MiB. Omitting both options sends 1 MiB. The sender waits for progress every 1 MiB and after a partial final window. A failed handshake, timeout or invalid receipt exits with a nonzero code. The [live Pion tests](test/live_pion_test.dart) run when `PION_INTEROP` is set. They cover MP4 transfers over direct TCP and through TURN over UDP, TCP, TLS and DTLS, a single byte, a file with distinct chunks across a progress boundary, and rejection of a modified SDP fingerprint.
 
+Both tools support `--dcep-dart` and `--dcep-remote` after the input file or size and before the network options. Omit both flags to use the manually negotiated channel on stream 0. The [DCEP test matrix](DATACHANNEL_PARITY.md) includes both opening directions.
+
 Both tools default to loopback. Append `--interface auto` for a private IPv4 address on this computer or `--interface <IPv4>` for a specific local address. Use `--relay` or `--relay-tcp` to force an isolated TURN allocation over UDP or TCP. Use `--tcp` alone to force direct ICE-TCP. The Pion tool also supports `--relay-tls` and `--relay-dtls`. Chrome relay runs require `PION_INTEROP` and verify both selected relay candidates with `getStats()`.
 
 ## Supported profile
 
 - [DataPeer and DataChannel](lib/src/peer.dart) cover one offer and answer, ICE over UDP or TCP, a DTLS 1.2 server and SCTP port 5000. Subscribe to `messages` once, await each send and close in a `finally` block. The high-level peer is single-use. The old `LoopbackDataPeer` is available for ICE-lite regression tests.
-- The negotiated ordered channel has a 16 KiB message limit, reduced if the remote advertises less. The default full ICE connection deadline is 30 seconds after gathering. A stalled reader with more than 64 messages pending ends the session.
+- Each channel has a 16 KiB message limit, reduced for outgoing messages if the remote advertises less. The default connection deadline is 30 seconds after gathering. A stalled reader with more than 64 messages pending causes its channel to reset. Other streams can continue.
 - The WebRTC peer uses the standalone SCTP engine with a 1,152-byte packet budget and up to 64 DATA fragments in flight. This reserves space for control and retransmission in the 128-frame ICE-TCP and TURN write queues. Inspect `sctpMetadata` and `sctpStats` for negotiated extensions, acknowledgements and loss recovery. After the application receipt, `await peer.shutdown()` drains SCTP and closes the transports. Use `close()` for immediate cancellation.
 - ICE uses one component. WebRTC renegotiation and independent security review remain open. See the [port inventory](PORTING.md) before deploying.
 

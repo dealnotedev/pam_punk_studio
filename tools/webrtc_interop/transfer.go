@@ -32,6 +32,7 @@ type result struct {
 	Chunks int        `json:"chunks"`
 	SHA256 string     `json:"sha256"`
 	ICE    *iceReport `json:"ice,omitempty"`
+	DCEP   string     `json:"dcep,omitempty"`
 }
 
 func readMessage(ctx context.Context, to *peer) (webrtc.DataChannelMessage, error) {

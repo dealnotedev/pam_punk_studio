@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/pion/dtls/v3"
@@ -64,6 +65,13 @@ func newTCPMux(ip net.IP) (ice.TCPMux, error) {
 }
 
 func newPeer(ctx context.Context, fail context.CancelCauseFunc, role string, address net.IP, mux ice.TCPMux) (*peer, error) {
+	return newPeerMode(ctx, fail, role, address, mux, "")
+}
+
+func newPeerMode(ctx context.Context, fail context.CancelCauseFunc, role string, address net.IP, mux ice.TCPMux, mode string) (*peer, error) {
+	if mode != "" && mode != "remote" && mode != "dart" {
+		return nil, errors.New("unknown receiver DCEP mode")
+	}
 	var settings webrtc.SettingEngine
 	protocol := webrtc.ICEProtocolUDP
 	if mux == nil {
@@ -94,27 +102,51 @@ func newPeer(ctx context.Context, fail context.CancelCauseFunc, role string, add
 	if err != nil {
 		return nil, err
 	}
-	dc, err := pc.CreateDataChannel("transfer", &webrtc.DataChannelInit{
-		Negotiated: new(true), Ordered: new(true), ID: new(uint16(0)),
-	})
+	p := &peer{
+		role: role, pc: pc, address: address, protocol: protocol,
+		opened:   make(chan struct{}),
+		incoming: make(chan webrtc.DataChannelMessage, windowBytes/chunkBytes),
+	}
+	var once sync.Once
+	attach := func(dc *webrtc.DataChannel) {
+		once.Do(func() {
+			p.dc = dc
+			dc.OnMessage(func(message webrtc.DataChannelMessage) {
+				select {
+				case p.incoming <- message:
+				case <-ctx.Done():
+				}
+			})
+			dc.OnError(func(err error) { fail(err) })
+			dc.OnClose(func() { fail(errors.New("data channel closed early")) })
+			dc.OnOpen(func() { close(p.opened) })
+		})
+	}
+	if mode == "dart" {
+		// A negotiated stream reserves the application section in the offer.
+		// Only a real in-band OPEN for stream 1 can activate the receiver.
+		if _, err = pc.CreateDataChannel("bootstrap", &webrtc.DataChannelInit{
+			Negotiated: new(true), ID: new(uint16(0)),
+		}); err == nil {
+			pc.OnDataChannel(attach)
+		}
+	} else {
+		init := &webrtc.DataChannelInit{
+			Negotiated: new(mode == ""), Ordered: new(true), ID: new(uint16(0)),
+		}
+		if mode != "" {
+			init.Protocol = new("pam-punk/1")
+		}
+		var dc *webrtc.DataChannel
+		dc, err = pc.CreateDataChannel("transfer", init)
+		if err == nil {
+			attach(dc)
+		}
+	}
 	if err != nil {
 		_ = pc.Close()
 		return nil, err
 	}
-	p := &peer{
-		role: role, pc: pc, dc: dc, address: address, protocol: protocol,
-		opened:   make(chan struct{}),
-		incoming: make(chan webrtc.DataChannelMessage, windowBytes/chunkBytes),
-	}
-	dc.OnOpen(func() { close(p.opened) })
-	dc.OnMessage(func(message webrtc.DataChannelMessage) {
-		select {
-		case p.incoming <- message:
-		case <-ctx.Done():
-		}
-	})
-	dc.OnError(func(err error) { fail(err) })
-	dc.OnClose(func() { fail(errors.New("data channel closed early")) })
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateFailed {
 			fail(errors.New("peer connection failed"))

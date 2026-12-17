@@ -19,6 +19,10 @@ import (
 // The sender finishes SCTP shutdown after receiving the verified receipt.
 // Wait for confirmation over the independent control pipe.
 func runReceiver(parent context.Context, in io.Reader, out io.Writer, address net.IP, tcp bool) (result, error) {
+	return runReceiverMode(parent, in, out, address, tcp, "")
+}
+
+func runReceiverMode(parent context.Context, in io.Reader, out io.Writer, address net.IP, tcp bool, mode string) (result, error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	var mux ice.TCPMux
@@ -30,7 +34,7 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 		}
 		defer mux.Close()
 	}
-	p, err := newPeer(ctx, cancel, "receiver", address, mux)
+	p, err := newPeerMode(ctx, cancel, "receiver", address, mux, mode)
 	if err != nil {
 		return result{}, err
 	}
@@ -64,6 +68,17 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 	if err := p.waitOpen(ctx); err != nil {
 		return result{}, fmt.Errorf("open Pion receiver: %w", err)
 	}
+	if mode != "" {
+		id := uint16(0)
+		if mode == "dart" {
+			id = 1
+		}
+		if p.dc.Negotiated() || !p.dc.Ordered() || p.dc.ID() == nil || *p.dc.ID() != id ||
+			p.dc.Label() != "transfer" || p.dc.Protocol() != "pam-punk/1" ||
+			p.dc.MaxRetransmits() != nil || p.dc.MaxPacketLifeTime() != nil {
+			return result{}, errors.New("unexpected DCEP transfer channel")
+		}
+	}
 	report, err := receiveFile(ctx, p)
 	if err != nil {
 		return result{}, err
@@ -72,6 +87,7 @@ func runReceiver(parent context.Context, in io.Reader, out io.Writer, address ne
 		return result{}, err
 	}
 	report.ICE = p.selected
+	report.DCEP = mode
 	return report, nil
 }
 

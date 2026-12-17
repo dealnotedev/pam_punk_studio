@@ -14,6 +14,22 @@ enum SctpStreamState { open, closing, closed }
 final class SctpStream {
   SctpStream._(this._association, this.id, this.defaultPayloadType);
   final SctpAssociation _association;
+  SctpAssociation get association => _association;
+
+  /// Optional synchronous protocol demultiplexer. Returning true consumes
+  /// a message before it enters the application read queue.
+  bool Function(SctpMessage)? interceptMessage;
+  int get pendingMessages => _ordered.length + _unorderedQueue.length;
+
+  /// Inbound EOF is independent of application reads. A stream protocol can
+  /// reciprocate a reset even if its consumer is paused or has never read.
+  Completer<void>? _incomingEnd;
+  Future<void> get incomingDone {
+    if (_error != null) return Future.error(_error!);
+    if (_readClosed) return Future.value();
+    return (_incomingEnd ??= Completer<void>()).future;
+  }
+
   final int id;
   int defaultPayloadType;
 
@@ -76,6 +92,9 @@ final class SctpStream {
     setReadDeadline(value);
     setWriteDeadline(value);
   }
+
+  /// Interrupt a pending read without discarding other queued messages.
+  void cancelRead(Object reason) => _reads.fail(reason);
 
   void setReadDeadline(DateTime? value) => _reads.set(value);
   void setWriteDeadline(DateTime? value) => _writes.set(value);
@@ -152,6 +171,8 @@ final class SctpStream {
 
   void _push(SctpMessage message) {
     if (_readClosed || _error != null) return;
+    if (interceptMessage?.call(message) == true) return;
+    if (_readClosed || _error != null) return;
     if (_reads.pending != null) {
       _reads.complete(message);
       return;
@@ -171,6 +192,7 @@ final class SctpStream {
   void _resetIncoming() {
     if (_readClosed) return;
     _readClosed = true;
+    _incomingEnd?.complete();
     _reads.complete(null);
     // A reset detaches queued messages from the association window. The
     // application can still drain this handle without charging a new stream.
@@ -188,6 +210,7 @@ final class SctpStream {
   }
 
   void _finish(Object reason) {
+    if (!_readClosed) _incomingEnd?.complete();
     _readClosed = true;
     _writeClosed = true;
     _reads.complete(null);
@@ -195,6 +218,7 @@ final class SctpStream {
   }
 
   void _terminate(Object reason) {
+    if (!_readClosed) _incomingEnd?.completeError(reason);
     _error = reason;
     _unorderedQueue.clear();
     _ordered.clear();
@@ -271,7 +295,8 @@ extension SctpStreams on SctpAssociation {
     final existing = _currentStream(id);
     if (existing != null) {
       if (existing._writeClosed) throw StateError('SCTP stream is closing');
-      _accepted.remove(existing);
+      // As in Pion, a late out-of-band open can adopt an inbound stream.
+      // Leave its notification queued for Accept(existingChannels).
       existing.defaultPayloadType = defaultPayloadType;
       return existing;
     }

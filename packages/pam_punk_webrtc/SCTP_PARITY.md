@@ -4,7 +4,7 @@ The reference is [pion/sctp v1.12.3](https://github.com/pion/sctp/tree/4e3817176
 
 ## Two integration levels
 
-[WebRtcPeer](lib/src/web_rtc_peer.dart) uses one negotiated, reliable, ordered DataChannel on stream 0. It starts SCTP after the DTLS handshake, limits messages to 16 KiB or the smaller SDP limit and sets the SCTP MTU to 1,152 bytes. The peer exposes `sctpMetadata` and `sctpStats`. After verifying the file receipt, call `shutdown()` for bounded graceful shutdown or `close()` for immediate cancellation.
+[WebRtcPeer](lib/src/web_rtc_peer.dart) supports [in-band DCEP and negotiated DataChannels](DATACHANNEL_PARITY.md). The original file-transfer profile uses one reliable, ordered channel on stream 0. It starts SCTP after the DTLS handshake, limits messages to 16 KiB or the smaller SDP limit and sets the SCTP MTU to 1,152 bytes. The peer exposes `sctpMetadata` and `sctpStats`. After verifying the file receipt, call `shutdown()` for bounded graceful shutdown or `close()` for immediate cancellation.
 
 Use [SctpAssociation](lib/src/sctp/association.dart) directly for multiple streams, custom scheduling, or a different datagram transport. Deliver each received packet exactly once to the same association. A synchronous transmit callback must either accept the whole packet or throw. The application owns the underlying transport and its lifetime.
 
@@ -98,6 +98,6 @@ $env:ICE_LONG_TESTS = '1'
 dart test --concurrency=2 -r expanded
 ```
 
-On December 17, 2026, the Windows run passed 165 SCTP tests, including 29 with upstream Pion. The full package run passed 696 tests with the live peers, mDNS and long ICE checks enabled. The Go harness and the pinned upstream SCTP test suite passed separately.
+On December 17, 2026, the Windows run passed 165 SCTP tests, including 29 with upstream Pion. The original SCTP integration run passed 696 package tests with the live peers, mDNS and long ICE checks enabled. The Go harness and the pinned upstream SCTP test suite passed separately.
 
 The direct harness tests both roles and wire formats with real Pion processes. They include 256 KiB over two streams with bidirectional loss, duplicates and reordering, a 4 KiB receiver window, timed and retransmission-limited delivery, three restarts and stream reuse. The in-memory path tests also transfer 1 MiB across two streams per format and verify SHA-256. [WebRTC results](README.md#windows-interoperability-results) cover the real MP4 over direct and relayed ICE paths on one Windows host.

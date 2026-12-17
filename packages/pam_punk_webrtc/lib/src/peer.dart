@@ -8,7 +8,7 @@ import 'data_channel/message.dart';
 /// A new negotiation requires a fresh peer.
 abstract interface class DataPeer {
   /// Returns a complete SDP answer, before waiting for ICE connectivity.
-  Future<String> answer(String offer, {required int negotiatedChannelId});
+  Future<String> answer(String offer, {int? negotiatedChannelId});
 
   /// Resolves after ICE, DTLS authentication and SCTP establishment.
   Future<DataChannel> get connected;
@@ -17,7 +17,7 @@ abstract interface class DataPeer {
   Future<void> close();
 }
 
-/// One manually negotiated, reliable, ordered stream.
+/// Message-oriented interface shared by negotiated and in-band channels.
 abstract interface class DataChannel {
   /// A single-subscription stream that preserves message boundaries.
   Stream<DataChannelMessage> get messages;

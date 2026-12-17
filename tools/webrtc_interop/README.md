@@ -1,6 +1,6 @@
 # Pion reference harness
 
-The default mode runs two upstream [Pion v4.2.30](https://github.com/pion/webrtc/tree/v4.2.30) peers in one process over IPv4 UDP on 127.0.0.1. The [Dart interoperability test](../../packages/pam_punk_webrtc/test/live_pion_test.dart) runs Pion as the receiver and Dart as the sender. The offerer represents the phone and the answerer represents Studio. Both use a negotiated, reliable, ordered DataChannel named `transfer` on stream 0. The answerer is the DTLS server. The harness selects P-256, ECDHE-ECDSA with AES-128-GCM and extended master secret.
+The default mode runs two upstream [Pion v4.2.30](https://github.com/pion/webrtc/tree/v4.2.30) peers in one process over IPv4 UDP on 127.0.0.1. The [Dart interoperability test](../../packages/pam_punk_webrtc/test/live_pion_test.dart) runs Pion as the receiver and Dart as the sender. The offerer represents the phone and the answerer represents Studio. The default transfer uses a negotiated, reliable, ordered DataChannel named `transfer` on stream 0. The answerer is the DTLS server. The harness selects P-256, ECDHE-ECDSA with AES-128-GCM and extended master secret.
 
 The harness exchanges complete SDP descriptions and verifies the protocol and both addresses of the selected pair before file transfer. It also provides independent ICE, STUN and TURN helpers for testing the [Dart ICE agent](../../packages/pam_punk_webrtc/lib/ice.dart). All modes run on one machine without external signaling or public ICE services. These address restrictions apply to the harness. The Dart package can use remote peers and caller-supplied servers. The Go module is separate from the [production backend](../../backend/go.mod).
 
@@ -27,10 +27,11 @@ The CLI accepts one mode and an optional `-timeout` (default 30 seconds).
 | Default or `-size N` | Generate a repeating byte sequence starting at zero. Default 1 MiB. |
 | `-file path` | Read a local file as opaque bytes. The receiver hashes and discards the bytes. It never writes a copy. |
 | `-fixtures dir` | Transfer 19 synthetic bytes in messages of 16 and 3 bytes. Write or replace the three generated reference files in the specified directory. |
-| `-receiver [-interface IPv4] [-tcp]` | Run just the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. |
+| `-receiver [-interface IPv4] [-tcp] [-receiver-dcep dart\|remote]` | Run the Pion offerer. Add `-tcp` to offer only passive ICE-TCP. The default transport is UDP. Select the DCEP opener to test in-band negotiation. |
 | `-ice mode` | Echo application packets over [pion/ice v4.4.10](https://github.com/pion/ice/tree/8d07d4a52c623e7edc04f697d274bc113588ead3) on loopback. The optional mDNS case uses one private interface. |
 | `-dtls server` or `-dtls client` | Exchange one binary datagram with [pion/dtls v3.1.16](https://github.com/pion/dtls/tree/v3.1.16) on loopback, optionally followed by a resumed association. |
 | `-sctp server` or `-sctp client` | Exchange messages on multiple streams with [pion/sctp v1.12.3](https://github.com/pion/sctp/tree/v1.12.3) on loopback. |
+| `-datachannel mode` | Echo messages through [pion/datachannel v1.6.4](https://github.com/pion/datachannel/tree/2562c643973d3ebc4762e5b5467bca7071f39aaf) directly over Pion SCTP on loopback. |
 | `-stun [-interface IPv4]` | Start a Binding responder using [pion/stun v4.0.1](https://github.com/pion/stun/tree/45d610324d90b26e95024a7febcaa86fdc7f83d7) over UDP and, on loopback, TCP, TLS and DTLS. |
 | `-stun-chain` | Run the loopback STUN responder with a fragmented, two-certificate DTLS handshake. Also accepts `-stun -stun-chain`. |
 | `-turn` | Start [pion/turn v5.1.4](https://github.com/pion/turn/tree/bc5cb6ceb399661dbaab95867ce290cc309386b2) with UDP, TCP, TLS and DTLS listeners on 127.0.0.1. |
@@ -42,6 +43,8 @@ A successful transfer ends with one JSON object with `bytes`, `chunks` and `sha2
 In `-receiver` mode, [receiver.go](receiver.go) first writes a JSON offer line to stdout and reads a JSON answer line from stdin. Each contains `type` and `sdp`. The peers exchange `begin`, `ready`, binary chunks, `progress`, `end` and `received` exclusively on the DataChannel. After validating the receipt the Dart sender completes SCTP shutdown and writes `{"type":"done"}` to stdin. The receiver waits for that final confirmation under the process deadline even if the channel has closed. Diagnostics go to stderr.
 
 The receiver report includes an `ice` object with `role`, `protocol`, `localType`, `remoteType` and `loopback` from Pion’s perspective.
+
+Use `-receiver -receiver-dcep remote` to have Pion open stream 0 through DCEP. Use `-receiver -receiver-dcep dart` to have Dart open stream 1. In the latter case an unused, negotiated stream 0 adds the application section to the offer. The receiver checks that the transfer channel was opened in band with label `transfer`, protocol `pam-punk/1`, the expected stream ID and reliable ordered delivery.
 
 ## Standalone ICE
 
@@ -86,6 +89,33 @@ For each round, exchange newline-delimited JSON objects and complete the followi
 2. Write `{"port":49153,"sha256":"…"}` to stdin with the peer's bound UDP port. The peer's leaf digest is required when Pion is a certificate client. In server mode supplying this digest requests mutual authentication. Omit the digest for PSK.
 3. Complete DTLS, send one nonempty binary application datagram and check its echo. Read the stdout report containing `round`, `bytes`, numeric `suite`, `alpn`, `exporter`, `resumed` and `cid`. Compare `exporter` to 32 base64-encoded bytes derived with label `EXTRACTOR-dtls` and empty context. The `cid` field reports reception of a CID record. When negotiated, `srtp` is the numeric selected profile and `mki` is the remote MKI in base64 (`AQIDBA==` for a match). With `-peer-signature`, `peerSignature` is the numeric client scheme.
 4. Write `{"type":"done"}` to stdin. With `-resume`, complete round two and require `resumed` to be true and the exporter to change. The timeout covers both rounds.
+
+## Standalone DataChannel
+
+The [DataChannel helper](datachannel_echo.go) runs a passive Pion SCTP endpoint on 127.0.0.1. Only packets from the signaled UDP port enter SCTP. These tests omit SDP, ICE and DTLS and have no encryption or authentication. Use a trusted test machine. Add `-interleaving` to enable I-DATA.
+
+| Mode | How the first channel opens |
+| --- | --- |
+| `-datachannel accept` | Pion waits for the other peer’s DCEP OPEN and replies with ACK. |
+| `-datachannel dial` | Pion sends OPEN using the supplied settings and reads the ACK. |
+| `-datachannel negotiated` | Both peers open the same stream with matching settings and skip DCEP. |
+
+1. Read `{"type":"ready","port":49152}` and send a JSON line containing the local peer port. In `accept` mode, `{"port":49153}` is sufficient. To ask Pion to open a channel, send all required settings, for example `{"port":49153,"stream":17,"channelType":129,"priority":512,"reliabilityParameter":3,"label":"clip","protocol":"pam-punk/1"}`.
+2. Start an active SCTP association. Read the `connected` event with the negotiated `interleaving` flag. Each channel produces a `channel` event with the stream ID, type, priority, reliability parameter, label, protocol and `negotiated` flag. A dial event can precede the ACK.
+3. Exchange user messages over SCTP. The helper echoes text and binary messages, including empty messages. It allows up to 64 readers and 1 MiB per user message. Pion v1.6.4 reads incoming DCEP OPEN into an 8,192-byte buffer.
+
+The six numeric channel types are 0, 1 and 2 for ordered reliable, retransmission-limited and time-limited delivery, plus 128, 129 and 130 for their unordered variants. The reliability parameter counts retransmissions for types 1 and 129 and milliseconds for types 2 and 130.
+
+| JSON line on stdin | Result |
+| --- | --- |
+| `{"type":"dial","stream":11,"label":"next","negotiated":true}` | Open another channel. Use the same settings as the initial request. The reply is a `channel` event. The helper also accepts additional incoming channels. |
+| `{"type":"send","stream":17,"data":"aGk=","text":true}` | Send the base64-decoded bytes on the selected stream and acknowledge submission. Set `dropFirst` to true to discard the next outbound SCTP datagram carrying that stream. This option also works on the initial request. |
+| `{"type":"stats","stream":17}` | Report `messagesSent`, `bytesSent`, `messagesReceived`, `bytesReceived`, `bufferedAmount`, the low threshold, low events, `opens` and the association reset count. Pion runs its ACK callback asynchronously. |
+| `{"type":"reset","stream":17}` | Initiate an outgoing reset and acknowledge submission. The peer should reset the opposite direction. |
+| `{"type":"shutdown"}` | Shut down the association gracefully. Either peer may initiate shutdown. |
+| `{"type":"abort","reason":"stop"}` | Send a user-initiated SCTP ABORT. |
+
+Before issuing another `dial` for a reset stream, complete the two-sided reset and exchange a message on a surviving channel. This keeps the control pipe from overtaking the last RE-CONFIG response. The final `closed` event reports shutdown, abort, packet drops, resets and FORWARD-TSN counts. The [Go tests](datachannel_echo_test.go) and [Dart tests](../../packages/pam_punk_webrtc/test/live_pion_datachannel_test.dart) cover all opening modes.
 
 ## Standalone SCTP
 
@@ -150,7 +180,7 @@ $env:PION_INTEROP = (Resolve-Path build/webrtc-interop.exe).Path
 Set-Location ../../packages/pam_punk_webrtc
 dart pub get --enforce-lockfile
 dart test test/live_pion_test.dart test/live_pion_ice_test.dart test/live_ice_servers_test.dart
-dart test test/live_pion_sctp_test.dart
+dart test test/live_pion_sctp_test.dart test/live_pion_datachannel_test.dart
 dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --interface auto
 dart run tool/pion_interop.dart $env:PION_INTEROP --file ../../docs/images/studio-demo.mp4 --relay
 ```

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'data_channel/message.dart';
+import 'data_channel/channel.dart';
+import 'data_channel/dcep.dart';
+import 'data_channel/transport.dart';
 import 'dtls/identity.dart';
 import 'dtls/server.dart';
 import 'ice/agent.dart';
@@ -34,13 +36,34 @@ final class WebRtcPeer extends _BasePeer {
   SctpStats? get sctpStats => _sctp?.stats;
   SctpMetadata? get sctpMetadata => _sctp?.metadata;
 
+  /// The transport becomes available before the first DCEP channel opens.
+  Future<DataChannelTransport> get dataChannels => _transport.future;
+
+  /// This peer is a DTLS server. An omitted ID selects an available odd
+  /// number. Out-of-band channels require an explicit ID of either parity.
+  Future<RtcDataChannel> openDataChannel(
+    DataChannelConfig config, {
+    int? id,
+  }) async => (await dataChannels).open(config, id: id);
+
+  Future<RtcDataChannel> acceptDataChannel() async =>
+      (await dataChannels).accept();
+
+  /// A malformed peer channel is reset independently of other streams.
+  void Function(int id, Object error)? onChannelError;
+
+  @override
+  void _channelError(int id, Object error) => onChannelError?.call(id, error);
+
   /// Drain admitted messages and exchange SCTP shutdown controls before
   /// disposing DTLS and ICE. [close] remains available for local cancellation.
   Future<void> shutdown({Duration timeout = const Duration(seconds: 5)}) async {
     if (timeout <= Duration.zero) throw ArgumentError.value(timeout, 'timeout');
     try {
       final association = _sctp;
-      if (association != null && _ready.isCompleted && _closing == null) {
+      if (association != null &&
+          association.isEstablished &&
+          _closing == null) {
         await association.shutdown(timeout: timeout);
       }
     } finally {
@@ -71,28 +94,32 @@ abstract base class _BasePeer implements DataPeer {
   _BasePeer() {
     // The caller can still be signaling the answer when the socket fails.
     _ready.future.ignore();
+    _transport.future.ignore();
   }
 
-  final _ready = Completer<DataChannel>();
+  final _ready = Completer<RtcDataChannel>();
+  final _transport = Completer<DataChannelTransport>();
+  void _channelError(int id, Object error) {}
   PeerIce get _ice;
   Duration get _timeout => const Duration(seconds: 15);
   DtlsServer? _dtls;
   SctpAssociation? _sctp;
-  _Channel? _channel;
   Timer? _deadline;
   bool _used = false;
   Future<void>? _closing;
+  Object? _failure;
 
   @override
-  Future<DataChannel> get connected => _ready.future;
+  Future<RtcDataChannel> get connected => _ready.future;
 
   @override
-  Future<String> answer(
-    String offer, {
-    required int negotiatedChannelId,
-  }) async {
+  Future<String> answer(String offer, {int? negotiatedChannelId}) async {
     if (_used || _closing != null) throw StateError('Peer already used');
-    if (negotiatedChannelId != 0) {
+    if (this is LoopbackDataPeer) negotiatedChannelId ??= 0;
+    if (negotiatedChannelId != null &&
+        (negotiatedChannelId < 0 ||
+            negotiatedChannelId > 65534 ||
+            this is LoopbackDataPeer && negotiatedChannelId != 0)) {
       throw ArgumentError.value(negotiatedChannelId, 'negotiatedChannelId');
     }
     _used = true;
@@ -100,12 +127,12 @@ abstract base class _BasePeer implements DataPeer {
       final identity = DtlsIdentity();
       final sdp = await _ice.answer(offer, fingerprint: identity.fingerprint);
       if (_closing != null) throw StateError('Peer closed during negotiation');
-      final sctp = _sctp = SctpAssociation(
+      late final SctpAssociation sctp;
+      sctp = _sctp = SctpAssociation(
         config: SctpConfig(
           mtu: sctpMtu,
           maxMessageSize: SctpAssociation.maxMessageSize,
-          inboundStreams: negotiatedChannelId + 1,
-          outboundStreams: negotiatedChannelId + 1,
+          maxReassemblyQueueEntries: 1024,
           enableZeroChecksum: true,
           // The TCP and TURN writers have room for 128 framed datagrams.
           // Leave headroom for control traffic and retransmitted packets.
@@ -113,17 +140,42 @@ abstract base class _BasePeer implements DataPeer {
         ),
         transmit: (data) => _dtls!.send(data),
         onConnected: () {
-          _deadline?.cancel();
-          _ready.complete(_channel!);
+          final primary = negotiatedChannelId;
+          final channels = DataChannelTransport(
+            sctp,
+            isDtlsClient: false,
+            maxMessageSize: _ice.maxMessageSize,
+            receiveLimit: SctpAssociation.maxMessageSize,
+            openTimeout: _timeout,
+            onChannelError: _channelError,
+            onChannel: (channel) {
+              if (!_ready.isCompleted &&
+                  (primary == null || primary == channel.id)) {
+                _deadline?.cancel();
+                _ready.complete(channel);
+              }
+            },
+          );
+          if (primary != null) {
+            unawaited(
+              channels
+                  .open(
+                    const DataChannelConfig(
+                      negotiated: true,
+                      label: 'transfer',
+                    ),
+                    id: primary,
+                  )
+                  .then<void>((_) {}, onError: _fail),
+            );
+          }
+          _transport.complete(channels);
         },
-        onMessage: (payload) => _channel!.receive(payload),
         onClosed: () => scheduleMicrotask(() {
           if (_closing == null) unawaited(close());
         }),
         onError: _fail,
-        streamId: negotiatedChannelId,
       );
-      _channel = _Channel(sctp, _ice.maxMessageSize);
       _dtls = DtlsServer(
         identity: identity,
         fingerprint: _ice.remoteFingerprint,
@@ -133,7 +185,9 @@ abstract base class _BasePeer implements DataPeer {
         onError: _fail,
       );
       _deadline = Timer(_timeout, () {
-        _fail(TimeoutException('ICE, DTLS or SCTP negotiation timed out'));
+        _fail(
+          TimeoutException('WebRTC transport or channel negotiation timed out'),
+        );
       });
       return sdp;
     } catch (error) {
@@ -150,11 +204,9 @@ abstract base class _BasePeer implements DataPeer {
 
   void _fail(Object error) {
     if (_closing != null) return;
-    if (!_ready.isCompleted) {
-      _ready.completeError(error);
-    } else {
-      _channel?._inbox.addError(error);
-    }
+    _failure = error;
+    if (!_ready.isCompleted) _ready.completeError(error);
+    if (!_transport.isCompleted) _transport.completeError(error);
     unawaited(close());
   }
 
@@ -164,53 +216,12 @@ abstract base class _BasePeer implements DataPeer {
   Future<void> _shutdown() async {
     _deadline?.cancel();
     if (!_ready.isCompleted) _ready.completeError(StateError('Peer closed'));
-    _sctp?.close();
+    if (!_transport.isCompleted) {
+      _transport.completeError(StateError('Peer closed'));
+    }
+    _sctp?.transportClosed(_failure);
     _dtls?.close();
     _dtls = null;
-    unawaited(_channel?._inbox.close());
     await _ice.close();
-  }
-}
-
-final class _Channel implements DataChannel {
-  _Channel(this._association, this.maxMessageSize);
-
-  final SctpAssociation _association;
-  final _inbox = StreamController<DataChannelMessage>();
-  int _buffered = 0;
-
-  @override
-  final int maxMessageSize;
-
-  @override
-  late final Stream<DataChannelMessage> messages = _inbox.stream.map((message) {
-    _buffered--;
-    return message;
-  });
-
-  void receive(SctpPayload payload) {
-    if (++_buffered > 64) throw StateError('DataChannel consumer too slow');
-    _inbox.add(DataChannelMessage.fromSctp(payload));
-  }
-
-  @override
-  Future<void> sendBytes(Uint8List bytes) {
-    if (bytes.length > maxMessageSize) {
-      return Future.error(
-        ArgumentError('Binary message exceeds $maxMessageSize bytes'),
-      );
-    }
-    return _association.send(BinaryMessage(bytes).toSctp());
-  }
-
-  @override
-  Future<void> sendText(String text) {
-    final payload = TextMessage(text).toSctp();
-    if (payload.bytes.length > maxMessageSize) {
-      return Future.error(
-        ArgumentError('Text message exceeds $maxMessageSize bytes'),
-      );
-    }
-    return _association.send(payload);
   }
 }

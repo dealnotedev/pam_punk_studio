@@ -1,14 +1,21 @@
 "use strict";
 
-// A single negotiated channel carries the entire transfer, including receipts.
 // The controller owns the page lifetime and collects the final test report.
 async function runReceiver(signal) {
-  const config = await signal({type: "configuration"});
+  const {mode = "negotiated", ...config} = await signal({type: "configuration"});
   const pc = new RTCPeerConnection(config);
-  const channel = pc.createDataChannel("transfer", {
-    negotiated: true, id: 0, ordered: true,
-  });
-  channel.binaryType = "arraybuffer";
+  const negotiated = mode === "negotiated";
+  const dartOpensTransfer = mode === "dcepDart";
+  // Creating a local channel before createOffer adds the application section.
+  // In DCEP mode each endpoint opens one channel, with Chrome using even IDs.
+  const local = negotiated
+      ? pc.createDataChannel("transfer", {negotiated: true, id: 0})
+      : dartOpensTransfer
+          ? pc.createDataChannel("probe", {
+              protocol: "pam-punk/1", ordered: false, maxRetransmits: 3,
+            })
+          : pc.createDataChannel("transfer", {protocol: "pam-punk/1"});
+  let channel;
   const state = value => signal({type: "state", state: value}).catch(() => {});
   const chunkSize = 16 * 1024;
   const windowSize = 1024 * 1024;
@@ -81,12 +88,73 @@ async function runReceiver(signal) {
       state("peer-" + pc.connectionState);
       if (pc.connectionState === "failed") reject(new Error("Peer connection failed"));
     };
-    channel.onopen = () => state("channel-open");
-    channel.onclose = () => reject(new Error("DataChannel closed early"));
-    channel.onerror = event => reject(event.error || new Error("DataChannel failed"));
-    channel.onmessage = event => receive(event.data).then(report => {
-      if (report) resolve(report);
-    }, reject);
+    const channels = {};
+    let probeClosed = negotiated;
+    let echoed = 0;
+    let receipt;
+    function finish() {
+      if (receipt && probeClosed) resolve({...receipt, channels});
+    }
+
+    function attach(dc, fromDart) {
+      const probe = fromDart !== dartOpensTransfer;
+      const label = probe ? "probe" : "transfer";
+      if (dc.label !== label || (fromDart && negotiated) || channels[label]) {
+        reject(new Error("Unexpected DataChannel " + dc.label));
+        return;
+      }
+      if (!probe) channel = dc;
+      dc.binaryType = "arraybuffer";
+      function opened() {
+        if (dc.id !== (fromDart ? 1 : 0) ||
+            dc.negotiated !== negotiated || dc.ordered !== !probe ||
+            dc.protocol !== (negotiated ? "" : "pam-punk/1") ||
+            dc.maxRetransmits !== (probe && !fromDart ? 3 : null) ||
+            dc.maxPacketLifeTime !== (probe && fromDart ? 3000 : null)) {
+          reject(new Error("Unexpected channel parameters for " + label));
+          return;
+        }
+        channels[label] = {
+          label, id: dc.id, negotiated: dc.negotiated, ordered: dc.ordered,
+          protocol: dc.protocol, maxRetransmits: dc.maxRetransmits,
+          maxPacketLifeTime: dc.maxPacketLifeTime,
+        };
+        state(label + "-open");
+      }
+      dc.onerror = event => reject(event.error || new Error(label + " failed"));
+      dc.onclose = () => {
+        if (!probe || echoed !== 4) {
+          reject(new Error(label + " closed early"));
+          return;
+        }
+        probeClosed = true;
+        Object.assign(channels.probe, {echoed, closed: true});
+        finish();
+      };
+      dc.onmessage = event => {
+        if (probe) {
+          try {
+            dc.send(event.data);
+            echoed++;
+          } catch (error) {
+            reject(error);
+          }
+        } else {
+          receive(event.data).then(report => {
+            if (report) {
+              receipt = report;
+              finish();
+            }
+          }, reject);
+        }
+      };
+      // A channel delivered by the datachannel event can already be open.
+      if (dc.readyState === "open") opened();
+      else dc.onopen = opened;
+    }
+
+    attach(local, false);
+    pc.ondatachannel = event => attach(event.channel, true);
     pc.setRemoteDescription(answer).catch(reject);
   });
 }

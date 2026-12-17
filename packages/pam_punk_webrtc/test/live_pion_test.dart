@@ -6,7 +6,7 @@ import 'package:pam_punk_webrtc/ice.dart';
 import 'package:test/test.dart';
 
 import '../tool/harness_ice.dart' show withPionTurn;
-import '../tool/pion_interop.dart' show runInterop;
+import '../tool/pion_interop.dart' show runInterop, PionChannelMode;
 
 void main() {
   final pion = Platform.environment['PION_INTEROP'];
@@ -17,6 +17,28 @@ void main() {
       skip: 'Set PION_INTEROP to the receiver executable',
     );
     return;
+  }
+
+  for (final mode in [PionChannelMode.dcepDart, PionChannelMode.dcepRemote]) {
+    test(
+      'Studio MP4 with a dynamic Pion channel opened by ${mode.name}',
+      () async {
+        final file = File('../../docs/images/studio-demo.mp4');
+        final report = await runInterop(
+          pion: pion,
+          size: await file.length(),
+          file: file,
+          mode: mode,
+        );
+        expect(report.bytes, await file.length());
+        expect(report.chunks, 38);
+        expect(
+          report.sha256,
+          (await sha256.bind(file.openRead()).single).toString(),
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 75)),
+    );
   }
 
   test('Direct ICE TCP delivers the Studio MP4 to Pion', () async {

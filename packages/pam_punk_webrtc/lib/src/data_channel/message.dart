@@ -8,13 +8,25 @@ import 'dart:typed_data';
 /// A complete SCTP user message after reassembly, before DataChannel decoding.
 typedef SctpPayload = ({int ppid, Uint8List bytes});
 
-/// A single reliable DataChannel message. See RFC 8831 section 6.6.
-sealed class DataChannelMessage {
-  static const _text = 51;
-  static const _binary = 53;
-  static const _emptyText = 56;
-  static const _emptyBinary = 57;
+/// SCTP payload protocol identifiers used by WebRTC DataChannels.
+abstract final class DataChannelPpid {
+  static const dcep = 50,
+      text = 51,
+      binary = 53,
+      emptyText = 56,
+      emptyBinary = 57;
 
+  static bool isText(int id) => id == text || id == emptyText;
+  static bool isEmpty(int id) => id == emptyText || id == emptyBinary;
+  static bool isApplication(int id) =>
+      id == text || id == binary || isEmpty(id);
+
+  static int forMessage({required bool isString, required bool empty}) =>
+      isString ? (empty ? emptyText : text) : (empty ? emptyBinary : binary);
+}
+
+/// A single DataChannel message. See RFC 8831 section 6.6.
+sealed class DataChannelMessage {
   const DataChannelMessage._();
 
   /// Accepts a complete message on an already negotiated stream.
@@ -24,25 +36,12 @@ sealed class DataChannelMessage {
   factory DataChannelMessage.fromSctp(SctpPayload payload) {
     final bytes = payload.bytes;
     return switch (payload.ppid) {
-      _text => TextMessage(_decodeText(bytes)),
-      _binary => BinaryMessage(bytes),
-      _emptyText => const TextMessage(''),
-      _emptyBinary => BinaryMessage(Uint8List(0)),
+      DataChannelPpid.text => TextMessage(decodeChannelText(bytes)),
+      DataChannelPpid.binary => BinaryMessage(bytes),
+      DataChannelPpid.emptyText => const TextMessage(''),
+      DataChannelPpid.emptyBinary => BinaryMessage(Uint8List(0)),
       _ => throw FormatException('Unsupported DataChannel PPID', payload.ppid),
     };
-  }
-
-  static String _decodeText(Uint8List bytes) {
-    // Dart's decoder strips a leading UTF-8 BOM. Pion preserves the first
-    // U+FEFF as application data, even when it is the whole message.
-    final text = utf8.decode(bytes);
-    if (bytes.length >= 3 &&
-        bytes[0] == 0xef &&
-        bytes[1] == 0xbb &&
-        bytes[2] == 0xbf) {
-      return '\uFEFF$text';
-    }
-    return text;
   }
 
   /// Encodes one SCTP user message. SCTP requires a nonempty payload even
@@ -50,12 +49,12 @@ sealed class DataChannelMessage {
   SctpPayload toSctp() => switch (this) {
     TextMessage(:final text) =>
       text.isEmpty
-          ? (ppid: _emptyText, bytes: Uint8List(1))
-          : (ppid: _text, bytes: utf8.encode(text)),
+          ? (ppid: DataChannelPpid.emptyText, bytes: Uint8List(1))
+          : (ppid: DataChannelPpid.text, bytes: utf8.encode(text)),
     BinaryMessage(:final bytes) =>
       bytes.isEmpty
-          ? (ppid: _emptyBinary, bytes: Uint8List(1))
-          : (ppid: _binary, bytes: bytes),
+          ? (ppid: DataChannelPpid.emptyBinary, bytes: Uint8List(1))
+          : (ppid: DataChannelPpid.binary, bytes: bytes),
   };
 }
 
@@ -73,4 +72,17 @@ final class BinaryMessage extends DataChannelMessage {
       super._();
 
   final Uint8List bytes;
+}
+
+String decodeChannelText(Uint8List bytes) {
+  // Dart's decoder strips a leading UTF-8 BOM. Pion preserves the first
+  // U+FEFF as application data, even when it is the whole message.
+  final text = utf8.decode(bytes);
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xef &&
+      bytes[1] == 0xbb &&
+      bytes[2] == 0xbf) {
+    return '\uFEFF$text';
+  }
+  return text;
 }

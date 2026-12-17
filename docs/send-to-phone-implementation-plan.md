@@ -16,6 +16,8 @@ The [standalone DTLS 1.2 port](../packages/pam_punk_webrtc/DTLS_PARITY.md) now d
 
 The [standalone SCTP port](../packages/pam_punk_webrtc/SCTP_PARITY.md) drives the negotiated WebRTC channel. Direct tests with Pion v1.12.3 exercise both opening roles, multiple streams, partial reliability, reset, restart, slow readers and injected packet loss. The WebRTC harness records the negotiated DATA format and finishes SCTP shutdown after checking the application receipt.
 
+The [DataChannel port](../packages/pam_punk_webrtc/DATACHANNEL_PARITY.md) supports the original negotiated transfer channel and in-band opening by either endpoint. The Chrome tests open a second channel on the same association, exchange empty and nonempty text and binary messages, close that channel and finish the MP4 on the surviving stream.
+
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
 ## 1. First usable flow
@@ -90,7 +92,7 @@ Start from [pion/webrtc v4.2.30](https://github.com/pion/webrtc/releases/tag/v4.
 | [sdp v3.0.20](https://github.com/pion/sdp/tree/v3.0.20) | `sdp/` | Bounded parser, validation and data-only answer generation |
 | [dtls v3.1.16](https://github.com/pion/dtls/tree/v3.1.16) | `dtls/` | Records, handshake flights, certificates, protected application data, alerts and close |
 | [sctp v1.12.3](https://github.com/pion/sctp/tree/v1.12.3) | `sctp/` | Association, chunks, windows, retransmission, reassembly, stream reset and shutdown |
-| [datachannel v1.6.4](https://github.com/pion/datachannel/tree/v1.6.4) and [webrtc](https://github.com/pion/webrtc/tree/v4.2.30) | `data_channel/`, `peer/` | Message types, negotiated channel, bounded writes, state transitions and teardown |
+| [datachannel v1.6.4](https://github.com/pion/datachannel/tree/v1.6.4) and [webrtc](https://github.com/pion/webrtc/tree/v4.2.30) | `data_channel/`, `web_rtc_peer.dart` | DCEP and negotiated channels, reliability policies, messages, bounded writes, state transitions and teardown |
 
 Translate the selected Pion implementations and their tests. Keep protocol fields, invariants and state transitions traceable to upstream. Replace goroutines, blocking reads and locks with one serialized event loop per peer. Port wire behavior using `Uint8List`, `ByteData` and [RawDatagramSocket](https://api.dart.dev/dart-io/RawDatagramSocket-class.html). Inject datagram delivery and a monotonic clock internally so tests can advance timers and drop, delay, duplicate or reorder packets deterministically.
 
@@ -136,7 +138,7 @@ Implement [record and flight handling](https://www.rfc-editor.org/rfc/rfc6347.ht
 
 **G · DataChannel.** Both sides create [the same manually negotiated channel](https://www.w3.org/TR/webrtc/#rtcdatachannel) with label `transfer`, ID 0, ordered delivery and full reliability. Verify the [WebRTC payload identifiers](https://www.rfc-editor.org/rfc/rfc8831.html#section-6.6) for text, binary and empty messages. Test with Pion and real browsers, including receipt of the first message immediately after open.
 
-This is a data-only interoperability profile. Defer dynamic DCEP opening, multiple channels, partial reliability, unordered delivery, interleaving and WebRTC renegotiation. TURN over DTLS currently requires a trusted certificate pin or a custom authenticated dialer. Negotiate only implemented extensions. Track gaps against [RFC 8835](https://www.rfc-editor.org/rfc/rfc8835.html#section-3.4) before claiming general WebRTC support. No RTP, RTCP, encoders, decoders or media tracks belong in the package.
+This is a data-only interoperability profile. The package also supports dynamic DCEP opening, multiple channels, partial reliability, unordered delivery and interleaving. Keep the file channel reliable and ordered. Defer WebRTC renegotiation. TURN over DTLS currently requires a trusted certificate pin or a custom authenticated dialer. Negotiate only implemented extensions. Track gaps against [RFC 8835](https://www.rfc-editor.org/rfc/rfc8835.html#section-3.4) before claiming general WebRTC support. No RTP, RTCP, encoders, decoders or media tracks belong in the package.
 
 ## 4. Signaling and the HTTPS page
 

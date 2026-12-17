@@ -3,7 +3,7 @@
 /// The message codec is usable independently of the peer transport.
 library;
 
-export 'src/data_channel/message.dart';
+export 'datachannel.dart';
 export 'ice.dart';
 export 'sctp.dart'
     show SctpMetadata, SctpPartialReliability, SctpSenderStats, SctpStats;

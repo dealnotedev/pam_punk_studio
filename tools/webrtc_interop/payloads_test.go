@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"os"
@@ -13,6 +14,35 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/sctp"
 )
+
+// Compare the shared DCEP corpus to the pinned wire parser. Its fuzz entry
+// point accepts opaque label bytes and defers channel type validation.
+func TestDCEPWireVectors(t *testing.T) {
+	source, err := os.ReadFile("../../packages/pam_punk_webrtc/test/fixtures/pion/dcep.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct {
+		Name string `json:"name"`
+		Hex  string `json:"hex"`
+		Wire bool   `json:"wire"`
+	}
+	if err := json.Unmarshal(source, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	if len(vectors) == 0 {
+		t.Fatal("missing DCEP vectors")
+	}
+	for _, vector := range vectors {
+		data, err := hex.DecodeString(vector.Hex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := datachannel.TryMarshalUnmarshal(data) == 1; got != vector.Wire {
+			t.Errorf("%s: Pion wire acceptance %t, expected %t", vector.Name, got, vector.Wire)
+		}
+	}
+}
 
 // Observe Pion at the SCTP stream boundary, below webrtc.DataChannel.
 // Both the upstream implementation and Dart must match these same vectors.

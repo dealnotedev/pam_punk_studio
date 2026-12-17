@@ -18,6 +18,8 @@ func main() {
 	path := flag.String("file", "", "stream a local file instead of a synthetic payload")
 	output := flag.String("fixtures", "", "write sanitized SDP and a fixed synthetic transfer to a directory")
 	receiver := flag.Bool("receiver", false, "receive from an external sender using JSON lines for signaling")
+	receiverDCEP := flag.String("receiver-dcep", "", "DCEP channel opener for -receiver (dart or remote)")
+	dcMode := flag.String("datachannel", "", "standalone Pion DataChannel echo on loopback (accept, dial or negotiated)")
 	var dtlsMode dtlsEchoOptions
 	dtlsMode.register(flag.CommandLine)
 	var sctpMode sctpEchoOptions
@@ -40,13 +42,18 @@ func main() {
 		os.Exit(2)
 	}
 	flag.Visit(func(f *flag.Flag) {
-		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice" || f.Name == "dtls" || f.Name == "sctp") && f.Value.String() == "" {
+		if (f.Name == "file" || f.Name == "fixtures" || f.Name == "ice" || f.Name == "dtls" || f.Name == "sctp" || f.Name == "datachannel") && f.Value.String() == "" {
 			fmt.Fprintf(os.Stderr, "-%s requires a nonempty value.\n", f.Name)
 			os.Exit(2)
 		}
 		switch f.Name {
 		case "timeout", "stun", "stun-chain":
-		case "interleaving", "zero-checksum", "unordered", "sctp-mtu", "snap":
+		case "interleaving":
+			if sctpMode.role == "" && *dcMode == "" {
+				fmt.Fprintln(os.Stderr, "-interleaving requires -sctp or -datachannel.")
+				os.Exit(2)
+			}
+		case "zero-checksum", "unordered", "sctp-mtu", "snap":
 			if sctpMode.role == "" {
 				fmt.Fprintf(os.Stderr, "-%s requires -sctp.\n", f.Name)
 				os.Exit(2)
@@ -59,6 +66,11 @@ func main() {
 		case "tcp":
 			if !*receiver {
 				fmt.Fprintln(os.Stderr, "-tcp requires -receiver.")
+				os.Exit(2)
+			}
+		case "receiver-dcep":
+			if !*receiver || (*receiverDCEP != "dart" && *receiverDCEP != "remote") {
+				fmt.Fprintln(os.Stderr, "-receiver-dcep requires -receiver and an opener of dart or remote.")
 				os.Exit(2)
 			}
 		case "interface":
@@ -75,7 +87,7 @@ func main() {
 		}
 	})
 	if modes > 1 || flag.NArg() != 0 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -dtls, -sctp, -stun, -stun-chain or -turn and a positive timeout.")
+		fmt.Fprintln(os.Stderr, "Use one of -size, -file, -fixtures, -receiver, -ice, -dtls, -sctp, -datachannel, -stun, -stun-chain or -turn and a positive timeout.")
 		os.Exit(2)
 	}
 	ip, err := localIPv4(*address)
@@ -86,6 +98,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	var report result
 	switch {
+	case *dcMode != "":
+		err = runDataChannel(ctx, os.Stdin, os.Stdout, *dcMode, sctpMode.interleaving)
 	case sctpMode.role != "":
 		err = runSCTP(ctx, os.Stdin, os.Stdout, sctpMode)
 	case dtlsMode.role != "":
@@ -97,12 +111,12 @@ func main() {
 	case *turnServer:
 		err = runTURN(ctx, os.Stdin, os.Stdout)
 	case *receiver:
-		report, err = runReceiver(ctx, os.Stdin, os.Stdout, ip, *tcp)
+		report, err = runReceiverMode(ctx, os.Stdin, os.Stdout, ip, *tcp, *receiverDCEP)
 	default:
 		report, err = run(ctx, *size, *path, *output)
 	}
 	cancel()
-	if err == nil && !stunMode && !*turnServer && *iceMode == "" && dtlsMode.role == "" && sctpMode.role == "" {
+	if err == nil && !stunMode && !*turnServer && *iceMode == "" && dtlsMode.role == "" && sctpMode.role == "" && *dcMode == "" {
 		err = json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if err != nil {
