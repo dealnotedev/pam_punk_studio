@@ -36,6 +36,7 @@ void main() {
       'bytes': 19,
       'mime': 'video/mp4',
       'chunkSize': 16,
+      'fileName': 'Café #3 100% - 1250-6800 (2).mp4',
     });
     control(1, 'receiver', {'type': 'ready'});
     final head = read(2, 'sender') as BinaryMessage;

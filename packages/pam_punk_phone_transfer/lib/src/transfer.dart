@@ -110,6 +110,7 @@ final class Clip {
             'bytes': size,
             'mime': 'video/mp4',
             'chunkSize': chunkSize,
+            'fileName': _file.uri.pathSegments.last,
           }),
         ),
         expect: const {'type': 'ready'},

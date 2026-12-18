@@ -270,7 +270,7 @@ Keep this protocol in Studio and the web page. Version it separately from signal
 
 | Direction | Message | Receiver rule |
 | --- | --- | --- |
-| PC → phone | Text `begin` with version, byte length, MIME `video/mp4` and chunk size | Require one file, a positive bounded integer length and supported version. Use a generated name such as `Pam-Punk-Clip.mp4`. No local paths or source names. |
+| PC → phone | Text `begin` with version, byte length, MIME `video/mp4`, chunk size and `fileName` | Require one file, a positive bounded integer length and supported version. Studio sends the finished export basename only over the encrypted data channel. Use the same safe MP4 name for Download and Share. Fall back to `Pam-Punk-Clip.mp4` for missing or unsafe names. |
 | Phone → PC | Text `ready` | Start reading only after the phone accepts the announced size. |
 | PC → phone | Binary messages | Append in order. Limit each to the smaller of 16 KiB and the negotiated outbound limit. Reject overflow, unexpected types and invalid chunk lengths. |
 | Phone → PC | Text `progress` with cumulative bytes | Throttle UI updates to at most ten per second. Validate monotonic counts. Separate bytes received from bytes queued. |

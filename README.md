@@ -51,7 +51,7 @@ Choose **Export → Send to Phone**. Review the resolution and frame rate, then 
 
 1. Connect both devices to the internet. The phone can use Wi-Fi or mobile data. Studio tries a direct connection first. If necessary, a relay forwards the encrypted clip without storing it. Mobile data charges may apply.
 2. Scan within two minutes and tap **Receive clip**. Keep the code off shared screens. Anyone who claims the invitation first can receive your clip.
-3. Keep the page open until Studio shows **Received on phone**. The browser has verified the file. On iPhone, choose **Share → Save Video** to save it in Photos. On Android, choose **Download** and look in Downloads or your gallery.
+3. Keep the page open until Studio shows **Received on phone**. The browser has verified the file. On iPhone, choose **Share → Save Video** to save it in Photos. On Android, choose **Download** and look in Downloads or your gallery. Studio suggests the same filename as the MP4 on your PC. Your phone may rename it when saving.
 
 If the direct transfer stops, choose **Try again** and scan the new code to use the relay. If Studio cannot confirm receipt, check the phone before sending again.
 

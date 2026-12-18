@@ -24,6 +24,7 @@ type control struct {
 	Bytes     int    `json:"bytes,omitempty"`
 	MIME      string `json:"mime,omitempty"`
 	ChunkSize int    `json:"chunkSize,omitempty"`
+	FileName  string `json:"fileName,omitempty"`
 	SHA256    string `json:"sha256,omitempty"`
 }
 
@@ -69,7 +70,11 @@ func exchange(ctx context.Context, from, to *peer, want control, trace *fixtures
 // Drive both ends of the loopback session. The sender waits for a progress
 // report after each window, bounding outstanding data even with a slow reader.
 func transfer(ctx context.Context, sender, receiver *peer, src io.Reader, size, chunk int, trace *fixtures) (result, error) {
-	begin := control{Type: "begin", Version: 1, Bytes: size, MIME: "video/mp4", ChunkSize: chunk}
+	// Keep the loopback trace deterministic and independent of local paths.
+	begin := control{
+		Type: "begin", Version: 1, Bytes: size, MIME: "video/mp4", ChunkSize: chunk,
+		FileName: "Café #3 100% - 1250-6800 (2).mp4",
+	}
 	if err := exchange(ctx, sender, receiver, begin, trace); err != nil {
 		return result{}, err
 	}

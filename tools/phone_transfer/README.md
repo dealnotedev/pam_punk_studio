@@ -41,7 +41,7 @@ The script runs two WebRTC peers in separate headless Chrome contexts. Node owns
 
 The test checks missing tickets, removal of the URL fragment, a second scan during negotiation, the [Pion wire fixture](../../packages/pam_punk_webrtc/test/fixtures/pion/transfer.json), a Studio MP4 and a synthetic 1 MiB + 37 byte file. It verifies progress, final receipts and downloaded SHA-256 after closing the sender. It also checks cancellation, a wrong digest and a declared size one byte over 48 MiB. A browser can download a verified file even if its video decoder cannot preview it.
 
-The local Studio demo test also simulates a dismissed Web Share sheet followed by a second tap after the download. Both taps must pass a single verified MP4 with no URL, without opening another signaling connection. The deployed test leaves the browser's share API untouched. Both peers run on one computer. Forced relay routing, real phones and native share sheets require separate validation.
+The local Studio demo test also simulates a dismissed Web Share sheet followed by a second tap after the download. Both taps must pass a single verified MP4 with the same export name as Download and no URL, without opening another signaling connection. The test covers Unicode, spaces, a duplicate suffix and unsafe filenames. The deployed test leaves the browser's share API untouched. Both peers run on one computer. Forced relay routing, real phones and native share sheets require separate validation.
 
 ## Stage C with Pion
 
@@ -59,7 +59,7 @@ Open the temporary loopback URL on the PC and click **Show QR code** when ready.
 On iPhone, check the two actions separately while keeping the receiver open.
 
 - **Share** opens the system share sheet when file sharing is supported. Swipe up, choose **Save Video** if available and confirm the clip appears in Photos.
-- **Download** uses the browser’s file picker or download folder. If offered Files or Drive, choose Files for the local test. Find `Pam-Punk-Clip.mp4` and play it. Record this result separately from saving to Photos.
+- **Download** uses the browser’s file picker or download folder. If offered Files or Drive, choose Files for the local test. Check that the suggested name matches the MP4 on the PC. Play the file and record this result separately from saving to Photos.
 
 To automate the receiver in Chrome, run the following commands from the repository root after installing the browser test dependencies. The first command uses the local server built above and also checks that clicking **Show QR code** displays a QR image and starts the countdown. The next two commands exercise production. For each file transfer the invitation stays in a private pipe. The test verifies its origin, waits for the Pion receipt and independently checks the downloaded file's SHA-256 after the sender exits.
 

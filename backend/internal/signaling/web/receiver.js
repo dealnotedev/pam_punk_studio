@@ -339,6 +339,12 @@
       return fail("protocol");
     }
     if (message.bytes > 48 * MiB) return fail("size");
+    // The peer controls this value. Never use a path or a disguised extension.
+    const name = message.fileName;
+    if (typeof name === "string" && name.length <= 255 && !name.startsWith(".") &&
+        /^[^<>:"/\\|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+\.mp4$/i.test(name)) {
+      download.download = name;
+    }
     try {
       buffer = new Uint8Array(message.bytes);
     } catch {

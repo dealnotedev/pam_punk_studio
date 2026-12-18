@@ -7,11 +7,13 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 
 const windowSize = 1024 * 1024;
+const exportName = 'Café #3 100% - 1250-6800 (2).mp4';
+const safeName = 'Pam-Punk-Clip.mp4';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const mobile = { isMobile: true, hasTouch: true, viewport: { width: 375, height: 740 } };
 const socketURL = origin => origin.replace(/^http/, 'ws') + '/v1/transfers/connect';
@@ -187,14 +189,14 @@ async function reply(sender) {
   return message;
 }
 
-async function checkDownload(phone, expectedDigest) {
+async function checkDownload(phone, expectedDigest, expectedName) {
   stage = 'download verification';
   const help = phone.locator('#help');
   if (await help.evaluate(details => details.open)) await help.locator('summary').tap();
   const [download] = await Promise.all([phone.waitForEvent('download'), phone.tap('#download')]);
-  assert.equal(download.suggestedFilename(), 'Pam-Punk-Clip.mp4');
+  assert.equal(download.suggestedFilename(), expectedName);
   assert(await help.evaluate(details => details.open));
-  assert.match(await phone.locator('#detail').innerText(), /Pam-Punk-Clip\.mp4/);
+  assert((await phone.locator('#detail').textContent()).includes(expectedName));
   assert.match(await help.innerText(), /Save Video/);
   const hasher = createHash('sha256');
   for await (const block of await download.createReadStream()) hasher.update(block);
@@ -247,7 +249,7 @@ async function receiveClip(phone, origin, url, waitForReceipt, receiverStats = f
   assert.equal(/diagnostic/i.test(await phone.locator('#detail').innerText()), receiverStats);
   stage = 'connection and receipt';
   await phone.tap('#receive');
-  const expectedDigest = await waitForReceipt();
+  const { sha256, fileName } = await waitForReceipt();
   assert.deepEqual(connections.map(ws => ws.url()), [socketURL(origin)]);
   if (receiverStats && !signalingClosed) await connections[0].waitForEvent('close', { timeout: 5000 });
   assert(signalingClosed);
@@ -258,7 +260,7 @@ async function receiveClip(phone, origin, url, waitForReceipt, receiverStats = f
     return video.hidden || video.readyState >= 1;
   });
   const preview = await phone.locator('#preview').isVisible();
-  await checkDownload(phone, expectedDigest);
+  await checkDownload(phone, sha256, fileName);
   return preview;
 }
 
@@ -273,9 +275,10 @@ async function testStudio(browser, origin) {
     stage = 'Studio invitation';
     const invitation = await lines.next();
     await receiveClip(phone, origin, invitation.value, async () => {
-      const hash = (await lines.next()).value;
-      assert.match(hash, /^[0-9a-f]{64}$/);
-      return hash;
+      const receipt = JSON.parse((await lines.next()).value);
+      assert.match(receipt.sha256, /^[0-9a-f]{64}$/);
+      assert.equal(typeof receipt.fileName, 'string');
+      return receipt;
     });
   } finally {
     input.close();
@@ -458,7 +461,7 @@ async function testSender(browser, origin, kind, executable, { clip = studioDemo
       assert.equal(receipt.chunks, Math.ceil(bytes.length / (16 * 1024)));
       assert.equal(receipt.sha256, digest(bytes));
       assert.equal((await exited)[0], 0);
-      return receipt.sha256;
+      return { sha256: receipt.sha256, fileName: basename(clip) };
     }, receiverStats);
     stage = 'receiver getStats samples';
     assert(!invalidStats && samples <= 48);
@@ -498,11 +501,11 @@ async function testSender(browser, origin, kind, executable, { clip = studioDemo
   }
 }
 
-async function transfer(sender, phone, bytes, fault, lan) {
+async function transfer(sender, phone, bytes, fault, lan, fileName) {
   const chunkSize = 16 * 1024;
   const size = fault === 'size' ? 48 * windowSize + 1 : bytes.length;
   const control = message => send(sender, { text: JSON.stringify(message) });
-  await control({ type: 'begin', version: 1, mime: 'video/mp4', bytes: size, chunkSize });
+  await control({ type: 'begin', version: 1, mime: 'video/mp4', bytes: size, chunkSize, fileName });
   if (fault === 'size') return;
   assert.deepEqual(await reply(sender), { type: 'ready' });
   if (lan) {
@@ -551,7 +554,7 @@ function stubShareSheet() {
   });
 }
 
-async function checkShareRetry(phone, bytes) {
+async function checkShareRetry(phone, bytes, expectedName) {
   stage = 'share dismissal and retry after download';
   const sockets = [];
   phone.on('websocket', ws => sockets.push(ws.url()));
@@ -561,7 +564,7 @@ async function checkShareRetry(phone, bytes) {
   await share.tap();
   await phone.waitForFunction(() => window.shareAttempts.length === 2 && !document.querySelector('#share').disabled);
   const expected = {
-    active: true, keys: ['files'], count: 1, name: 'Pam-Punk-Clip.mp4', mime: 'video/mp4', sha256: digest(bytes),
+    active: true, keys: ['files'], count: 1, name: expectedName, mime: 'video/mp4', sha256: digest(bytes),
   };
   assert.deepEqual(await phone.evaluate(() => window.shareAttempts), [expected, expected]);
   assert.equal(await phone.locator('#notice').textContent(), '');
@@ -598,7 +601,9 @@ function simulateLan({ host = '192.168.4.7', external = '203.0.113.8', realPair,
   }
 }
 
-async function runCase(browser, origin, { name, bytes, trace, fault, shareRetry, lan }) {
+async function runCase(browser, origin, {
+  name, bytes, trace, fault, shareRetry, lan, fileName = exportName, expectedName = fileName,
+}) {
   const sender = await browser.newPage();
   const phoneContext = await browser.newContext(lan
     ? { ...mobile, userAgent: lan.userAgent ?? 'Android Chrome/158' } : mobile);
@@ -617,7 +622,7 @@ async function runCase(browser, origin, { name, bytes, trace, fault, shareRetry,
       else assert.deepEqual(await reply(sender), JSON.parse(frame.text));
     }
   } else {
-    await transfer(sender, phone, bytes, fault, lan);
+    await transfer(sender, phone, bytes, fault, lan, fileName);
   }
   if (fault) {
     const type = fault === 'cancelled' ? 'cancel' : 'error';
@@ -648,8 +653,8 @@ async function runCase(browser, origin, { name, bytes, trace, fault, shareRetry,
     if (trace) assert(await phone.locator('#preview').isHidden());
     const preview = await phone.locator('#preview').isVisible();
     console.log(preview ? 'Preview available' : 'Download without preview');
-    await checkDownload(phone, digest(bytes));
-    if (shareRetry) await checkShareRetry(phone, bytes);
+    await checkDownload(phone, digest(bytes), expectedName);
+    if (shareRetry) await checkShareRetry(phone, bytes, expectedName);
   }
   stage = 'receiver layout and page errors';
   await screenshot(phone, name);
@@ -680,7 +685,7 @@ async function runCases(browser, origin) {
   for (const scenario of [
     { name: 'pion-fixture', bytes, trace },
     { name: 'studio-demo', bytes: demo, shareRetry: origin.startsWith('http://127.0.0.1:') },
-    { name: 'multi-window', bytes: synthetic },
+    { name: 'multi-window', bytes: synthetic, fileName: '../private.mp4', expectedName: safeName },
     { name: 'oversized', fault: 'size', bytes },
     { name: 'bad-hash', fault: 'integrity', bytes },
     { name: 'cancelled', fault: 'cancelled', bytes },
@@ -689,6 +694,9 @@ async function runCases(browser, origin) {
     await runCase(browser, origin, scenario);
   }
   if (origin.startsWith('http://127.0.0.1:')) {
+    for (const fileName of ['C:\\private\\clip.mp4', 'clip.mp4.exe', 'clip\u202Etxt.mp4', 123]) {
+      await runCase(browser, origin, { name: 'invalid-filename', bytes, fileName, expectedName: safeName });
+    }
     for (const [name, lan] of Object.entries({
       'android-lan-relay': { show: true },
       'android-lan-direct': { realPair: true },

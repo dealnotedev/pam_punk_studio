@@ -232,7 +232,10 @@ func sendPhoneFile(ctx context.Context, p *peer, file *os.File, info os.FileInfo
 	if chunk < 1 {
 		return result{}, errors.New("no outbound message capacity")
 	}
-	begin, _ := json.Marshal(control{Type: "begin", Version: 1, Bytes: size, MIME: "video/mp4", ChunkSize: chunk})
+	begin, _ := json.Marshal(control{
+		Type: "begin", Version: 1, Bytes: size, MIME: "video/mp4", ChunkSize: chunk,
+		FileName: info.Name(),
+	})
 	if p.dc.SendText(string(begin)) != nil {
 		return result{}, errors.New("could not start file transfer")
 	}

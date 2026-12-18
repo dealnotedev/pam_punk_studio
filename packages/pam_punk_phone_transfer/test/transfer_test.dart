@@ -33,6 +33,8 @@ void main() {
   test('matches the Pion file protocol fixture and refuses reuse', () async {
     final fixture = File('../pam_punk_webrtc/test/fixtures/pion/transfer.json');
     final frames = jsonDecode(await fixture.readAsString()) as List;
+    const name = 'Café #3 100% - 1250-6800 (2).mp4';
+    file = File('${file.parent.path}/$name');
     final clip = await open(List.generate(19, (i) => i));
     final phone = _Phone(limit: 16);
     final result = await clip.send(

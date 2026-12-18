@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -131,9 +132,14 @@ void main() {
           expect(receipt.received, original.size);
           expect(receipt.total, original.size);
           expect(receipt.sha256, hash);
-          // The helper compares the downloaded MP4 to this hash after the
-          // session has finished closing its signaling and WebRTC sockets.
-          receiver.stdin.writeln(hash);
+          // Check the suggested name and bytes after the sender disconnects.
+          receiver.stdin.encoding = utf8;
+          receiver.stdin.writeln(
+            jsonEncode({
+              'sha256': hash,
+              'fileName': output.uri.pathSegments.last,
+            }),
+          );
           await receiver.stdin.flush();
         } finally {
           session.removeListener(observe);
