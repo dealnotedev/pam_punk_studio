@@ -10,7 +10,7 @@ The Dart transport and tests adapt portions of the following Pion projects. Each
 - [pion/turn v5.1.4](https://github.com/pion/turn/blob/bc5cb6ceb399661dbaab95867ce290cc309386b2/LICENSE) for the UDP relay client.
 - [pion/sdp v3.0.20](https://github.com/pion/sdp/blob/8921edc83d51945017b2e1a987733a23bb9a9004/LICENSE) for SDP parsing, serialization, JSEP, header extension mappings, codec metadata and test cases.
 
-The reference harness also uses [pion/webrtc v4.2.30](https://github.com/pion/webrtc/blob/f96e3a1e0146d3eaee1cf54385b1cb97e38e088f/LICENSE) as an interoperability reference. All eight revisions carry the same notice. The [port inventory](PORTING.md) maps the upstream files to their Dart counterparts.
+The reference harness also uses [pion/webrtc v4.2.30](https://github.com/pion/webrtc/blob/f96e3a1e0146d3eaee1cf54385b1cb97e38e088f/LICENSE) as an interoperability reference. All eight revisions carry the same notice. The [port inventory](https://github.com/dealnotedev/pam_punk_studio/blob/master/packages/pam_punk_webrtc/PORTING.md) maps the upstream files to their Dart counterparts.
 
 ```text
 MIT License

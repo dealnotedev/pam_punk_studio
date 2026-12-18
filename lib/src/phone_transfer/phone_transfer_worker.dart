@@ -6,15 +6,9 @@ import 'package:pam_punk_phone_transfer/pam_punk_phone_transfer.dart';
 
 import 'phone_transfer_snapshot.dart';
 
-// Release builds require an explicit HTTPS origin until the preview is over.
-const _origin = String.fromEnvironment(
-  'PAM_TRANSFER_ORIGIN',
-  defaultValue: kReleaseMode ? '' : defaultOrigin,
-);
-
 Uri? _receiver() {
   try {
-    final uri = parseOrigin(_origin);
+    final uri = parseOrigin(defaultOrigin);
     return uri.scheme == 'https' ? uri : null;
   } on FormatException {
     return null;

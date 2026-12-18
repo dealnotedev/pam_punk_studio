@@ -1,7 +1,7 @@
 name: pam_punk_studio
 description: "A Windows gameplay gallery and video editor with timed layers, speed ramps, sound effects, Discord MP4 export and TikTok sharing."
 publish_to: 'none'
-version: 1.6.2+19
+version: 1.7.0+20
 
 environment:
   sdk: ^3.13.1

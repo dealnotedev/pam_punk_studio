@@ -52,7 +52,7 @@ The local browser test delayed the receiver's ready message until the isolated s
 | 20 MiB | 437–451 ms | 1,490–1,825 ms | 91.9–112.6 Mbit/s | 22.66–23.03 MiB |
 | 48 MiB | 439–441 ms | 3,371–4,007 ms | 100.5–119.4 Mbit/s | 23.05 MiB |
 
-**Stage H preview, December 17, 2026.** [Windows preview builds](windows-releases.md#send-to-phone-preview) can send the current local MP4 after export. Regular releases keep the action disabled while the remaining phone and network checks are open. The [Studio session test](../tools/phone_transfer/README.md#stage-h-with-studio) sent the 542,671-byte HEVC export twice through production signaling to Chrome on one Windows PC. Each attempt used a fresh invitation. Both verified receipts and both downloads matched the source. The source hash and modification time stayed unchanged. The [sheet tests](../test/export_result_sheet_test.dart) cover two sends for one encode, returning to the same preview with Escape and keeping the TikTok post panel separate.
+**Stage H preview, December 17, 2026.** Windows preview builds could send the current local MP4 after export. At this stage the action was disabled in regular releases. The [Studio session test](../tools/phone_transfer/README.md#stage-h-with-studio) sent the 542,671-byte HEVC export twice through production signaling to Chrome on one Windows PC. Each attempt used a fresh invitation. Both verified receipts and both downloads matched the source. The source hash and modification time stayed unchanged. The [sheet tests](../test/export_result_sheet_test.dart) cover two sends for one encode, returning to the same preview with Escape and keeping the TikTok post panel separate.
 
 The Windows x64 preview was started from the extracted `Release.zip`. Its local export of the 720 × 1280 demo matched the HEVC file from G byte for byte. The tester scanned the Studio QR with an iPhone and confirmed **Received on phone** in Studio. The app exposes this status only after checking the byte count and SHA-256. No separate timing or save-to-Photos measurement was taken for this run. Both preview archives matched their checksums. Comparing all EXE, DLL and SO paths to the previous Windows build showed no new native binaries. Neither CLI nor a native WebRTC plugin was bundled.
 
@@ -111,7 +111,9 @@ Both receipts matched the source SHA-256. These are individual measurements. See
 
 **Studio HEVC on Android, December 18, 2026.** The Windows preview sent a 14,295,071-byte MP4 (14.58 seconds, 1080 × 1080 at 60 fps, HEVC Main `hvc1`, stereo AAC-LC at 48 kHz) to Chrome 158.0.8127.125 on Android 17. Studio showed **Received on phone**. The tester confirmed playback with sound in Chrome and again in the gallery after tapping **Download**. Android MediaStore indexed `Download/Pam-Punk-Clip.mp4` as a completed video. An independent SHA-256 check of the saved file matched the PC export. This run did not cover Share or import into other apps.
 
-All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
+**Windows 1.7.0, December 18, 2026.** [Standard builds](windows-releases.md#send-to-phone) enable Send to Phone by default. Both archives include the [Pion notices](../packages/pam_punk_webrtc/THIRD_PARTY_NOTICES.md). The updater extracted all 83 files in `update.zip`. The [Studio session test](../tools/phone_transfer/README.md#stage-h-with-studio) verified cancellation, HEVC delivery and a retry through production TURN in Chrome. The independent [DTLS review](../packages/pam_punk_webrtc/DTLS_PARITY.md) and the full device test matrix remain open.
+
+The following sections describe the original plan and proposed limits. Refer to the results above for measured behavior and outstanding checks.
 
 ## 1. First usable flow
 

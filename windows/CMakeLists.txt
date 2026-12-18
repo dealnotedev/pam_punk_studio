@@ -79,6 +79,9 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../packages/pam_punk_webrtc/THIRD_PARTY_NOTICES.md"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/licenses/pam_punk_webrtc" COMPONENT Runtime)
+
 # Build the Windows FFmpeg runtime once per profile and install a clean copy.
 # The install directory may still contain an older FFmpeg distribution.
 set(FFMPEG_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg-runtime")

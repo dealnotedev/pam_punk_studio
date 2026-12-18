@@ -105,7 +105,7 @@ Local Dart tests bind the sender to IPv4 loopback and hold the receiver's `ready
 
 ## Stage H with Studio
 
-The [preview build](../../docs/windows-releases.md#send-to-phone-preview) adds the action to a finished local export. Studio creates its QR locally in Flutter. Only the CLI starts a temporary HTTP server.
+The [Windows build](../../docs/windows-releases.md#send-to-phone) offers **Send to Phone** on a finished local export. Studio creates its QR locally in Flutter. Only the CLI starts a temporary HTTP server.
 
 The opt-in test uses the production receiver on the same Windows PC. Install the browser test dependencies and create the HEVC demo as above. From the repository root run
 
@@ -117,7 +117,7 @@ The first test cancels during the QR countdown and checks that the worker exits 
 
 ## Stage I phone profile
 
-Build the Windows preview first. From the repository root run `dart run tools/phone_transfer/phone_export_check.dart`. This creates a synthetic motion chart and tone with the bundled tools, requests hardware encoding on a CPU-only configuration, and checks the resulting HEVC/AAC MP4 with ffprobe. The output must exceed the Discord limit and fit within 48 MiB. A second encode checks a muted square crop.
+Build the Windows release first. From the repository root run `dart run tools/phone_transfer/phone_export_check.dart`. This creates a synthetic motion chart and tone with the bundled tools, requests hardware encoding on a CPU-only configuration, and checks the resulting HEVC/AAC MP4 with ffprobe. The output must exceed the Discord limit and fit within 48 MiB. A second encode checks a muted square crop.
 
 Use the printed path to the synthetic MP4 in the opt-in Chrome test above. Replace `<fixture>` with the generated file path.
 

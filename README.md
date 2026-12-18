@@ -2,7 +2,7 @@
 
 **Pam Punk Studio is a gameplay clip editor and recording gallery for Windows.** Find a play across your NVIDIA, OBS Studio and Xbox Game Bar folders. Trim it frame by frame, slow down the action and time a caption or sound to the replay.
 
-Your edits save on your PC and your recordings stay in their original folders. Export a separate **MP4 under 20 MB** for Discord without signing in, or send a **TikTok draft** to your phone.
+Your edits save on your PC and your recordings stay in their original folders. [Send a clip to your phone](#send-to-phone) with a QR code, export an **MP4 under 20 MB** for Discord or send a **TikTok draft**.
 
 [Download for Windows x64](https://github.com/dealnotedev/pam_punk_studio/releases/latest/download/Release.zip) · [Website](https://dealnotedev.github.io/pam_punk_studio/) · [Quick start](https://dealnotedev.github.io/pam_punk_studio/guide/) · [Build from source](#build)
 
@@ -21,7 +21,7 @@ The gallery and editor have two themes, **Light** and **Dark**. The default **Sy
 1. Extract the entire `Release.zip` into its own empty, writable folder and run `pam_punk_studio.exe`. Keep personal files elsewhere because the updater replaces files in this folder.
 2. [Find a recording](#find-the-moment) in the gallery, drag it into the window or press **Ctrl+O**. Set the start and end of the highlight and [choose a crop](#crop-the-video).
 3. For a quick cut, go straight to [Export](#share-a-highlight). For a replay, choose **Edit video → + Add layer → Fun Presets → Time → Instant Replay**. Adjust the timing of the zoom, sliding caption and sound together or [edit each layer](#edit-video-in-the-current-window).
-4. Choose **Done** to return from the layer editor. Use **Export → Discord · 20 MB** to save a local MP4 or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
+4. Choose **Done** to return from the layer editor. Open **Export** to [send the clip to your phone](#send-to-phone), save a local MP4 for Discord or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
 
 Upgrading from 1.5.x? Close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` first if you might roll back. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
 
@@ -45,13 +45,13 @@ Choose **Export** above the preview. If you’re editing layers, choose **Done**
 
 With **Discord · 20 MB**, the panel updates the planned resolution and frame rate as you trim. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
 
-### Send to Phone preview
+### Send to Phone
 
-In the [Windows preview](docs/windows-releases.md#send-to-phone-preview), choose **Export → Send to Phone**. Review the resolution and frame rate, then choose **Export and send**. Studio saves the MP4 locally, checks its size and displays a private QR code. No TikTok account is required.
+Choose **Export → Send to Phone**. Review the resolution and frame rate, then choose **Export and send**. Studio saves the MP4 locally, checks its size and displays a private QR code. No account or mobile app is required.
 
 1. Connect both devices to the internet. The phone can use Wi-Fi or mobile data. Studio tries a direct connection first. If necessary, a relay forwards the encrypted clip without storing it. Mobile data charges may apply.
 2. Scan within two minutes and tap **Receive clip**. Keep the code off shared screens. Anyone who claims the invitation first can receive your clip.
-3. Wait for **Received on phone**. The browser has verified the file. On iPhone, choose **Share → Save Video** to save it in Photos. **Download** uses the browser’s file picker or download folder.
+3. Keep the page open until Studio shows **Received on phone**. The browser has verified the file. On iPhone, choose **Share → Save Video** to save it in Photos. On Android, choose **Download** and look in Downloads or your gallery.
 
 If the direct transfer stops, choose **Try again** and scan the new code to use the relay. If Studio cannot confirm receipt, check the phone before sending again.
 
@@ -252,8 +252,8 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-`flutter run`, `flutter build` and the [Windows packaging script](tools/build_release.ps1) enable **Export → TikTok** by default using the [Production service](backend/README.md#hosted-production). For a Discord-only build, run `flutter build windows --release --dart-define=PAM_TIKTOK_API=`. To use another service, pass `--dart-define=PAM_TIKTOK_API=https://<host>` or follow the [local Sandbox instructions](backend/README.md#local-sandbox-reference).
+`flutter run`, `flutter build` and the [Windows packaging script](tools/build_release.ps1) enable **Send to Phone** and **TikTok** by default at `https://dealnote.dev`. Use `--dart-define=PAM_TRANSFER_ORIGIN=` to disable phone transfers or `--dart-define=PAM_TIKTOK_API=` to disable TikTok. For a Discord-only build, run `flutter build windows --release --dart-define=PAM_TIKTOK_API= --dart-define=PAM_TRANSFER_ORIGIN=`. See the [production service](backend/README.md#hosted-production) and [local Sandbox instructions](backend/README.md#local-sandbox-reference).
 
-Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data` and `ffmpeg` folders beside it. The gallery, editor and export window share [one player](lib/src/editor/source_player.dart). Its native decoder, `pam_preview.dll`, uses the same FFmpeg libraries as the bundled `ffmpeg.exe` and `ffprobe.exe` in `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
+Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data`, `ffmpeg` and `licenses` folders beside it. The gallery, editor and export window share [one player](lib/src/editor/source_player.dart). Its native decoder, `pam_preview.dll`, uses the same FFmpeg libraries as the bundled `ffmpeg.exe` and `ffprobe.exe` in `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
 
 See the [FFmpeg build notes](https://github.com/dealnotedev/pam_punk_studio/blob/master/docs/ffmpeg-build-research.md) for runtime features and distribution requirements. To package the app with its updater, follow the [Windows release guide](https://github.com/dealnotedev/pam_punk_studio/blob/master/docs/windows-releases.md).

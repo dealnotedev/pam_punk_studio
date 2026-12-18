@@ -1,10 +1,10 @@
 # Windows releases
 
-## Send to Phone preview
+## Send to Phone
 
-Run `./tools/build_release.ps1 -PhonePreview` to opt in to the Windows preview. The script uses `--dart-define=PAM_TRANSFER_ORIGIN=https://dealnote.dev` for Studio and labels the output directory `<version>-phone-preview-<timestamp>`. Keep these archives separate from stable releases. Regular release builds omit the action. Development builds use the production origin by default. An empty `PAM_TRANSFER_ORIGIN` disables it.
+Starting with 1.7.0, development and release builds use `https://dealnote.dev` by default. To disable Send to Phone in a custom build, run `flutter build windows --release --dart-define=PAM_TRANSFER_ORIGIN=`.
 
-Test **Export → Send to Phone → Export and send** with a local HEVC/AAC clip. The first QR should appear after encoding succeeds. A Discord export should offer **Send to Phone** only as a manual action. Cancel the first invitation, resend from the completed preview and verify that the MP4 remains unchanged. Test Wi-Fi and mobile data separately. See the [phone preview instructions](../README.md#send-to-phone-preview) and [TURN checks](../tools/phone_transfer/README.md#stage-j-production-turn).
+Test **Export → Send to Phone → Export and send** with a local HEVC/AAC clip. The first QR should appear after encoding succeeds. A Discord export should offer **Send to Phone** only as a manual action. Cancel the first invitation, resend from the completed preview and verify that the MP4 remains unchanged. Test Wi-Fi and mobile data separately. See the [phone instructions](../README.md#send-to-phone) and [TURN checks](../tools/phone_transfer/README.md#stage-j-production-turn).
 
 ## Stable releases
 
@@ -15,7 +15,9 @@ The packaging script and `flutter build windows` use the same [TikTok service](.
 - `Release.zip` is the full Windows x64 distribution. Extract it into a dedicated, writable Pam Punk Studio folder and run `pam_punk_studio.exe` from there. Use this archive for first-time installations, upgrades from builds without the updater, and updates to the updater itself.
 - `update.zip` contains the current app build. The updater checks the download against the size and SHA-256 digest from GitHub before applying it.
 
-Set `version` in `pubspec.yaml` to the next `major.minor.patch+build` value and publish a stable GitHub release with the corresponding `v<major>.<minor>.<patch>` tag. A build version of `0.1.1+2` uses the tag `v0.1.1`. Attach `Release.zip`, `update.zip`, and `SHA256SUMS.txt` to the release. [GitHub releases](https://github.com/dealnotedev/pam_punk_studio/releases)
+Set `version` in both `pubspec.yaml` and `updater/pubspec.yaml` to the next `major.minor.patch+build` value and publish a stable GitHub release with the corresponding `v<major>.<minor>.<patch>` tag. A build version of `0.1.1+2` uses the tag `v0.1.1`. Attach `Release.zip`, `update.zip`, and `SHA256SUMS.txt` to the release. [GitHub releases](https://github.com/dealnotedev/pam_punk_studio/releases)
+
+Both archives include the [Pion and WebRTC dependency notices](../packages/pam_punk_webrtc/THIRD_PARTY_NOTICES.md) at `licenses/pam_punk_webrtc/THIRD_PARTY_NOTICES.md`. Packaging checks this file against the source and checks both executable versions before writing the archives.
 
 Updates replace the contents of the installation folder with the paths in `update.zip` and preserve the `updater` and `highlights-thumbnails` folders. Keep personal files outside the installation folder. The clip editor saves its exports to `%USERPROFILE%\Videos\Pam Punk Studio` by default.
 

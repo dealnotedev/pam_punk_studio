@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$PhonePreview)
+param()
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -10,11 +10,7 @@ function Build-WindowsRelease {
 
     Push-Location -LiteralPath $Project
     try {
-        $options = @()
-        if ($PhonePreview -and $Project -eq $projectRoot) {
-            $options += '--dart-define=PAM_TRANSFER_ORIGIN=https://dealnote.dev'
-        }
-        flutter build windows --release @options
+        flutter build windows --release
         if ($LASTEXITCODE -ne 0) {
             throw "Windows build failed in $Project (exit code $LASTEXITCODE)."
         }
@@ -91,14 +87,23 @@ $appEntries = @(Get-BundleEntries -Project $projectRoot -Executable 'pam_punk_st
 $updaterEntries = @(Get-BundleEntries -Project $updaterRoot -Executable 'pam_punk_studio_updater.exe' `
     -ArchivePrefix 'updater/')
 $builtApp = ($appEntries | Where-Object Name -EQ 'pam_punk_studio.exe').Source
-if ([Diagnostics.FileVersionInfo]::GetVersionInfo($builtApp).ProductVersion -ne $releaseVersion) {
-    throw 'The built executable version does not match pubspec.yaml.'
+$builtUpdater = ($updaterEntries | Where-Object Name -EQ 'updater/pam_punk_studio_updater.exe').Source
+foreach ($executable in $builtApp, $builtUpdater) {
+    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($executable).ProductVersion -ne $releaseVersion) {
+        throw "Expected version $releaseVersion in $executable."
+    }
+}
+
+$noticePath = 'pam_punk_webrtc/THIRD_PARTY_NOTICES.md'
+$notice = ($appEntries | Where-Object Name -EQ "licenses/$noticePath").Source
+$sourceNotice = Join-Path $projectRoot "packages/$noticePath"
+if (-not $notice -or (Get-FileHash -LiteralPath $notice).Hash -ne (Get-FileHash -LiteralPath $sourceNotice).Hash) {
+    throw 'The Windows bundle must include the current WebRTC third-party notices.'
 }
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmssfff'
-if ($PhonePreview) { $timestamp = "phone-preview-$timestamp" }
 $output = Join-Path $projectRoot "build/releases/$releaseVersion-$timestamp"
 [IO.Directory]::CreateDirectory($output) | Out-Null
 $updateZip = Join-Path $output 'update.zip'
