@@ -18,6 +18,8 @@ import 'package:pam_punk_studio/src/export/export_preview.dart';
 import 'package:pam_punk_studio/src/export/export_result_sheet.dart';
 import 'package:pam_punk_studio/src/export/export_session.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/phone_transfer/phone_transfer_dialog.dart';
+import 'package:pam_punk_studio/src/phone_transfer/phone_transfer_session.dart';
 
 void main() {
   testWidgets('export blocks the workspace and leaves window controls active', (
@@ -410,6 +412,206 @@ void main() {
     await tester.pumpAndSettle();
     expect(await dialog, isNull);
     expect(tester.takeException(), isNull);
+  });
+
+  final phonePlan = ExportPlan.forPhone(
+    duration: const Duration(seconds: 16),
+    frameSize: (width: 720, height: 1280),
+    frameRate: 30,
+    hasAudio: true,
+  )!;
+  for (final phone in [false, true]) {
+    testWidgets(
+      phone
+          ? 'Export and send opens once after success and allows manual resending'
+          : 'Send to Phone opens twice on one completed local export',
+      (tester) async {
+        tester.view.physicalSize = const Size(480, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final task = _TestEncodeTask();
+        var encodes = 0;
+        final session = ExportSession(
+          sourceName: 'clip.mp4',
+          plan: phone
+              ? phonePlan
+              : const ExportPlan(
+                  width: 720,
+                  height: 1280,
+                  frameRate: 30,
+                  videoBitRate: 5200000,
+                  audioBitRate: 128000,
+                ),
+          startEncoding: (_) {
+            encodes++;
+            return task;
+          },
+        );
+        addTearDown(session.dispose);
+        final output = File('finished.mp4');
+        final sends = <File>[];
+        var stopped = 0;
+        await tester.pumpWidget(_hostWithoutAnimations());
+        final context = tester.element(find.byType(Scaffold));
+        final dialog = showExportSheet(
+          context,
+          session: session,
+          sendToPhone: (sheet, file) async {
+            sends.add(file);
+            final transfer = PhoneTransferSession(
+              file,
+              runner: (_, _, stop, {required relayOnly}) async {
+                await stop;
+                stopped++;
+                return PhoneTransferSnapshot.error(TransferFailure.cancelled);
+              },
+            );
+            try {
+              unawaited(transfer.start());
+              await showPhoneTransferDialog(sheet, transfer);
+            } finally {
+              await transfer.cancel();
+              transfer.dispose();
+            }
+          },
+        );
+        final encoding = session.start();
+        await tester.pump();
+        final send = find.text('Send to Phone');
+        expect(send, findsNothing);
+        task.completion.complete(output);
+        await encoding;
+        await IOOverrides.runZoned(
+          () => tester.pumpAndSettle(),
+          createFile: (path) => throw FileSystemException('Unavailable', path),
+        );
+        expect(sends, phone ? [output] : isEmpty);
+        final preview = tester.element(find.byType(ExportMediaFrame));
+        for (var i = 1; i <= 2; i++) {
+          if (!phone || i > 1) {
+            expect(send, findsOneWidget);
+            await tester.ensureVisible(send);
+            await tester.tap(send);
+            await tester.pump();
+          }
+          expect(find.byType(Dialog), findsNWidgets(2));
+          expect(sends, List.filled(i, output));
+          expect(stopped, i - 1);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          // A layout change after returning from the QR must not reopen it.
+          final stack = i == 1;
+          if (stack && phone) {
+            tester.platformDispatcher.textScaleFactorTestValue = 1.33;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+          } else {
+            tester.view.physicalSize = Size(stack ? 360 : 720, 600);
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsOneWidget);
+          expect(sends, hasLength(i));
+          expect(stopped, i);
+          expect(tester.element(find.byType(ExportMediaFrame)), same(preview));
+          final phoneButton = tester.getRect(
+            find.widgetWithText(CustomButton, 'Send to Phone'),
+          );
+          final explorerButton = tester.getRect(
+            find.widgetWithText(CustomButton, 'Show in File Explorer'),
+          );
+          expect(phoneButton.size, explorerButton.size);
+          if (stack) {
+            expect(phoneButton.left, explorerButton.left);
+            expect(phoneButton.bottom, lessThan(explorerButton.top));
+          } else {
+            expect(phoneButton.top, explorerButton.top);
+            expect(phoneButton.right, lessThan(explorerButton.left));
+          }
+          expect(session.output, same(output));
+        }
+        expect(encodes, 1);
+        expect(task.cancelCount, 0);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(await dialog, isNull);
+      },
+    );
+  }
+
+  for (final issue in [
+    VideoFailure.fileSizeLimit,
+    VideoFailure.segmentTooLong,
+    const EncodeCancelled(),
+  ]) {
+    testWidgets('phone export never starts pairing on $issue', (tester) async {
+      final task = _TestEncodeTask();
+      final session = ExportSession(
+        sourceName: 'clip.mp4',
+        plan: phonePlan,
+        startEncoding: (_) => task,
+      );
+      addTearDown(session.dispose);
+      await tester.pumpWidget(_hostWithoutAnimations());
+      final dialog = showExportSheet(
+        tester.element(find.byType(Scaffold)),
+        session: session,
+        sendToPhone: (_, _) async => fail('Unexpected phone transfer'),
+      );
+      final encoding = session.start();
+      await tester.pump();
+      task.completion.completeError(issue);
+      await encoding;
+      await tester.pumpAndSettle();
+      if (issue is EncodeCancelled) {
+        expect(await dialog, isTrue);
+      } else {
+        expect(
+          find.text('Shorten the clip to fit the 48 MiB phone limit.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('20 MB', findRichText: true), findsNothing);
+        expect(find.text('Send to Phone'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(await dialog, isNull);
+      }
+    });
+  }
+
+  testWidgets('TikTok post panel never offers local phone transfer', (
+    tester,
+  ) async {
+    final task = _TestEncodeTask();
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: ExportPlan.forTikTok(
+        duration: const Duration(seconds: 5),
+        frameSize: (width: 720, height: 1280),
+        frameRate: 30,
+        hasAudio: true,
+      )!,
+      startEncoding: (_) => task,
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(_hostWithoutAnimations());
+    final dialog = showExportSheet(
+      tester.element(find.byType(Scaffold)),
+      session: session,
+      postBuilder: (_, _) => const Text('Post panel'),
+      sendToPhone: (_, _) async => fail('Unexpected phone transfer'),
+    );
+    final encoding = session.start();
+    task.completion.complete(File('upload.mp4'));
+    await encoding;
+    await tester.pumpAndSettle();
+    expect(find.text('Post panel'), findsOneWidget);
+    expect(find.text('Send to Phone'), findsNothing);
+    expect(find.text('Show in File Explorer'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await dialog, isNull);
   });
 
   _gpuProgressTest();

@@ -2,6 +2,8 @@
 
 The service handles OAuth, Direct Post settings, upload initialization and status for **Export → TikTok**. Windows uploads the video directly to TikTok. The service never accepts a media file.
 
+The [Send to Phone signaling process and browser receiver](signaling.md) run independently on port 18081 behind the same HTTPS proxy. They have separate configuration and deployment instructions.
+
 ## Production test
 
 1. Verify the [hosted service](#hosted-production) uses the client key from **Production → Live** and the Desktop redirect URI is `http://127.0.0.1:*/callback/`. Keep `PAM_TIKTOK_AUDITED=false` until TikTok separately approves the Direct Post audit.
@@ -115,9 +117,9 @@ For HTTPS deployments, Windows Credential Manager stores the opaque desktop sess
 
 Use a fresh database directory, a new storage key and the OAuth credentials for **Production → Live**. Do not copy test sessions or attempts into Production. When replacing an earlier installation, stop the API before moving its data. Preserve the Caddy configuration and TLS state.
 
-The [Windows release script](../tools/build_release.ps1) and ordinary Flutter builds use the same [Production origin](../lib/src/tiktok/client.dart). Override it with `--dart-define=PAM_TIKTOK_API=https://<host>` or use [HTTP loopback with an explicit port](#local-sandbox-reference) for local tests. An empty override (`--dart-define=PAM_TIKTOK_API=`) disables TikTok export.
+The [Windows release script](../tools/build_release.ps1) and ordinary Flutter builds use the [desktop client's default origin](../lib/src/tiktok/client.dart), `https://dealnote.dev`. Override it with `--dart-define=PAM_TIKTOK_API=https://<host>` or use [HTTP loopback with an explicit port](#local-sandbox-reference) for local tests. An empty override (`--dart-define=PAM_TIKTOK_API=`) disables TikTok export. Windows sessions are scoped to the exact origin. Users moving from a build that used the IP address sign in again. The desktop client never forwards the old token to a different origin.
 
-Use a patched Linux host with a fixed public IPv4 address. The Go server runs as `pamdeploy` on loopback. [Caddy](deploy/Caddyfile) terminates TLS on TCP 443 and obtains a [short-lived IP certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) using TLS-ALPN-01. Keep port 443 reachable for renewals and preserve the private TLS state. No domain, Docker, HTTP redirect or public port 18080 is needed.
+Point the Cloudflare A record for `dealnote.dev` directly at the server's public IPv4 address using **DNS only**. The Go server runs as `pamdeploy` on loopback. [Caddy](deploy/Caddyfile) terminates TLS on TCP 443 and uses TLS-ALPN-01 for both the domain certificate and the [short-lived IP certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) for older builds. Keep TCP 443 reachable directly for renewals and preserve the private TLS state. Only the domain serves the receiver and WSS. Keep ports 18080 and 18081 private.
 
 ### First installation
 
@@ -127,13 +129,14 @@ Use a patched Linux host with a fixed public IPv4 address. The Go server runs as
 4. Inside the private service directory, write only `PAM_PUBLIC_IP=<public IPv4>` in `proxy.env`. Generate the storage key once for a fresh installation with `(umask 077 && set -C && printf 'PAM_STORAGE_KEY=%s\n' "$(openssl rand -base64 32)" > backend.env)`. Keep this file separate from the database backup. Do not overwrite the key when updating the service.
 5. Run `systemd-analyze --user verify ~/.config/systemd/user/pam-tiktok*.service`, `systemctl --user daemon-reload` and `systemctl --user enable --now pam-tiktok.service`. Until credentials are installed, `-wait-config` allows liveness checks but keeps the API unavailable.
 6. As `pamdeploy`, run `~/pam-tiktok/configure-oauth.sh` on a private terminal, or run [the Windows helper](../tools/configure_tiktok_host.ps1) with `-Server` and `-HostPublicKey` (the independently verified base64 portion of the host's Ed25519 public key). Its `-Check` mode only checks the SSH connection and service. The helper passes two lines over SSH stdin. The server creates a private `oauth.env` once and restarts only the API service. It refuses to overwrite existing credentials. For rotation, update the two TikTok values using a private editor, preserve permissions and restart the API. Never include credentials in history, logs, the repository or the app.
-7. Run `systemctl --user enable --now pam-tiktok-https.service`. Verify HTTPS externally before using `flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=https://<public IPv4>`. This build works without a local launcher. The registered redirect URI remains on loopback.
+7. Run `systemctl --user enable --now pam-tiktok-https.service`. Verify `https://dealnote.dev/readyz` externally before using `flutter build windows --profile --no-pub`. This build works without a local launcher. The registered OAuth redirect URI remains on loopback.
 
 ### Operations
 
 - `GET /healthz` returns 200 when the process is running. `GET /readyz` returns 200 when the database is reachable and credentials are loaded. Readiness cannot prove TikTok accepted the credentials. Complete an interactive [Production sign-in](#production-test) to verify that.
 - `GET /v1/config` returns only the public client key. Requests without a session to `GET /v1/creator`, `POST /v1/posts` and `POST /v1/posts/drafts` should return 401. The service blocks browser access to the desktop API and requests with query parameters. The proxy replaces the client IP header, rejects large bodies, and does not record access logs. The service stores rate-limit counters for one minute in memory.
-- Check `systemctl --user is-active pam-tiktok.service pam-tiktok-https.service` and `systemctl --user is-enabled pam-tiktok.service pam-tiktok-https.service`. Check certificate dates with `openssl s_client -connect "$PAM_PUBLIC_IP:443" -verify_ip "$PAM_PUBLIC_IP" -verify_return_error </dev/null | openssl x509 -noout -dates -issuer`. Caddy manages renewal automatically. After initial setup confirm the expiration advances before the first certificate expires.
+- Check `systemctl --user is-active pam-tiktok.service pam-tiktok-https.service` and `systemctl --user is-enabled pam-tiktok.service pam-tiktok-https.service`.
+- Verify the domain certificate with `openssl s_client -connect dealnote.dev:443 -servername dealnote.dev -verify_hostname dealnote.dev -verify_return_error </dev/null | openssl x509 -noout -dates -issuer`. For older builds, also check `openssl s_client -connect "$PAM_PUBLIC_IP:443" -verify_ip "$PAM_PUBLIC_IP" -verify_return_error </dev/null | openssl x509 -noout -dates -issuer`. Caddy manages renewal automatically. Confirm both expiration dates advance before the respective certificates expire.
 - For updates, upload a new binary under a temporary name, verify its checksum, run `-check -port 18087` and atomically replace the executable. Preserve the previous binary until readiness and authorization checks pass. Restart only `pam-tiktok.service` and restore the previous executable if checks fail. To disable the deployment, stop the HTTPS unit before the API with `systemctl --user disable --now pam-tiktok-https.service pam-tiktok.service`.
 
 ## Local verification

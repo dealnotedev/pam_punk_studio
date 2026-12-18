@@ -1,4 +1,5 @@
 /pam-tiktok
+/pam-signaling
 /*.exe
 /.env*
 /data/

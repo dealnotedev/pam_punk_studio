@@ -18,6 +18,9 @@ class CustomButton extends StatelessWidget {
     this.onTap,
   });
 
+  static const labelSize = 12.0;
+  static const beveledMinWidth = 188.0;
+
   final String text;
   final CustomButtonStyle style;
   final PunkGlyph? prefixIcon;
@@ -33,33 +36,39 @@ class CustomButton extends StatelessWidget {
     final theme = this.theme ?? Theme.of(context);
     final prefixIcon = this.prefixIcon;
     final suffixIcon = this.suffixIcon;
-    final Color color;
-    final Color textColor;
-    final ShapeBorder shape;
-    switch (style) {
-      case CustomButtonStyle.primary:
-        color = theme.buttonColorPrimary;
-        textColor = theme.buttonTextColorPrimary;
-        shape = BeveledRectangleBorder(
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(9),
-            bottomLeft: Radius.circular(9),
-          ),
-          side: theme.dark
-              ? BorderSide.none
-              : BorderSide(color: theme.positiveColor.withValues(alpha: 0.56)),
-        );
-      case CustomButtonStyle.secondary:
-        color = theme.buttonColorSecondary;
-        textColor = theme.textColorPrimary;
-        shape = RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: theme.border, width: 0.5),
-        );
-    }
-
-    final primary = style == CustomButtonStyle.primary;
-    final defaultPadding = primary
+    final beveled = style != CustomButtonStyle.secondary;
+    final (color, textColor, side) = switch (style) {
+      CustomButtonStyle.primary => (
+        theme.buttonColorPrimary,
+        theme.buttonTextColorPrimary,
+        theme.dark
+            ? BorderSide.none
+            : BorderSide(color: theme.positiveColor.withValues(alpha: 0.56)),
+      ),
+      CustomButtonStyle.outlined => (
+        theme.buttonColorSecondary,
+        theme.accentColor,
+        BorderSide(color: theme.accentColor.withValues(alpha: 0.65)),
+      ),
+      CustomButtonStyle.secondary => (
+        theme.buttonColorSecondary,
+        theme.textColorPrimary,
+        BorderSide(color: theme.border, width: 0.5),
+      ),
+    };
+    final shape = beveled
+        ? BeveledRectangleBorder(
+            borderRadius: const BorderRadius.only(
+              topRight: Radius.circular(9),
+              bottomLeft: Radius.circular(9),
+            ),
+            side: side,
+          )
+        : RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
+            side: side,
+          );
+    final defaultPadding = beveled
         ? const EdgeInsets.symmetric(horizontal: 16, vertical: 11)
         : const EdgeInsets.symmetric(horizontal: 12, vertical: 7);
     final foreground = textColor.withValues(alpha: onTap != null ? 1 : 0.75);
@@ -70,12 +79,12 @@ class CustomButton extends StatelessWidget {
       child: InkWell(
         customBorder: shape,
         onTap: onTap,
-        hoverColor: primary ? textColor.withValues(alpha: 0.10) : null,
-        focusColor: primary ? textColor.withValues(alpha: 0.20) : null,
+        hoverColor: beveled ? textColor.withValues(alpha: 0.10) : null,
+        focusColor: beveled ? textColor.withValues(alpha: 0.20) : null,
         child: Padding(
           padding: padding ?? defaultPadding,
           child: Row(
-            mainAxisAlignment: primary
+            mainAxisAlignment: beveled
                 ? MainAxisAlignment.center
                 : MainAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -102,8 +111,8 @@ class CustomButton extends StatelessWidget {
                     text,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
+                      fontSize: labelSize,
+                      fontWeight: beveled ? FontWeight.w800 : FontWeight.w600,
                       color: foreground,
                     ),
                   ),
@@ -119,9 +128,9 @@ class CustomButton extends StatelessWidget {
         ),
       ),
     );
-    final sizedButton = primary
+    final sizedButton = beveled
         ? ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 188),
+            constraints: const BoxConstraints(minWidth: beveledMinWidth),
             child: button,
           )
         : button;
@@ -136,4 +145,4 @@ class CustomButton extends StatelessWidget {
   }
 }
 
-enum CustomButtonStyle { primary, secondary }
+enum CustomButtonStyle { primary, secondary, outlined }

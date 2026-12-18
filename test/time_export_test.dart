@@ -96,6 +96,7 @@ void _cases() {
     List<int> middle, {
     bool bed = true,
     bool mix = false,
+    bool phone = false,
     bool fullTrim = false,
     List<(int, int)> tones = const [],
   }) {
@@ -116,7 +117,7 @@ void _cases() {
         expected,
         reason: 'The live player must request the same source sequence as the export.',
       );
-      final plan = ExportPlan.forClip(
+      final plan = (phone ? ExportPlan.forPhone : ExportPlan.forClip)(
         duration: map.duration,
         frameSize: input.frameSize,
         frameRate: input.averageFrameRate,
@@ -246,12 +247,19 @@ void _cases() {
     [for (var i = 0; i < 12; i++) 30 + 2 * i],
     tones: [(450, 600), (650, 1000)],
   );
-  verify(
-    'Linear speed ramp',
-    [_edit(const TimeEdit(kind: TimeKind.speedRamp, speed: .5, endSpeed: 1.5))],
-    // Integral of the instantaneous speed .5 + t / 24, in frame units.
-    [for (var i = 0; i < 24; i++) 30 + (.5 * i + i * i / 48).floor()],
-  );
+  for (final phone in [false, true]) {
+    verify(
+      phone ? 'Phone export with linear speed ramp' : 'Linear speed ramp',
+      [
+        _edit(
+          const TimeEdit(kind: TimeKind.speedRamp, speed: .5, endSpeed: 1.5),
+        ),
+      ],
+      // Integral of the instantaneous speed .5 + t / 24, in frame units.
+      [for (var i = 0; i < 24; i++) 30 + (.5 * i + i * i / 48).floor()],
+      phone: phone,
+    );
+  }
   verify(
     'Adjacent slow and reverse edits on silent input',
     [

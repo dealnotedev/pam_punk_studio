@@ -24,6 +24,7 @@ class ExportPanel extends StatelessWidget {
     this.fastUnavailableReason,
     this.starting = false,
     this.withoutLayers = false,
+    this.profile = ExportProfile.discord,
   }) : assert(!withoutLayers || postOptionsBuilder == null);
 
   /// Panels narrower than this, scaled with the text size, show the speed
@@ -50,11 +51,16 @@ class ExportPanel extends StatelessWidget {
   final bool starting;
   final bool withoutLayers;
 
+  /// The selected destination when the current selection has no valid plan.
+  final ExportProfile profile;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final plan = this.plan;
+    final sendToPhone =
+        !withoutLayers && (plan?.destination ?? profile) == ExportProfile.phone;
     final reason = fastUnavailableReason;
     final secondary = TextStyle(color: theme.textColorSecondary, fontSize: 12);
     final enabled = plan != null && !starting;
@@ -65,8 +71,12 @@ class ExportPanel extends StatelessWidget {
           onTap: enabled ? onExport : null,
           loading: starting,
           tooltip: starting ? l10n.exportCheckingGpu : null,
-          prefixIcon: PunkGlyph.lightning,
-          text: withoutLayers ? l10n.projectExportPlain : l10n.exportClip,
+          prefixIcon: sendToPhone ? PunkGlyph.phone : PunkGlyph.lightning,
+          text: withoutLayers
+              ? l10n.projectExportPlain
+              : sendToPhone
+              ? l10n.phoneExportAction
+              : l10n.exportClip,
         );
     Widget speedToggle(bool compact) => ExportSpeedToggle(
       value: speed,
@@ -81,14 +91,17 @@ class ExportPanel extends StatelessWidget {
         if (plan != null)
           ExportPlanSummary(plan: plan, encoderLabel: encoderLabel)
         else
-          Text(
-            postOptionsBuilder == null
-                ? l10n.errorSegmentTooLong
-                : l10n.tiktokFrameSize,
-            style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
-          ),
+          Text(switch (profile) {
+            ExportProfile.discord => l10n.errorSegmentTooLong,
+            ExportProfile.phone => l10n.phoneExportSizeLimit,
+            ExportProfile.tiktok => l10n.tiktokFrameSize,
+          }, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
         if (starting && postOptionsBuilder != null)
           Text(l10n.exportCheckingGpu, style: secondary),
+        if (sendToPhone && plan != null) ...[
+          const Gap(8),
+          Text(l10n.phoneExportHint, style: secondary),
+        ],
         if (reason != null) ...[
           const Gap(4),
           Row(
@@ -118,7 +131,10 @@ class ExportPanel extends StatelessWidget {
         builder: (context, constraints) {
           final scaler = MediaQuery.textScalerOf(context);
           final rowWidth = constraints.maxWidth - panelPadding.horizontal;
-          if (withoutLayers || postOptionsBuilder != null || rowWidth < 400) {
+          if (withoutLayers ||
+              sendToPhone ||
+              postOptionsBuilder != null ||
+              rowWidth < 400) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,0 +1,17 @@
+name: pam_punk_webrtc
+description: A pure Dart port of the Pion WebRTC data transport with ICE over UDP and TCP, STUN and TURN.
+version: 0.1.0-dev.1
+publish_to: none
+
+environment:
+  sdk: ^3.13.1
+
+dependencies:
+  cipherlib: 0.10.0
+  crypto: ^3.0.7
+  pinenacl: ^0.6.0
+  pointycastle: 4.0.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.31.0

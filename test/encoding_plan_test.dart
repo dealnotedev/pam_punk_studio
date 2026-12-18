@@ -1,7 +1,207 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
+  group('Send to Phone', () {
+    const limit = 48 << 20;
+    const target = limit * 95 ~/ 100;
+    const hd = (width: 1920, height: 1080);
+
+    test('budgets a local MP4 independently of Discord and TikTok', () {
+      const duration = Duration(seconds: 60);
+      final phone = ExportPlan.forPhone(
+        duration: duration,
+        frameSize: hd,
+        frameRate: 60,
+        hasAudio: true,
+      )!;
+      final discord = ExportPlan.forClip(duration: duration, hasAudio: true)!;
+      final tiktok = ExportPlan.forTikTok(
+        duration: duration,
+        frameSize: hd,
+        frameRate: 60,
+        hasAudio: true,
+      )!;
+      expect(phone.destination, ExportProfile.phone);
+      expect(phone.isTikTok, isFalse);
+      expect(phone.sizeLimitBytes, limit);
+      expect(phone.fitsSize(0), isFalse);
+      expect(phone.fitsSize(20_000_000), isTrue);
+      expect(phone.fitsSize(limit), isTrue);
+      expect(phone.fitsSize(limit + 1), isFalse);
+      expect(
+        _estimatedBytes(phone, duration),
+        inInclusiveRange(target - 8, target),
+      );
+      expect(phone.crf, isNull);
+      expect(discord.isPhone, isFalse);
+      expect(discord.fitsSize(19_999_999), isTrue);
+      expect(discord.fitsSize(20_000_000), isFalse);
+      expect(tiktok.isPhone, isFalse);
+      expect(tiktok.fitsSize(4_000_000_000), isTrue);
+      expect(tiktok.fitsSize(4_000_000_001), isFalse);
+    });
+
+    test('drops resolution before halving 60 fps on a tight budget', () {
+      for (final (seconds, width, height, fps) in [
+        (74, 1920, 1080, 60),
+        (75, 1280, 720, 60),
+        (161, 1280, 720, 60),
+        (162, 1280, 720, 30),
+      ]) {
+        final phone = ExportPlan.forPhone(
+          duration: Duration(seconds: seconds),
+          frameSize: hd,
+          frameRate: 60,
+          hasAudio: true,
+        )!;
+        expect(
+          (phone.width, phone.height, phone.frameRate),
+          (width, height, fps),
+        );
+        expect(phone.audioBitRate, 128000);
+      }
+    });
+
+    test('preserves orientation, shape and fractional frame rates', () {
+      for (final (frame, seconds, size, fps) in [
+        ((width: 2160, height: 3840), 6, (1080, 1920), '60000/1001'),
+        ((width: 3840, height: 2160), 210, (1280, 720), '30000/1001'),
+        ((width: 2560, height: 1080), 6, (1920, 810), '60000/1001'),
+        ((width: 640, height: 360), 6, (640, 360), '60000/1001'),
+        ((width: 641, height: 359), 6, (640, 358), '60000/1001'),
+      ]) {
+        final phone = ExportPlan.forPhone(
+          duration: Duration(seconds: seconds),
+          frameSize: frame,
+          frameRate: 120000 / 1001,
+          hasAudio: false,
+        )!;
+        expect((phone.width, phone.height), size);
+        expect(phone.frameRateArgument, fps);
+        expect(phone.audioBitRate, 0);
+      }
+      expect(
+        ExportPlan.forPhone(
+          duration: const Duration(seconds: 2),
+          hasAudio: false,
+          crop: VideoCrop.vertical,
+        ),
+        isNull,
+      );
+    });
+
+    test('uses edited duration, display dimensions and audible layers', () {
+      const source = VideoInfo(
+        path: 'rotated.mp4',
+        duration: Duration(minutes: 30),
+        hasAudio: true,
+        rotation: 90,
+        frameSize: (width: 2160, height: 3840),
+        codedFrameSize: (width: 3840, height: 2160),
+        averageFrameRate: 120,
+      );
+      const editedDuration = Duration(seconds: 15);
+      for (final (muted, added, bitrate) in [
+        (true, false, 0),
+        (false, false, 128000),
+        (true, true, 128000),
+      ]) {
+        final phone = VideoEngine.planPhoneExport(
+          source,
+          editedDuration,
+          sourceMuted: muted,
+          addedSound: added,
+        )!;
+        expect((phone.width, phone.height, phone.frameRate), (1080, 1920, 60));
+        expect(phone.audioBitRate, bitrate);
+        expect(
+          _estimatedBytes(phone, editedDuration),
+          inInclusiveRange(target - 2, target),
+        );
+      }
+    });
+
+    test('keeps the crop and limit through encoder and bitrate changes', () {
+      const duration = Duration(seconds: 12);
+      final crop = VideoCrop.vertical.positioned(.9, .25);
+      final original = ExportPlan.forPhone(
+        duration: duration,
+        frameSize: (width: 3840, height: 2160),
+        frameRate: 60,
+        hasAudio: true,
+        crop: crop,
+      )!;
+      expect(original.crf, 18);
+      for (final encoder in HevcEncoder.values) {
+        final changed = original.withEncoder(encoder);
+        final retry = changed.retryForSize(limit + 1, duration)!;
+        final next = retry.retryForSize(limit + 1, duration)!;
+        for (final plan in [
+          changed,
+          retry,
+          next,
+          changed.withEncoder(HevcEncoder.x265),
+        ]) {
+          expect(plan.isPhone, isTrue);
+          expect(plan.sizeLimitBytes, limit);
+          expect(plan.crop, crop);
+          expect((plan.width, plan.height, plan.frameRate), (1080, 1920, 60));
+          expect(plan.audioBitRate, 128000);
+        }
+        expect(retry.encoder, encoder);
+        expect(retry.crf, isNull);
+        expect(next.videoBitRate, lessThan(retry.videoBitRate));
+        expect(
+          _estimatedBytes(next, duration),
+          inExclusiveRange(40_000_000, target),
+        );
+        if (encoder.isHardware) {
+          expect(
+            retry.hardwareRateControl.targetBitRate,
+            lessThan(changed.hardwareRateControl.targetBitRate),
+          );
+        }
+      }
+    });
+
+    test('short trims keep Main tier rate control on each pass', () {
+      const duration = Duration(milliseconds: 1);
+      final phone = ExportPlan.forPhone(duration: duration, hasAudio: true)!;
+      final rates = phone.qualityRateControl(duration)!;
+      expect(rates.maxBitRate, ExportPlan.maximumVideoBitRate);
+      expect(rates.bufferBits, lessThanOrEqualTo(rates.maxBitRate));
+      final retry = phone.retryForSize(limit + 1, duration)!;
+      expect(retry.videoBitRate, ExportPlan.maximumVideoBitRate);
+      expect(retry.crf, isNull);
+      final gpu = phone.withEncoder(HevcEncoder.nvenc).hardwareRateControl;
+      expect(gpu.maxBitRate, ExportPlan.maximumVideoBitRate);
+      expect(gpu.targetBitRate, 30_000_000);
+    });
+
+    test(
+      'reserves muxing and minimum rates right up to the duration limit',
+      () {
+        for (final audio in [true, false]) {
+          final rate =
+              ExportPlan.minimumVideoBitRate +
+              ExportPlan.containerBitRate +
+              (audio ? 24000 : 0);
+          final longest = Duration(microseconds: target * 8000000 ~/ rate);
+          ExportPlan? plan(Duration duration) =>
+              ExportPlan.forPhone(duration: duration, hasAudio: audio);
+          final phone = plan(longest)!;
+          expect(phone.videoBitRate, ExportPlan.minimumVideoBitRate);
+          expect(phone.audioBitRate, audio ? 24000 : 0);
+          expect(phone.retryForSize(limit + 1, longest), isNull);
+          expect(plan(longest + const Duration(microseconds: 1)), isNull);
+          expect(plan(Duration.zero), isNull);
+        }
+      },
+    );
+  });
+
   test('a crop pans on the excess axis and centers the rounding margin', () {
     const uhd = (width: 3840, height: 2160);
     const vertical = VideoCrop.vertical;

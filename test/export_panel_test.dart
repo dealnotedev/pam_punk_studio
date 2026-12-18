@@ -108,6 +108,32 @@ void main() {
     expect(exports, 0);
   });
 
+  testWidgets('a phone clip over budget keeps the phone action disabled', (
+    tester,
+  ) async {
+    var exports = 0;
+    await tester.pumpWidget(
+      _app(
+        320,
+        ExportPanel(
+          profile: ExportProfile.phone,
+          plan: null,
+          speed: ExportSpeed.quality,
+          onSpeedChanged: (_) {},
+          onExport: () => exports++,
+        ),
+      ),
+    );
+    expect(
+      find.text('Shorten the clip to fit the 48 MiB phone limit.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('20 MB'), findsNothing);
+    expect(find.textContaining('QR code'), findsNothing);
+    await tester.tap(find.text('Export and send'));
+    expect(exports, 0);
+  });
+
   testWidgets('the reason GPU encoding is unavailable stays visible', (
     tester,
   ) async {

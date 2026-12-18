@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$PhonePreview)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -10,7 +10,11 @@ function Build-WindowsRelease {
 
     Push-Location -LiteralPath $Project
     try {
-        flutter build windows --release
+        $options = @()
+        if ($PhonePreview -and $Project -eq $projectRoot) {
+            $options += '--dart-define=PAM_TRANSFER_ORIGIN=https://dealnote.dev'
+        }
+        flutter build windows --release @options
         if ($LASTEXITCODE -ne 0) {
             throw "Windows build failed in $Project (exit code $LASTEXITCODE)."
         }
@@ -94,6 +98,7 @@ if ([Diagnostics.FileVersionInfo]::GetVersionInfo($builtApp).ProductVersion -ne 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmssfff'
+if ($PhonePreview) { $timestamp = "phone-preview-$timestamp" }
 $output = Join-Path $projectRoot "build/releases/$releaseVersion-$timestamp"
 [IO.Directory]::CreateDirectory($output) | Out-Null
 $updateZip = Join-Path $output 'update.zip'

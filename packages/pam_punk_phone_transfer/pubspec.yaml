@@ -1,0 +1,16 @@
+name: pam_punk_phone_transfer
+description: Send a Studio MP4 to a phone over the Pam Punk WebRTC data transport.
+version: 0.1.0-dev.1
+publish_to: none
+
+environment:
+  sdk: ^3.13.1
+
+dependencies:
+  crypto: ^3.0.7
+  pam_punk_webrtc:
+    path: ../pam_punk_webrtc
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.31.0

@@ -33,6 +33,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
+  cipherlib:
+    dependency: transitive
+    description:
+      name: cipherlib
+      sha256: c874563bffd6d4f42cd8ec597ab0cdbfdc9ed0a589deb704eefac138ee6c7c84
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.10.0"
   clock:
     dependency: transitive
     description:
@@ -57,6 +65,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  convert:
+    dependency: transitive
+    description:
+      name: convert
+      sha256: b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.1.2"
+  convertlib:
+    dependency: transitive
+    description:
+      name: convertlib
+      sha256: "5f23984ab925e7d644dcbde8076c29f1f64630c4256d22a60d34759994dab41d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.4.2"
   cross_file:
     dependency: transitive
     description:
@@ -229,6 +253,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"
+  hashlib:
+    dependency: transitive
+    description:
+      name: hashlib
+      sha256: "3df463678d8d53dd4b4427abff0458ffb19595693859140812c1c047239efe28"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.2.3"
   hooks:
     dependency: transitive
     description:
@@ -388,6 +420,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  pam_punk_phone_transfer:
+    dependency: "direct main"
+    description:
+      path: "packages/pam_punk_phone_transfer"
+      relative: true
+    source: path
+    version: "0.1.0-dev.1"
   pam_punk_ui:
     dependency: "direct main"
     description:
@@ -395,6 +434,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  pam_punk_webrtc:
+    dependency: transitive
+    description:
+      path: "packages/pam_punk_webrtc"
+      relative: true
+    source: path
+    version: "0.1.0-dev.1"
   path:
     dependency: transitive
     description:
@@ -427,6 +473,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.3.0"
+  pinenacl:
+    dependency: transitive
+    description:
+      name: pinenacl
+      sha256: "57e907beaacbc3c024a098910b6240758e899674de07d6949a67b52fd984cbdf"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.6.0"
   platform:
     dependency: transitive
     description:
@@ -443,6 +497,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.8"
+  pointycastle:
+    dependency: transitive
+    description:
+      name: pointycastle
+      sha256: "92aa3841d083cc4b0f4709b5c74fd6409a3e6ba833ffc7dc6a8fee096366acf5"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.0.0"
   process:
     dependency: transitive
     description:
@@ -459,6 +521,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.1"
+  qr:
+    dependency: "direct main"
+    description:
+      name: qr
+      sha256: "5a1d2586170e172b8a8c8470bbbffd5eb0cd38a66c0d77155ea138d3af3a4445"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.2"
   record_use:
     dependency: transitive
     description:

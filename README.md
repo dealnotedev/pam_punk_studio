@@ -39,11 +39,23 @@ The gallery looks for your recording folders at startup. Choose **Add clips fold
 
 Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** on the editor background to play or pause the selection. With a button focused, **Space** activates that button. For a still image, pause on a frame and choose **Copy frame**.
 
-To remove the recording’s audio, click the speaker beside the crop controls or beside the source time in **Edit video**. This mutes the original audio in the editor and in both export profiles. Added sounds still play. If there are no audible sounds in the selection, the MP4 has no audio track. The volume control over the picture only affects preview playback.
+To remove the recording’s audio, click the speaker beside the crop controls or beside the source time in **Edit video**. This mutes the original audio in the editor and in every export profile. Added sounds still play. If there are no audible sounds in the selection, the MP4 has no audio track. The volume control over the picture only affects preview playback.
 
 Choose **Export** above the preview. If you’re editing layers, choose **Done** in the title bar first. The panel shows the source range and **Edited length** including speed changes, freezes and repeats. Press **Esc** to dismiss it.
 
 With **Discord · 20 MB**, the panel updates the planned resolution and frame rate as you trim. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
+
+### Send to Phone preview
+
+In the [Windows preview](docs/windows-releases.md#send-to-phone-preview), choose **Export → Send to Phone**. Review the resolution and frame rate, then choose **Export and send**. Studio saves the MP4 locally, checks its size and displays a private QR code. No TikTok account is required.
+
+1. Connect both devices to the internet. The phone can use Wi-Fi or mobile data. Studio tries a direct connection first. If necessary, a relay forwards the encrypted clip without storing it. Mobile data charges may apply.
+2. Scan within two minutes and tap **Receive clip**. Keep the code off shared screens. Anyone who claims the invitation first can receive your clip.
+3. Wait for **Received on phone**. The browser has verified the file. On iPhone, choose **Share → Save Video** to save it in Photos. **Download** uses the browser’s file picker or download folder.
+
+If the direct transfer stops, choose **Try again** and scan the new code to use the relay. If Studio cannot confirm receipt, check the phone before sending again.
+
+The phone profile encodes HEVC with optional AAC up to 1080p and 60 fps, with a 48 MiB limit. Longer edits can reduce the bitrate, resolution or frame rate. Check that your phone and target app can play HEVC. To resend the same file, choose **Send again** or close the QR dialog and use **Send to Phone** beside **Show in File Explorer**. The latter also works for a finished Discord export.
 
 ### Crop the video
 
@@ -51,7 +63,7 @@ In either editor, hover over the four frame icons near the trim controls to see 
 
 To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. Click the same icon again to keep the new position. Press **Esc** to cancel.
 
-For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and both Discord and TikTok exports share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
+For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and all export profiles share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
 
 ### Edit video in the current window
 

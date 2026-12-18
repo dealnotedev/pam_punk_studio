@@ -1,0 +1,8 @@
+[
+  {"isText":true,  "data":"UGFtIOKYgw==", "ppid":51, "payload":"UGFtIOKYgw=="},
+  {"isText":false, "data":"AP+A",         "ppid":53, "payload":"AP+A"},
+  {"isText":true,  "data":"",             "ppid":56, "payload":"AA=="},
+  {"isText":false, "data":"",             "ppid":57, "payload":"AA=="},
+  {"isText":true,  "data":"AA==",         "ppid":51, "payload":"AA=="},
+  {"isText":false, "data":"AA==",         "ppid":53, "payload":"AA=="}
+]

@@ -67,6 +67,7 @@ enum PunkGlyph {
   pam,
   pamUpdater,
   pause,
+  phone,
   play,
   preciseTrim,
   recent,
@@ -739,6 +740,10 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
     case PunkGlyph.pause:
       draw.fill([(6, 4), (10.5, 4), (10.5, 18.5), (9, 20), (6, 20)]);
       draw.fill([(14, 4), (18.5, 4), (18.5, 18.5), (17, 20), (14, 20)]);
+    case PunkGlyph.phone:
+      draw.beveledBox(5.5, 2, 18.5, 22, 2.5);
+      draw.bar(9, 2, 6, 2.5);
+      draw.bar(9, 17.5, 6, 1.8);
     case PunkGlyph.play:
       draw.fill([
         (6.5, 3.5),

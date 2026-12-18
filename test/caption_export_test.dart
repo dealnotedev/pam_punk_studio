@@ -491,7 +491,7 @@ void main() {
       _verifyColor,
     );
     test(
-      'both profiles retain the chosen edge after SAR and rotation',
+      'all profiles retain the chosen edge after SAR and rotation',
       _verifyCrop,
     );
     for (final vertical in [false, true]) {
@@ -503,6 +503,11 @@ void main() {
     }
   }
   if (const bool.fromEnvironment('PAM_TEST_EFFECT_EXPORT')) {
+    test(
+      'phone export composites effects, animated stickers and text',
+      () => _exerciseRuntime(true, effects: true, phone: true),
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
     for (final vertical in [false, true]) {
       test(
         'source effects precede animated stickers and text, vertical=$vertical',
@@ -678,13 +683,14 @@ Future<void> _verifyCrop() async {
     );
     for (final plan in [
       VideoEngine.planExport(video, video.duration, crop: crop)!,
+      VideoEngine.planPhoneExport(video, video.duration, crop: crop)!,
       VideoEngine.planTikTokExport(
         video: video,
         duration: video.duration,
         crop: crop,
       )!,
     ]) {
-      final output = '$path-${plan.isTikTok}-$luma.mp4';
+      final output = '$path-${plan.destination.name}-$luma.mp4';
       await engine
           .encode(
             video: video,
@@ -723,7 +729,11 @@ Future<void> _verifyCrop() async {
   }
 }
 
-Future<void> _exerciseRuntime(bool vertical, {bool effects = false}) async {
+Future<void> _exerciseRuntime(
+  bool vertical, {
+  bool effects = false,
+  bool phone = false,
+}) async {
   final dir = await Directory.systemTemp.createTemp('text export ');
   addTearDown(() => dir.delete(recursive: true));
   final source = '${dir.path}/source.mp4';
@@ -759,7 +769,7 @@ Future<void> _exerciseRuntime(bool vertical, {bool effects = false}) async {
       ? (await engine.hardware).encoder ?? HevcEncoder.x265
       : HevcEncoder.x265;
   final plan = vertical
-      ? ExportPlan.forTikTok(
+      ? (phone ? ExportPlan.forPhone : ExportPlan.forTikTok)(
           duration: _end - _start,
           frameSize: video.frameSize,
           frameRate: 30000 / 1001,

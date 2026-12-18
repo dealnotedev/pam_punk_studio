@@ -1,0 +1,264 @@
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/phone_transfer/phone_transfer_dialog.dart';
+import 'package:pam_punk_studio/src/phone_transfer/phone_transfer_session.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart';
+import 'package:qr/qr.dart';
+
+void main() {
+  testWidgets('Escape returns to the preview without starting another send', (
+    tester,
+  ) async {
+    final session = await _open(tester);
+    expect(find.text('Send to Phone'), findsOneWidget);
+    expect(find.text('Preparing video…'), findsOneWidget);
+    expect(session.starts, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Preview'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(session.retries, 0);
+  });
+
+  testWidgets('the header is the only close control after delivery', (
+    tester,
+  ) async {
+    final session = await _open(tester);
+    expect(find.text('Cancel'), findsOneWidget);
+    session.value = const PhoneTransferSnapshot(PhoneTransferStage.received);
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsNothing);
+    expect(find.text('Send again'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Preview'), findsOneWidget);
+    expect(session.retries, 0);
+  });
+
+  testWidgets('a private QR expires and retry requests a fresh invitation', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.25;
+    tester.view.physicalSize = const Size(450, 625);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final session = await _open(tester, textScale: 1.8);
+    const url = 'https://dealnote.dev/receive/#test-private-fragment';
+    session.value = const PhoneTransferSnapshot(
+      PhoneTransferStage.waitingForScan,
+      invitation: url,
+      secondsLeft: 61,
+    );
+    await tester.pump();
+    final qr = find.bySemanticsLabel(
+      'One-time QR code for receiving this video',
+    );
+    expect(qr, findsOneWidget);
+    expect(find.textContaining('Receive clip'), findsOneWidget);
+    expect(find.textContaining('Keep the code private'), findsOneWidget);
+    expect(find.text('Code expires in 1:01'), findsOneWidget);
+    expect(find.textContaining('test-private-fragment'), findsNothing);
+    expect(
+      find.bySemanticsLabel(RegExp('test-private-fragment')),
+      findsNothing,
+    );
+    await tester.ensureVisible(qr);
+    await tester.pumpAndSettle();
+    await _expectRenderedQr(tester, qr, url);
+
+    session.value = PhoneTransferSnapshot.error(TransferFailure.expired);
+    await tester.pumpAndSettle();
+    expect(qr, findsNothing);
+    expect(find.text('QR code expired'), findsOneWidget);
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(session.retries, 1);
+    expect(find.text('Preparing video…'), findsOneWidget);
+  });
+
+  testWidgets('only a receipt confirms delivery and enables Send again', (
+    tester,
+  ) async {
+    final session = await _open(tester);
+    session.value = const PhoneTransferSnapshot(PhoneTransferStage.connecting);
+    await tester.pumpAndSettle();
+    expect(find.text('Connecting to your phone…'), findsOneWidget);
+    session.value = const PhoneTransferSnapshot(
+      PhoneTransferStage.sending,
+      received: 16,
+      total: 64,
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('25%'), findsOneWidget);
+    expect(
+      tester.widget<PunkProgressBar>(find.byType(PunkProgressBar)).value,
+      0.25,
+    );
+    session.value = const PhoneTransferSnapshot(
+      PhoneTransferStage.verifying,
+      received: 64,
+      total: 64,
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('verify the video'), findsOneWidget);
+    expect(find.text('Received on phone'), findsNothing);
+    expect(find.text('Send again'), findsNothing);
+    session.value = const PhoneTransferSnapshot(
+      PhoneTransferStage.received,
+      received: 64,
+      total: 64,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Received on phone'), findsOneWidget);
+    expect(find.textContaining('Share, then Save Video'), findsOneWidget);
+    await tester.tap(find.text('Send again'));
+    await tester.pumpAndSettle();
+    expect(session.retries, 1);
+    expect(find.text('Preparing video…'), findsOneWidget);
+  });
+
+  testWidgets(
+    'errors distinguish file, pairing, network and receipt problems',
+    (tester) async {
+      final session = await _open(tester);
+      const cases = {
+        TransferFailure.fileMissing: 'can’t open the exported video',
+        TransferFailure.fileChanged: 'file changed',
+        TransferFailure.tooLarge: '48 MiB',
+        TransferFailure.signaling: 'pairing service',
+        TransferFailure.handshake: 'couldn’t pair with your phone',
+        TransferFailure.directBlocked: 'connect directly',
+        TransferFailure.directInterrupted: 'send through a relay',
+        TransferFailure.relayFailed: 'relay server',
+        TransferFailure.interrupted: 'connection was lost',
+        TransferFailure.integrity: 'didn’t match the original',
+        TransferFailure.cancelled: 'Transfer canceled',
+        TransferFailure.unconfirmed: 'Could not confirm receipt',
+      };
+      for (final entry in cases.entries) {
+        session.value = PhoneTransferSnapshot.error(entry.key);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(entry.value), findsOneWidget);
+        expect(find.text('Received on phone'), findsNothing);
+        expect(find.text('Send again'), findsNothing);
+        expect(find.text('Close'), findsNothing);
+        expect(find.byTooltip('Close'), findsOneWidget);
+        if (entry.key == TransferFailure.tooLarge ||
+            entry.key == TransferFailure.fileChanged) {
+          expect(find.byType(CustomButton), findsNothing);
+        }
+      }
+      expect(find.textContaining('before sending it again'), findsOneWidget);
+      expect(session.retries, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+    },
+  );
+}
+
+// Read the displayed pixels, including the four clear modules on each edge.
+Future<void> _expectRenderedQr(
+  WidgetTester tester,
+  Finder qr,
+  String url,
+) async {
+  final matrix = QrImage(
+    QrCode.fromData(data: url, errorCorrectLevel: QrErrorCorrectLevel.M),
+  );
+  final bounds = tester.getRect(qr);
+  final ratio = tester.view.devicePixelRatio;
+  final side = matrix.moduleCount + 8;
+  final module = bounds.width * ratio / side;
+  expect(bounds.width, closeTo(bounds.height, 0.0001));
+  expect(module, closeTo(module.round(), 0.0001));
+  final scene = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(const Key('scene')),
+  );
+  final pixels = await tester.runAsync(() async {
+    final image = await scene.toImage(pixelRatio: ratio);
+    try {
+      return await image.toByteData();
+    } finally {
+      image.dispose();
+    }
+  });
+  final stride = tester.view.physicalSize.width.round();
+  for (var row = 0; row < side; row++) {
+    for (var col = 0; col < side; col++) {
+      final dark =
+          row >= 4 &&
+          row < side - 4 &&
+          col >= 4 &&
+          col < side - 4 &&
+          matrix.isDark(row - 4, col - 4);
+      final x = (bounds.left * ratio + (col + 0.5) * module).floor();
+      final y = (bounds.top * ratio + (row + 0.5) * module).floor();
+      expect(
+        pixels!.getUint32(4 * (y * stride + x)),
+        dark ? 0x000000ff : 0xffffffff,
+        reason: 'QR module at row $row, column $col',
+      );
+    }
+  }
+}
+
+Future<_Session> _open(WidgetTester tester, {double textScale = 1}) async {
+  final session = _Session();
+  addTearDown(session.dispose);
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          disableAnimations: true,
+          textScaler: TextScaler.linear(textScale),
+        ),
+        child: RepaintBoundary(key: const Key('scene'), child: child!),
+      ),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showPhoneTransferDialog(context, session),
+            child: const Text('Preview'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Preview'));
+  await tester.pumpAndSettle();
+  return session;
+}
+
+class _Session extends ValueNotifier<PhoneTransferSnapshot>
+    implements PhoneTransferSession {
+  _Session() : super(const PhoneTransferSnapshot(PhoneTransferStage.preparing));
+
+  int starts = 0;
+  int retries = 0;
+
+  @override
+  Future<void> start() async => starts++;
+
+  @override
+  Future<void> retry() async {
+    retries++;
+    value = const PhoneTransferSnapshot(PhoneTransferStage.preparing);
+  }
+
+  @override
+  Future<void> cancel() async {}
+}
