@@ -2080,7 +2080,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  Future<void> _sendToPhone(BuildContext sheet, File output) async {
+  Future<TransferFailure?> _sendToPhone(BuildContext sheet, File output) async {
     final export = _exportSession;
     if (!mounted ||
         _exiting ||
@@ -2089,12 +2089,11 @@ class _ClipEditorState extends State<ClipEditor> {
         export.plan.isTikTok ||
         export.status != ExportStatus.succeeded ||
         export.output != output) {
-      return;
+      return null;
     }
     final transfer = _phoneTransfer = PhoneTransferSession(output);
     try {
-      unawaited(transfer.start());
-      await showPhoneTransferDialog(sheet, transfer);
+      return await showPhoneTransferDialog(sheet, transfer);
     } finally {
       await transfer.cancel();
       if (_phoneTransfer == transfer) {

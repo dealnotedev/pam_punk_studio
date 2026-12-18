@@ -868,8 +868,6 @@
   "pauseExportedVideo": "Pause exported video",
   "showInExplorer": "Show in File Explorer",
   "sendToPhone": "Send to Phone",
-  "phonePreparing": "Preparing video…",
-  "phonePreparingHint": "Have your phone’s camera ready.",
   "phoneScan": "Scan with your phone",
   "phoneScanHint": "Open the link and tap Receive clip.\nUse Wi-Fi to avoid mobile data charges.",
   "phonePrivacyHint": "Keep the code private. The first person to use it can receive your clip.",

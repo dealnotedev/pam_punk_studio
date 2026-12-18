@@ -116,7 +116,7 @@ All limits, names and estimates below are proposed starting values. Validate the
 ## 1. First usable flow
 
 1. After a successful local export, choose **Send to Phone** beside **Show in File Explorer**. Keep the existing MP4 and preview available. Start with this action to test the whole flow before adding a third export destination.
-2. Studio checks the file and network, opens a temporary session and displays a QR code with a two-minute countdown. Suggest Wi-Fi for large clips and explain that cellular data may be used.
+2. **Send to Phone** shows a spinner while Studio checks the file and requests an invitation. The dialog opens with the QR code and a two-minute countdown. If preparation fails, the export sheet shows a snackbar with **Try again** when a retry can help. The same flow applies after **Export and send**. Suggest Wi-Fi for large clips and explain that cellular data may be used.
 3. The system camera opens **Receive clip** over HTTPS. A tap starts pairing. This keeps link previews from claiming a session. The page never asks for camera, microphone or storage access to connect.
 4. Both screens show connection status, then progress based on bytes received. The phone verifies the file, displays a local preview when supported and offers **Share** and **Download**. The PC shows **Received on phone** only after the receipt arrives.
 5. A cancelled or failed attempt leaves the export intact. **Try again** creates a fresh QR code and sends from the beginning. Closing the PC dialog after receipt must leave the phone's file usable.

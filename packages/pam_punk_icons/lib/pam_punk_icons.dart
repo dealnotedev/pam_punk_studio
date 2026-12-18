@@ -73,7 +73,6 @@ enum PunkGlyph {
   phoneConnecting,
   phoneExpired,
   phoneFailed,
-  phonePreparing,
   phoneReceived,
   phoneScan,
   phoneSending,
@@ -759,7 +758,6 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
         PunkGlyph.phoneConnecting ||
         PunkGlyph.phoneExpired ||
         PunkGlyph.phoneFailed ||
-        PunkGlyph.phonePreparing ||
         PunkGlyph.phoneReceived ||
         PunkGlyph.phoneSending ||
         PunkGlyph.phoneUnconfirmed ||

@@ -11,21 +11,62 @@ import 'package:qr/qr.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/ripple_icon.dart';
+import 'phone_transfer_error.dart';
 import 'phone_transfer_session.dart';
 
-Future<void> showPhoneTransferDialog(
+/// Start each attempt on the export sheet. Return only errors that occur
+/// before the QR appears so the sheet can offer a retry without a dialog.
+Future<TransferFailure?> showPhoneTransferDialog(
   BuildContext context,
   PhoneTransferSession session,
-) {
-  return showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    useRootNavigator: false,
-    animationStyle: MediaQuery.disableAnimationsOf(context)
-        ? AnimationStyle.noAnimation
-        : null,
-    builder: (context) => _PhoneTransferDialog(session: session),
-  );
+) async {
+  final sheet = ModalRoute.of(context)!;
+  var retry = false;
+  while (context.mounted && sheet.isCurrent) {
+    final finished = retry ? session.retry() : session.start();
+    await _waitForInvitation(session, finished);
+    if (!context.mounted || !sheet.isCurrent) return null;
+    final state = session.value;
+    if (state.stage == PhoneTransferStage.cancelled) return null;
+    if (state.stage != PhoneTransferStage.waitingForScan) return state.failure;
+
+    final route = DialogRoute<bool>(
+      context: context,
+      barrierDismissible: false,
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      animationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (context) => _PhoneTransferDialog(session: session),
+    );
+    if (await Navigator.of(context).push(route) != true) return null;
+    // Let the old dialog detach before the same session requests a fresh QR.
+    await route.completed;
+    retry = true;
+  }
+  return null;
+}
+
+Future<void> _waitForInvitation(
+  PhoneTransferSession session,
+  Future<void> finished,
+) async {
+  if (session.value.stage != PhoneTransferStage.preparing) return;
+  final ready = Completer<void>();
+  void changed() {
+    if (session.value.stage != PhoneTransferStage.preparing &&
+        !ready.isCompleted) {
+      ready.complete();
+    }
+  }
+
+  session.addListener(changed);
+  try {
+    // Disposal can stop the worker without publishing another snapshot.
+    await Future.any([ready.future, finished]);
+  } finally {
+    session.removeListener(changed);
+  }
 }
 
 class _PhoneTransferDialog extends StatelessWidget {
@@ -37,8 +78,10 @@ class _PhoneTransferDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final labels = MaterialLocalizations.of(context);
-    void close() {
-      if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).pop();
+    void close({bool retry = false}) {
+      if (ModalRoute.isCurrentOf(context) == true) {
+        Navigator.of(context).pop(retry);
+      }
     }
 
     return CallbackShortcuts(
@@ -83,7 +126,7 @@ class _PhoneTransferDialog extends StatelessWidget {
                 primary: false,
                 child: _TransferCard(
                   snapshot: snapshot,
-                  retry: () => unawaited(session.retry()),
+                  retry: () => close(retry: true),
                   close: close,
                   closeButton: closeButton!,
                 ),
@@ -111,10 +154,8 @@ class _TransferCard extends StatelessWidget {
 
   (PunkGlyph, String, String?) _status(AppLocalizations l10n) =>
       switch (snapshot.stage) {
-        PhoneTransferStage.preparing => (
-          PunkGlyph.phonePreparing,
-          l10n.phonePreparing,
-          l10n.phonePreparingHint,
+        PhoneTransferStage.preparing => throw StateError(
+          'The invitation is not ready.',
         ),
         PhoneTransferStage.waitingForScan => (
           PunkGlyph.phoneScan,
@@ -159,21 +200,7 @@ class _TransferCard extends StatelessWidget {
         PhoneTransferStage.failed => (
           PunkGlyph.phoneFailed,
           l10n.phoneFailed,
-          switch (snapshot.failure) {
-            TransferFailure.fileMissing => l10n.phoneFileMissing,
-            TransferFailure.fileChanged => l10n.phoneFileChanged,
-            TransferFailure.tooLarge => l10n.phoneTooLarge,
-            TransferFailure.signaling => l10n.phoneSignalingFailed,
-            TransferFailure.handshake => l10n.phoneHandshakeFailed,
-            TransferFailure.directBlocked => l10n.phoneDirectBlocked,
-            TransferFailure.directInterrupted => l10n.phoneDirectInterrupted,
-            TransferFailure.relayFailed => l10n.phoneRelayFailed,
-            TransferFailure.integrity => l10n.phoneIntegrityFailed,
-            TransferFailure.interrupted => l10n.phoneInterrupted,
-            TransferFailure.expired => l10n.phoneExpiredHint,
-            TransferFailure.unconfirmed => l10n.phoneUnconfirmedHint,
-            TransferFailure.cancelled || null => null,
-          },
+          snapshot.failure?.message(l10n),
         ),
       };
 
@@ -192,9 +219,7 @@ class _TransferCard extends StatelessWidget {
         snapshot.active &&
         !scanning &&
         (progress != null || !MediaQuery.disableAnimationsOf(context));
-    final canRetry =
-        snapshot.failure != TransferFailure.tooLarge &&
-        snapshot.failure != TransferFailure.fileChanged;
+    final canRetry = snapshot.failure?.canRetry ?? true;
 
     return Stack(
       children: [

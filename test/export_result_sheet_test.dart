@@ -451,6 +451,7 @@ void main() {
         addTearDown(session.dispose);
         final output = File('finished.mp4');
         final sends = <File>[];
+        final invitations = <Completer<void>>[];
         var stopped = 0;
         await tester.pumpWidget(_hostWithoutAnimations());
         final context = tester.element(find.byType(Scaffold));
@@ -459,21 +460,19 @@ void main() {
           session: session,
           sendToPhone: (sheet, file) async {
             sends.add(file);
+            final ready = Completer<void>();
+            invitations.add(ready);
             final transfer = PhoneTransferSession(
               file,
-              runner: (_, _, stop, {required relayOnly}) async {
+              runner: (_, publish, stop, {required relayOnly}) async {
+                await ready.future;
+                publish(_invitation);
                 await stop;
                 stopped++;
                 return PhoneTransferSnapshot.error(TransferFailure.cancelled);
               },
             );
-            try {
-              unawaited(transfer.start());
-              await showPhoneTransferDialog(sheet, transfer);
-            } finally {
-              await transfer.cancel();
-              transfer.dispose();
-            }
+            return _runPhoneDialog(sheet, transfer);
           },
         );
         final encoding = session.start();
@@ -483,7 +482,10 @@ void main() {
         task.completion.complete(output);
         await encoding;
         await IOOverrides.runZoned(
-          () => tester.pumpAndSettle(),
+          () async {
+            await tester.pump();
+            await tester.pump();
+          },
           createFile: (path) => throw FileSystemException('Unavailable', path),
         );
         expect(sends, phone ? [output] : isEmpty);
@@ -495,11 +497,32 @@ void main() {
             await tester.tap(send);
             await tester.pump();
           }
+          expect(find.byType(Dialog), findsOneWidget);
+          expect(find.textContaining('Preparing video'), findsNothing);
+          final button = find.widgetWithText(CustomButton, 'Send to Phone');
+          expect(tester.widget<CustomButton>(button).onTap, isNull);
+          expect(
+            find.descendant(
+              of: button,
+              matching: find.byType(CircularProgressIndicator),
+            ),
+            findsOneWidget,
+          );
+          final waitingSize = tester.getSize(button);
+          await tester.ensureVisible(send);
+          await tester.tap(send);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(sends, hasLength(i));
+          invitations.last.complete();
+          await tester.pumpAndSettle();
           expect(find.byType(Dialog), findsNWidgets(2));
+          expect(find.text('Scan with your phone'), findsOneWidget);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(sends, List.filled(i, output));
           expect(stopped, i - 1);
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pumpAndSettle();
+          expect(tester.getSize(button), waitingSize);
           // A layout change after returning from the QR must not reopen it.
           final stack = i == 1;
           if (stack && phone) {
@@ -539,6 +562,98 @@ void main() {
       },
     );
   }
+
+  testWidgets('a pairing failure offers a snackbar retry, then a QR', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final modes = <bool>[];
+    final interrupted = Completer<PhoneTransferSnapshot>();
+    final retry = Completer<PhoneTransferSnapshot>();
+    await _openPhoneExport(tester, phonePlan, (sheet, file) {
+      final transfer = PhoneTransferSession(
+        file,
+        runner: (_, publish, stop, {required relayOnly}) async {
+          modes.add(relayOnly);
+          if (modes.length == 1) {
+            return PhoneTransferSnapshot.error(TransferFailure.signaling);
+          }
+          if (modes.length == 2) {
+            publish(_invitation);
+            return interrupted.future;
+          }
+          return retry.future;
+        },
+      );
+      return _runPhoneDialog(sheet, transfer);
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.textContaining('pairing service'), findsOneWidget);
+    expect(find.text('Send to Phone').hitTestable(), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tap(find.byType(SnackBarAction));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Scan with your phone'), findsOneWidget);
+
+    interrupted.complete(
+      PhoneTransferSnapshot.error(TransferFailure.directInterrupted),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('send through a relay'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await tester.pump();
+    expect(modes, [false, false, true]);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    retry.complete(PhoneTransferSnapshot.error(TransferFailure.tooLarge));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.textContaining('48 MiB limit'), findsOneWidget);
+    expect(find.byType(SnackBarAction), findsNothing);
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('closing the export ignores a late invitation', (tester) async {
+    final ready = Completer<void>();
+    var stopped = false;
+    await _openPhoneExport(tester, phonePlan, (sheet, file) {
+      final transfer = PhoneTransferSession(
+        file,
+        runner: (_, publish, stop, {required relayOnly}) async {
+          await ready.future;
+          publish(_invitation);
+          await stop;
+          stopped = true;
+          return PhoneTransferSnapshot.error(TransferFailure.cancelled);
+        },
+      );
+      return _runPhoneDialog(sheet, transfer);
+    });
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    ready.complete();
+    await tester.pumpAndSettle();
+    expect(stopped, isTrue);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final issue in [
     VideoFailure.fileSizeLimit,
@@ -643,6 +758,54 @@ Future<void> _waitForArtwork(WidgetTester tester) async {
   }
   await tester.pumpAndSettle();
   expect(artwork, findsOneWidget);
+}
+
+const _invitation = PhoneTransferSnapshot(
+  PhoneTransferStage.waitingForScan,
+  invitation: 'https://example.invalid/receive/#code',
+  secondsLeft: 120,
+);
+
+Future<TransferFailure?> _runPhoneDialog(
+  BuildContext sheet,
+  PhoneTransferSession transfer,
+) async {
+  try {
+    return await showPhoneTransferDialog(sheet, transfer);
+  } finally {
+    await transfer.cancel();
+    transfer.dispose();
+  }
+}
+
+Future<void> _openPhoneExport(
+  WidgetTester tester,
+  ExportPlan plan,
+  SendToPhone send,
+) async {
+  final task = _TestEncodeTask();
+  final session = ExportSession(
+    sourceName: 'clip.mp4',
+    plan: plan,
+    startEncoding: (_) => task,
+  );
+  addTearDown(session.dispose);
+  await tester.pumpWidget(_hostWithoutAnimations());
+  unawaited(
+    showExportSheet(
+      tester.element(find.byType(Scaffold)),
+      session: session,
+      sendToPhone: send,
+    ),
+  );
+  final encoding = session.start();
+  await tester.pump();
+  task.completion.complete(File('finished.mp4'));
+  await encoding;
+  await IOOverrides.runZoned(() async {
+    await tester.pump();
+    await tester.pump();
+  }, createFile: (path) => throw FileSystemException('Unavailable', path));
 }
 
 Widget _hostWithoutAnimations() => MaterialApp(

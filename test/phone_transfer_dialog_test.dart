@@ -14,9 +14,9 @@ void main() {
   ) async {
     final session = await _open(tester);
     expect(find.text('Send to Phone'), findsNothing);
-    expect(find.text('Preparing video…'), findsOneWidget);
+    expect(find.text('Scan with your phone'), findsOneWidget);
     expect(find.byType(PunkProgressBar), findsNothing);
-    expect(session.starts, 0);
+    expect(session.starts, 1);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('Preview'), findsOneWidget);
@@ -122,7 +122,7 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(session.retries, 1);
-    expect(find.text('Preparing video…'), findsOneWidget);
+    expect(find.text('Scan with your phone'), findsOneWidget);
   });
 
   testWidgets('only a receipt confirms delivery and enables Send again', (
@@ -168,7 +168,7 @@ void main() {
     await tester.tap(find.text('Send again'));
     await tester.pumpAndSettle();
     expect(session.retries, 1);
-    expect(find.text('Preparing video…'), findsOneWidget);
+    expect(find.text('Scan with your phone'), findsOneWidget);
   });
 
   testWidgets('the bar stays in place until receipt, even at 100%', (
@@ -219,7 +219,7 @@ void main() {
       await tester.tap(retry);
       await tester.pumpAndSettle();
       expect(session.retries, 1);
-      expect(find.text('Preparing video…'), findsOneWidget);
+      expect(find.text('Scan with your phone'), findsOneWidget);
       expect(find.byTooltip('Close').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -243,7 +243,7 @@ void main() {
     await tester.tap(sendAgain);
     await tester.pumpAndSettle();
     expect(session.retries, 1);
-    expect(find.text('Preparing video…'), findsOneWidget);
+    expect(find.text('Scan with your phone'), findsOneWidget);
     expect(find.text('Received on phone'), findsNothing);
   });
 
@@ -383,12 +383,23 @@ class _Session extends ValueNotifier<PhoneTransferSnapshot>
   int retries = 0;
 
   @override
-  Future<void> start() async => starts++;
+  Future<void> start() async {
+    starts++;
+    _invite();
+  }
+
+  void _invite() {
+    value = PhoneTransferSnapshot(
+      PhoneTransferStage.waitingForScan,
+      invitation: 'https://example.invalid/receive/#invitation-$retries',
+      secondsLeft: 120,
+    );
+  }
 
   @override
   Future<void> retry() async {
     retries++;
-    value = const PhoneTransferSnapshot(PhoneTransferStage.preparing);
+    _invite();
   }
 
   @override

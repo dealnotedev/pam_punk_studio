@@ -208,9 +208,6 @@ void _drawTransferPhone(_GlyphCanvas draw, PunkGlyph glyph) {
     case PunkGlyph.phoneCancelled:
       canvas.translate(-12, -12);
       _drawGlyph(ink, PunkGlyph.close, 0);
-    case PunkGlyph.phonePreparing:
-      canvas.translate(-12, -12);
-      _drawGlyph(ink, PunkGlyph.play, 0);
     case PunkGlyph.phoneVerifying:
       canvas.translate(-12, -12);
       ink._stroke.strokeWidth = 3;

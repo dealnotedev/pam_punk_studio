@@ -16,6 +16,8 @@ import '../app/ui/themes.dart';
 import '../editor/source_player.dart';
 import '../media/video_engine.dart'
     show EncodeStage, VideoFailure, VideoEncodingFailure;
+import '../phone_transfer/phone_transfer_error.dart';
+import '../phone_transfer/phone_transfer_snapshot.dart' show TransferFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
@@ -25,7 +27,10 @@ import 'export_preview.dart';
 import 'export_session.dart';
 
 typedef PostBuilder = Widget Function(File output, VoidCallback close);
-typedef SendToPhone = Future<void> Function(BuildContext context, File output);
+typedef SendToPhone = Future<TransferFailure?> Function(
+  BuildContext context,
+  File output,
+);
 
 Future<bool?> showExportSheet(
   BuildContext context, {
@@ -41,11 +46,29 @@ Future<bool?> showExportSheet(
     animationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : null,
-    builder: (context) => _ExportSheet(
-      session: session,
-      postBuilder: postBuilder,
-      sendToPhone: sendToPhone,
-    ),
+    builder: (context) {
+      final sheet = _ExportSheet(
+        session: session,
+        postBuilder: postBuilder,
+        sendToPhone: sendToPhone,
+      );
+      if (sendToPhone == null) return sheet;
+      // A snackbar on the editor's scaffold would sit behind the modal barrier.
+      // In short windows, float over the preview to keep export actions usable.
+      final size = MediaQuery.sizeOf(context);
+      return SnackBarTheme(
+        data: SnackBarTheme.of(context).copyWith(
+          behavior: SnackBarBehavior.floating,
+          width: (size.width - 32).clamp(1.0, 420.0),
+          insetPadding: EdgeInsets.only(
+            bottom: size.height < 800 ? size.height * .4 : 16,
+          ),
+        ),
+        child: ScaffoldMessenger(
+          child: Scaffold(backgroundColor: Colors.transparent, body: sheet),
+        ),
+      );
+    },
   );
 }
 
@@ -167,12 +190,32 @@ class _ExportSheetState extends State<_ExportSheet> {
     }
   }
 
+  bool _showingExport(File output) =>
+      _session.output == output && ModalRoute.of(context)?.isCurrent == true;
+
   Future<void> _send(File output) async {
-    if (_sending) return;
+    if (!mounted || _sending || !_showingExport(output)) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
     _phoneOpened = true;
     setState(() => _sending = true);
     try {
-      await widget.sendToPhone!(context, output);
+      final failure = await widget.sendToPhone!(context, output);
+      if (!mounted || failure == null || !_showingExport(output)) return;
+      final l10n = context.l10n;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(failure.message(l10n)),
+          duration: const Duration(seconds: 6),
+          persist: false,
+          action: failure.canRetry
+              ? SnackBarAction(
+                  label: l10n.phoneTryAgain,
+                  onPressed: () => unawaited(_send(output)),
+                )
+              : null,
+        ),
+      );
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -530,6 +573,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             style: CustomButtonStyle.outlined,
             prefixIcon: PunkGlyph.phone,
             text: l10n.sendToPhone,
+            loading: _sending && ModalRoute.isCurrentOf(context) == true,
             onTap: _sending ? null : () => _send(output),
           );
           return Column(
