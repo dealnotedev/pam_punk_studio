@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 part 'src/pam.dart';
+part 'src/phone_transfer.dart';
 
 enum PunkGlyph {
   add,
@@ -68,6 +69,16 @@ enum PunkGlyph {
   pamUpdater,
   pause,
   phone,
+  phoneCancelled,
+  phoneConnecting,
+  phoneExpired,
+  phoneFailed,
+  phonePreparing,
+  phoneReceived,
+  phoneScan,
+  phoneSending,
+  phoneUnconfirmed,
+  phoneVerifying,
   play,
   preciseTrim,
   recent,
@@ -744,6 +755,18 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.beveledBox(5.5, 2, 18.5, 22, 2.5);
       draw.bar(9, 2, 6, 2.5);
       draw.bar(9, 17.5, 6, 1.8);
+    case PunkGlyph.phoneCancelled ||
+        PunkGlyph.phoneConnecting ||
+        PunkGlyph.phoneExpired ||
+        PunkGlyph.phoneFailed ||
+        PunkGlyph.phonePreparing ||
+        PunkGlyph.phoneReceived ||
+        PunkGlyph.phoneSending ||
+        PunkGlyph.phoneUnconfirmed ||
+        PunkGlyph.phoneVerifying:
+      _drawTransferPhone(draw, glyph);
+    case PunkGlyph.phoneScan:
+      _drawPhoneScan(draw);
     case PunkGlyph.play:
       draw.fill([
         (6.5, 3.5),

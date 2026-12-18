@@ -869,9 +869,10 @@
   "showInExplorer": "Show in File Explorer",
   "sendToPhone": "Send to Phone",
   "phonePreparing": "Preparing video…",
-  "phoneScan": "Scan with your phone’s camera",
-  "phoneScanHint": "Scan the code and tap Receive clip. Use Wi-Fi to avoid mobile data charges.",
-  "phonePrivacyHint": "Keep the code private. The first person to scan it can receive your video.",
+  "phonePreparingHint": "Have your phone’s camera ready.",
+  "phoneScan": "Scan with your phone",
+  "phoneScanHint": "Open the link and tap Receive clip.\nUse Wi-Fi to avoid mobile data charges.",
+  "phonePrivacyHint": "Keep the code private. The first person to use it can receive your clip.",
   "phoneQrLabel": "One-time QR code for receiving this video",
   "phoneExpiresIn": "Code expires in {time}",
   "@phoneExpiresIn": {
@@ -880,21 +881,22 @@
     }
   },
   "phoneConnecting": "Connecting to your phone…",
-  "phoneSending": "Sending video · {percent}%",
-  "@phoneSending": {
+  "phoneSending": "Sending video",
+  "phoneProgress": "{percent}%",
+  "@phoneProgress": {
     "placeholders": {
       "percent": { "type": "int" }
     }
   },
-  "phoneVerifying": "Waiting for your phone to verify the video…",
+  "phoneVerifying": "Verifying video…",
   "phoneKeepOpen": "Keep the page open on your phone.",
   "phoneReceived": "Received on phone",
-  "phoneSaveHint": "On iPhone, tap Share, then Save Video to keep it in Photos.",
+  "phoneSaveHint": "Tap Share or Download to save your clip.",
   "phoneExpired": "QR code expired",
   "phoneExpiredHint": "Choose Try again to get a new code.",
   "phoneCancelled": "Transfer canceled",
   "phoneUnconfirmed": "Could not confirm receipt",
-  "phoneUnconfirmedHint": "Your phone didn’t confirm receipt. Check the video on your phone before sending it again.",
+  "phoneUnconfirmedHint": "Check for the video on your phone before sending it again.",
   "phoneFailed": "Transfer failed",
   "phoneFileMissing": "Studio can’t open the exported video. Restore the file or export it again.",
   "phoneFileChanged": "The file changed during the transfer. Export the video again.",

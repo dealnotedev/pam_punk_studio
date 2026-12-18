@@ -8,6 +8,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 import 'package:qr/qr.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/ripple_icon.dart';
 import 'phone_transfer_session.dart';
@@ -35,7 +36,6 @@ class _PhoneTransferDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = context.l10n;
     final labels = MaterialLocalizations.of(context);
     void close() {
       if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).pop();
@@ -46,220 +46,333 @@ class _PhoneTransferDialog extends StatelessWidget {
       child: Focus(
         autofocus: true,
         skipTraversal: true,
-        child: Dialog(
-          backgroundColor: theme.surfaceSecondary,
-          surfaceTintColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(16),
-          constraints: const BoxConstraints(maxWidth: 432),
-          shape: BeveledRectangleBorder(
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(18),
-              topRight: Radius.circular(6),
-              bottomRight: Radius.circular(18),
-              bottomLeft: Radius.circular(6),
+        child: ValueListenableBuilder(
+          valueListenable: session,
+          child: RippleIcon(
+            size: 18,
+            padding: 11,
+            borderRadius: BorderRadius.circular(6),
+            iconWidget: PunkIcon(
+              PunkGlyph.close,
+              size: 18,
+              color: theme.textColorSecondary,
             ),
-            side: BorderSide(color: theme.accentColor.withValues(alpha: 0.7)),
+            tooltip: labels.closeButtonLabel,
+            onTap: close,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: SingleChildScrollView(
-            primary: false,
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    PunkIcon(PunkGlyph.phone, color: theme.accentColor),
-                    const Gap(10),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          l10n.sendToPhone,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            color: theme.textColorPrimary,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Gap(8),
-                    RippleIcon(
-                      size: 18,
-                      padding: 11,
-                      background: theme.surfaceTertiary,
-                      borderRadius: BorderRadius.circular(6),
-                      iconWidget: PunkIcon(
-                        PunkGlyph.close,
-                        size: 18,
-                        color: theme.textColorPrimary,
-                      ),
-                      tooltip: labels.closeButtonLabel,
-                      onTap: close,
-                    ),
-                  ],
+          builder: (context, snapshot, closeButton) {
+            return Dialog(
+              backgroundColor: theme.surfaceSecondary,
+              surfaceTintColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(16),
+              constraints: const BoxConstraints(maxWidth: 360),
+              shape: BeveledRectangleBorder(
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(18),
+                  topRight: Radius.circular(6),
+                  bottomRight: Radius.circular(18),
+                  bottomLeft: Radius.circular(6),
                 ),
-                const Gap(16),
-                ValueListenableBuilder(
-                  valueListenable: session,
-                  builder: (context, snapshot, _) => _TransferBody(
-                    snapshot: snapshot,
-                    retry: () => unawaited(session.retry()),
-                    close: close,
-                  ),
+                side: BorderSide(
+                  color: theme.accentColor.withValues(alpha: .6),
                 ),
-              ],
-            ),
-          ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SingleChildScrollView(
+                key: ValueKey(snapshot.stage),
+                primary: false,
+                child: _TransferCard(
+                  snapshot: snapshot,
+                  retry: () => unawaited(session.retry()),
+                  close: close,
+                  closeButton: closeButton!,
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _TransferBody extends StatelessWidget {
-  const _TransferBody({
+class _TransferCard extends StatelessWidget {
+  const _TransferCard({
     required this.snapshot,
-    required this.retry,
+    required this.closeButton,
     required this.close,
+    required this.retry,
   });
 
   final PhoneTransferSnapshot snapshot;
-  final VoidCallback retry;
+  final Widget closeButton;
   final VoidCallback close;
+  final VoidCallback retry;
+
+  (PunkGlyph, String, String?) _status(AppLocalizations l10n) =>
+      switch (snapshot.stage) {
+        PhoneTransferStage.preparing => (
+          PunkGlyph.phonePreparing,
+          l10n.phonePreparing,
+          l10n.phonePreparingHint,
+        ),
+        PhoneTransferStage.waitingForScan => (
+          PunkGlyph.phoneScan,
+          l10n.phoneScan,
+          l10n.phoneScanHint,
+        ),
+        PhoneTransferStage.connecting => (
+          PunkGlyph.phoneConnecting,
+          l10n.phoneConnecting,
+          l10n.phoneKeepOpen,
+        ),
+        PhoneTransferStage.sending => (
+          PunkGlyph.phoneSending,
+          l10n.phoneSending,
+          l10n.phoneKeepOpen,
+        ),
+        PhoneTransferStage.verifying => (
+          PunkGlyph.phoneVerifying,
+          l10n.phoneVerifying,
+          l10n.phoneKeepOpen,
+        ),
+        PhoneTransferStage.received => (
+          PunkGlyph.phoneReceived,
+          l10n.phoneReceived,
+          l10n.phoneSaveHint,
+        ),
+        PhoneTransferStage.expired => (
+          PunkGlyph.phoneExpired,
+          l10n.phoneExpired,
+          l10n.phoneExpiredHint,
+        ),
+        PhoneTransferStage.cancelled => (
+          PunkGlyph.phoneCancelled,
+          l10n.phoneCancelled,
+          null,
+        ),
+        PhoneTransferStage.unconfirmed => (
+          PunkGlyph.phoneUnconfirmed,
+          l10n.phoneUnconfirmed,
+          l10n.phoneUnconfirmedHint,
+        ),
+        PhoneTransferStage.failed => (
+          PunkGlyph.phoneFailed,
+          l10n.phoneFailed,
+          switch (snapshot.failure) {
+            TransferFailure.fileMissing => l10n.phoneFileMissing,
+            TransferFailure.fileChanged => l10n.phoneFileChanged,
+            TransferFailure.tooLarge => l10n.phoneTooLarge,
+            TransferFailure.signaling => l10n.phoneSignalingFailed,
+            TransferFailure.handshake => l10n.phoneHandshakeFailed,
+            TransferFailure.directBlocked => l10n.phoneDirectBlocked,
+            TransferFailure.directInterrupted => l10n.phoneDirectInterrupted,
+            TransferFailure.relayFailed => l10n.phoneRelayFailed,
+            TransferFailure.integrity => l10n.phoneIntegrityFailed,
+            TransferFailure.interrupted => l10n.phoneInterrupted,
+            TransferFailure.expired => l10n.phoneExpiredHint,
+            TransferFailure.unconfirmed => l10n.phoneUnconfirmedHint,
+            TransferFailure.cancelled || null => null,
+          },
+        ),
+      };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final labels = MaterialLocalizations.of(context);
-    final progress =
-        snapshot.stage == PhoneTransferStage.sending && snapshot.total > 0
+    final stage = snapshot.stage;
+    final scanning = stage == PhoneTransferStage.waitingForScan;
+    final compact = scanning && MediaQuery.sizeOf(context).height < 640;
+    final (icon, title, hint) = _status(l10n);
+    final progress = stage == PhoneTransferStage.sending && snapshot.total > 0
         ? (snapshot.received / snapshot.total).clamp(0.0, 1.0)
         : null;
-    final (title, hint) = switch (snapshot.stage) {
-      PhoneTransferStage.waitingForScan => (l10n.phoneScan, l10n.phoneScanHint),
-      PhoneTransferStage.connecting => (
-        l10n.phoneConnecting,
-        l10n.phoneKeepOpen,
-      ),
-      PhoneTransferStage.sending => (
-        l10n.phoneSending(((progress ?? 0) * 100).floor()),
-        l10n.phoneKeepOpen,
-      ),
-      PhoneTransferStage.verifying => (l10n.phoneVerifying, l10n.phoneKeepOpen),
-      PhoneTransferStage.received => (l10n.phoneReceived, l10n.phoneSaveHint),
-      PhoneTransferStage.expired => (l10n.phoneExpired, l10n.phoneExpiredHint),
-      PhoneTransferStage.preparing => (l10n.phonePreparing, null),
-      PhoneTransferStage.cancelled => (l10n.phoneCancelled, null),
-      PhoneTransferStage.unconfirmed => (
-        l10n.phoneUnconfirmed,
-        l10n.phoneUnconfirmedHint,
-      ),
-      PhoneTransferStage.failed => (
-        l10n.phoneFailed,
-        switch (snapshot.failure) {
-          TransferFailure.fileMissing => l10n.phoneFileMissing,
-          TransferFailure.fileChanged => l10n.phoneFileChanged,
-          TransferFailure.tooLarge => l10n.phoneTooLarge,
-          TransferFailure.signaling => l10n.phoneSignalingFailed,
-          TransferFailure.handshake => l10n.phoneHandshakeFailed,
-          TransferFailure.directBlocked => l10n.phoneDirectBlocked,
-          TransferFailure.directInterrupted => l10n.phoneDirectInterrupted,
-          TransferFailure.relayFailed => l10n.phoneRelayFailed,
-          TransferFailure.integrity => l10n.phoneIntegrityFailed,
-          TransferFailure.interrupted => l10n.phoneInterrupted,
-          TransferFailure.expired => l10n.phoneExpiredHint,
-          TransferFailure.unconfirmed => l10n.phoneUnconfirmedHint,
-          TransferFailure.cancelled || null => null,
-        },
-      ),
-    };
-    final scanning = snapshot.stage == PhoneTransferStage.waitingForScan;
-    final received = snapshot.stage == PhoneTransferStage.received;
-    final failed = snapshot.stage == PhoneTransferStage.failed;
-    final canRetry =
-        snapshot.failure != TransferFailure.tooLarge &&
-        snapshot.failure != TransferFailure.fileChanged;
     final showProgress =
         snapshot.active &&
         !scanning &&
         (progress != null || !MediaQuery.disableAnimationsOf(context));
-    final seconds = snapshot.secondsLeft;
-    final time =
-        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final canRetry =
+        snapshot.failure != TransferFailure.tooLarge &&
+        snapshot.failure != TransferFailure.fileChanged;
+
+    return Stack(
       children: [
-        Row(
-          children: [
-            if (received) ...[
-              PunkIcon(PunkGlyph.success, color: theme.positiveColor),
-              const Gap(8),
-            ] else if (failed) ...[
-              PunkIcon(PunkGlyph.error, color: theme.colorScheme.error),
-              const Gap(8),
-            ],
-            Expanded(
-              child: Semantics(
-                liveRegion: progress == null,
+        Container(
+          width: double.infinity,
+          padding: compact
+              ? const EdgeInsets.fromLTRB(24, 10, 24, 12)
+              : const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(0, scanning ? -.8 : -.5),
+              radius: .52,
+              colors: [
+                theme.accentColor.withValues(alpha: theme.dark ? .2 : .12),
+                theme.accentColor.withValues(alpha: 0),
+              ],
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PunkIcon(
+                icon,
+                size: compact
+                    ? 44
+                    : scanning
+                    ? 72
+                    : 100,
+                color: theme.accentColor,
+              ),
+              Gap(compact ? 4 : 8),
+              Semantics(
+                header: true,
+                liveRegion: true,
                 child: Text(
                   title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: received
-                        ? theme.positiveColor
-                        : theme.textColorPrimary,
-                    fontWeight: FontWeight.w700,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: theme.textColorPrimary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 23,
+                  ),
+                ),
+              ),
+              if (hint != null) ...[
+                Gap(compact ? 4 : 8),
+                Text(
+                  hint,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: theme.textColorSecondary,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+              if (scanning && snapshot.invitation != null) ...[
+                Gap(compact ? 10 : 16),
+                _InvitationCode(invitation: snapshot.invitation!),
+                Gap(compact ? 8 : 12),
+                _ExpiryCountdown(seconds: snapshot.secondsLeft),
+                const Gap(6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 256),
+                  child: Text(
+                    l10n.phonePrivacyHint,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: theme.textColorSecondary,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+              if (showProgress) ...[
+                const Gap(14),
+                _TransferProgress(value: progress),
+              ],
+              if (snapshot.active || canRetry) ...[
+                Gap(compact ? 12 : 20),
+                if (snapshot.active)
+                  CustomButton(
+                    key: const ValueKey('cancelTransfer'),
+                    style: CustomButtonStyle.outlined,
+                    text: MaterialLocalizations.of(context).cancelButtonLabel,
+                    onTap: close,
+                  )
+                else
+                  CustomButton(
+                    style: CustomButtonStyle.outlined,
+                    prefixIcon: PunkGlyph.refresh,
+                    text: stage == PhoneTransferStage.received
+                        ? l10n.phoneSendAgain
+                        : l10n.phoneTryAgain,
+                    onTap: retry,
+                  ),
+              ],
+            ],
+          ),
+        ),
+        PositionedDirectional(top: 8, end: 8, child: closeButton),
+      ],
+    );
+  }
+}
+
+class _TransferProgress extends StatelessWidget {
+  const _TransferProgress({required this.value});
+
+  final double? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = value;
+    final scaler = MediaQuery.textScalerOf(context);
+    return SizedBox(
+      height: scaler.scale(25),
+      child: Row(
+        children: [
+          Expanded(
+            child: ExcludeSemantics(
+              excluding: progress != null,
+              child: PunkProgressBar(value: progress),
+            ),
+          ),
+          if (progress != null) ...[
+            const Gap(12),
+            // Reserve space for 100% so the bar never shrinks mid-transfer.
+            SizedBox(
+              width: scaler.scale(50),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(
+                  context.l10n.phoneProgress((progress * 100).floor()),
+                  style: TextStyle(
+                    color: Theme.of(context).positiveColor,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    fontStyle: FontStyle.italic,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
             ),
           ],
-        ),
-        if (showProgress) ...[const Gap(12), PunkProgressBar(value: progress)],
-        if (hint != null) ...[
-          const Gap(6),
-          Text(hint, style: TextStyle(color: theme.textColorSecondary)),
         ],
-        if (scanning && snapshot.invitation != null) ...[
-          const Gap(16),
-          _InvitationCode(invitation: snapshot.invitation!),
-          const Gap(8),
-          Text(
-            l10n.phoneExpiresIn(time),
+      ),
+    );
+  }
+}
+
+class _ExpiryCountdown extends StatelessWidget {
+  const _ExpiryCountdown({required this.seconds});
+
+  final int seconds;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).positiveColor;
+    final time =
+        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        PunkIcon(PunkGlyph.recent, size: 16, color: color),
+        const Gap(6),
+        Flexible(
+          child: Text(
+            context.l10n.phoneExpiresIn(time),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontWeight: FontWeight.w700,
-              color: theme.textColorPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: color,
             ),
           ),
-          const Gap(12),
-          Text(
-            l10n.phonePrivacyHint,
-            style: TextStyle(color: theme.textColorSecondary),
-          ),
-        ],
-        if (snapshot.active || canRetry) ...[
-          const Gap(16),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: snapshot.active
-                ? CustomButton(
-                    key: const ValueKey('cancelTransfer'),
-                    style: CustomButtonStyle.secondary,
-                    text: labels.cancelButtonLabel,
-                    onTap: close,
-                  )
-                : CustomButton(
-                    style: CustomButtonStyle.primary,
-                    prefixIcon: PunkGlyph.refresh,
-                    text: received ? l10n.phoneSendAgain : l10n.phoneTryAgain,
-                    onTap: retry,
-                  ),
-          ),
-        ],
+        ),
       ],
     );
   }
@@ -294,21 +407,33 @@ class _InvitationCodeState extends State<_InvitationCode> {
   @override
   Widget build(BuildContext context) {
     final ratio = MediaQuery.devicePixelRatioOf(context);
-    final maxSide = (MediaQuery.sizeOf(context).height * 0.48).clamp(208, 304);
+    final maxSide = (MediaQuery.sizeOf(context).height * .38).clamp(180, 270);
+    final theme = Theme.of(context);
     final painter = _QrPainter(_matrix);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = math.min(maxSide, constraints.maxWidth);
-        final pixels = math.max(1, (width * ratio / painter.modules).floor());
-        final side = painter.modules * pixels / ratio;
-        return Center(
-          child: Semantics(
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: ShapeDecoration(
+        color: Colors.white,
+        shape: BeveledRectangleBorder(
+          side: BorderSide(color: theme.accentColor.withValues(alpha: .55)),
+          borderRadius: const BorderRadius.only(
+            topRight: Radius.circular(8),
+            bottomLeft: Radius.circular(8),
+          ),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = math.min(maxSide, constraints.maxWidth);
+          final pixels = math.max(1, (width * ratio / painter.modules).floor());
+          final side = painter.modules * pixels / ratio;
+          return Semantics(
             image: true,
             label: context.l10n.phoneQrLabel,
             child: CustomPaint(size: Size.square(side), painter: painter),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

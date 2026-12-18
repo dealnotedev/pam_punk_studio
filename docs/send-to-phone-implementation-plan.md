@@ -109,6 +109,8 @@ Both receipts matched the source SHA-256. These are individual measurements. See
 
 **Android receiver tip, December 18, 2026.** The production page suggests checking Nearby devices after saving the clip when the selected ICE pair uses TURN and the peers appear to share a LAN. It compares distinct private UDP host addresses in the same IPv4 /24 and suppresses the hint if both peers report IPv4 server-reflexive addresses with no match. This is a heuristic. The page cannot read the Android permission. It sends no new diagnostics. The hint follows route changes, clears on failure and stays visible after a successful relayed transfer. The [production Chrome check](../tools/phone_transfer/README.md#android-wi-fi-tip) used a real UDP relay with emulated Android and LAN addresses.
 
+**Studio HEVC on Android, December 18, 2026.** The Windows preview sent a 14,295,071-byte MP4 (14.58 seconds, 1080 × 1080 at 60 fps, HEVC Main `hvc1`, stereo AAC-LC at 48 kHz) to Chrome 158.0.8127.125 on Android 17. Studio showed **Received on phone**. The tester confirmed playback with sound in Chrome and again in the gallery after tapping **Download**. Android MediaStore indexed `Download/Pam-Punk-Clip.mp4` as a completed video. An independent SHA-256 check of the saved file matched the PC export. This run did not cover Share or import into other apps.
+
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
 ## 1. First usable flow
