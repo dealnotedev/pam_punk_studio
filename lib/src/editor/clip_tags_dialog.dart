@@ -9,7 +9,9 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/clip_tag_chip.dart';
+import '../app/ui/punk_dialog.dart';
 import '../app/ui/punk_toggle.dart';
+import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../catalog/clip_tags.dart';
 
@@ -165,99 +167,57 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return PopScope(
       canPop: !_saving,
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancel},
-        child: Dialog(
-          insetPadding: const EdgeInsets.all(16),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          // Keep the search field in place as the results panel changes height.
-          child: SizedBox(
-            width: 480,
-            height: 544,
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: _buildSurface(context),
+        child: PunkDialog(
+          title: l10n.clipTagsEdit,
+          maxWidth: 480,
+          reservedHeight: 544,
+          scrollable: false,
+          actions: [
+            CustomButton(
+              text: MaterialLocalizations.of(context).cancelButtonLabel,
+              style: CustomButtonStyle.outlined,
+              onTap: _saving ? null : _cancel,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSurface(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
-    return Material(
-      color: theme.surfaceSecondary,
-      elevation: 24,
-      shape: BeveledRectangleBorder(
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(12),
-          bottomLeft: Radius.circular(12),
-        ),
-        side: BorderSide(color: theme.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Semantics(
-              header: true,
-              child: Text(
-                l10n.clipTagsEdit,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.textColorPrimary,
+            CustomButton(
+              text: l10n.clipTagsSave,
+              style: CustomButtonStyle.primary,
+              loading: _saving,
+              onTap: !_saving && _hasChanges ? _save : null,
+            ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildSelectedTags(context),
+              const Gap(14),
+              _buildSearch(context),
+              const Gap(10),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 274),
+                  child: _buildSuggestions(context),
                 ),
               ),
-            ),
-            const Gap(16),
-            _buildSelectedTags(context),
-            const Gap(14),
-            _buildSearch(context),
-            const Gap(10),
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 274),
-                child: _buildSuggestions(context),
-              ),
-            ),
-            if (_saveFailed)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Semantics(
+              if (_saveFailed) ...[
+                const Gap(10),
+                Semantics(
                   liveRegion: true,
                   child: Text(
                     l10n.clipTagsSaveFailed,
-                    style: TextStyle(color: theme.colorScheme.error),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
-                ),
-              ),
-            const Gap(14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: _saving ? null : _cancel,
-                  child: Text(
-                    MaterialLocalizations.of(context).cancelButtonLabel,
-                  ),
-                ),
-                const Gap(10),
-                CustomButton(
-                  text: l10n.clipTagsSave,
-                  style: CustomButtonStyle.primary,
-                  loading: _saving,
-                  onTap: !_saving && _hasChanges ? _save : null,
                 ),
               ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -317,13 +277,18 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
           child: PunkIcon(PunkGlyph.search, size: 18),
         ),
         prefixIconConstraints: const BoxConstraints(minWidth: 42),
+        suffixIconConstraints: const BoxConstraints(
+          minWidth: 42,
+          minHeight: 38,
+        ),
         suffixIcon: _input.text.isEmpty
             ? null
-            : IconButton(
+            : RippleIcon(
+                size: 16,
+                padding: 11,
                 tooltip: l10n.clipTagsClearSearch,
-                onPressed: _saving ? null : _clearSearch,
-                icon: const PunkIcon(PunkGlyph.close, size: 16),
-                constraints: const BoxConstraints(minWidth: 42, minHeight: 38),
+                onTap: _saving ? null : _clearSearch,
+                iconWidget: const PunkIcon(PunkGlyph.close, size: 16),
               ),
       ),
     );
@@ -350,14 +315,15 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _status(context, l10n.clipTagsLoadFailed),
-            TextButton(
-              onPressed: _saving
+            CustomButton(
+              style: CustomButtonStyle.secondary,
+              text: l10n.clipTagsRetry,
+              onTap: _saving
                   ? null
                   : () {
                       setState(() => _loadFailed = false);
                       unawaited(_loadSuggestions());
                     },
-              child: Text(l10n.clipTagsRetry),
             ),
           ],
         ),

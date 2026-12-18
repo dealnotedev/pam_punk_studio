@@ -19,6 +19,7 @@ import '../app/preview_quality.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/preview_volume_control.dart';
+import '../app/ui/punk_dialog.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
@@ -35,6 +36,7 @@ import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
+import '../gallery/missing_clip_removal_dialog.dart';
 import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
 import '../gallery/missing_clips_controller.dart';
@@ -346,13 +348,14 @@ class _ClipEditorState extends State<ClipEditor> {
       final l10n = context.l10n;
       final transferring = _phoneTransfer?.value.active ?? false;
       if (_exporting &&
-          !await confirmProjectAction(
+          !await confirmPunkAction(
             context,
             title: l10n.projectCancelJob,
             message: transferring
                 ? l10n.projectCancelTransferPrompt
                 : l10n.projectCancelJobPrompt,
             action: l10n.projectCloseAnyway,
+            destructive: true,
           )) {
         return AppExitResponse.cancel;
       }
@@ -653,24 +656,8 @@ class _ClipEditorState extends State<ClipEditor> {
   ) => _updateMissingClip(clip, () async {
     final l10n = context.l10n;
     final name = File(clip.path).uri.pathSegments.last;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.highlightsRemoveMissingClipTitle),
-        content: Text(l10n.highlightsRemoveMissingClipPrompt(name)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.highlightsRemoveMissingClip),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted || _exiting) return;
+    final confirmed = await confirmMissingClipRemoval(context, name);
+    if (!confirmed || !mounted || _exiting) return;
     try {
       await _catalogStore.removeFromCatalog(clip);
       if (!mounted || _exiting) return;
@@ -950,13 +937,16 @@ class _ClipEditorState extends State<ClipEditor> {
     final l10n = context.l10n;
     final label = sound ? _sounds?.sources[id]?.label : _stickers.labelFor(id);
     if (label == null) return;
-    final approved = await confirmProjectAction(
+    final approved = await confirmPunkAction(
       context,
-      title: l10n.libraryRemove,
-      message: sound
-          ? l10n.libraryClearSound(label)
-          : l10n.libraryClearSticker(label),
-      action: l10n.libraryRemove,
+      title: l10n.libraryRemoveTitle,
+      item: PunkDialogItem(
+        icon: sound ? PunkGlyph.soundFx : PunkGlyph.sticker,
+        label: label,
+      ),
+      message: sound ? l10n.libraryClearSound : l10n.libraryClearSticker,
+      action: l10n.removeAction,
+      destructive: true,
     );
     if (!mounted || !approved || !_canEdit) return;
     setState(() => _importing = true);
@@ -1419,18 +1409,19 @@ class _ClipEditorState extends State<ClipEditor> {
     _audio.audition(null);
     final trimmed = plan.shortened.isNotEmpty || plan.omitted.isNotEmpty;
     if (trimmed || plan.shifted) {
-      final approved = await confirmProjectAction(
+      final approved = await confirmPunkAction(
         context,
-        title: preset.name,
+        title: trimmed ? l10n.funTrimTitle : l10n.funShiftTitle,
+        item: PunkDialogItem(icon: PunkGlyph.savedPreset, label: preset.name),
         message: trimmed
             ? [
-                l10n.funTrimDetails(preset.name, editableTimecode(plan.at)),
+                l10n.funTrimDetails(editableTimecode(plan.at)),
                 for (final layer in plan.shortened)
                   '${l10n.funTrimmed} · ${layerName(context, layer)}',
                 for (final layer in plan.omitted)
                   '${l10n.funOmitted} · ${layerName(context, layer)}',
               ].join('\n')
-            : l10n.funShiftDetails(preset.name, editableTimecode(plan.at)),
+            : l10n.funShiftDetails(editableTimecode(plan.at)),
         action: trimmed ? l10n.funTrim : l10n.funShift,
       );
       if (!approved ||
@@ -1504,11 +1495,13 @@ class _ClipEditorState extends State<ClipEditor> {
   Future<void> _deletePreset(FunPreset preset) async {
     if (!_canEdit || !preset.custom) return;
     final l10n = context.l10n;
-    final confirmed = await confirmProjectAction(
+    final confirmed = await confirmPunkAction(
       context,
       title: l10n.funConfirm,
-      message: '${preset.name}\n\n${l10n.funDeleteInfo}',
+      item: PunkDialogItem(icon: PunkGlyph.savedPreset, label: preset.name),
+      message: l10n.funDeleteInfo,
       action: l10n.funDeleteAction,
+      destructive: true,
     );
     if (!confirmed || !mounted || _exiting) return;
     try {
@@ -1958,7 +1951,7 @@ class _ClipEditorState extends State<ClipEditor> {
           framing =
               '${crop.aspectRatioLabel} (${rect.width} × ${rect.height}, x=${origin.x}, y=${origin.y})';
         }
-        if (!await confirmProjectAction(
+        if (!await confirmPunkAction(
               context,
               title: l10n.projectExportPlain,
               message: l10n.projectExportDetails(
@@ -1993,7 +1986,7 @@ class _ClipEditorState extends State<ClipEditor> {
         plan: plan,
       );
       if (adjustments.isNotEmpty) {
-        final approved = await confirmProjectAction(
+        final approved = await confirmPunkAction(
           context,
           title: l10n.exportTitle,
           message: [

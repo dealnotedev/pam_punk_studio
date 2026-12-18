@@ -19,6 +19,8 @@
   "layerGroupHint": "Select at least two layers to group them",
   "layerGroupCreate": "Create group",
   "layerGroupRename": "Rename group",
+  "layerGroupCreateAction": "Create",
+  "layerGroupRenameAction": "Rename",
   "layerGroupName": "Group name",
   "layerGroupEdit": "Edit group",
   "layerGroupCheck": "Group layer · {name}",
@@ -51,11 +53,13 @@
   "exportRenderingLayers": "Preparing layers and audio…",
   "exportFailureDetails": "Technical details",
   "funShift": "Move preset earlier",
-  "funShiftDetails": "Move “{name}” to {start} to keep every layer inside the selection?",
-  "@funShiftDetails": {"placeholders": {"name": {"type": "String"}, "start": {"type": "String"}}},
+  "funShiftTitle": "Move preset earlier?",
+  "funShiftDetails": "Start at {start} to keep every layer inside the selection.",
+  "@funShiftDetails": {"placeholders": {"start": {"type": "String"}}},
   "funTrim": "Trim preset",
-  "funTrimDetails": "“{name}” is longer than the selection. Review the changes before inserting it at {start}.",
-  "@funTrimDetails": {"placeholders": {"name": {"type": "String"}, "start": {"type": "String"}}},
+  "funTrimTitle": "Trim preset?",
+  "funTrimDetails": "This preset is longer than the selection. Review the changes before inserting it at {start}.",
+  "@funTrimDetails": {"placeholders": {"start": {"type": "String"}}},
   "funTrimmed": "Shorten",
   "funOmitted": "Leave out",
   "funInvalid": "This preset contains an invalid layer. No layers were added.",
@@ -64,8 +68,9 @@
   "timeConflictRange": "A time edit already occupies {start} – {end}. Choose another interval.",
   "@timeConflictRange": {"placeholders": {"start": {"type": "String"}, "end": {"type": "String"}}},
   "libraryRemove": "Remove from library",
-  "libraryClearSound": "Remove “{name}” from Imported and free its sound quota? A local copy stays available to existing projects and presets. The original file stays in place.",
-  "libraryClearSticker": "Remove “{name}” from Imported, Favorites and Recent? The original file and artwork used by projects and presets stay available.",
+  "libraryRemoveTitle": "Remove from library?",
+  "libraryClearSound": "This sound will no longer count toward the import limit. Existing projects and presets keep a local copy. The original file stays intact.",
+  "libraryClearSticker": "This removes the sticker from Imported, Favorites and Recent. The original file and artwork in existing projects and presets stay intact.",
   "libraryRemoveError": "Could not update this library. Check folder access and try again.",
   "libraryNewer": "This library was saved by a newer version. Update the app to access your imports or saved presets. Built-ins are available.",
   "libraryDamaged": "Some library files are damaged. Restore a backup or reimport the original media and retry. Built-ins are available.",
@@ -74,12 +79,9 @@
   "previewDecodeFailed": "Could not decode the recording’s audio. Check the source file and retry.",
   "previewWorkerFailed": "Audio playback stopped unexpectedly.",
   "groupRemoveTitle": "Remove group and layers?",
-  "groupRemoveInfo": "Remove “{name}” and all {count} layers? Use Ungroup to keep the layers on the timeline.",
+  "groupRemoveInfo": "This removes {count} layers from the timeline.\nUse Ungroup to keep them.",
   "@groupRemoveInfo": {
     "placeholders": {
-      "name": {
-        "type": "String"
-      },
       "count": {
         "type": "int"
       }
@@ -949,13 +951,9 @@
   "highlightsSearchMissingClipChanged": "The matching file changed. Search again.",
   "highlightsRemoveMissingClip": "Remove from catalog",
   "highlightsRemoveMissingClipTooltip": "Remove this catalog entry and its saved rating and tags.",
-  "highlightsRemoveMissingClipTitle": "Remove missing clip?",
-  "highlightsRemoveMissingClipPrompt": "Remove {fileName} and its saved rating and tags from the catalog?",
-  "@highlightsRemoveMissingClipPrompt": {
-    "placeholders": {
-      "fileName": { "type": "String" }
-    }
-  },
+  "highlightsRemoveMissingClipTitle": "Remove from catalog?",
+  "highlightsRemoveMissingClipPrompt": "This clears the clip’s rating and tags.\nYour video file and edits stay intact.",
+  "removeAction": "Remove",
   "highlightsMissingClipUpdating": "Updating catalog entry",
   "highlightsMissingClipRelinked": "Clip relinked.",
   "highlightsMissingClipRelinkError": "Could not relink the clip. Choose a readable video file and try again.",

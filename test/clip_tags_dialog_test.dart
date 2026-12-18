@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/clip_tag_chip.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
@@ -210,6 +211,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Edit tags'), findsNothing);
     expect(saved, isFalse);
+  });
+
+  testWidgets('tag actions stay disabled until saving finishes', (
+    tester,
+  ) async {
+    final saved = Completer<void>();
+    await tester.pumpWidget(
+      _DialogHarness(tags: const ['Night'], onSave: (_) => saved.future),
+    );
+    await _openDialog(tester);
+    final cancel = find.widgetWithText(CustomButton, 'Cancel');
+    final save = find.widgetWithText(CustomButton, 'Save tags');
+    expect(
+      tester.widget<CustomButton>(cancel).style,
+      CustomButtonStyle.outlined,
+    );
+    expect(tester.widget<CustomButton>(save).style, CustomButtonStyle.primary);
+    await tester.tap(find.bySemanticsLabel('Remove Night'));
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pump();
+    expect(tester.widget<CustomButton>(cancel).onTap, isNull);
+    expect(tester.widget<CustomButton>(save).onTap, isNull);
+    expect(tester.widget<CustomButton>(save).loading, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Edit tags'), findsOneWidget);
+    saved.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Edit tags'), findsNothing);
   });
 
   testWidgets('can retry loading saved tags without losing the selection', (

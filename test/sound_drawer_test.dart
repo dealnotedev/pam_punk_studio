@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_dialog.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_text_field.dart';
 import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
@@ -594,7 +595,8 @@ void main() {
       expect(controller.layers.every((l) => l.groupId == null), isTrue);
       await tap(tester, findPunkGlyph(PunkGlyph.undo));
       await tap(tester, find.byTooltip('Remove group'));
-      expect(find.textContaining('“Bruh” and all 4 layers'), findsOneWidget);
+      expect(find.widgetWithText(PunkDialogItem, 'Bruh'), findsOneWidget);
+      expect(find.textContaining('4 layers from the timeline'), findsOneWidget);
       expect(controller.selectedGroup, hasLength(4));
       await tap(tester, find.text('Remove all layers'));
       expect(controller.layers, isEmpty);

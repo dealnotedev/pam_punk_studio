@@ -5,10 +5,9 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/menu.dart';
+import '../app/ui/punk_dialog.dart';
 import '../app/ui/punk_text_field.dart';
 import '../app/ui/ripple_icon.dart';
-import '../app/ui/themes.dart';
-import 'project_dialogs.dart';
 import 'text/caption.dart';
 import 'text/caption_controller.dart';
 
@@ -23,11 +22,13 @@ Future<void> confirmGroupRemoval(
   final layers = controller.layers;
   final selected = controller.selected;
   final l10n = context.l10n;
-  final confirmed = await confirmProjectAction(
+  final confirmed = await confirmPunkAction(
     context,
     title: l10n.groupRemoveTitle,
-    message: l10n.groupRemoveInfo(group.first.groupName!, group.length),
+    item: PunkDialogItem(icon: PunkGlyph.layers, label: group.first.groupName!),
+    message: l10n.groupRemoveInfo(group.length),
     action: l10n.groupRemoveAll,
+    destructive: true,
   );
   // The catalog or timeline may have changed while the dialog was open.
   if (confirmed &&
@@ -66,14 +67,11 @@ class GroupActions extends StatelessWidget {
 
   Future<void> _nameGroup(BuildContext context, {Caption? member}) async {
     final ids = checked.toSet();
-    final l10n = context.l10n;
-    final initial = member?.groupName ?? _defaultName(l10n.layerGroup);
+    final initial = member?.groupName ?? _defaultName(context.l10n.layerGroup);
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => _NameDialog(
-        initial: initial,
-        action: member == null ? l10n.layerGroupCreate : l10n.layerGroupRename,
-      ),
+      builder: (context) =>
+          _NameDialog(initial: initial, rename: member != null),
     );
     if (!context.mounted || name == null) return;
     if (member != null) {
@@ -175,10 +173,10 @@ class GroupActions extends StatelessWidget {
 }
 
 class _NameDialog extends StatefulWidget {
-  const _NameDialog({required this.initial, required this.action});
+  const _NameDialog({required this.initial, required this.rename});
 
   final String initial;
-  final String action;
+  final bool rename;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
@@ -212,52 +210,42 @@ class _NameDialogState extends State<_NameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AlertDialog(
-      backgroundColor: theme.surfaceSecondary,
-      shape: BeveledRectangleBorder(
-        side: BorderSide(color: theme.border),
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(12),
-          bottomLeft: Radius.circular(12),
-        ),
-      ),
-      insetPadding: const EdgeInsets.all(16),
-      scrollable: true,
-      content: SizedBox(
-        width: 320,
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(
-              LogicalKeyboardKey.enter,
-              includeRepeats: false,
-            ): _submit,
-            const SingleActivator(
-              LogicalKeyboardKey.numpadEnter,
-              includeRepeats: false,
-            ): _submit,
-          },
-          child: PunkTextField(
-            label: context.l10n.layerGroupName,
-            controller: _name,
-            focusNode: _focus,
-            maxCharacters: Caption.maxLength,
-            onChanged: (_) => setState(() {}),
-          ),
-        ),
-      ),
+    final l10n = context.l10n;
+    return PunkDialog(
+      title: widget.rename ? l10n.layerGroupRename : l10n.layerGroupCreate,
       actions: [
         CustomButton(
           text: MaterialLocalizations.of(context).cancelButtonLabel,
-          style: CustomButtonStyle.secondary,
+          style: CustomButtonStyle.outlined,
           onTap: () => Navigator.pop(context),
         ),
         CustomButton(
-          text: widget.action,
+          text: widget.rename
+              ? l10n.layerGroupRenameAction
+              : l10n.layerGroupCreateAction,
           style: CustomButtonStyle.primary,
           onTap: _name.text.trim().isEmpty ? null : _submit,
         ),
       ],
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(
+            LogicalKeyboardKey.enter,
+            includeRepeats: false,
+          ): _submit,
+          const SingleActivator(
+            LogicalKeyboardKey.numpadEnter,
+            includeRepeats: false,
+          ): _submit,
+        },
+        child: PunkTextField(
+          label: l10n.layerGroupName,
+          controller: _name,
+          focusNode: _focus,
+          maxCharacters: Caption.maxLength,
+          onChanged: (_) => setState(() {}),
+        ),
+      ),
     );
   }
 }

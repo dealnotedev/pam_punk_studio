@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/buttons.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_dialog.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/group_actions.dart';
@@ -76,12 +78,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  CustomButton button(WidgetTester tester, String text) =>
+      tester.widget<CustomButton>(find.widgetWithText(CustomButton, text));
+
   testWidgets('Enter groups checked layers and clears the selection', (
     tester,
   ) async {
     await load(tester);
     expect(find.byTooltip('Create group'), findsNothing);
     await tap(tester, 'Group (2)');
+    expect(find.text('Create group'), findsOneWidget);
+    expect(button(tester, 'Cancel').style, CustomButtonStyle.outlined);
+    expect(button(tester, 'Create').style, CustomButtonStyle.primary);
     final input = find.byType(TextField);
     expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
     final field = tester.widget<TextField>(input).controller!;
@@ -122,7 +130,8 @@ void main() {
     (tester) async {
       await load(tester);
       await tap(tester, 'Group (2)');
-      await tap(tester, 'Create group');
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await tester.pumpAndSettle();
       final first = controller.selected!;
       controller.add(start: Duration.zero, end: const Duration(seconds: 2));
       controller.duplicate();
@@ -165,20 +174,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(checked, hasLength(2));
     await tap(tester, '2');
-    await tap(tester, 'Create group');
+    await tap(tester, 'Create');
     await tap(tester, 'Group');
     await tap(tester, 'Edit group');
     expect(inspected, isTrue);
     await tap(tester, 'Group');
     await tap(tester, 'Rename group');
+    expect(find.text('Rename group'), findsOneWidget);
     final input = find.byType(TextField);
     await tester.enterText(input, '   ');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(input, findsOneWidget);
+    expect(button(tester, 'Rename').onTap, isNull);
     await tester.enterText(input, 'Highlight');
     await tester.pumpAndSettle();
-    await tap(tester, 'Rename group');
+    await tap(tester, 'Rename');
     expect(controller.selected!.groupName, 'Highlight');
     controller.undo();
     await tester.pumpAndSettle();
@@ -192,7 +203,13 @@ void main() {
     await tap(tester, 'Group');
     await tap(tester, 'Remove group');
     expect(find.text('Remove group and layers?'), findsOneWidget);
-    expect(find.textContaining('“Group 1” and all 2 layers'), findsOneWidget);
+    expect(find.widgetWithText(PunkDialogItem, 'Group 1'), findsOneWidget);
+    expect(find.textContaining('2 layers from the timeline'), findsOneWidget);
+    expect(button(tester, 'Cancel').style, CustomButtonStyle.primary);
+    expect(
+      button(tester, 'Remove all layers').style,
+      CustomButtonStyle.outlined,
+    );
     expect(controller.selectedGroup, hasLength(2));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();

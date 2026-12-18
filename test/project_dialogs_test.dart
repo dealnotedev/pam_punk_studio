@@ -114,8 +114,13 @@ void main() {
     final exit = saveProjectsBeforeExit(context, controller);
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
-    expect(dialog.actions, hasLength(2));
+    expect(find.byType(CustomButton), findsNWidgets(2));
+    expect(
+      tester
+          .widget<CustomButton>(find.widgetWithText(CustomButton, 'Retry'))
+          .style,
+      CustomButtonStyle.primary,
+    );
     expect(
       find.text(MaterialLocalizations.of(context).cancelButtonLabel),
       findsOneWidget,
@@ -154,38 +159,52 @@ void main() {
     expect(store.saved.values.single.layers.single.text, _first.path);
   });
 
-  testWidgets('cancel keeps every conflicting edit in memory', (tester) async {
-    start();
-    store.conflicts.addAll([_first.path, _second.path]);
-    await edit(_first);
-    await edit(_second);
-    final context = await _editor(tester);
-    final exit = saveProjectsBeforeExit(context, controller);
-    await tester.pumpAndSettle();
+  testWidgets(
+    'stacked actions keep cancellation available for a long conflict warning',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(480, 378);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      start();
+      store.conflicts.addAll([_first.path, _second.path]);
+      await edit(_first);
+      await edit(_second);
+      final context = await _editor(tester);
+      final exit = saveProjectsBeforeExit(context, controller);
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('all 2 clips'), findsOneWidget);
-    expect(find.text('Retry'), findsNothing);
-    final cancel = find.text(
-      MaterialLocalizations.of(context).cancelButtonLabel,
-    );
-    expect(
-      tester
-          .widget<CustomButton>(
-            find.widgetWithText(CustomButton, 'Discard conflicting edits'),
-          )
-          .style,
-      CustomButtonStyle.secondary,
-    );
-    await tester.tap(cancel);
-    await tester.pumpAndSettle();
-    expect(await exit, isFalse);
-    expect(controller.dirty, isTrue);
-    expect(controller.conflictedKeys, hasLength(2));
-    expect(controller.layers.single.text, _second.path);
-    await controller.open(_first);
-    expect(controller.layers.single.text, _first.path);
-    expect(store.saved, isEmpty);
-  });
+      expect(find.textContaining('all 2 clips'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      final cancel = find.text(
+        MaterialLocalizations.of(context).cancelButtonLabel,
+      );
+      final discard = find.widgetWithText(
+        CustomButton,
+        'Discard conflicting edits',
+      );
+      expect(
+        tester.widget<CustomButton>(discard).style,
+        CustomButtonStyle.outlined,
+      );
+      expect(
+        tester.getRect(discard).top,
+        greaterThan(tester.getRect(cancel).bottom),
+      );
+      expect(discard.hitTestable(), findsOneWidget);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(await exit, isFalse);
+      expect(controller.dirty, isTrue);
+      expect(controller.conflictedKeys, hasLength(2));
+      expect(controller.layers.single.text, _second.path);
+      await controller.open(_first);
+      expect(controller.layers.single.text, _first.path);
+      expect(store.saved, isEmpty);
+    },
+  );
 
   testWidgets('other failed writes must be saved before discarding conflicts', (
     tester,
@@ -250,10 +269,7 @@ void main() {
     final dialog = showProjectLoadError(context, controller, store);
     await tester.pumpAndSettle();
 
-    expect(
-      tester.widget<AlertDialog>(find.byType(AlertDialog)).actions,
-      hasLength(2),
-    );
+    expect(find.byType(CustomButton), findsNWidgets(2));
     expect(find.text('Start fresh'), findsNothing);
     store.readError = null;
     await tester.tap(find.text('Retry'));
@@ -274,9 +290,14 @@ void main() {
     final dialog = showProjectLoadError(context, controller, store);
     await tester.pumpAndSettle();
 
+    expect(find.byType(CustomButton), findsNWidgets(3));
     expect(
-      tester.widget<AlertDialog>(find.byType(AlertDialog)).actions,
-      hasLength(3),
+      tester
+          .widget<CustomButton>(
+            find.widgetWithText(CustomButton, 'Start fresh'),
+          )
+          .style,
+      CustomButtonStyle.outlined,
     );
     await tester.tap(find.text('Start fresh'));
     await tester.pumpAndSettle();

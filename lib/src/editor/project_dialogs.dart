@@ -1,74 +1,11 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
-import '../app/ui/buttons.dart';
-import '../app/ui/themes.dart';
+import '../app/ui/punk_dialog.dart';
 import 'text/caption_controller.dart';
 import 'text/caption_store.dart';
 
 enum _Action { retry, fresh }
-
-Future<T?> _choose<T>(
-  BuildContext context,
-  String title,
-  String message,
-  Map<T, String> actions, {
-  bool destructive = false,
-}) => showDialog<T>(
-  context: context,
-  builder: (context) {
-    final theme = Theme.of(context);
-    return Shortcuts(
-      shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-      },
-      child: AlertDialog(
-        backgroundColor: theme.surfaceSecondary,
-        shape: BeveledRectangleBorder(
-          side: BorderSide(color: theme.border),
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(12),
-            bottomLeft: Radius.circular(12),
-          ),
-        ),
-        insetPadding: const EdgeInsets.all(16),
-        scrollable: true,
-        title: Text(title),
-        content: SizedBox(width: 410, child: Text(message)),
-        actions: [
-          CustomButton(
-            text: MaterialLocalizations.of(context).cancelButtonLabel,
-            style: destructive
-                ? CustomButtonStyle.primary
-                : CustomButtonStyle.secondary,
-            onTap: () => Navigator.pop(context),
-          ),
-          for (final entry in actions.entries)
-            CustomButton(
-              text: entry.value,
-              style: !destructive && entry.key == actions.keys.last
-                  ? CustomButtonStyle.primary
-                  : CustomButtonStyle.secondary,
-              onTap: () => Navigator.pop(context, entry.key),
-            ),
-        ],
-      ),
-    );
-  },
-);
-
-Future<bool> confirmProjectAction(
-  BuildContext context, {
-  required String title,
-  required String message,
-  required String action,
-  bool destructive = false,
-}) async =>
-    await _choose(context, title, message, {
-      true: action,
-    }, destructive: destructive) ==
-    true;
 
 String projectProblem(BuildContext context, ProjectLoadState state) =>
     state == ProjectLoadState.damaged
@@ -86,11 +23,11 @@ Future<void> showProjectLoadError(
   final state = controller.loadState;
   if (source == null || !state.failed) return;
   final l10n = context.l10n;
-  final choice = await _choose(
+  final choice = await showPunkChoice(
     context,
-    l10n.projectLoadError,
-    projectProblem(context, state),
-    {
+    title: l10n.projectLoadError,
+    message: projectProblem(context, state),
+    actions: {
       if (state == ProjectLoadState.damaged && key != null)
         _Action.fresh: l10n.projectStartFresh,
       _Action.retry: l10n.clipTagsRetry,
@@ -103,7 +40,7 @@ Future<void> showProjectLoadError(
       controller.sourceKey == key;
   if (!context.mounted || choice == null || !current()) return;
   if (choice == _Action.fresh) {
-    final approve = await confirmProjectAction(
+    final approve = await confirmPunkAction(
       context,
       title: l10n.projectStartFresh,
       message: l10n.projectFreshPrompt,
@@ -129,7 +66,7 @@ Future<bool> saveProjectsBeforeExit(
     // unsaved edits from a different recording.
     final conflicts = controller.conflictedKeys;
     final discard = conflicts.isNotEmpty && !controller.hasRetryableWrites;
-    final approved = await confirmProjectAction(
+    final approved = await confirmPunkAction(
       context,
       title: l10n.projectUnsaved,
       message: discard
