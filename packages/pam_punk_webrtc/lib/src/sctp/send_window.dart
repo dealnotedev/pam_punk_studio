@@ -132,14 +132,16 @@ final class SendWindow {
   int get _header => interleaving ? 16 : 12;
   int get _fragment => (mtu - 16 - _header) & ~3;
   int get _queued => _pending.length + _sent.length;
+  int get _chunkLimit =>
+      options.transportChunkLimit?.call().clamp(1, options.maxBufferedChunks) ??
+      options.maxBufferedChunks;
   bool get _full {
     if (options.blockWrite && _pending.isNotEmpty) return true;
     if (options._legacy) {
       final reserve = (_maxMessageSize + _fragment - 1) ~/ _fragment;
       return _queued > max(0, 128 - reserve);
     }
-    return _retained >= options.maxBufferedBytes ||
-        _queued >= options.maxBufferedChunks;
+    return _retained >= options.maxBufferedBytes || _queued >= _chunkLimit;
   }
 
   void _releaseCapacity() {
@@ -147,7 +149,7 @@ final class SendWindow {
     final drained = options._legacy
         ? _queued <= 64
         : _retained <= options.maxBufferedBytes ~/ 2 &&
-              _queued <= options.maxBufferedChunks ~/ 2;
+              _queued <= _chunkLimit ~/ 2;
     if (drained || options.blockWrite && !_full) {
       _capacity?.complete();
       _capacity = null;
@@ -307,6 +309,7 @@ final class SendWindow {
 
   List<Chunk> _gather(int now) {
     final chunks = <Chunk>[];
+    final limit = options._legacy ? _legacyPackets : _chunkLimit;
     var budget = _tail.budget(now, mtu);
     var packetSize = 0;
     bool fits(_Fragment f) {
@@ -327,7 +330,8 @@ final class SendWindow {
         if (retry == null || f.acked || f.message.abandoned) continue;
         // The fast retransmission budget is independent of cwnd. The
         // oldest lost DATA must also cross a zero receiver window.
-        if (retry == _Retry.fast && fastWindow < f.wireSize ||
+        if (options.transportChunkLimit != null && chunks.length >= limit ||
+            retry == _Retry.fast && fastWindow < f.wireSize ||
             retry != _Retry.fast && chunks.isNotEmpty && allowance < f.size ||
             !fits(f)) {
           _haveRetries = true;
@@ -355,9 +359,7 @@ final class SendWindow {
       if (control != null) chunks.add(control);
     }
 
-    while (_pending.isNotEmpty &&
-        _sent.length <
-            (options._legacy ? _legacyPackets : options.maxBufferedChunks)) {
+    while (_pending.isNotEmpty && _sent.length < limit) {
       final f = _pending.first;
       final probe = _sent.isEmpty && (!options._legacy || _strikes > 0);
       if (_outstanding + f.size > cwnd ||

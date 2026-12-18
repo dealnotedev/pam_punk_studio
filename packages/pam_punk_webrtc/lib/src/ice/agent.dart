@@ -145,6 +145,12 @@ final class _Pair {
   int? fixedPriority;
   final InternetAddress address;
   IceCandidate local;
+  bool get usesRelay =>
+      route.base.type == IceCandidateType.relay ||
+      remote.type == IceCandidateType.relay;
+  bool get isHostPath =>
+      route.base.type == IceCandidateType.host &&
+      remote.type == IceCandidateType.host;
   IcePairState state = IcePairState.waiting;
   bool remoteNominated = false;
   bool triggered = false;
@@ -272,6 +278,9 @@ final class IceAgent {
   IceRole get role => _current._role;
   Future<IceCandidatePair> get connected => _current._connected.future;
   IceCandidatePair? get selectedPair => _current.selectedPair;
+
+  /// Transport used between the local socket and the current TURN server.
+  String? get selectedRelayProtocol => _current._selected?.local.relayProtocol;
   List<IceCandidatePair> get checklist => [
     for (final pair in _current._pairs) IceCandidatePair._(pair, role),
   ];
@@ -775,7 +784,20 @@ final class _IceGeneration {
           )) {
         continue;
       }
-      _addPair(route, remote);
+      final pair = _addPair(route, remote);
+      if (pair == null ||
+          configuration.lite ||
+          _role != IceRole.controlled ||
+          !pair.isHostPath) {
+        continue;
+      }
+      // Browser host addresses can resolve after the first check tick or
+      // even after relay selection stopped the pacer. Probe the direct
+      // path promptly. Only an authenticated nomination can switch to it.
+      final selected = _selected;
+      if (selected?.usesRelay ?? fromMdns) {
+        unawaited(_check(pair));
+      }
     }
   }
 

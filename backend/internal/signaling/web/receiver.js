@@ -18,6 +18,7 @@
   const status = element("status");
   const detail = element("detail");
   const notice = element("notice");
+  const wifiTip = element("wifi-tip");
   const meter = element("meter");
   const MiB = 1024 * 1024;
   const rescan = "In Studio, choose Try again and scan the new QR code.";
@@ -42,7 +43,51 @@
   let bytes = 0;
   let nextProgress = MiB;
   let lastUpdate = -Infinity;
-  let report, readySent = false;
+  let report, stopWifiTip, readySent = false;
+
+  // A shared private IPv4 /24 is a hint. A browser can hide host addresses
+  // behind mDNS. Only use the descriptions already exchanged for this clip.
+  function networkHints(sdp) {
+    const hosts = [];
+    const mapped = new Set();
+    for (const line of sdp.split(/\r?\n/)) {
+      if (!line.startsWith("a=candidate:")) continue;
+      const {protocol, type, address} = new RTCIceCandidate({candidate: line.slice(2), sdpMLineIndex: 0});
+      if (protocol !== "udp" || !/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) continue;
+      if (type === "srflx") mapped.add(address);
+      if (type === "host" && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(address)) {
+        hosts.push(address);
+      }
+    }
+    return {hosts, mapped};
+  }
+
+  function likelySameLan(pc) {
+    const phone = networkHints(pc.localDescription.sdp);
+    const desktop = networkHints(pc.remoteDescription.sdp);
+    // Different routers often hand out addresses from the same private range.
+    if (phone.mapped.size && desktop.mapped.size &&
+        ![...phone.mapped].some(ip => desktop.mapped.has(ip))) return false;
+    return phone.hosts.some(a => desktop.hosts.some(b =>
+      a !== b && b.startsWith(a.slice(0, a.lastIndexOf(".") + 1))));
+  }
+
+  function watchWifiRoute(pc) {
+    if (!/Android/i.test(navigator.userAgent) && navigator.userAgentData?.platform !== "Android") return;
+    try {
+      const ice = pc.sctp?.transport?.iceTransport;
+      if (!ice?.getSelectedCandidatePair || !likelySameLan(pc)) return;
+      const update = () => {
+        const pair = ice.getSelectedCandidatePair();
+        wifiTip.hidden = pair?.local?.type !== "relay" && pair?.remote?.type !== "relay";
+      };
+      update();
+      ice.addEventListener("selectedcandidatepairchange", update);
+      return () => ice.removeEventListener("selectedcandidatepairchange", update);
+    } catch {
+      // Optional network information must never interrupt a transfer.
+    }
+  }
 
   // Only a disclosed diagnostic invitation and a matching paired reply can
   // start reporting. Keep raw WebRTC reports and candidate IDs in this page.
@@ -156,6 +201,9 @@
   }
 
   function finish() {
+    stopWifiTip?.();
+    stopWifiTip = null;
+    if (!file) wifiTip.hidden = true;
     report?.final();
     report?.stop();
     phase = "done";
@@ -304,6 +352,7 @@
     deadline(30);
     send(channel, {type: "ready"});
     readySent = true;
+    stopWifiTip = watchWifiRoute(peer);
     report?.poll();
   }
 

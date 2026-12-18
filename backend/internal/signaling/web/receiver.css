@@ -161,6 +161,17 @@ button:focus-visible, a:focus-visible { box-shadow: inset 0 0 0 4px var(--violet
   .secondary:hover { background: #463c79 }
 }
 #notice:not(:empty) { margin-top: 16px; color: var(--cyan) }
+#wifi-tip {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-inline-start: 3px solid var(--cyan);
+  background: #201d3a;
+  text-align: left;
+  font-size: .9rem;
+}
+#wifi-tip h2 { margin: 0 0 4px; font-size: 1rem; color: var(--cyan) }
+#wifi-tip b, #wifi-tip p + p { color: var(--paper) }
+#wifi-tip p + p { margin-top: 8px }
 details { margin-top: 15px; font-size: .94rem }
 summary { cursor: pointer; padding-block: 12px; color: var(--violet) }
 details p { text-align: left; margin-top: 8px }

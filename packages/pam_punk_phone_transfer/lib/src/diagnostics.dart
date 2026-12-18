@@ -40,10 +40,35 @@ final class SctpTrace {
       _lastPairId = path.id;
     }
     final checks = _peer.iceChecklist;
+    final hosts = _peer.iceRemoteCandidates.where(
+      (c) => c.type == IceCandidateType.host && !c.isTcp,
+    );
+    var hostPairs = 0, hostRequests = 0, hostResponses = 0, hostInbound = 0;
+    var directValid = 0;
+    var sharedPrefix = false;
     var checksIn = 0, checksOut = 0, repliesIn = 0, datagramsIn = 0, valid = 0;
     var translated = 0, rejected = 0;
     int? checkError;
     for (final pair in checks) {
+      if (pair.local.type != IceCandidateType.relay &&
+          pair.remote.type != IceCandidateType.relay) {
+        if (pair.state == IcePairState.succeeded) directValid++;
+        if (pair.remote.type == IceCandidateType.host) {
+          final local = pair.local.address;
+          final remote = pair.remote.address;
+          if (pair.local.type == IceCandidateType.host &&
+              !local.contains(':') &&
+              remote.startsWith(
+                local.substring(0, local.lastIndexOf('.') + 1),
+              )) {
+            sharedPrefix = true;
+          }
+          hostPairs++;
+          hostRequests += pair.requestsSent;
+          hostResponses += pair.responsesReceived;
+          hostInbound += pair.requestsReceived;
+        }
+      }
       if (pair.translatedMapping) translated++;
       rejected += pair.rejectedMappings;
       checkError ??= pair.lastCheckError;
@@ -60,6 +85,14 @@ final class SctpTrace {
       'ms': _clock.elapsedMilliseconds,
       'phoneBytes': _confirmed,
       'ice': _peer.iceConnectionState.name,
+      'udpHosts': hosts.length,
+      'maskedHosts': hosts.where((c) => c.isMdns).length,
+      'hostPairs': hostPairs,
+      'sharedIPv4Prefix24': sharedPrefix,
+      'hostChecksOut': hostRequests,
+      'hostRepliesIn': hostResponses,
+      'hostChecksIn': hostInbound,
+      'directValid': directValid,
       'unvalidatedDatagrams': _peer.unvalidatedDatagrams,
       'translatedPairs': translated,
       'rejectedMappings': rejected,
@@ -72,6 +105,7 @@ final class SctpTrace {
         'validPairs': valid,
       } else ...{
         'local': path.local.type.name,
+        'relayProtocol': ?path.local.relayProtocol,
         'remote': path.remote.type.name,
         'translated': path.translatedMapping,
         'switches': _switches,

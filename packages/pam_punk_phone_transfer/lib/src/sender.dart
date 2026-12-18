@@ -86,6 +86,7 @@ Future<({int bytes, int chunks, String sha256})> sendClip({
     final local = origin.scheme == 'http';
     peer = WebRtcPeer(
       sctpSendMtu: sctpSendMtu,
+      expandUdpRelayWindow: true,
       configuration: WebRtcConfiguration(
         iceServers: offer.servers,
         // Follow the browser's authenticated nomination after validating the

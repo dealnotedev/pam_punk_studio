@@ -498,13 +498,24 @@ async function testSender(browser, origin, kind, executable, { clip = studioDemo
   }
 }
 
-async function transfer(sender, phone, bytes, fault) {
+async function transfer(sender, phone, bytes, fault, lan) {
   const chunkSize = 16 * 1024;
   const size = fault === 'size' ? 48 * windowSize + 1 : bytes.length;
   const control = message => send(sender, { text: JSON.stringify(message) });
   await control({ type: 'begin', version: 1, mime: 'video/mp4', bytes: size, chunkSize });
   if (fault === 'size') return;
   assert.deepEqual(await reply(sender), { type: 'ready' });
+  if (lan) {
+    const tip = phone.getByText('Nearby devices');
+    stage = 'Nearby devices tip during transfer';
+    assert.equal(await tip.isVisible(), Boolean(lan.show));
+    if (lan.show && !lan.switchToDirect && !fault) await screenshot(phone, 'android-lan-receiving');
+    if (lan.switchToDirect) {
+      stage = 'Nearby devices tip after a switch to direct ICE';
+      await phone.evaluate(() => window.useDirectRoute());
+      assert(await tip.isHidden());
+    }
+  }
   if (fault === 'cancelled') {
     await phone.tap('#cancel');
     return;
@@ -557,14 +568,48 @@ async function checkShareRetry(phone, bytes) {
   assert.equal(sockets.length, 0);
 }
 
-async function runCase(browser, origin, { name, bytes, trace, fault, shareRetry }) {
+// Keep the real signaling exchange and data channel. Supply test addresses
+// only when reading descriptions on the receiver after applying the answer.
+function simulateLan({ host = '192.168.4.7', external = '203.0.113.8', realPair, switchToDirect }) {
+  const description = (address, mapped) => ({
+    sdp: 'a=candidate:1 1 UDP 2122260223 ' + address + ' 50000 typ host\r\n' +
+      'a=candidate:2 1 udp 1677734911 ' + mapped + ' 50001 typ srflx raddr ' + address + ' rport 50000\r\n',
+  });
+  window.RTCPeerConnection = class extends RTCPeerConnection {
+    get localDescription() {
+      return super.remoteDescription ? description(host, external) : super.localDescription;
+    }
+    get remoteDescription() {
+      return super.remoteDescription ? description('192.168.4.20', '203.0.113.8') : null;
+    }
+  };
+  // Local signaling has no TURN service. Emulate a relay only for those cases.
+  if (!realPair) {
+    const original = RTCIceTransport.prototype.getSelectedCandidatePair;
+    RTCIceTransport.prototype.getSelectedCandidatePair = function () {
+      if (switchToDirect) {
+        window.useDirectRoute = () => {
+          RTCIceTransport.prototype.getSelectedCandidatePair = original;
+          this.dispatchEvent(new Event('selectedcandidatepairchange'));
+        };
+      }
+      return { local: { type: 'relay' }, remote: { type: 'relay' } };
+    };
+  }
+}
+
+async function runCase(browser, origin, { name, bytes, trace, fault, shareRetry, lan }) {
   const sender = await browser.newPage();
-  const phoneContext = await browser.newContext(mobile);
+  const phoneContext = await browser.newContext(lan
+    ? { ...mobile, userAgent: lan.userAgent ?? 'Android Chrome/158' } : mobile);
   const phone = await phoneContext.newPage();
+  if (lan?.forceRelay) await phone.addInitScript(forceReceiverRelay, false);
+  if (lan) await phone.addInitScript(simulateLan, lan);
   if (shareRetry) await phone.addInitScript(stubShareSheet);
   const errors = [];
   phone.on('pageerror', error => errors.push(error.name));
   await pair(origin, sender, phone, Boolean(trace));
+  if (lan) assert(await phone.getByText('Nearby devices').isHidden());
   stage = 'file transfer';
   if (trace) {
     for (const frame of trace) {
@@ -572,18 +617,30 @@ async function runCase(browser, origin, { name, bytes, trace, fault, shareRetry 
       else assert.deepEqual(await reply(sender), JSON.parse(frame.text));
     }
   } else {
-    await transfer(sender, phone, bytes, fault);
+    await transfer(sender, phone, bytes, fault, lan);
   }
   if (fault) {
     const type = fault === 'cancelled' ? 'cancel' : 'error';
     assert.deepEqual(await reply(sender), { type, code: fault });
     assert(await phone.locator('#download').isHidden());
     assert(await phone.locator('#share').isHidden());
+    assert(await phone.getByText('Nearby devices').isHidden());
   } else {
     // The browser must keep the file available after the sender has gone away.
     stage = 'preview and download availability';
     await sender.close();
     await phone.locator('#download').waitFor();
+    if (lan) {
+      stage = 'Nearby devices tip after ' + name;
+      assert.equal(await phone.getByText('Nearby devices').isVisible(), Boolean(lan.show && !lan.switchToDirect));
+      if (lan.forceRelay) {
+        stage = 'Confirmed TURN route for the Android tip';
+        const protocol = await phone.evaluate(() => window.transferRoute);
+        assert(protocol);
+        console.log('Confirmed Chrome TURN transport=' + protocol);
+      }
+      if (lan.show && !lan.switchToDirect) await screenshot(phone, name + '-received');
+    }
     await phone.waitForFunction(() => {
       const preview = document.querySelector('#preview');
       return preview.hidden || preview.readyState >= 1;
@@ -631,6 +688,20 @@ async function runCases(browser, origin) {
     console.log('Running ' + scenario.name);
     await runCase(browser, origin, scenario);
   }
+  if (origin.startsWith('http://127.0.0.1:')) {
+    for (const [name, lan] of Object.entries({
+      'android-lan-relay': { show: true },
+      'android-lan-direct': { realPair: true },
+      'iphone-lan-relay': { userAgent: 'iPhone Safari' },
+      'android-hidden-host': { host: 'phone.local' },
+      'android-different-subnet': { host: '192.168.41.7' },
+      'android-different-public-address': { external: '203.0.113.9' },
+      'android-switch-to-direct': { show: true, switchToDirect: true },
+      'android-cancel-relay': { show: true, fault: 'cancelled' },
+    })) {
+      await runCase(browser, origin, { name, lan, bytes: demo, fault: lan.fault });
+    }
+  }
 }
 
 // A top-level free box preserves the demo's playable tracks at each exact size.
@@ -677,7 +748,13 @@ try {
     assert(args[0] === '--origin' ? args[2] === '--dart' : routeMode === '--receiver-stats' && args[1] === '--dart');
   }
   const index = args.findIndex(arg => arg === '--pion' || arg === '--dart');
-  if (args.length === 3 && args[0] === '--origin' && args[2] === '--studio') {
+  if (args.length === 3 && args[0] === '--origin' && args[2] === '--android-turn') {
+    args.pop();
+    test = async (browser, origin) => runCase(browser, origin, {
+      name: 'android-turn', bytes: await readFile(studioDemo),
+      lan: { show: true, realPair: true, forceRelay: true },
+    });
+  } else if (args.length === 3 && args[0] === '--origin' && args[2] === '--studio') {
     args.pop();
     test = testStudio;
   } else if (index !== -1) {
@@ -712,6 +789,7 @@ try {
     console.error('Usage: node browser-test.mjs (<pam-signaling> | --origin https://host) [--pion|--dart <sender> [clip.mp4]]');
     console.error('Route: node browser-test.mjs --origin https://host --dart <sender> (--direct-only | --relay-only | --relay-tcp | --sender-relay) [clip.mp4]');
     console.error('Stats: node browser-test.mjs (<pam-signaling> | --origin https://host) --dart <sender> --receiver-stats [clip.mp4]');
+    console.error('Android tip: node browser-test.mjs --origin https://host --android-turn');
   }
   process.exitCode = 1;
 }

@@ -96,6 +96,7 @@ _browserPort(
   Completer<void>? checked,
   Future<void>? allowResponse,
   InternetAddress? mappedAddress,
+  bool Function()? shouldRespond,
   void Function(Uint8List)? receive,
 }) async {
   final socket = await UdpTransport.bind(_loopback);
@@ -114,6 +115,7 @@ _browserPort(
     }
     expect(message.checkIntegrity(_remotePassword), isTrue);
     if (checked != null && !checked.isCompleted) checked.complete();
+    if (shouldRespond?.call() == false) return;
     if (allowResponse != null) await allowResponse;
     socket.send(
       message
@@ -156,10 +158,15 @@ Future<IceCandidatePair> _waitForCheck(
   IceAgent agent,
   int port, {
   IcePairState expected = IcePairState.succeeded,
+  int? localPort,
 }) async {
   final clock = Stopwatch()..start();
   while (clock.elapsed < const Duration(seconds: 1)) {
-    final pair = agent.checklist.singleWhere((p) => p.remote.port == port);
+    final pair = agent.checklist.singleWhere(
+      (p) =>
+          p.remote.port == port &&
+          (localPort == null || p.local.port == localPort),
+    );
     if (pair.state == expected) return pair;
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
@@ -406,6 +413,59 @@ void main() {
     expect(accepted.closes, 1);
     expect(rejected.closes, 1);
   });
+
+  for (final lateHost in [false, true]) {
+    test('A controlled agent probes a host after relay selection and waits '
+        'for the browser nomination (late host: $lateHost)', () async {
+      final agent = _agent();
+      final relay = await _relay();
+      await agent.addVirtualCandidate(relay.candidate, relay);
+      final host = (await agent.gather()).singleWhere(
+        (c) => c.type == IceCandidateType.host,
+      );
+      final initial = await _browserPort(agent, relay.port);
+      final firstCheck = Completer<void>();
+      var reachable = false;
+      final browser = await _browserPort(
+        agent,
+        host.port,
+        checked: firstCheck,
+        shouldRespond: () => reachable,
+      );
+      final candidate = IceCandidate(
+        foundation: 'late',
+        address: _loopback.address,
+        port: browser.socket.port,
+        type: IceCandidateType.host,
+        priority: IceCandidate.priorityFor(IceCandidateType.host),
+      );
+      agent.start(
+        remoteUfrag: 'remote',
+        remotePassword: _remotePassword,
+        candidates: [if (!lateHost) candidate],
+      );
+      if (!lateHost) await firstCheck.future.timeout(_deadline);
+      await initial.nominate(1000);
+      final selected = await agent.connected.timeout(_deadline);
+      expect(selected.local.type, IceCandidateType.relay);
+      reachable = true;
+      if (lateHost) agent.addRemoteCandidate(candidate);
+      final checked = await _waitForCheck(
+        agent,
+        browser.socket.port,
+        localPort: host.port,
+      );
+      expect(checked.requestsSent, greaterThan(lateHost ? 0 : 1));
+      expect(checked.responsesReceived, greaterThan(0));
+      expect(checked.state, IcePairState.succeeded);
+      expect(checked.nominated, isFalse);
+      expect(agent.selectedPair!.id, selected.id);
+
+      await browser.nominate(candidate.priority);
+      expect(agent.selectedPair!.id, checked.id);
+      expect(agent.checklist.where((p) => p.nominated), hasLength(1));
+    });
+  }
 
   test('Automatic renomination switches from a virtual relay to a trickled host and preserves traffic counters', () async {
     final receivedA = StreamController<Uint8List>.broadcast();

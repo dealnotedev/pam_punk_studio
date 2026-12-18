@@ -18,10 +18,27 @@ import 'sctp/send_window.dart' show SctpSenderOptions;
 
 /// Full ICE answerer. The offerer normally controls nomination.
 final class WebRtcPeer extends _BasePeer {
-  WebRtcPeer({WebRtcConfiguration? configuration, super.sctpSendMtu})
-    : configuration = configuration ?? WebRtcConfiguration();
+  WebRtcPeer({
+    WebRtcConfiguration? configuration,
+    super.sctpSendMtu,
+    this.expandUdpRelayWindow = false,
+  }) : configuration = configuration ?? WebRtcConfiguration();
 
   final WebRtcConfiguration configuration;
+
+  /// Allow file transfers to fill a higher-latency UDP relay path. The
+  /// congestion and receiver windows still limit the actual bytes in flight.
+  final bool expandUdpRelayWindow;
+
+  @override
+  SctpSenderOptions get _senderOptions => expandUdpRelayWindow
+      ? SctpSenderOptions(
+          maxBufferedChunks: 256,
+          transportChunkLimit: () =>
+              _ice.agent.selectedRelayProtocol == 'udp' ? 256 : 64,
+        )
+      : super._senderOptions;
+
   @override
   late final FullPeerIce _ice = FullPeerIce(
     IceAgent(
@@ -75,6 +92,9 @@ final class WebRtcPeer extends _BasePeer {
 
   /// Snapshot of connectivity checks, including attempts before nomination.
   List<IceCandidatePair> get iceChecklist => _ice.agent.checklist;
+
+  /// Includes masked host candidates even while their addresses are pending.
+  List<IceCandidate> get iceRemoteCandidates => _ice.agent.remoteCandidates;
   int get unvalidatedDatagrams => _ice.agent.unvalidatedDatagrams;
   IceRole get iceRole => _ice.agent.role;
   Stream<IceCandidatePair> get selectedPairs => _ice.agent.selectedPairs;
@@ -110,6 +130,9 @@ abstract base class _BasePeer implements DataPeer {
   /// Outbound SCTP data packet limit in bytes, before DTLS (576–1152).
   /// Smaller values allow path diagnostics with the same message size.
   final int sctpSendMtu;
+  // Leave headroom for retransmissions in the 128-frame stream writers.
+  SctpSenderOptions get _senderOptions =>
+      const SctpSenderOptions(maxBufferedChunks: 64);
   final _ready = Completer<RtcDataChannel>();
   final _transport = Completer<DataChannelTransport>();
   void _channelError(int id, Object error) {}
@@ -148,9 +171,7 @@ abstract base class _BasePeer implements DataPeer {
           maxMessageSize: SctpAssociation.maxMessageSize,
           maxReassemblyQueueEntries: 1024,
           enableZeroChecksum: true,
-          // The TCP and TURN writers have room for 128 framed datagrams.
-          // Leave headroom for control traffic and retransmitted packets.
-          sender: const SctpSenderOptions(maxBufferedChunks: 64),
+          sender: _senderOptions,
         ),
         transmit: (data) => _dtls!.send(data),
         onConnected: () {

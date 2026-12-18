@@ -33,6 +33,7 @@ final class SctpSenderOptions {
     this.maxRetransmissions = 0,
     this.maxBufferedBytes = 1024 * 1024,
     this.maxBufferedChunks = 65535,
+    this.transportChunkLimit,
     this.rack = true,
     this.rackMinRttWindow = const Duration(seconds: 30),
     this.rackReorderingFloor = Duration.zero,
@@ -54,6 +55,7 @@ final class SctpSenderOptions {
       maxRetransmissions = 7,
       maxBufferedBytes = 128 * sctpMtu,
       maxBufferedChunks = 128,
+      transportChunkLimit = null,
       rack = false,
       rackMinRttWindow = const Duration(seconds: 30),
       rackReorderingFloor = Duration.zero,
@@ -77,6 +79,10 @@ final class SctpSenderOptions {
   /// Cap the number of DATA chunks in flight independently of the byte
   /// window. A message crossing this watermark waits for queue space.
   final int maxBufferedChunks;
+
+  /// A transport can lower the limit when switching to a smaller writer.
+  /// Existing in-flight chunks drain normally before more are admitted.
+  final int Function()? transportChunkLimit;
   final bool rack;
   final Duration rackMinRttWindow, rackReorderingFloor, rackDelayedAck;
   final SctpScheduler scheduler;

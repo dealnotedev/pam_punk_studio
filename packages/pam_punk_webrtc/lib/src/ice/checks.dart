@@ -477,10 +477,12 @@ extension _ConnectivityChecks on _IceGeneration {
       // Honor replies to outstanding checks without changing the selection.
       if (other != pair && _role == IceRole.controlled && !configuration.lite) {
         other.remoteNominated = false;
-        if (!other.triggered) {
+        // A relay can win before the phone answers the first LAN probes.
+        // Keep the existing bounded retry budget for host-to-host checks.
+        if (!other.triggered && !(pair.usesRelay && other.isHostPath)) {
           other.transaction?.stopRetries();
         } else if (other.state == IcePairState.waiting) {
-          // The pacer just stopped. Dispatch any queued reverse check.
+          // The pacer just stopped. Dispatch any queued check we kept.
           unawaited(_check(other));
         }
         continue;

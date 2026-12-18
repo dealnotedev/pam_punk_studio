@@ -155,6 +155,40 @@ void main() {
   );
 
   test(
+    'A smaller transport window drains an existing flight before refill',
+    () async {
+      var limit = 256;
+      final tx = sender(
+        options: SctpSenderOptions(
+          minCwnd: 1048576,
+          maxBufferedChunks: 256,
+          transportChunkLimit: () => limit,
+        ),
+        mtu: 1152,
+        interleaving: true,
+        credit: 1048576,
+      );
+      for (var i = 0; i < 17; i++) {
+        await tx.send(_bytes(16384));
+      }
+      final ready = tx.send(_bytes(16384));
+      expect(packets, hasLength(256));
+      expect(tx.isWritable, isFalse);
+      limit = 64;
+      tx.acknowledge(_sack(160, credit: 1048576));
+      expect(packets, hasLength(256));
+      expect(tx.isWritable, isFalse);
+      tx.acknowledge(_sack(200, credit: 1048576));
+      expect(packets, hasLength(264));
+      tx.acknowledge(_sack(240, credit: 1048576));
+      await ready;
+      expect(packets, hasLength(270));
+      tx.acknowledge(_sack(270));
+      expect(tx.isDrained, isTrue);
+    },
+  );
+
+  test(
     'Tiny writes stop at the fragment limit and resume after SACK',
     () async {
       final tx = sender(options: const SctpSenderOptions(maxBufferedChunks: 2));

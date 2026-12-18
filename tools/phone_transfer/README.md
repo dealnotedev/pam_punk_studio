@@ -25,6 +25,16 @@ node browser-test.mjs --origin https://dealnote.dev
 
 This mode uses the deployed receiver and WSS endpoint directly. Both Node and Chrome must trust the certificate. Leave TLS verification enabled and unset `DEBUG`, `PWDEBUG` and `NODE_DEBUG`. Error messages identify the failed stage and omit raw exceptions, URLs and signaling data. A complete run creates six short-lived invitations and opens 13 WebSockets, including one duplicate scan. The deployment may supply STUN or TURN servers to both peers.
 
+### Android Wi-Fi tip
+
+The local suite exercises the **Nearby devices** tip during transfer and after receipt. It covers a direct path, iPhone, masked hosts, conflicting addresses, cancellation and a switch from TURN to direct ICE. The local tests simulate relay selection when needed. To check a deployment with a real TURN server, run this additional case from `tools/phone_transfer/`.
+
+```powershell
+node browser-test.mjs --origin https://dealnote.dev --android-turn
+```
+
+Chrome emulates Android and supplies matching LAN addresses to the page after negotiation. The test requires a real selected relay, confirms it independently with `getStats()`, and verifies the receipt and download. It does not change any device permissions.
+
 ## Coverage
 
 The script runs two WebRTC peers in separate headless Chrome contexts. Node owns only the sender's WebSocket, matching the desktop client's lack of an Origin header. The receiver opens the embedded page and taps **Receive clip**. The test checks the response's Content Security Policy and the receiver's exact WebSocket endpoint. Transfer begins after the signaling socket closes.
@@ -153,6 +163,9 @@ Each `[SCTP]` line on stderr contains a JSON snapshot taken at a transition or o
 - Before `begin`, check ICE connectivity, candidate pair counts and the first SCTP packets. The event `begin` means the channel opened. The event `ready` means the phone accepted the clip metadata.
 - `switches` counts selected pair changes observed between snapshots. A short-lived change can go unobserved. `altChecksIn`, `altChecksOut`, `altRepliesIn`, `altDatagramsIn` and `altValid` summarize all other pairs at that instant. The set changes when selection changes. `unvalidatedDatagrams` counts non-STUN packets discarded after selection because their path had no fresh validation. They can include unrelated traffic.
 - `translated` indicates that the selected pair's authenticated STUN mapping has a different IP family from its socket. `translatedPairs` counts such mappings across the checklist. `rejectedMappings` counts missing or unusable mappings in successful check replies. When present, `checkError` gives a STUN error code from the first pair in checklist order with a recorded error.
+- For a Wi-Fi comparison, omit both route flags and use `--receiver-stats --sctp-diagnostics`. This keeps Studio's automatic route policy. Compare the time from channel open to verified receipt on the same file and phone. Check the selected pair types on both sides. `relayProtocol` describes the local connection to TURN when available.
+- On Android 17, check **Settings → Apps → Chrome → Permissions → Nearby devices** if a local host candidate is present but all LAN checks go unanswered. This [Android permission group](https://developer.android.com/privacy-and-security/local-network-permission) applies to the whole browser. On an authorized USB test device, `adb -d shell cmd appops get com.android.chrome ACCESS_LOCAL_NETWORK` shows the effective UID override and recent access or rejection times when available. Compare the timestamps with the transfer. An old rejection can remain visible after a successful attempt. If the user grants access, repeat the same transfer and verify the selected pair and receipt.
+- `udpHosts` and `maskedHosts` count remote UDP hosts and the subset advertised through mDNS. `hostPairs`, `hostChecksOut`, `hostRepliesIn` and `hostChecksIn` describe non-relayed pairs with a remote host. `sharedIPv4Prefix24` only indicates that two host addresses share the first 24 bits. It cannot establish reachability or the actual subnet mask. `directValid` counts successful pairs without a relay.
 - `acked` counts cumulatively acknowledged SCTP payload including control messages. `gapAcked` counts current selective acknowledgments beyond a gap. `phoneBytes` counts application progress confirmations at MiB boundaries or end of file. Only `received` verifies the receipt and hash.
 - Compare `sacks`, `retransmits`, `t3`, `outstanding` and `rwnd` with `iceRepliesIn` and `datagramsIn`. ICE checks can still succeed after encrypted traffic stops. A sender trace alone cannot distinguish loss in the forward direction from loss of the replies.
 

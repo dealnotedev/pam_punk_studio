@@ -94,6 +94,21 @@ With this change, the Dart CLI opened a direct UDP channel in 262 ms. The sender
 
 The production TURN process stayed up throughout the test. Its aggregate payload counter increased by 800 bytes during connection setup and stayed flat through completion. This is consistent with ICE checks and direct video delivery. Studio did not log the selected pair for this individual session.
 
+**Android Chrome on Wi-Fi, December 18, 2026.** With the PC on Ethernet and the Android phone on Wi-Fi through the same router, the first two Dart CLI runs selected TURN on both ends. The PC saw a numeric UDP host candidate at the start. Three initial LAN checks and eight checks in the second run received no replies. The two hosts shared an IPv4 /24 prefix. The controlled ICE agent now finishes its bounded host checks and probes late host candidates after a relay wins. A browser nomination is still required to switch.
+
+The 6,165,531-byte fixture took 9.743 seconds from channel open to verified receipt with 64 SCTP fragments in flight. Increasing the ceiling to 256 on the sender's UDP relay path reduced the measured time to 4.896 seconds with the same SHA-256. The second run recorded 34 retransmissions and no T3 timeout. Direct and stream-based transports retain the 64-fragment limit. These single-run timings are specific to this network.
+
+**Local network permission on Android 17.** A follow-up comparison used Chrome 158, the same Dart sender binary, the same 6,165,531-byte file and automatic ICE selection. Windows Packet Monitor counted eight outgoing UDP packets to the phone and none returning during the first transfer. Android recorded a local network access rejection for Chrome at that time. After the user granted Chrome the system Nearby devices permission, Android recorded access and both endpoints reported a direct UDP host pair. The first local check received a reply. Neither the router nor Windows firewall settings changed.
+
+| Chrome permission | Selected ICE pair | Channel open after offer | Channel open to verified receipt | Browser RTT sample |
+| --- | --- | ---: | ---: | ---: |
+| Denied | relay / relay | 1,021 ms | 4,466 ms | 96 ms |
+| Allowed | host / host | 312 ms | 1,176 ms | 7 ms |
+
+Both receipts matched the source SHA-256. These are individual measurements. See [Wi-Fi diagnostics](../tools/phone_transfer/README.md#direct-transfer-diagnostics) for the permission check.
+
+**Android receiver tip, December 18, 2026.** The production page suggests checking Nearby devices after saving the clip when the selected ICE pair uses TURN and the peers appear to share a LAN. It compares distinct private UDP host addresses in the same IPv4 /24 and suppresses the hint if both peers report IPv4 server-reflexive addresses with no match. This is a heuristic. The page cannot read the Android permission. It sends no new diagnostics. The hint follows route changes, clears on failure and stays visible after a successful relayed transfer. The [production Chrome check](../tools/phone_transfer/README.md#android-wi-fi-tip) used a real UDP relay with emulated Android and LAN addresses.
+
 All limits, names and estimates below are proposed starting values. Validate them against the device tests before release.
 
 ## 1. First usable flow
