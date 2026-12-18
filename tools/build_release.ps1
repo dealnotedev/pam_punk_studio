@@ -43,6 +43,9 @@ function Get-BundleEntries {
         }
 
         $entryName = $filePath.Substring($pathPrefix.Length).Replace('\', '/')
+        # Flutter tests can leave a host-specific DLL map beside the native libraries.
+        # The portable runtime manifest lives in data/flutter_assets/.
+        if ($entryName -eq 'native_assets.json') { continue }
         if ($entryName.Split('/')[0] -in $ExcludedRoots -or -not $entries.Add($entryName)) {
             continue
         }
