@@ -79,6 +79,26 @@ void main() {
     }
   });
 
+  test('a pause in the final frame stays inside the cut', () {
+    final map = TimeMap(
+      start: ms(1000),
+      end: ms(2000),
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Pause',
+          start: ms(1999),
+          end: ms(2000),
+          timing: TimeEdit.defaults(TimeKind.pause),
+        ),
+      ],
+    );
+    final clock = PlaybackClock(map, 30);
+    expect(clock.sample(29).index, 59);
+    expect(clock.sample(30).index, 59);
+    expect(clock.sample(59).index, 59);
+  });
+
   test('short stutters keep a stable clock across eight passes', () {
     const edit = TimeEdit(kind: TimeKind.stutter, repeats: 8);
     final layer = Caption(

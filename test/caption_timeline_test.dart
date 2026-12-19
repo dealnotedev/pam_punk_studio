@@ -13,6 +13,7 @@ import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit_monitor.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -72,17 +73,20 @@ void main() {
                         onSeek: seeks.add,
                       ),
                     )
-                  : CaptionTimeline(
-                      controller: controller,
-                      duration: _duration,
-                      position: position,
-                      frameRate: 30,
-                      enabled: enabled,
-                      onSeek: seeks.add,
-                      onSelect: onSelect,
-                      onInspect: onInspect,
-                      onCheck: onCheck,
-                      soundPeaks: soundPeaks,
+                  : ListenableBuilder(
+                      listenable: controller,
+                      builder: (_, _) => CaptionTimeline(
+                        controller: controller,
+                        duration: controller.timelineDuration,
+                        position: position,
+                        frameRate: 30,
+                        enabled: enabled,
+                        onSeek: seeks.add,
+                        onSelect: onSelect,
+                        onInspect: onInspect,
+                        onCheck: onCheck,
+                        soundPeaks: soundPeaks,
+                      ),
                     ),
             ),
           ),
@@ -98,7 +102,13 @@ void main() {
     final width = box.width - gutter - 2 * inset;
     final y = tester.getCenter(find.bySemanticsLabel('Select layer · $row')).dy;
     return Offset(
-      box.left + gutter + inset + seconds * width / _duration.inSeconds,
+      box.left +
+          gutter +
+          inset +
+          seconds *
+              width *
+              1000000 /
+              controller.timelineDuration.inMicroseconds,
       y,
     );
   }
@@ -376,16 +386,17 @@ void main() {
     },
   );
 
-  testWidgets('a rejected group drag identifies the occupied source interval', (
+  testWidgets('a rejected group drag identifies the visible pause interval', (
     tester,
   ) async {
     await show(tester, height: 240);
     final title = controller.selected!;
-    addTiming(4, 5);
+    addTiming(4, 5, kind: TimeKind.pause);
     final timing = controller.selected!;
     expect(
       controller.addPreset('Reaction', [
         timing.copyWith(
+          timing: TimeEdit.defaults(TimeKind.reverse),
           start: const Duration(seconds: 2),
           end: const Duration(seconds: 3),
         ),
@@ -557,6 +568,160 @@ void main() {
     await controller.flush();
   });
 
+  void watchTimePreviews({required bool editingTime}) {
+    final monitor = TimeEditMonitor();
+    var enabled = false;
+    void changed() => monitor.update(
+      controller,
+      enabled: enabled,
+      editingTime: editingTime,
+      refresh: () => fail('The handle already supplies the preview position'),
+      preview: (bar, play, adjust) => seeks.add(bar.start),
+    );
+    changed();
+    enabled = true;
+    controller.addListener(changed);
+  }
+
+  for (final editingTime in [true, false]) {
+    testWidgets(
+      'resizing Slow Motion after Pause only previews the moving edge, inspector=$editingTime',
+      (tester) async {
+        await show(tester, height: 240);
+        final title = controller.selected!;
+        addTiming(1, 2, kind: TimeKind.slowMotion);
+        controller.addTime(
+          timing: const TimeEdit(
+            kind: TimeKind.pause,
+            hold: Duration(milliseconds: 1800),
+          ),
+          start: const Duration(seconds: 2),
+          end: const Duration(microseconds: 2000001),
+        );
+        controller.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: const Duration(microseconds: 2000001),
+          end: const Duration(microseconds: 3000001),
+        );
+        final slow = controller.selected!;
+        if (editingTime) controller.select(title.id);
+        watchTimePreviews(editingTime: editingTime);
+        await tester.pumpAndSettle();
+        final handles = find.bySemanticsLabel('Time edit end · Slow Motion');
+        Offset rightEdge() {
+          final a = tester.getCenter(handles.first);
+          final b = tester.getCenter(handles.last);
+          return a.dx > b.dx ? a : b;
+        }
+
+        void expectEdge() {
+          final bar = controller.timelineSpan(controller.selected!);
+          expect(seeks, hasLength(1));
+          expect(seeks.single, lessThan(bar.end));
+          expect(
+            bar.end - seeks.single,
+            lessThanOrEqualTo(const Duration(microseconds: 33334)),
+          );
+          seeks.clear();
+        }
+
+        final drag = await tester.startGesture(rightEdge());
+        for (final dx in [12.0, 17.0, -9.0, -12.0]) {
+          await drag.moveBy(Offset(dx, 0));
+          await tester.pump();
+          expectEdge();
+        }
+        await drag.up();
+        await tester.pump();
+        expect(controller.selected!.id, slow.id);
+        expect(seeks, isEmpty);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expectEdge();
+        final resized = controller.selected;
+        final cancel = await tester.startGesture(rightEdge());
+        await cancel.moveBy(const Offset(-12, 0));
+        await tester.pump();
+        expectEdge();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await cancel.up();
+        await tester.pump();
+        expect(controller.selected, resized);
+        expectEdge();
+        if (editingTime) {
+          // A speed slider also uses a gesture but has no handle seek of its own.
+          controller.beginGesture();
+          controller.update(
+            slow.copyWith(
+              end: resized!.end,
+              timing: slow.timing!.copyWith(speed: .25),
+            ),
+          );
+          controller.endGesture();
+          expect(seeks, [const Duration(microseconds: 4800001)]);
+        }
+        await controller.flush();
+      },
+    );
+  }
+
+  testWidgets('dragging Pause resizes the hold without moving its anchor', (
+    tester,
+  ) async {
+    await show(tester);
+    const start = Duration(seconds: 3);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.pause),
+      start: start,
+      end: start + const Duration(microseconds: 1),
+    );
+    final original = controller.selected!;
+    await tester.pump();
+    final edge = at(tester, 4, row: 'Pause');
+    final longer = at(tester, 6, row: 'Pause');
+    final drag = await tester.startGesture(edge);
+    await drag.moveTo(Offset.lerp(edge, longer, .5)!);
+    await tester.pump();
+    await drag.moveTo(longer);
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    expect(controller.selected!.start, start);
+    expect(controller.selected!.end, original.end);
+    expect(controller.selected!.timing!.hold, const Duration(seconds: 3));
+    expect(controller.timelineDuration, const Duration(seconds: 13));
+    expect(seeks.last, const Duration(microseconds: 5966667));
+    controller.undo();
+    expect(controller.selected, original);
+    await controller.flush();
+  });
+
+  testWidgets('slow motion resizes at normal speed outside the cut', (
+    tester,
+  ) async {
+    await show(tester);
+    addTiming(2, 8, kind: TimeKind.slowMotion);
+    controller.setFraming(
+      start: Duration.zero,
+      end: const Duration(seconds: 6),
+      crop: null,
+    );
+    await tester.pump();
+    // The four seconds in the cut play for eight. The two outside it
+    // stay at normal speed, so the edge starts at 12 on the ruler.
+    Offset edge(double seconds) => at(tester, seconds, row: 'Slow Motion');
+    final drag = await tester.startGesture(edge(12));
+    final inside = edge(9);
+    await drag.moveTo(edge(11));
+    await tester.pump();
+    expect(controller.selected!.end, const Duration(seconds: 7));
+    await drag.moveTo(inside);
+    await drag.up();
+    await tester.pump();
+    expect(controller.selected!.end, const Duration(milliseconds: 5500));
+    await controller.flush();
+  });
+
   testWidgets('time edit moves and both edges stop at adjacent source cuts', (
     tester,
   ) async {
@@ -586,9 +751,9 @@ void main() {
 
     await drag(3, 0);
     expect(controller.selected!.start, const Duration(seconds: 2));
-    await drag(5, 9);
+    await drag(4.4, 9);
     expect(controller.selected!.end, const Duration(seconds: 8));
-    expect(seeks.last, const Duration(microseconds: 7966667));
+    expect(seeks.last, const Duration(microseconds: 6766667));
     controller.undo();
     controller.undo();
     await tester.pump();
@@ -596,7 +761,7 @@ void main() {
     await drag(4, 9);
     expect(controller.selected!.start, const Duration(seconds: 6));
     expect(controller.selected!.end, const Duration(seconds: 8));
-    await drag(7, 0);
+    await drag(6.8, 0);
     expect(controller.selected!.start, const Duration(seconds: 2));
     expect(controller.selected!.end, const Duration(seconds: 4));
     expect(controller.selected!.timing, edit.timing);
@@ -610,6 +775,7 @@ void main() {
     addTiming(0, 2);
     addTiming(8, 10);
     addTiming(3, 5, kind: TimeKind.stutter);
+    watchTimePreviews(editingTime: true);
     await tester.pump();
     Future<void> submit(Finder field, String time) async {
       await tester.enterText(field, time);
@@ -629,8 +795,38 @@ void main() {
     expect(controller.selected!.end, const Duration(seconds: 8));
     expect(seeks, [
       controller.selected!.start,
-      const Duration(microseconds: 7966667),
+      const Duration(milliseconds: 25600),
     ]);
+    await controller.flush();
+  });
+
+  testWidgets('dragging the second replay occurrence preserves the first', (
+    tester,
+  ) async {
+    await show(tester);
+    final original = controller.selected!;
+    addTiming(1, 7, kind: TimeKind.replay);
+    await tester.pump();
+    expect(find.bySemanticsLabel('Text end · Hello'), findsNWidgets(2));
+    final finish = at(tester, 10);
+    final drag = await tester.startGesture(at(tester, 12));
+    await drag.moveTo(at(tester, 11));
+    await tester.pump();
+    await drag.moveTo(finish);
+    await drag.up();
+    await tester.pump();
+    expect(controller.gestureActive, isFalse);
+    expect(controller.selected!.id, original.id);
+    expect(controller.selected!.outputTime, isTrue);
+    expect(controller.selected!.start, const Duration(seconds: 8));
+    expect(controller.selected!.end, const Duration(seconds: 10));
+    final first = controller.layers.firstWhere(
+      (l) => l.isText && l.id != original.id,
+    );
+    expect(first.start, original.start);
+    expect(first.end, original.end);
+    controller.undo();
+    expect(controller.layers.where((l) => l.isText), [original]);
     await controller.flush();
   });
 

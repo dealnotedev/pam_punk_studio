@@ -98,7 +98,7 @@ Choose **Edit video** above the timeline or click the layer count beside it. The
 
 1. Pause where the words should appear. Choose **+ → Text** and type over the selected sample. A new layer lasts up to two seconds inside the trim. Repeat to add another layer, or duplicate the current one.
 2. Choose **Style** for Studio, Meme, Clean, Neon or Comic. Customize the font, alignment, fill, outline, background and shadow. Drag the words on the paused video. The left handle changes line wrapping, the corner changes font size and the upper handle rotates the layer. **Position** includes opacity and a reset button.
-3. Drag the center of the text strip below the video timeline to move the layer. Drag either edge or edit **Text start** and **Text end** for exact timing. Layer times refer to the recording. Trimming through an animation keeps its original timing.
+3. Drag the center of the text strip below the video timeline to move the layer. Drag either edge or edit **Text start** and **Text end** for exact timing on the edited timeline. Trimming through an animation keeps its original timing.
 4. In **Motion**, pick **Fade**, **Slide**, **Pop**, **Bounce**, **Shake** or **Spin** independently for **In** and **Out**. Set the duration and choose **Preview animation** to play just that layer's time range. For overlapping text and stickers, select a layer on the timeline and use **Bring forward** or **Send backward** to change which layer is on top.
 5. Check the placement in the preview. Layers follow the selected crop. Choose **Done**, then **Export**. Visible text is included in **Copy frame** and burned into the exported MP4. The original recording stays unchanged.
 
@@ -131,9 +131,11 @@ Open **Preview quality** next to the speed control. **Auto** adapts to the playe
 
 The **0.25×–2×** controls above the video only change playback. To change the exported clip, add a **Speed & Time** layer. Time edits need separate intervals, but you can stack captions, effects and sounds over them.
 
-1. Pause at the action and choose **+ → Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
-2. Drag the cyan strip or its edges, or enter exact times. Drag either endpoint of the ramp graph to change speed during playback. The preview updates as you drag. It uses hardware decoding and scaling when supported, with automatic software fallback. **Source** shows the original length and **Result** shows the length after editing.
-3. Use **Preview edit** to play the section. **Result** shows elapsed time in the edited sequence. Click **Edited preview · Layers locked** to return to the corresponding paused source frame. You can also pause and click a visible caption or sticker to return and select it. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
+1. Stop at the action and choose **+ → Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Freeze Frame**, **Pause**, **Reverse**, **Replay**, **Boomerang** or **Stutter**.
+2. Drag the cyan strip to move the edit. The ruler, filmstrip and layer bars show the result. Slowing down stretches the section, speeding up shortens it and repeated passes appear in playback order. For a ramp, drag either endpoint of the graph to change speed during playback.
+3. Use **Preview edit** to play the section. Press **Space** to play the edited selection from the playhead. **Bypass time edit** excludes the edit from playback and export while keeping its settings.
+
+To insert a **Pause**, drag its right edge or set **Hold**. A two-second pause adds two seconds to the clip. Click inside the striped section and choose **+** to add text, stickers, effects or sound. Drag the new layer's edges to choose when it appears. The video and original audio resume from the same point. **Freeze Frame** replaces the selected source interval with its first frame.
 
 [Read about timing, audio and performance](docs/speed-and-time.md)
 

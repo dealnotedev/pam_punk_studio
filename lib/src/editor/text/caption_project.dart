@@ -26,6 +26,10 @@ final class CaptionProject {
     final last = end ?? video.duration;
     final span = last - start;
     final size = video.frameSize;
+    late final timelineDuration =
+        video.duration -
+        span +
+        TimeMap(layers: layers, start: start, end: last).duration;
     return !start.isNegative &&
         last <= video.duration &&
         last > start &&
@@ -35,7 +39,8 @@ final class CaptionProject {
           (layer) =>
               layer.start >= Duration.zero &&
               layer.end > layer.start &&
-              layer.end <= video.duration,
+              layer.end <=
+                  (layer.outputTime ? timelineDuration : video.duration),
         );
   }
 

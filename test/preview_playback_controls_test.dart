@@ -40,45 +40,6 @@ void main() {
     },
   );
 
-  testWidgets(
-    'the locked result label returns to source with a click or Space',
-    (tester) async {
-      var returns = 0;
-      var plays = 0;
-      await _mountPreview(
-        tester,
-        playing: false,
-        onVideoTap: () => plays++,
-        overlay: PreviewSourceButton(onReturn: () => returns++),
-      );
-      final label = find.text('Edited preview · Layers locked');
-      expect(
-        find.byTooltip(
-          'Layers use source time. Return to the paused source frame to edit them.',
-        ),
-        findsOneWidget,
-      );
-      expect(label.hitTestable(), findsOneWidget);
-      await tester.tap(label);
-      await tester.pump();
-      expect(returns, 1);
-      Focus.of(tester.element(label)).requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pump();
-      expect(returns, 2);
-      expect(plays, 0);
-      expect(
-        tester
-            .widget<PreviewPlaybackControls>(
-              find.byType(PreviewPlaybackControls),
-            )
-            .playing,
-        isFalse,
-      );
-    },
-  );
-
   testWidgets('Playback speeds are directly selectable in the preview', (
     tester,
   ) async {

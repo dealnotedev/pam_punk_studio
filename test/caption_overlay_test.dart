@@ -56,16 +56,15 @@ void main() {
   );
 
   testWidgets(
-    'paused result layers return to their source without playing or moving',
+    'a paused result layer can be selected and moved on the held frame',
     (tester) async {
-      final opened = <int>[];
       final video = _Video()
-        ..editing = false
-        ..onPreviewSelect = opened.add
+        ..position = const Duration(milliseconds: 300)
         ..layers = [
           _layer,
           const Caption(
             id: 7,
+            outputTime: true,
             text: 'Pam',
             stickerId: 'pam',
             width: .3,
@@ -76,12 +75,15 @@ void main() {
       await video.mount(tester);
       expect(find.byKey(const ValueKey('caption-scale')), findsNothing);
       await tester.tapAt(_center);
-      expect(opened, [7]);
-      await tester.tapAt(_center + const Offset(142, 0));
-      expect(opened, [7, 1]);
+      await tester.pump();
+      expect(video.selected, 7);
+      await tester.dragFrom(_center, const Offset(60, 0));
+      await tester.pump();
+      expect(video.layers.last.x, closeTo(.6, .001));
+      expect(video.layers.last.outputTime, isTrue);
+      expect(video.position, const Duration(milliseconds: 300));
       expect(video.taps, 0);
-      expect(video.starts, 0);
-      expect(video.selected, isNull);
+      expect(video.starts, 1);
       await tester.tapAt(_center + const Offset(0, 154));
       expect(video.taps, 1);
     },
@@ -266,7 +268,6 @@ class _Video {
   var position = Duration.zero;
   int? selected;
   ValueChanged<int>? onDoubleTap;
-  ValueChanged<int>? onPreviewSelect;
   var taps = 0;
   var starts = 0;
   var ends = 0;
@@ -306,7 +307,6 @@ class _Video {
                     ],
                   ),
                   onDoubleTap: onDoubleTap,
-                  onPreviewSelect: onPreviewSelect,
                   onEditStart: () => starts++,
                   onEditEnd: () => ends++,
                   onEditCancel: () => cancels++,

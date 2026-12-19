@@ -369,6 +369,7 @@ class _EffectControls extends StatelessWidget {
 
   Widget _durationOptions(BuildContext context) {
     final theme = Theme.of(context);
+    final interval = controller.timelineSpan(layer);
     final frame = stepTimelineFrame(Duration.zero, controller.frameRate, 1);
     final scale = MediaQuery.textScalerOf(context);
     final label = Text(
@@ -377,9 +378,9 @@ class _EffectControls extends StatelessWidget {
     );
     Widget choice(int ms) {
       final duration = Duration(milliseconds: ms);
-      final end = layer.start + duration;
-      final selected = layer.end == end;
-      final enabled = duration >= frame && end <= controller.duration;
+      final end = interval.start + duration;
+      final selected = interval.end == end;
+      final enabled = duration >= frame && end <= controller.timelineDuration;
       return Semantics(
         selected: selected,
         enabled: enabled,
@@ -398,8 +399,17 @@ class _EffectControls extends StatelessWidget {
             onTap: !enabled
                 ? null
                 : () {
-                    controller.update(layer.copyWith(end: end));
-                    onSeek(layer.start + duration ~/ 2);
+                    if (!selected) {
+                      controller.update(
+                        interval.copyWith(
+                          end: end,
+                          outputTime:
+                              interval.outputTime ||
+                              controller.timeMap.plan != null,
+                        ),
+                      );
+                    }
+                    onSeek(interval.start + duration ~/ 2);
                   },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),

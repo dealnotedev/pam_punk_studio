@@ -19,6 +19,42 @@ const _centers = [
 
 void main() {
   test(
+    'edited strips decode held and repeated frames once in source order',
+    () async {
+      final thumbnails = TimelineThumbnails(_duration);
+      final reads = <Duration>[];
+      late List<Uint8List?> frames;
+      Future<void> show(List<Duration> positions) => thumbnails.load(
+        count: positions.length,
+        end: const Duration(seconds: 24),
+        sourcePositions: positions,
+        cancellation: ThumbnailCancellation(),
+        readBatch: (times) async* {
+          reads.addAll(times);
+          for (final time in times) {
+            yield Uint8List.fromList([time.inSeconds]);
+          }
+        },
+        readFrame: (_) async => fail('A complete batch needs no single reads'),
+        onFrames: (snapshot) => frames = snapshot,
+      );
+      await show([
+        _centers[4],
+        _centers[0],
+        _centers[0],
+        _centers[2],
+        _centers[4],
+      ]);
+      expect(reads, [_centers[0], _centers[2], _centers[4]]);
+      expect(frames.map((f) => f!.single), [9, 1, 1, 5, 9]);
+      expect(frames[1], same(frames[2]));
+      await show([_centers[2], _centers[0]]);
+      expect(reads, hasLength(3));
+      expect(frames.map((f) => f!.single), [5, 1]);
+    },
+  );
+
+  test(
     'samples eight slot centers in order and publishes each available frame',
     () async {
       final frames = List.generate(

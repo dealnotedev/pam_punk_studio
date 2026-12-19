@@ -60,7 +60,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
   CaptionController get _controller => widget.controller;
   ClipTimeline get _clip => widget.filmstrip;
   TimelineWindow? _view;
-  TimelineWindow get _window => _view ?? fullTimeline(_clip.duration);
+  TimelineWindow? _dragWindow;
+  TimelineWindow get _window =>
+      _dragWindow ?? _view ?? fullTimeline(_clip.duration);
 
   void _show(TimelineWindow window) {
     if (!_clip.enabled || _controller.gestureActive || window == _window) {
@@ -106,9 +108,17 @@ class _EditingTimelineState extends State<EditingTimeline> {
   void didUpdateWidget(EditingTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filmstrip.key != _clip.key ||
-        oldWidget.filmstrip.duration != _clip.duration ||
         oldWidget.controller != _controller) {
       _view = null;
+      _dragWindow = null;
+    } else if (oldWidget.filmstrip.duration != _clip.duration) {
+      // Resizing a hold or rate interval changes the ruler itself. Keep
+      // pixels per second fixed under the pointer until the drag finishes.
+      if (_controller.gestureActive) {
+        _dragWindow ??= _view ?? fullTimeline(oldWidget.filmstrip.duration);
+      } else {
+        _fitView();
+      }
     }
     if (oldWidget.controller != _controller) {
       oldWidget.controller.removeListener(_prune);
@@ -124,12 +134,26 @@ class _EditingTimelineState extends State<EditingTimeline> {
   }
 
   void _prune() {
+    if (_dragWindow != null && !_controller.gestureActive) {
+      setState(() {
+        _dragWindow = null;
+        _fitView();
+      });
+    }
     if (_checked.isEmpty) return;
     final remaining = {
       for (final layer in _controller.layers)
         if (layer.groupId == null && _checked.contains(layer.id)) layer.id,
     };
     if (remaining.length != _checked.length) _checked = remaining;
+  }
+
+  void _fitView() {
+    final view = _view;
+    if (view == null) return;
+    _view = view.span >= _clip.duration
+        ? null
+        : view.pan(Duration.zero, _clip.duration);
   }
 
   void _check(int id) {
@@ -409,6 +433,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
   Widget _playhead(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
     final time = timecode(TimelinePlayhead.of(context, _clip.position));
+    final label = _clip.timeMap?.plan == null
+        ? context.l10n.timeSource
+        : context.l10n.timeResult;
     return Padding(
       padding: const EdgeInsetsDirectional.only(top: 4, end: 6, bottom: 4),
       child: FittedBox(
@@ -419,7 +446,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
           children: [
             if (!compact)
               Text(
-                context.l10n.timeSource,
+                label,
                 style: TextStyle(
                   color: theme.textColorSecondary,
                   fontSize: 12,
@@ -428,9 +455,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
               ),
             Text(
               time,
-              semanticsLabel: compact
-                  ? '${context.l10n.timeSource} $time'
-                  : null,
+              semanticsLabel: compact ? '$label $time' : null,
               style: TextStyle(
                 color: theme.colorScheme.secondary,
                 fontFeatures: const [FontFeature.tabularFigures()],

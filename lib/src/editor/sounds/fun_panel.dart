@@ -64,11 +64,17 @@ class _FunPanelState extends State<FunPanel> {
 
   void _move(Duration time) {
     Caption? conflict;
-    if (_controller.moveGroup(time, onConflict: (other) => conflict = other)) {
-      widget.onSeek(time);
+    if (_controller.withTimelineSeek(
+      () => _controller.moveGroup(
+        time,
+        timeline: true,
+        onConflict: (other) => conflict = other,
+      ),
+    )) {
+      widget.onSeek(_controller.timelineGroupStart!);
       return;
     }
-    // Recreate the timecode field with the unchanged source position.
+    // Recreate the timecode field with the unchanged group position.
     setState(() => _moveRevision++);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -77,7 +83,7 @@ class _FunPanelState extends State<FunPanel> {
           content: Text(
             conflict == null
                 ? context.l10n.timeCollision
-                : timeConflictLabel(context, conflict!),
+                : timeConflictLabel(context, _controller, conflict!),
           ),
         ),
       );
@@ -119,7 +125,8 @@ class _FunPanelState extends State<FunPanel> {
         final id = layer.groupId;
         if (id == null) continue;
         final first = groups[id];
-        if (first == null || layer.start < first.start) groups[id] = layer;
+        final span = _controller.timelineSpan(layer);
+        if (first == null || span.start < first.start) groups[id] = span;
       }
     }
     final occurrences = <String, int>{};
@@ -165,7 +172,7 @@ class _FunPanelState extends State<FunPanel> {
                   ],
                   onSelected: (id) {
                     _controller.select(groups[id]!.id);
-                    widget.onSeek(_controller.groupStart!);
+                    widget.onSeek(_controller.timelineGroupStart!);
                   },
                 ),
                 ?groupSettings,
@@ -266,8 +273,8 @@ class _GroupSettings extends StatelessWidget {
     final theme = Theme.of(context);
     final group = controller.selectedGroup;
     final timed = group.any((l) => l.isTime);
-    final start = controller.groupStart!;
-    final end = controller.groupEnd!;
+    final start = controller.timelineGroupStart!;
+    final end = controller.timelineGroupEnd!;
     return Column(
       spacing: 6,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -279,7 +286,7 @@ class _GroupSettings extends StatelessWidget {
           value: start,
           bounds: (
             min: Duration.zero,
-            max: controller.duration - (end - start),
+            max: controller.timelineDuration - (end - start),
           ),
           onChanged: (time) {
             // A timeline press can change selection before this field blurs.
@@ -296,15 +303,15 @@ class _GroupSettings extends StatelessWidget {
               '${l10n.funEnd} · ${timecode(end)}',
               style: theme.textTheme.bodySmall,
             ),
-            Text(
-              '${timed ? l10n.funSourceLength : l10n.effectDuration} · ${formatSeconds(l10n, end - start)}',
-              style: theme.textTheme.bodySmall,
-            ),
-            if (timed)
+            if (timed && !group.any((l) => l.outputTime))
               Text(
-                '${l10n.funOutputLength} · ${formatSeconds(l10n, FunPreset.editedLength(end - start, group))}',
+                '${l10n.funSourceLength} · ${formatSeconds(l10n, controller.groupEnd! - controller.groupStart!)}',
                 style: theme.textTheme.bodySmall,
               ),
+            Text(
+              '${timed ? l10n.funOutputLength : l10n.effectDuration} · ${formatSeconds(l10n, end - start)}',
+              style: theme.textTheme.bodySmall,
+            ),
           ],
         ),
         for (final layer in group)
@@ -339,7 +346,7 @@ class _GroupSettings extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '+${formatSeconds(l10n, layer.start - start)}',
+                        '+${formatSeconds(l10n, controller.timelineSpan(layer).start - start)}',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.textColorSecondary,
                         ),
@@ -498,7 +505,11 @@ class _PresetEditorState extends State<_PresetEditor> {
             PunkCheckbox(
               key: ValueKey(layer.id),
               dense: true,
-              label: layerLabel(context, order[layer.id], layer),
+              label: layerLabel(
+                context,
+                order[layer.id],
+                widget.controller.timelineSpan(layer),
+              ),
               value: _selected.contains(layer.id),
               onChanged: _saving
                   ? null

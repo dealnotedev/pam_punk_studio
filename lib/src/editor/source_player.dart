@@ -49,6 +49,9 @@ final class SourcePlayer implements EditorPlayback {
   VideoInfo? _video;
   String? _ffmpeg;
   List<Caption> _layers = const [];
+  TimeMap? _selection;
+  List<Caption> get _sourceLayers =>
+      _selection?.sourcePreview(_layers) ?? _layers;
   Map<String, SoundSource> _sounds = const {};
   bool _sourceMuted = false;
   Completer<void>? _first;
@@ -142,6 +145,7 @@ final class SourcePlayer implements EditorPlayback {
     if (_disposed) throw StateError('Player closed');
     final closed = _stop(clearLayers: retryAt == null);
     if (project != null) {
+      _selection = project.selection;
       _layers = project.layers;
       _sounds = project.sounds;
       _sourceMuted = project.sourceMuted;
@@ -188,7 +192,7 @@ final class SourcePlayer implements EditorPlayback {
       video: video,
       ffmpeg: _ffmpeg!,
       map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
-      layers: _layers,
+      layers: _sourceLayers,
       sources: _sounds,
       sourceMuted: _sourceMuted,
       position: at,
@@ -202,22 +206,32 @@ final class SourcePlayer implements EditorPlayback {
   void updateLayers(
     List<Caption> layers,
     Map<String, SoundSource> sounds, {
+    TimeMap? selection,
     bool? sourceMuted,
     bool force = false,
   }) {
     _layers = layers;
+    _selection = selection ?? _selection;
     _sounds = sounds;
     _sourceMuted = sourceMuted ?? _sourceMuted;
-    _preview.update(layers, sounds, sourceMuted: _sourceMuted, force: force);
+    _preview.update(
+      edited ? layers : _sourceLayers,
+      sounds,
+      sourceMuted: _sourceMuted,
+      force: force,
+    );
   }
 
   void showEdit(
     TimeMap map, {
     required Duration position,
     bool adjust = false,
+    bool play = true,
+    Duration? until,
   }) {
     final video = _video;
     if (video == null) return;
+    _selection = map;
     _preview.show(
       video: video,
       ffmpeg: _ffmpeg!,
@@ -229,6 +243,8 @@ final class SourcePlayer implements EditorPlayback {
       rate: rate,
       volume: volume,
       adjust: adjust && edited,
+      play: play,
+      until: until,
     );
   }
 
@@ -277,6 +293,7 @@ final class SourcePlayer implements EditorPlayback {
     _video = null;
     _ffmpeg = null;
     if (clearLayers) {
+      _selection = null;
       _layers = const [];
       _sounds = const {};
       _sourceMuted = false;

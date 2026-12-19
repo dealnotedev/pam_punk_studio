@@ -54,7 +54,7 @@ class SoundInspector extends StatelessWidget {
             ),
           ),
         _SourceTrim(
-          layer: layer,
+          layer: controller.timelineSpan(layer),
           controller: controller,
           peaks: source?.peaks,
           position: position,
@@ -188,7 +188,7 @@ class _SourceTrimState extends State<_SourceTrim> {
     final minLength = span < const Duration(milliseconds: 1)
         ? span
         : const Duration(milliseconds: 1);
-    final available = widget.controller.duration - layer.start;
+    final available = widget.controller.timelineDuration - layer.start;
     final from = layer.soundOffset;
     final to = from + span;
     final maxEnd = from + available;
@@ -221,7 +221,11 @@ class _SourceTrimState extends State<_SourceTrim> {
     };
     final next = layer
         .trimTo(layer.start, layer.start + (end - start))
-        .copyWith(soundOffset: start);
+        .copyWith(
+          soundOffset: start,
+          outputTime:
+              layer.outputTime || widget.controller.timeMap.plan != null,
+        );
     widget.controller.update(next);
     if (_drag == null) widget.onSeek(next.start);
   }

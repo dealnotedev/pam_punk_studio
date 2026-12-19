@@ -4,6 +4,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../../l10n/l10n.dart';
 import '../../app/ui/timecode.dart';
 import 'caption.dart';
+import 'caption_controller.dart';
 
 /// The compositing order applies only to text and sticker layers.
 Map<int, int> layerStackOrder(List<Caption> layers) {
@@ -14,11 +15,17 @@ Map<int, int> layerStackOrder(List<Caption> layers) {
   return order;
 }
 
-String timeConflictLabel(BuildContext context, Caption other) =>
-    context.l10n.timeConflictRange(
-      editableTimecode(other.start),
-      editableTimecode(other.end),
-    );
+String timeConflictLabel(
+  BuildContext context,
+  CaptionController controller,
+  Caption other,
+) {
+  final bar = controller.timelineSpan(other);
+  return context.l10n.timeConflictRange(
+    editableTimecode(bar.start),
+    editableTimecode(bar.end),
+  );
+}
 
 PunkGlyph layerGlyph(Caption layer) {
   if (layer.isTime) return PunkGlyph.speedTime;

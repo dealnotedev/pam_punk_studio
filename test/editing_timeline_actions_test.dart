@@ -14,6 +14,7 @@ import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
@@ -70,7 +71,7 @@ void main() {
             child: SizedBox(
               height: 280,
               child: ListenableBuilder(
-                listenable: framing,
+                listenable: Listenable.merge([framing, controller]),
                 builder: (context, _) {
                   final timeline = EditingTimeline(
                     crop: CropControls(controller: framing, enabled: true),
@@ -82,10 +83,13 @@ void main() {
                     onInspectGroup: () {},
                     onSeek: seek ?? (_) {},
                     filmstrip: ClipTimeline(
-                      duration: controller.duration,
+                      duration: controller.timelineDuration,
+                      timeMap: controller.timeMap.plan == null
+                          ? null
+                          : controller.timeMap,
                       position: start,
                       start: start,
-                      end: end ?? controller.duration,
+                      end: end ?? controller.timelineDuration,
                       enabled: true,
                       thumbnails: const [],
                       onStart: (_) {},
@@ -111,6 +115,48 @@ void main() {
       ),
     );
   }
+
+  testWidgets(
+    'dragging a pause keeps the ruler steady until release and undo restores it',
+    (tester) async {
+      await show(tester, width: 1280, duration: const Duration(seconds: 9));
+      const at = Duration(seconds: 3);
+      controller.addTime(
+        timing: TimeEdit.defaults(TimeKind.pause),
+        start: at,
+        end: at + TimeKind.pause.duration,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Result'), findsOneWidget);
+      Duration rulerEnd() => tester
+          .widget<TimelineViewport>(find.byType(TimelineViewport))
+          .window
+          .end;
+      final edge = find.bySemanticsLabel('Time edit end · Pause');
+      final width =
+          tester.getSize(find.byType(ClipTimeline)).width -
+          2 * ClipTimeline.trackInset;
+      expect(rulerEnd(), const Duration(seconds: 10));
+      final drag = await tester.startGesture(
+        tester.getCenter(edge),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(Offset(width * .1, 0));
+      await tester.pump();
+      expect(controller.timelineDuration, const Duration(seconds: 11));
+      expect(rulerEnd(), const Duration(seconds: 10));
+      await drag.moveBy(Offset(width * .1, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(rulerEnd(), const Duration(seconds: 12));
+      expect(controller.selected!.timing!.hold, const Duration(seconds: 3));
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(rulerEnd(), const Duration(seconds: 10));
+      await controller.flush();
+    },
+  );
 
   testWidgets('mute sits 8 pixels to the left of the source timecode', (
     tester,

@@ -3,6 +3,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/editor_view_model.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
@@ -348,6 +351,23 @@ void main() {
     expect(playback.isPlaying, isTrue);
   });
 
+  test('entering edited playback cancels pending source seeks and their playback requests', () async {
+    final playback = _FakePlayback();
+    final model = _editor(playback);
+    await model.loadClip('clip.mp4');
+    playback.calls.clear();
+    final seek = Completer<void>();
+    playback.seekGate = seek.future;
+    model.seekPrecisely(const Duration(seconds: 2));
+    await pumpEventQueue();
+    model.previewFrom(const Duration(seconds: 7));
+    model.enterEditedPreview();
+    seek.complete();
+    await pumpEventQueue();
+    expect(playback.calls, ['pause', 'seek 2000']);
+    expect(model.state.current.precisePosition, isNull);
+  });
+
   test('a manual seek keeps a pause queued by a trim change', () async {
     final playback = _FakePlayback();
     final model = _editor(playback);
@@ -552,6 +572,65 @@ void main() {
     },
   );
 
+  test('export cover follows the first frame of the edited selection', () {
+    const from = Duration(seconds: 2), to = Duration(seconds: 8);
+    final map = TimeMap(
+      start: from,
+      end: to,
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Reverse',
+          start: from,
+          end: to,
+          timing: TimeEdit.defaults(TimeKind.reverse),
+        ),
+      ],
+    );
+    final frames = [
+      for (var i = 0; i < 4; i++) Uint8List.fromList([i]),
+    ];
+    final state = EditorState(
+      video: _video('clip.mp4'),
+      frames: frames,
+      frameWindow: const (start: Duration.zero, end: Duration(seconds: 10)),
+      framePositions: const [
+        Duration(seconds: 1),
+        Duration(seconds: 7),
+        Duration(seconds: 3),
+        Duration(seconds: 9),
+      ],
+    );
+    expect(state.exportFrames(map), [frames[1]]);
+  });
+
+  test(
+    'same-size time edits refresh the strip and reject stale source frames',
+    () async {
+      final thumbnails = _ThumbnailReader();
+      final model = _editor(_FakePlayback(), thumbnails: thumbnails);
+      await model.loadClip('clip.mp4');
+      const start = Duration.zero, end = Duration(seconds: 10);
+      const window = (start: start, end: end);
+      model.setThumbnailCount(2, window);
+      final stale = thumbnails.reads.single;
+      const held = Duration(seconds: 8);
+      model.setEditedThumbnails([held, held], window);
+      expect(stale.cancellation.isCancelled, isTrue);
+      await stale.complete(Uint8List.fromList([3]));
+      expect(model.state.current.frames, [null, null]);
+      expect(thumbnails.reads.last.position, held);
+      final frame = Uint8List.fromList([8]);
+      await thumbnails.reads.last.complete(frame);
+      expect(model.state.current.frames, [frame, frame]);
+      expect(model.state.current.framePositions, [held, held]);
+      model.setEditedThumbnails([held, held], window);
+      expect(thumbnails.reads, hasLength(2));
+      model.setThumbnailCount(2, window);
+      expect(model.state.current.framePositions, isNull);
+      expect(model.state.current.frames, [null, frame]);
+    },
+  );
   test(
     'timeline thumbnails publish immutable snapshots as slots fill',
     () async {

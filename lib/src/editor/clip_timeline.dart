@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/semantics.dart' show OrdinalSortKey;
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
@@ -8,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import 'filmstrip_layout.dart';
+import 'time/time_map.dart';
 import 'timeline_position.dart';
 import 'timeline_window.dart';
 
@@ -30,7 +33,7 @@ class TimelineViewport extends InheritedWidget {
       window != oldWidget.window;
 }
 
-/// Only the source clock and the two marker tracks need every playback tick.
+/// Only the timeline clock and the two marker tracks need every playback tick.
 class TimelinePlayhead extends InheritedWidget {
   const TimelinePlayhead({
     super.key,
@@ -72,6 +75,9 @@ class ClipTimeline extends StatefulWidget {
     this.onTrimEnd,
     this.onTrimCancel,
     this.onThumbnailsRequested,
+    this.onEditedThumbnailsRequested,
+    this.timeMap,
+    this.framePositions,
     this.frameWindow,
     this.frameSize,
     this.frameRate,
@@ -94,6 +100,10 @@ class ClipTimeline extends StatefulWidget {
   final VoidCallback? onTrimEnd;
   final VoidCallback? onTrimCancel;
   final void Function(int count, TimelineWindow window)? onThumbnailsRequested;
+  final void Function(List<Duration> positions, TimelineWindow window)?
+  onEditedThumbnailsRequested;
+  final TimeMap? timeMap;
+  final List<Duration>? framePositions;
   final TimelineWindow? frameWindow;
   final ({int width, int height})? frameSize;
   final double? frameRate;
@@ -114,16 +124,22 @@ class _ClipTimelineState extends State<ClipTimeline> {
   static const _previewDelay = Duration(milliseconds: 200);
   static const _resizeDelay = Duration(milliseconds: 200);
   final _focusOrder = OrderedTraversalPolicy();
-  (int, TimelineWindow)? _request;
+  (int, TimelineWindow, TimeMap?, double?)? _layoutInputs;
+  FilmstripLayout? _layout;
+  (int, TimelineWindow, List<Duration>?)? _request;
   late TimelineWindow _window;
   late Duration _position;
-  (List<Uint8List?>, int, ThemeData)? _tileInputs;
+  (List<Uint8List?>, int, ThemeData, FilmstripLayout?, TimelineWindow)?
+  _tileInputs;
+  (List<Duration>, List<Uint8List?>)? _previousStrip;
   Widget? _tiles;
   Timer? _resizeTimer;
   int? _pointer;
   double _pointerDownX = 0;
   double _pointerOffset = 0;
   bool _draggingHandle = false;
+  late TimelineWindow _trimWindow;
+  late ({Duration min, Duration max}) _trimBounds;
   VoidCallback? _cancelTrim;
   final _handles = {
     TimelineTarget.start: FocusNode(),
@@ -170,21 +186,40 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   void _requestThumbnails(int count) {
-    final next = (count, _window);
-    if (widget.onThumbnailsRequested == null || next == _request) {
+    final map = widget.timeMap;
+    final inputs = (count, _window, map, widget.frameRate);
+    if (inputs == _layoutInputs) return;
+    _layoutInputs = inputs;
+    _layout = map == null || map.plan == null
+        ? null
+        : FilmstripLayout(map, _window, count, widget.frameRate);
+    final positions = _layout?.positions;
+    if (positions == null
+        ? widget.onThumbnailsRequested == null
+        : widget.onEditedThumbnailsRequested == null) {
       return;
     }
-    final firstLayout = _request == null;
-    _request = next;
+    final previous = _request;
+    if (previous != null &&
+        previous.$1 == count &&
+        previous.$2 == _window &&
+        listEquals(positions, previous.$3)) {
+      return;
+    }
+    final next = _request = (count, _window, positions);
     void request() {
       if (mounted && _request == next) {
-        widget.onThumbnailsRequested?.call(count, next.$2);
+        if (positions == null) {
+          widget.onThumbnailsRequested?.call(count, next.$2);
+        } else {
+          widget.onEditedThumbnailsRequested?.call(positions, next.$2);
+        }
       }
     }
 
     // Opening the export drawer animates the track through several widths.
     _resizeTimer?.cancel();
-    if (firstLayout) {
+    if (previous == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => request());
     } else {
       _resizeTimer = Timer(_resizeDelay, request);
@@ -194,26 +229,27 @@ class _ClipTimelineState extends State<ClipTimeline> {
   void _update(double x, double trackWidth) {
     if (!widget.enabled) return;
     final portion = ((x - _edge - _pointerOffset) / trackWidth).clamp(0.0, 1.0);
-    final requestedPosition = _window.timeAt(portion);
-
     if (_target == TimelineTarget.playhead) {
-      widget.onSeek(requestedPosition);
+      widget.onSeek(_window.timeAt(portion));
       return;
     }
     if (!_draggingHandle && (x - _pointerDownX).abs() < _handleDragSlop) {
       return;
     }
     if (!_draggingHandle) {
+      // Trimming through time edits can change the ruler while dragging.
+      // Keep the original scale and limits until this gesture finishes.
+      _trimWindow = _window;
+      _trimBounds = _bounds(_target);
       _handles[_target]?.requestFocus();
       _cancelTrim = widget.onTrimCancel;
       widget.onTrimBegin?.call();
     }
     _draggingHandle = true;
-    final bounds = _bounds(_target);
     final position = clampTimelinePosition(
-      requestedPosition,
-      bounds.min,
-      bounds.max,
+      _trimWindow.timeAt(portion),
+      _trimBounds.min,
+      _trimBounds.max,
     );
     if (_lastDragPosition == position) return;
     _lastDragPosition = position;
@@ -505,6 +541,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
           fit: StackFit.expand,
           children: [
             _frameRow(thumbnailCount, theme),
+            if (_layout case final layout? when layout.holds.isNotEmpty)
+              CustomPaint(painter: _HeldFrames(layout.holds, _window, accent)),
             if (widget.duration > Duration.zero) ...[
               Positioned(
                 left: 0,
@@ -540,17 +578,60 @@ class _ClipTimelineState extends State<ClipTimeline> {
     );
   }
 
-  List<Uint8List?> get _frames =>
-      (widget.frameWindow ?? fullTimeline(widget.duration)) == _window
-      ? widget.thumbnails
-      : const [];
+  List<Uint8List?> _frames(int count) {
+    final loaded = widget.framePositions;
+    final requested = _layout?.positions;
+    final frames = widget.thumbnails;
+    if (loaded != null && frames.length != loaded.length) return const [];
+    final window = widget.frameWindow ?? fullTimeline(widget.duration);
+    final current = window == _window && listEquals(loaded, requested);
+    if (current && frames.isNotEmpty && !frames.contains(null)) {
+      _previousStrip = null;
+      return frames;
+    }
+
+    // Reposition the previous images during the debounce and while exact
+    // samples arrive. These placeholders never enter the source cache.
+    List<Duration> centers(TimelineWindow view, int n) =>
+        List.generate(n, (i) => view.timeAt((i + .5) / n));
+    if (!window.intersects(_window.start, _window.end)) {
+      _previousStrip = null;
+    } else if (!current &&
+        (loaded != null || requested != null) &&
+        frames.isNotEmpty &&
+        !frames.contains(null)) {
+      _previousStrip = (loaded ?? centers(window, frames.length), frames);
+    }
+    final previous = _previousStrip;
+    if (previous == null) return current ? frames : const [];
+    final targets = requested ?? centers(_window, count);
+    return [
+      for (final (i, position) in targets.indexed)
+        (current ? frames.elementAtOrNull(i) : null) ??
+            previous.$2[_nearest(previous.$1, position)],
+    ];
+  }
+
+  int _nearest(List<Duration> positions, Duration target) {
+    var best = 0;
+    var distance = (positions.first.inMicroseconds - target.inMicroseconds)
+        .abs();
+    for (var i = 1; i < positions.length; i++) {
+      final delta = (positions[i].inMicroseconds - target.inMicroseconds).abs();
+      if (delta < distance) {
+        best = i;
+        distance = delta;
+      }
+    }
+    return best;
+  }
 
   Widget _frameRow(int count, ThemeData theme) {
-    final frames = _frames;
     // A playhead tick leaves the immutable snapshot, layout and colors intact.
-    final inputs = (frames, count, theme);
+    final inputs = (widget.thumbnails, count, theme, _layout, _window);
     if (_tileInputs != inputs) {
       _tileInputs = inputs;
+      final frames = _frames(count);
       _tiles = RepaintBoundary(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -567,6 +648,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
 
   Widget _frame(int index, Uint8List? thumbnail, ThemeData theme) {
     return Expanded(
+      flex: _layout?.widths[index] ?? 1,
       child: DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: const BoxDecoration(
@@ -690,6 +772,40 @@ class _ClipTimelineState extends State<ClipTimeline> {
       ),
     ),
   );
+}
+
+class _HeldFrames extends CustomPainter {
+  const _HeldFrames(this.holds, this.window, this.color);
+
+  final List<TimelineWindow> holds;
+  final TimelineWindow window;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final tint = Paint()..color = color.withValues(alpha: .15);
+    final stripe = Paint()..color = color.withValues(alpha: .55);
+    for (final hold in holds) {
+      final left = window.fraction(hold.start) * size.width;
+      final right = window.fraction(hold.end) * size.width;
+      final box = Rect.fromLTRB(left, 0, right, size.height);
+      canvas.save();
+      canvas.clipRect(box);
+      canvas.drawRect(box, tint);
+      for (var x = left; x < right + size.height; x += 10) {
+        canvas.drawLine(
+          Offset(x, 0),
+          Offset(x - size.height, size.height),
+          stripe,
+        );
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HeldFrames old) =>
+      old.window != window || old.holds != holds || old.color != color;
 }
 
 class _TimelineRuler extends CustomPainter {

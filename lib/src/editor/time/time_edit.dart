@@ -6,6 +6,7 @@ enum TimeKind {
   speedUp('Speed Up', 2000),
   speedRamp('Speed Ramp', 1800),
   freezeFrame('Freeze Frame', 500),
+  pause('Pause', 0),
   reverse('Reverse', 1200),
   replay('Replay', 900),
   boomerang('Boomerang', 650),
@@ -14,7 +15,11 @@ enum TimeKind {
   const TimeKind(this.label, this._milliseconds);
   final String label;
   final int _milliseconds;
-  Duration get duration => Duration(milliseconds: _milliseconds);
+  // Source ranges are half-open. Reserve only the insertion timestamp
+  // for a pause, regardless of its visible duration on the result ruler.
+  Duration get duration => this == pause
+      ? const Duration(microseconds: 1)
+      : Duration(milliseconds: _milliseconds);
 }
 
 /// A non-overlapping change to playback of a source interval.
@@ -65,12 +70,14 @@ final class TimeEdit {
       hold <= maxHold;
 
   /// Signed playback speed at a normalized position on the output clock.
-  double speedAt(double progress) {
+  double speedAt(double progress, {Duration? input}) {
     final t = progress.clamp(0.0, 1.0);
     return switch (kind) {
       TimeKind.slowMotion || TimeKind.speedUp => speed,
       TimeKind.speedRamp => speed + (endSpeed - speed) * t,
       TimeKind.freezeFrame => 0,
+      TimeKind.pause =>
+        outputDuration(input ?? kind.duration) * t < hold ? 0 : 1,
       TimeKind.reverse => -1,
       TimeKind.boomerang => t >= 1 / 3 && t < 2 / 3 ? -1 : 1,
       TimeKind.replay || TimeKind.stutter => 1,
@@ -78,7 +85,8 @@ final class TimeEdit {
   }
 
   /// The ramp is linear in output time, so the average of its two speeds
-  /// determines the total duration. A freeze replaces the selected span.
+  /// determines the total duration. A freeze replaces the selected span,
+  /// while a pause holds its first frame before playing the entire span.
   Duration outputDuration(Duration input) {
     if (input <= Duration.zero) return Duration.zero;
     return switch (kind) {
@@ -89,6 +97,7 @@ final class TimeEdit {
         microseconds: (input.inMicroseconds * 2 / (speed + endSpeed)).round(),
       ),
       TimeKind.freezeFrame => hold,
+      TimeKind.pause => hold + input,
       TimeKind.reverse => input,
       TimeKind.boomerang => input * 3,
       TimeKind.replay || TimeKind.stutter => input * repeats,

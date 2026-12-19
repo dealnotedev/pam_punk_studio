@@ -403,13 +403,14 @@ class _CaptionInspectorState extends State<CaptionInspector> {
 
   Widget _motion(BuildContext context) {
     final l10n = context.l10n;
+    final interval = _controller.timelineSpan(_layer);
     final enabled =
         _layer.entrance != CaptionMotion.none ||
         _layer.exit != CaptionMotion.none;
     final canPreview =
         (widget.animated && _layer.animateSticker) ||
-        (enabled && _layer.motionMicroseconds > 0);
-    final max = ((_layer.end - _layer.start).inMilliseconds ~/ 2).clamp(
+        (enabled && interval.motionMicroseconds > 0);
+    final max = ((interval.end - interval.start).inMilliseconds ~/ 2).clamp(
       1,
       5000,
     );
@@ -473,7 +474,7 @@ class _CaptionInspectorState extends State<CaptionInspector> {
           _slider(
             l10n.captionMotionDuration,
             max: max.toDouble(),
-            value: _layer.motionMicroseconds / 1000,
+            value: interval.motionMicroseconds / 1000,
             suffix: ' ms',
             onChanged: (v) => _layer.copyWith(
               motionDuration: Duration(milliseconds: v.round()),

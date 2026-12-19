@@ -5,7 +5,6 @@ import 'dart:ui';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:intl/intl.dart';
@@ -92,6 +91,7 @@ import 'text/caption_overlay.dart';
 import 'text/caption_store.dart';
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
+import 'time/time_edit_monitor.dart';
 import 'time/time_map.dart';
 import 'timeline_frame_reader.dart';
 import 'timeline_header.dart';
@@ -166,13 +166,12 @@ class _ClipEditorState extends State<ClipEditor> {
   final _fun = FunLibrary();
   SoundLibrary? _sounds;
   late final SoundPreview _audio;
-  List<Caption> _previousTiming = const [];
+  final _timeEdits = TimeEditMonitor();
   Stream<Duration> get _positions => _player.displayPositions;
-  late final _sourcePositions = _positions.map(_sourcePosition);
+  late final _timelinePositions = _positions.map(_resultPosition);
   Duration get _monitorPosition => _player.position;
   bool get _isPlaying => _player.isPlaying;
-  List<Caption> get _visibleLayers =>
-      _player.edited ? _player.editedLayers : _captions.layers;
+  List<Caption> get _visibleLayers => _player.editedLayers;
   Future<void>? _openingAudio;
   List<Caption> _soundLayers = const [];
   Map<String, SoundSource> get _sources => _sounds?.playable ?? const {};
@@ -247,10 +246,7 @@ class _ClipEditorState extends State<ClipEditor> {
         addedSound:
             _captions.ready &&
             _soundLayers.any(
-              (layer) =>
-                  audible(layer) &&
-                  layer.start < _viewModel.state.current.end &&
-                  layer.end > _viewModel.state.current.start,
+              (layer) => audible(layer) && _selectionMap().includes(layer),
             ),
       );
 
@@ -697,8 +693,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   Future<PreviewProject?> _openProject(VideoInfo? video) async {
-    _cachedTiming = null;
-    _previousTiming = const [];
+    _timeEdits.reset();
     _draft.dispose();
     _draft = TikTokDraft();
     _draftSource = video;
@@ -723,7 +718,6 @@ class _ClipEditorState extends State<ClipEditor> {
       start: frame.start,
       end: frame.end,
     );
-    _cachedTiming = project.selection;
     return project;
   }
 
@@ -866,14 +860,13 @@ class _ClipEditorState extends State<ClipEditor> {
       layer.isSticker && !_stickers.sources.containsKey(layer.stickerId);
 
   bool _checkStickers({Duration? at}) {
-    final state = _viewModel.state.current;
-    final missing = _captions.layers
+    final missing = (at == null ? _captions.layers : _visibleLayers)
         .where(
           (layer) =>
               _missingSticker(layer) &&
               (at != null
                   ? layer.visibleAt(at)
-                  : layer.start < state.end && layer.end > state.start),
+                  : _selectionMap().includes(layer)),
         )
         .firstOrNull;
     if (missing == null) return true;
@@ -1170,33 +1163,31 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
-  Duration _insertionTime(Duration length) {
-    final state = _viewModel.state.current;
-    var from = _position;
-    if (from < state.start) from = state.start;
-    if (from > state.end) from = state.end;
-    if (state.end - from < const Duration(milliseconds: 100)) {
-      from = state.end - length;
-      if (from < state.start) from = state.start;
-    }
-    return from;
-  }
-
-  TimeMap? _cachedTiming;
-
   TimeMap _selectionMap() {
     final state = _viewModel.state.current;
-    final cached = _cachedTiming;
-    if (cached != null &&
-        cached.start == state.start &&
-        cached.end == state.end) {
-      return cached;
+    if (_captions.ready &&
+        _captions.framing.start == state.start &&
+        _captions.framing.end == state.end) {
+      return _captions.timeMap;
     }
-    return _cachedTiming = TimeMap(
+    return TimeMap(
       layers: _captions.layers,
       start: state.start,
       end: state.end,
     );
+  }
+
+  Duration get _timelinePosition => _resultPosition(_monitorPosition);
+
+  Duration _resultPosition(Duration reported) {
+    final clock = _player.editMap;
+    if (clock != null) return clock.start + reported;
+    return _selectionMap().timelinePosition(_textPosition(reported));
+  }
+
+  Duration _timelineDuration(VideoInfo video) {
+    final clock = _selectionMap();
+    return video.duration + (clock.timelineEnd - clock.end);
   }
 
   void _returnToSource({bool seek = true}) {
@@ -1211,15 +1202,47 @@ class _ClipEditorState extends State<ClipEditor> {
     _viewModel.seekPrecisely(position);
   }
 
-  void _seekLayer(Duration position) {
-    final clock = _player.editMap;
-    if (clock != null &&
-        _captions.selected?.isTime == true &&
-        position >= clock.start &&
-        position < clock.end) {
-      unawaited(_player.seek(clock.outputAt(position)));
+  void _showResult(
+    TimeMap clock, {
+    required Duration position,
+    bool play = true,
+    bool adjust = false,
+    Duration? until,
+  }) {
+    if (!_player.edited) _viewModel.enterEditedPreview();
+    _player.showEdit(
+      clock,
+      position: position,
+      play: play,
+      adjust: adjust,
+      until: until,
+    );
+  }
+
+  void _seekLayer(Duration position, {bool preservePlayback = false}) {
+    final clock = _selectionMap();
+    if (clock.plan == null ||
+        position < clock.start ||
+        position > clock.timelineEnd) {
+      final source = clock.timelineSource(position);
+      if (preservePlayback) {
+        _returnToSource(seek: false);
+        _viewModel.seekOnTimeline(source);
+      } else {
+        _seekSource(source);
+      }
+      return;
+    }
+    final output = position - clock.start;
+    if (identical(clock, _player.editMap)) {
+      if (!preservePlayback) unawaited(_player.pause());
+      unawaited(_player.seek(output));
     } else {
-      _seekSource(position);
+      _showResult(
+        clock,
+        position: output,
+        play: preservePlayback && _isPlaying,
+      );
     }
   }
 
@@ -1244,6 +1267,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (frame.start != state.start || frame.end != state.end) {
       _returnToSource(seek: false);
       _viewModel.restoreRange(video, frame.start, frame.end);
+      _showTrimBoundary();
     }
     if (_framing.applied != frame.crop) _framing.restore(frame.crop);
   }
@@ -1262,39 +1286,52 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  TimeMap? _trimClock;
+
+  void _showTrimBoundary() {
+    if (_trimClock != null || !_canEdit || !_captions.ready) return;
+    final clock = _selectionMap();
+    final position = _viewModel.state.current.precisePosition;
+    if (clock.plan != null && position != null) {
+      _showResult(clock, position: clock.outputAt(position), play: false);
+    }
+  }
+
   void _trimStart(Duration position) {
-    _returnToSource();
-    _viewModel.setStart(position);
+    final source = (_trimClock ?? _selectionMap()).trimSource(position);
+    _returnToSource(seek: false);
+    _viewModel.setStart(source);
     _recordFraming();
+    _showTrimBoundary();
   }
 
   void _trimEnd(Duration position) {
-    _returnToSource();
-    _viewModel.setEnd(position);
+    final source = (_trimClock ?? _selectionMap()).trimSource(position);
+    _returnToSource(seek: false);
+    _viewModel.setEnd(source);
     _recordFraming();
+    _showTrimBoundary();
   }
 
   void _resetTrim() {
-    _returnToSource();
+    _returnToSource(seek: false);
     _viewModel.resetRange();
     _recordFraming();
+    _showTrimBoundary();
   }
 
   void _addTime(TimeKind kind) {
     if (!_canEdit || !_captions.ready) return;
-    final start = _insertionTime(kind.duration);
-    final end = _viewModel.state.current.end;
-    final next = _captions.layers
-        .where((l) => l.isTime && l.start > start)
-        .firstOrNull
-        ?.start;
-    final last = next != null && next < end ? next : end;
+    final (:start, :end) = _captions.timeInsertionRange(
+      kind,
+      _timelinePosition,
+    );
     if (!_captions.addTime(
       timing: TimeEdit.defaults(kind),
       start: start,
-      end: start + kind.duration > last ? last : start + kind.duration,
+      end: end,
     )) {
-      _notifyTimeConflict(start, last, fallback: context.l10n.timeCollision);
+      _notifyTimeConflict(start, end, fallback: context.l10n.timeCollision);
       return;
     }
     _showTool(EditorTool.time, inspect: true);
@@ -1303,44 +1340,46 @@ class _ClipEditorState extends State<ClipEditor> {
   void _updatePreviewLayers({bool force = false}) => _player.updateLayers(
     _captions.layers,
     _sources,
+    selection: _captions.timeMap,
     sourceMuted: _captions.sourceMuted,
     force: force,
   );
 
   void _timingChanged() {
-    final edits = _captions.layers.where((l) => l.isTime).toList();
     _soundLayers = _captions.layers.where((l) => l.isSound).toList();
     if (_viewModel.state.current.openingPath == null) {
       _updatePreviewLayers();
     }
-    if (listEquals(_previousTiming, edits)) return;
-    final previous = _previousTiming;
-    _cachedTiming = null;
-    _previousTiming = edits;
-    if (!_canEdit || !_captions.ready || !mounted || _exiting) return;
-    final layer = _captions.selected;
-    if (layer != null &&
-        layer.isTime &&
-        !layer.bypassed &&
-        _tool == EditorTool.time &&
-        !previous.contains(layer)) {
-      _playTimed(
-        TimeMap(layers: _captions.layers, start: layer.start, end: layer.end),
-        adjust: previous.any((old) => old.id == layer.id),
-      );
-    } else {
-      _returnToSource();
-    }
+    _timeEdits.update(
+      _captions,
+      enabled: mounted && !_exiting && _canEdit,
+      editingTime: _tool == EditorTool.time,
+      refresh: () {
+        final clock = _captions.timeMap;
+        if (clock.plan == null) {
+          _returnToSource();
+          setState(() {});
+        } else {
+          _showResult(clock, position: clock.outputAt(_position), play: false);
+        }
+      },
+      preview: (bar, play, adjust) {
+        final clock = _captions.timeMap;
+        _showResult(
+          clock,
+          position: bar.start - clock.start,
+          until: bar.end - clock.start,
+          play: play,
+          adjust: adjust && play && _isPlaying,
+        );
+      },
+    );
   }
 
-  void _playTimed(
-    TimeMap clock, {
-    Duration position = Duration.zero,
-    bool adjust = false,
-  }) {
+  void _playTimed(TimeMap clock, {Duration position = Duration.zero}) {
     if (!_canEdit) return;
     _audio.audition(null);
-    _player.showEdit(clock, position: position, adjust: adjust);
+    _showResult(clock, position: position);
   }
 
   Future<void> _togglePlayback() async {
@@ -1367,17 +1406,17 @@ class _ClipEditorState extends State<ClipEditor> {
   void _addSound(SoundSource sound) {
     if (!_canEdit || !_captions.ready) return;
     _audio.audition(null);
-    final start = _insertionTime(sound.duration);
-    final end = _viewModel.state.current.end;
-    final to = start + sound.duration;
+    final map = _selectionMap();
+    final range = map.insertionRange(_timelinePosition, sound.duration);
     _captions.addSound(
       id: sound.id,
       label: sound.label,
-      start: start,
-      end: to < end ? to : end,
+      start: range.start,
+      end: range.end,
       duration: sound.duration,
+      outputTime: map.plan != null,
     );
-    _seekSource(start);
+    _seekLayer(range.start);
     _showTool(EditorTool.sounds, inspect: true);
   }
 
@@ -1387,7 +1426,7 @@ class _ClipEditorState extends State<ClipEditor> {
       if (fallback != null) _notify(fallback);
       return false;
     }
-    _notify(timeConflictLabel(context, other));
+    _notify(timeConflictLabel(context, _captions, other));
     return true;
   }
 
@@ -1396,9 +1435,18 @@ class _ClipEditorState extends State<ClipEditor> {
     final video = _draftSource;
     final frame = _currentFrame;
     final l10n = context.l10n;
+    final clock = _selectionMap();
+    final outputTime = !preset.hasTime && clock.plan != null;
     final PresetPlacement plan;
     try {
-      plan = preset.place(at: _position, start: frame.start, end: frame.end);
+      plan = preset.place(
+        timeline: clock,
+        at: outputTime
+            ? _timelinePosition
+            : clock.timeEditSource(_timelinePosition),
+        start: frame.start,
+        end: outputTime ? clock.timelineEnd : frame.end,
+      );
     } on FormatException {
       _notify(l10n.funInvalid);
       return;
@@ -1452,7 +1500,11 @@ class _ClipEditorState extends State<ClipEditor> {
           frame != _currentFrame) {
         return;
       }
-      if (!_captions.addPreset(preset.name, plan.layers)) {
+      if (!_captions.addPreset(
+        preset.name,
+        plan.layers,
+        outputTime: outputTime,
+      )) {
         _notify(l10n.funInvalid);
         return;
       }
@@ -1483,7 +1535,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<bool> _savePreset(String name, List<Caption> layers) async {
     try {
-      await _fun.save(name, layers);
+      await _fun.save(name, layers, timeline: _selectionMap());
       if (mounted) setState(() {});
       return true;
     } catch (error) {
@@ -1552,8 +1604,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _cropChanged() {
     if (_framing.editing) {
-      _returnToSource();
-      if (_isPlaying) _viewModel.seekPrecisely(_position);
+      if (_isPlaying) _seekLayer(_timelinePosition);
       _exportOpen = false;
       _dismissTool();
     } else {
@@ -1596,40 +1647,43 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _addLayer({StickerSource? sticker, EffectKind? effect}) {
-    _returnToSource();
     if (!_canEdit || !_captions.ready) return;
-    final state = _viewModel.state.current;
+    final map = _selectionMap();
     final length = Caption.insertionDuration(sticker: sticker, effect: effect);
-    final from = _insertionTime(length);
-    final to = from + length;
+    final range = map.visualInsertionRange(_timelinePosition, length);
     _captions.add(
-      start: from,
-      end: to < state.end ? to : state.end,
+      start: range.start,
+      end: range.end,
+      outputTime: map.plan != null,
       text: sticker?.label ?? context.l10n.captionDefault,
       stickerId: sticker?.id,
       effect: effect,
     );
     final added = _captions.selected;
     if (added == null) return;
-    _viewModel.seekPrecisely(_insertionPreviewPosition(added));
+    _seekLayer(_insertionPreviewPosition(added));
     _showTool(_toolFor(added), inspect: true, typeText: added.isText);
   }
 
   void _selectLayer(Caption layer) {
     _framing.apply();
-    _returnToSource();
     if (_tool != null && !_inspecting) _dismissTool();
     _captions.select(layer.id);
-    _viewModel.seekPrecisely(layer.selectionPosition(_position));
+    final selected = _captions.selected;
+    if (selected != null && !_captions.timelineSeekPending) {
+      _seekLayer(
+        _captions.timelineSpan(selected).selectionPosition(_timelinePosition),
+      );
+    }
   }
 
   void _selectPreviewLayer(int id) {
-    if (!_canEdit || !_editing || !_player.edited || _isPlaying) return;
-    // Projected passes preserve source IDs but have different timestamps.
-    // Keep the sampled frame, including on reverse passes and grouped edits.
-    _returnToSource();
-    if (_tool != null && !_inspecting) _dismissTool();
-    _captions.select(id);
+    final layer = _captions.layers.where((l) => l.id == id).firstOrNull;
+    if (layer == null) return;
+    final position = _timelinePosition;
+    final spans = _selectionMap().timelineSpans(layer);
+    final index = spans.indexWhere((span) => span.visibleAt(position));
+    _captions.select(id, spanIndex: index < 0 ? 0 : index);
   }
 
   void _inspectLayer(Caption layer) {
@@ -1664,14 +1718,14 @@ class _ClipEditorState extends State<ClipEditor> {
         !identical(video, _draftSource)) {
       return;
     }
-    _returnToSource();
+    if (_selectionMap().plan != null) _seekLayer(_timelinePosition);
     setState(() => _setEditing(true));
   }
 
   void _finishEditing() {
     if (!_canEdit) return;
     _framing.apply();
-    _returnToSource();
+    unawaited(_player.pause());
     _captions.endGesture();
     setState(() => _setEditing(false));
     _captions.select(null);
@@ -1705,8 +1759,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     // Stop at the requested insertion point. Browsing never seeks to a
     // previously inserted layer, even when that layer is still selected.
-    _returnToSource();
-    if (_isPlaying) _viewModel.seekPrecisely(_position);
+    if (_isPlaying) _seekLayer(_timelinePosition);
     if (tool == EditorTool.text) {
       _addLayer();
       return;
@@ -1735,17 +1788,26 @@ class _ClipEditorState extends State<ClipEditor> {
   void _previewLayer() {
     _textFocus.unfocus();
     _audio.audition(null);
-    final group = _tool == EditorTool.fun && _captions.groupStart != null;
+    final group =
+        _tool == EditorTool.fun && _captions.timelineGroupStart != null;
     final layer = _captions.selected;
-    if (!group && layer == null) return;
-    final start = group ? _captions.groupStart! : layer!.start;
-    final end = group ? _captions.groupEnd! : layer!.end;
-    final clock = TimeMap(layers: _captions.layers, start: start, end: end);
-    if (clock.plan != null) {
-      _playTimed(clock);
+    if (layer == null) return;
+    final span = _captions.timelineSpan(layer);
+    final start = group ? _captions.timelineGroupStart! : span.start;
+    final end = group ? _captions.timelineGroupEnd! : span.end;
+    final clock = _selectionMap();
+    if (clock.plan != null && end > clock.start && start < clock.timelineEnd) {
+      _showResult(
+        clock,
+        position: start - clock.start,
+        until: end - clock.start,
+      );
     } else {
       _returnToSource();
-      _viewModel.previewFrom(start, until: end);
+      _viewModel.previewFrom(
+        clock.timelineSource(start),
+        until: clock.timelineSource(end),
+      );
     }
   }
 
@@ -1802,10 +1864,10 @@ class _ClipEditorState extends State<ClipEditor> {
               onDelete: _deletePreset,
               onSelect: _inspectLayer,
               onPreview: _previewLayer,
-              onSeek: _seekSource,
+              onSeek: _seekLayer,
               onClose: _dismissTool,
-              position: _position,
-              positions: _sourcePositions,
+              position: _timelinePosition,
+              positions: _timelinePositions,
             ),
           )
         : _tool == EditorTool.effects
@@ -1816,7 +1878,7 @@ class _ClipEditorState extends State<ClipEditor> {
             onAdd: (kind) => _addLayer(effect: kind),
             onSelect: _inspectLayer,
             onPreview: _previewLayer,
-            onSeek: _seekSource,
+            onSeek: _seekLayer,
           )
         : CaptionDrawer(
             key: ValueKey((_tool, _inspecting ? _captions.selected?.id : null)),
@@ -1835,14 +1897,17 @@ class _ClipEditorState extends State<ClipEditor> {
             onImport: _addSticker,
             onFavorite: (id) => _updateLibrary(_stickers.toggleFavorite(id)),
             onRemoveImport: (id) => _removeImport(id, sound: false),
-            onSeek: _seekSource,
+            onSeek: _seekLayer,
             onPreview: _previewLayer,
           );
   }
 
   Future<void> _copyPreviewFrame() async {
     if (!_canEdit || _isPlaying || _copyingFrame) return;
-    if (!_captions.ready || !_checkStickers(at: _position)) return;
+    if (!_captions.ready ||
+        !_checkStickers(at: _textPosition(_monitorPosition))) {
+      return;
+    }
     setState(() => _copyingFrame = true);
     try {
       final state = _viewModel.state.current;
@@ -1875,7 +1940,7 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _openExport() {
-    _returnToSource();
+    unawaited(_player.pause());
     _audio.audition(null);
     if (!_canEdit) return;
     _framing.apply();
@@ -1895,7 +1960,7 @@ class _ClipEditorState extends State<ClipEditor> {
     TikTokSubmission? submission,
     bool withoutLayers = false,
   }) async {
-    _returnToSource();
+    unawaited(_player.pause());
     final engine = _engine;
     final selection = _viewModel.state.current;
     final video = selection.video;
@@ -1923,8 +1988,7 @@ class _ClipEditorState extends State<ClipEditor> {
           .where(
             (l) =>
                 audible(l) &&
-                l.start < selection.end &&
-                l.end > selection.start &&
+                snapshot.clock.includes(l) &&
                 !_sources.containsKey(l.soundId),
           )
           .firstOrNull;
@@ -2214,7 +2278,7 @@ class _ClipEditorState extends State<ClipEditor> {
         trimOpen: _tool == EditorTool.trim,
         filmstrip: _filmstrip(
           video,
-          _displayPosition(_position, video.duration),
+          _displayPosition(_timelinePosition, _timelineDuration(video)),
         ),
         soundPeaks: _peaks,
         onSeek: _seekLayer,
@@ -2497,8 +2561,9 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _positionBuilder(VideoInfo video, Widget Function(Duration) build) =>
       StreamBuilder<Duration>(
         stream: _positions,
-        builder: (context, _) =>
-            build(_displayPosition(_position, video.duration)),
+        builder: (context, _) => build(
+          _displayPosition(_timelinePosition, _timelineDuration(video)),
+        ),
       );
 
   Widget _playbackPane(VideoInfo video) {
@@ -2605,15 +2670,22 @@ class _ClipEditorState extends State<ClipEditor> {
               position: _textPosition(snapshot.data ?? Duration.zero),
               canvasSize: size,
               selectedId: _captions.selected?.id,
-              editing: _editing && _canEdit && !playing && !_player.edited,
-              onPreviewSelect:
-                  _editing && _canEdit && !playing && _player.edited
-                  ? _selectPreviewLayer
-                  : null,
-              onSelect: _captions.select,
+              editing: _editing && _canEdit && !playing,
+              onSelect: _selectPreviewLayer,
               onChanged: (layer) {
-                // Undo can end the gesture before the pointer is released.
-                if (_captions.gestureActive) _captions.update(layer);
+                // A pose comes from a projected pass. Keep the saved timing
+                // and edit only the geometry of the original layer.
+                final current = _captions.selected;
+                if (!_captions.gestureActive || current?.id != layer.id) return;
+                _captions.update(
+                  current!.copyWith(
+                    x: layer.x,
+                    y: layer.y,
+                    angle: layer.angle,
+                    width: layer.width,
+                    fontSize: layer.fontSize,
+                  ),
+                );
               },
               onEditStart: _captions.beginGesture,
               onEditEnd: _captions.endGesture,
@@ -2811,23 +2883,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
               ),
             ),
-            if (_editing && _player.edited)
-              PositionedDirectional(
-                top: headingInset,
-                end: 10,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(headingMaxWidth, infoWidth),
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: PreviewSourceButton(
-                      onReturn: _canEdit ? _returnToSource : null,
-                    ),
-                  ),
-                ),
-              )
-            else if (sourceFormat != null)
+            if (sourceFormat != null)
               PositionedDirectional(
                 top: headingInset,
                 end: 16,
@@ -2937,22 +2993,37 @@ class _ClipEditorState extends State<ClipEditor> {
 
   ClipTimeline _filmstrip(VideoInfo video, Duration position) {
     final state = _viewModel.state.current;
+    final map = _selectionMap();
+    final duration = _timelineDuration(video);
     return ClipTimeline(
       key: ObjectKey(video),
-      duration: video.duration,
+      duration: duration,
+      timeMap: map.plan == null ? null : map,
       frameSize: video.frameSize,
       frameRate: video.averageFrameRate,
-      minimumRange: state.minimumClip,
+      minimumRange: map.duration < state.minimumClip
+          ? map.duration
+          : state.minimumClip,
       start: state.start,
-      end: state.end,
+      end: map.timelineEnd,
       position: position,
       thumbnails: state.frames,
       frameWindow: state.frameWindow,
+      framePositions: state.framePositions,
+      onEditedThumbnailsRequested: _viewModel.setEditedThumbnails,
       onThumbnailsRequested: _viewModel.setThumbnailCount,
       enabled: _canEdit,
-      onTrimBegin: _captions.beginGesture,
-      onTrimEnd: _captions.endGesture,
+      onTrimBegin: () {
+        _trimClock = map;
+        _captions.beginGesture();
+      },
+      onTrimEnd: () {
+        _trimClock = null;
+        _captions.endGesture();
+        _showTrimBoundary();
+      },
       onTrimCancel: () {
+        _trimClock = null;
         if (!mounted || !identical(video, _captions.source)) return;
         if (_captions.loadState.failed) {
           // A temporary recovery selection has no writable project history.
@@ -2971,19 +3042,21 @@ class _ClipEditorState extends State<ClipEditor> {
           _trimEnd(value);
         }
       },
-      onSeek: (position) {
-        final clock = _player.editMap;
-        if (clock != null && position >= clock.start && position < clock.end) {
-          unawaited(_player.seek(clock.outputAt(position)));
-        } else {
-          _returnToSource(seek: false);
-          _viewModel.seekOnTimeline(position);
-        }
-      },
+      onSeek: (position) => _seekLayer(position, preservePlayback: true),
       onStep: (target, direction) {
-        _returnToSource();
+        if (target == TimelineTarget.playhead && map.plan != null) {
+          final next = stepTimelineFrame(
+            _timelinePosition,
+            video.averageFrameRate,
+            direction,
+          );
+          _seekLayer(_displayPosition(next, duration));
+          return;
+        }
+        _returnToSource(seek: false);
         _viewModel.stepTimelinePosition(target, direction);
         _recordFraming();
+        _showTrimBoundary();
       },
       onPreviewStart: () {
         final clock = _selectionMap();
@@ -3015,20 +3088,24 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _timecodes(VideoInfo video, Duration position) {
     final state = _viewModel.state.current;
+    final clock = _selectionMap();
     return ListenableBuilder(
       listenable: _captions,
       builder: (context, _) => TimelineTimecodes(
         key: ValueKey(video.path),
-        outputDuration: _selectionMap().plan?.duration,
-        duration: video.duration,
-        minimumRange: state.minimumClip,
+        outputDuration: clock.plan?.duration,
+        sourceDuration: state.end - state.start,
+        duration: _timelineDuration(video),
+        minimumRange: clock.duration < state.minimumClip
+            ? clock.duration
+            : state.minimumClip,
         start: state.start,
-        end: state.end,
+        end: clock.timelineEnd,
         position: position,
         enabled: _canEdit,
         onStart: _trimStart,
         onEnd: _trimEnd,
-        onSeek: _seekSource,
+        onSeek: _seekLayer,
       ),
     );
   }
@@ -3043,11 +3120,8 @@ class _ClipEditorState extends State<ClipEditor> {
     final selection = (layers, state.start, state.end);
     if (selection != _countedSelection) {
       _countedSelection = selection;
-      _excludedLayers = layers
-          .where(
-            (layer) => layer.end <= state.start || layer.start >= state.end,
-          )
-          .length;
+      final map = _selectionMap();
+      _excludedLayers = layers.where((layer) => !map.includes(layer)).length;
     }
     return _excludedLayers;
   }
@@ -3056,6 +3130,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final state = _viewModel.state.current;
+    final duration = _timelineDuration(video);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3084,7 +3159,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 : Text(
                     l10n.playbackPosition(
                       timecode(position),
-                      timecode(video.duration),
+                      timecode(duration),
                     ),
                     style: _timeStyle.copyWith(color: theme.textColorSecondary),
                   ),
@@ -3096,17 +3171,12 @@ class _ClipEditorState extends State<ClipEditor> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                for (final tick in [
-                  Duration.zero,
-                  video.duration ~/ 2,
-                  video.duration,
-                ])
+                for (final tick in [Duration.zero, duration ~/ 2, duration])
                   Flexible(
                     child: Text(
                       timecode(
                         tick,
-                        showMilliseconds:
-                            video.duration < const Duration(seconds: 3),
+                        showMilliseconds: duration < const Duration(seconds: 3),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -3137,9 +3207,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final recovery = _captions.loadState.failed;
     return ExportDrawer(
       video: video,
-      frames: state.frameWindow == (start: Duration.zero, end: video.duration)
-          ? state.frames
-          : const [],
+      frames: state.exportFrames(_selectionMap()),
       start: state.start,
       end: state.end,
       outputDuration: duration,

@@ -1,0 +1,81 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/filmstrip_layout.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/time/time_map.dart';
+
+Duration ms(int value) => Duration(milliseconds: value);
+
+TimeMap _map(TimeKind kind, {int hold = 1000}) => TimeMap(
+  layers: [
+    Caption(
+      id: 1,
+      text: kind.label,
+      start: ms(2000),
+      end: ms(3000),
+      timing: TimeEdit.defaults(kind).copyWith(hold: ms(hold)),
+    ),
+  ],
+  start: ms(1000),
+  end: ms(4000),
+);
+
+void main() {
+  test(
+    'the filmstrip aligns a pause and the original margins with the ruler',
+    () {
+      final map = _map(TimeKind.pause, hold: 1750);
+      final strip = FilmstripLayout(
+        map,
+        (start: Duration.zero, end: ms(6750)),
+        12,
+        30,
+      );
+      expect(strip.positions, hasLength(12));
+      expect(strip.holds, [(start: ms(2000), end: ms(3750))]);
+      var cursor = 0;
+      for (final (index, position) in strip.positions.indexed) {
+        final next = cursor + strip.widths[index];
+        if (cursor < 2000000) {
+          expect(next, lessThanOrEqualTo(2000000));
+          expect(position, lessThan(ms(2000)));
+        } else if (cursor < 3750000) {
+          expect(next, lessThanOrEqualTo(3750000));
+          expect(position, ms(2000));
+        } else {
+          expect(position, greaterThan(ms(2000)));
+        }
+        cursor = next;
+      }
+      expect(cursor, 6750000);
+      expect(strip.positions.first, lessThan(ms(1000)));
+      expect(strip.positions.last, greaterThan(ms(4000)));
+      expect(strip.positions.last, lessThan(ms(5000)));
+    },
+  );
+
+  test('zoomed tiles sample the frames in playback order for every mode', () {
+    List<int> frames(TimeKind kind) {
+      final map = _map(kind);
+      final strip = FilmstripLayout(
+        map,
+        (start: ms(2000), end: map.timelineEnd - ms(1000)),
+        4,
+        8,
+      );
+      return [for (final t in strip.positions) t.inMilliseconds ~/ 125];
+    }
+
+    expect(frames(TimeKind.pause), [16, 16, 18, 22]);
+    expect(frames(TimeKind.freezeFrame), [16, 16, 16, 16]);
+    expect(frames(TimeKind.reverse), [22, 20, 18, 16]);
+    expect(frames(TimeKind.replay), [18, 22, 18, 22]);
+    expect(frames(TimeKind.stutter), [20, 20, 20, 20]);
+    expect(frames(TimeKind.boomerang), [19, 22, 16, 21]);
+    expect(frames(TimeKind.slowMotion), [17, 19, 21, 23]);
+    expect(frames(TimeKind.speedUp), [16, 18, 20, 22]);
+    // At 8 fps the 0.8 s ramp spans six frames. Its four slot centers
+    // land on output frames 0, 2, 4 and 5.
+    expect(frames(TimeKind.speedRamp), [16, 17, 20, 22]);
+  });
+}

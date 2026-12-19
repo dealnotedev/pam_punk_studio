@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
@@ -62,6 +64,7 @@ final class EditorState {
     this.previewError,
     this.frames = const [],
     this.frameWindow,
+    this.framePositions,
     this.start = Duration.zero,
     this.end = Duration.zero,
     this.precisePosition,
@@ -75,9 +78,36 @@ final class EditorState {
   final Object? previewError;
   final List<Uint8List?> frames;
   final TimelineWindow? frameWindow;
+  final List<Duration>? framePositions;
   final Duration start;
   final Duration end;
   final Duration? precisePosition;
+
+  /// The export cover takes one sample at the start of the selection.
+  /// Edited tiles are unevenly spaced and can run in either direction.
+  List<Uint8List?> exportFrames(TimeMap map) {
+    final positions = framePositions;
+    if (positions == null) {
+      return video != null && frameWindow == fullTimeline(video!.duration)
+          ? frames
+          : const [];
+    }
+    if (positions.length != frames.length) return const [];
+    final target = map.sourceAt(Duration.zero);
+    Duration? nearest;
+    Uint8List? cover;
+    for (final (index, source) in positions.indexed) {
+      if (frames[index] == null || source < map.start || source >= map.end) {
+        continue;
+      }
+      final distance = (source - target).abs();
+      if (nearest == null || distance < nearest) {
+        nearest = distance;
+        cover = frames[index];
+      }
+    }
+    return [?cover];
+  }
 
   Duration get minimumClip {
     const minimum = Duration(milliseconds: 100);
@@ -134,6 +164,7 @@ final class EditorViewModel {
   TimelineThumbnails? _thumbnails;
   int _thumbnailCount = 0;
   TimelineWindow? _frameWindow;
+  List<Duration>? _framePositions;
   List<Uint8List?> _frames = const [];
   Duration _start = Duration.zero;
   Duration _end = Duration.zero;
@@ -352,6 +383,7 @@ final class EditorViewModel {
     _thumbnails = video == null ? null : TimelineThumbnails(video.duration);
     _thumbnailCount = 0;
     _frameWindow = null;
+    _framePositions = null;
     _frames = const [];
     _start = Duration.zero;
     _end = video?.duration ?? Duration.zero;
@@ -366,13 +398,26 @@ final class EditorViewModel {
     return project;
   }
 
-  void setThumbnailCount(int count, [TimelineWindow? window]) {
+  void setThumbnailCount(int count, [TimelineWindow? window]) =>
+      _requestThumbnails(count, window, null);
+
+  void setEditedThumbnails(List<Duration> positions, TimelineWindow window) =>
+      _requestThumbnails(positions.length, window, positions);
+
+  void _requestThumbnails(
+    int count,
+    TimelineWindow? window,
+    List<Duration>? positions,
+  ) {
     final video = _video;
     if (_disposed || video == null) return;
     window ??= fullTimeline(video.duration);
-    if (count == _thumbnailCount && window == _frameWindow) return;
-    if (window != _frameWindow) _frames = const [];
+    final changed =
+        window != _frameWindow || !listEquals(positions, _framePositions);
+    if (count == _thumbnailCount && !changed) return;
+    if (changed) _frames = const [];
     _frameWindow = window;
+    _framePositions = positions == null ? null : List.unmodifiable(positions);
     _thumbnailCount = count;
     if (!_loading) _startFrameLoad(video);
   }
@@ -408,6 +453,7 @@ final class EditorViewModel {
         count: _thumbnailCount,
         start: _frameWindow?.start ?? Duration.zero,
         end: _frameWindow?.end,
+        sourcePositions: _framePositions,
         cancellation: cancellation,
         readBatch: _readThumbnailBatch == null
             ? null
@@ -552,6 +598,16 @@ final class EditorViewModel {
     }
   }
 
+  /// Source requests may still be queued when the player switches to an
+  /// edited clock. Never reuse their absolute timestamps on that clock.
+  void enterEditedPreview() {
+    _seekRevision++;
+    _requestedSeek = null;
+    _previewEnd = null;
+    _playPastOutPoint = false;
+    _clearPrecisePosition();
+  }
+
   void _requestSeek(
     Duration position, {
     _SeekPlayback playback = _SeekPlayback.pause,
@@ -578,14 +634,17 @@ final class EditorViewModel {
   Future<void> _drainSeeks(Completer<void> finished) async {
     try {
       while (!_disposed && _requestedSeek != null) {
+        final revision = _seekRevision;
         final target = _requestedSeek!;
         _requestedSeek = null;
         if (target.playback == _SeekPlayback.pause && _playback.isPlaying) {
           await _playback.pause();
         }
         if (_disposed) return;
+        if (revision != _seekRevision) continue;
         await _playback.seek(target.position);
         if (target.playback == _SeekPlayback.play &&
+            revision == _seekRevision &&
             _requestedSeek == null &&
             _canPreview &&
             !_playback.isPlaying) {
@@ -709,6 +768,7 @@ final class EditorViewModel {
         previewError: _previewError,
         frames: _frames,
         frameWindow: _frameWindow,
+        framePositions: _framePositions,
         start: _start,
         end: _end,
         precisePosition: _precisePosition,

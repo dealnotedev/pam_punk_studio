@@ -95,13 +95,14 @@ void main() {
   );
 
   test(
-    'all eight time edits preserve playback parameters and output lengths',
+    'all time edits preserve playback parameters and output lengths on reload',
     () {
       const lengthsMs = {
         TimeKind.slowMotion: 2000,
         TimeKind.speedUp: 500,
         TimeKind.speedRamp: 800,
         TimeKind.freezeFrame: 1000,
+        TimeKind.pause: 2000,
         TimeKind.reverse: 1000,
         TimeKind.replay: 2000,
         TimeKind.boomerang: 3000,
@@ -125,6 +126,9 @@ void main() {
           isNot(layer),
         );
       }
+      final pause = TimeEdit.defaults(TimeKind.pause);
+      expect(pause.speedAt(0), 0);
+      expect(pause.speedAt(.5, input: seconds(1)), 1);
       final ramp = TimeEdit.defaults(TimeKind.speedRamp);
       expect(ramp.speedAt(0), .5);
       expect(ramp.speedAt(.5), 1.25);
@@ -154,6 +158,360 @@ void main() {
       );
     },
   );
+
+  test('the first resumed frame is free even at the end of the cut', () async {
+    final c = controller();
+    await c.open(first);
+    const at = Duration(milliseconds: 9950);
+    const hold = Duration(milliseconds: 1800);
+    expect(
+      c.addTime(
+        timing: const TimeEdit(kind: TimeKind.pause, hold: hold),
+        start: at,
+        end: at + TimeKind.pause.duration,
+      ),
+      isTrue,
+    );
+    final resume = c.timelineSpan(c.selected!).end;
+    const tick = Duration(microseconds: 1);
+    final before = c.timeInsertionRange(TimeKind.slowMotion, resume - tick);
+    expect(c.timeConflict(before.start, before.end), c.selected);
+    final range = c.timeInsertionRange(TimeKind.slowMotion, resume);
+    expect(range.end, c.duration);
+    final later = c.timeInsertionRange(
+      TimeKind.slowMotion,
+      resume + const Duration(milliseconds: 15),
+    );
+    expect(later.start, const Duration(milliseconds: 9965));
+    expect(
+      c.addTime(
+        timing: TimeEdit.defaults(TimeKind.slowMotion),
+        start: range.start,
+        end: range.end,
+      ),
+      isTrue,
+    );
+    expect(c.timelineSpan(c.selected!).start, resume + tick);
+  });
+
+  test('Slow Motion starts on resumed footage after a saved pause', () async {
+    final clip = VideoInfo(
+      path: first.path,
+      duration: seconds(30),
+      hasAudio: true,
+    );
+    const at = Duration(microseconds: 19343437);
+    const hold = Duration(milliseconds: 1800);
+    await store.writeProject(
+      await store.identify(clip),
+      CaptionProject(
+        layers: [
+          const Caption(
+            id: 1,
+            text: 'Pause',
+            timing: TimeEdit(kind: TimeKind.pause, hold: hold),
+            start: at,
+            end: Duration(microseconds: 20291828),
+          ),
+        ],
+      ),
+    );
+    final c = controller();
+    await c.open(clip);
+    final bar = c.timelineSpan(c.layers.single);
+    expect(bar.end, at + hold);
+    final cursor = bar.end + const Duration(milliseconds: 200);
+    final range = c.timeInsertionRange(TimeKind.slowMotion, cursor);
+    final from = range.start;
+    expect(from, const Duration(microseconds: 19543437));
+    final to = range.end;
+    expect(c.timeConflict(from, to), isNull);
+    expect(
+      c.addTime(
+        timing: TimeEdit.defaults(TimeKind.slowMotion),
+        start: from,
+        end: to,
+      ),
+      isTrue,
+      reason: 'Resumed footage is free at $cursor',
+    );
+    expect(c.timelineSpan(c.selected!).start, cursor);
+    await c.open(null);
+    await c.open(clip);
+    expect(c.loadState, ProjectLoadState.loaded);
+    expect(c.timelineSpan(c.layers.first).end, bar.end);
+    expect(c.timelineSpan(c.layers.last).start, cursor);
+  });
+
+  test(
+    'output overlays can occupy a pause past the source end and reopen',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.addTime(
+        timing: TimeEdit(kind: TimeKind.pause, hold: seconds(5)),
+        start: seconds(8),
+        end: seconds(9),
+      );
+      expect(c.duration, seconds(10));
+      expect(c.timelineDuration, seconds(15));
+      c.add(
+        start: seconds(11),
+        end: seconds(12),
+        text: 'Wait',
+        outputTime: true,
+      );
+      final title = c.selected!;
+      expect(title.outputTime, isTrue);
+      expect(title.start, seconds(11));
+      expect(title.end, seconds(12));
+      c.addSound(
+        id: 'pop',
+        label: 'Pop',
+        start: seconds(12),
+        end: seconds(15),
+        duration: seconds(2),
+        outputTime: true,
+      );
+      final cue = c.selected!;
+      expect(cue.outputTime, isTrue);
+      expect(cue.end, seconds(14));
+      c.update(cue.copyWith(start: seconds(13), end: seconds(15)));
+      expect(c.selected!.end, seconds(15));
+      final layers = c.layers;
+      await c.open(null);
+      await c.open(first);
+      expect(c.loadState, ProjectLoadState.loaded);
+      expect(c.layers, layers);
+      expect(c.timelineDuration, seconds(15));
+      expect(errors, isEmpty);
+    },
+  );
+
+  test(
+    'moving one repeated caption keeps the other passes independently editable',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.add(start: seconds(3), end: seconds(4), text: 'Replay');
+      final title = c.selected!;
+      c.addTime(
+        timing: const TimeEdit(kind: TimeKind.replay, repeats: 3),
+        start: seconds(2),
+        end: seconds(5),
+      );
+      c.select(title.id, spanIndex: 1);
+      c.select(title.id);
+      expect(c.selectedSpanIndex, 1);
+      c.update(
+        title.copyWith(start: seconds(7), end: seconds(8), outputTime: true),
+        spanIndex: 1,
+      );
+      final copies = c.layers.where((l) => l.isText).toList();
+      expect(copies.map((l) => l.id).toSet(), hasLength(3));
+      expect(copies.map((l) => l.start.inSeconds), [3, 7, 9]);
+      expect(copies.every((l) => l.outputTime), isTrue);
+      expect(c.selected, copies[1]);
+      expect(c.selectedSpanIndex, 0);
+      c.undo();
+      expect(c.layers.where((l) => l.isText), [title]);
+      await c.flush();
+    },
+  );
+
+  test('a visual preset moves as a group inside the expanded result', () async {
+    final c = controller();
+    await c.open(first);
+    c.addTime(
+      timing: TimeEdit(kind: TimeKind.pause, hold: seconds(5)),
+      start: seconds(8),
+      end: seconds(9),
+    );
+    expect(
+      c.addPreset('Hold', [
+        Caption(id: 1, text: 'Title', start: seconds(10), end: seconds(11)),
+        sound.copyWith(start: seconds(11), end: seconds(13)),
+      ], outputTime: true),
+      isTrue,
+    );
+    expect(c.timelineGroupStart, seconds(10));
+    expect(c.timelineGroupEnd, seconds(13));
+    expect(c.selectedGroup.every((layer) => layer.outputTime), isTrue);
+    expect(c.moveGroup(seconds(11), timeline: true), isTrue);
+    expect(c.timelineGroupStart, seconds(11));
+    expect(c.timelineGroupEnd, seconds(14));
+    c.undo();
+    expect(c.timelineGroupStart, seconds(10));
+    await c.flush();
+  });
+
+  test(
+    'resizing a pause ripples later overlays without moving cues inside it',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.addTime(
+        timing: TimeEdit(kind: TimeKind.pause, hold: seconds(3)),
+        start: seconds(2),
+        end: seconds(3),
+      );
+      final pause = c.selected!;
+      for (final start in [1, 3, 5, 11]) {
+        c.add(
+          start: seconds(start),
+          end: seconds(start + 1),
+          text: 'Title $start',
+          outputTime: true,
+        );
+      }
+      final initial = c.layers;
+      c.select(pause.id);
+      c.beginGesture();
+      void resize(Duration hold) =>
+          c.update(pause.copyWith(timing: pause.timing!.copyWith(hold: hold)));
+      resize(const Duration(milliseconds: 250));
+      resize(seconds(5));
+      c.endGesture();
+      expect(c.timelineDuration, seconds(15));
+      final titles = c.layers.where((l) => l.isText);
+      expect(titles.map((l) => l.start.inSeconds), [1, 3, 7, 13]);
+      expect(titles.map((l) => l.end.inSeconds), [2, 4, 8, 14]);
+      c.undo();
+      expect(c.layers, initial);
+      c.redo();
+      final resized = c.layers;
+      c.update(c.selected!.copyWith(bypassed: true));
+      expect(c.timelineDuration, seconds(10));
+      expect(c.layers.last.end, seconds(9));
+      c.undo();
+      expect(c.layers, resized);
+      c.remove();
+      expect(c.layers.last.end, seconds(9));
+      c.undo();
+      expect(c.layers, resized);
+      c.setFraming(start: seconds(4), end: seconds(10), crop: null);
+      expect(c.layers.last.end, seconds(9));
+      c.undo();
+      expect(c.layers, resized);
+      await c.flush();
+    },
+  );
+
+  test(
+    'a temporarily disabled pause keeps overlay offsets across reopen',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.addTime(
+        timing: TimeEdit(kind: TimeKind.pause, hold: seconds(4)),
+        start: seconds(4),
+        end: seconds(5),
+      );
+      final pause = c.selected!;
+      c.add(
+        start: seconds(5),
+        end: seconds(6),
+        text: 'Inside',
+        outputTime: true,
+      );
+      final original = c.layers;
+      c.select(pause.id);
+      c.update(pause.copyWith(bypassed: true));
+      await c.open(null);
+      await c.open(first);
+      c.select(pause.id);
+      c.update(pause);
+      expect(c.layers, original);
+      c.setFraming(start: seconds(6), end: seconds(10), crop: null);
+      c.setFraming(start: Duration.zero, end: seconds(10), crop: null);
+      expect(c.layers, original);
+      await c.flush();
+    },
+  );
+
+  test('moving a mixed group moves its pause and title exactly once', () async {
+    final c = controller();
+    await c.open(first);
+    c.addTime(
+      timing: TimeEdit(kind: TimeKind.pause, hold: seconds(4)),
+      start: seconds(4),
+      end: seconds(5),
+    );
+    final pause = c.selected!;
+    c.add(start: seconds(5), end: seconds(6), text: 'Inside', outputTime: true);
+    expect(c.groupLayers({pause.id, c.selected!.id}, 'Moment'), isTrue);
+    expect(c.selectedGroup, hasLength(2));
+    expect(c.moveGroup(seconds(5), timeline: true), isTrue);
+    expect(c.timelineGroupStart, seconds(5));
+    expect(c.timelineGroupEnd, seconds(9));
+    expect(c.layers.last.start, seconds(6));
+    expect(c.renameGroup('Hold'), isTrue);
+    expect(c.selectedGroup.map((l) => l.groupName), ['Hold', 'Hold']);
+    c.ungroup();
+    expect(c.layers.every((l) => l.groupId == null), isTrue);
+    await c.flush();
+  });
+
+  test(
+    'a cue in the second replay pass stays there when an earlier edit changes',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.addTime(
+        timing: const TimeEdit(kind: TimeKind.replay),
+        start: seconds(4),
+        end: seconds(6),
+      );
+      final replay = c.selected!;
+      c.addSound(
+        id: 'cue',
+        label: 'Cue',
+        duration: seconds(1),
+        start: seconds(7),
+        end: seconds(8),
+        outputTime: true,
+      );
+      c.select(replay.id);
+      c.update(replay.copyWith(timing: replay.timing!.copyWith(repeats: 4)));
+      expect(c.layers.last.start, seconds(7));
+      c.addTime(
+        timing: TimeEdit.defaults(TimeKind.slowMotion),
+        start: seconds(1),
+        end: seconds(3),
+      );
+      expect(c.layers.last.start, seconds(9));
+      expect(c.layers.last.end, seconds(10));
+      c.update(
+        c.selected!.copyWith(timing: TimeEdit.defaults(TimeKind.speedUp)),
+      );
+      expect(c.layers.last.start, seconds(6));
+      expect(c.layers.last.end, seconds(7));
+      await c.flush();
+    },
+  );
+
+  test('a mixed group cannot strand its title beyond the result by leaving the cut', () async {
+    final c = controller();
+    await c.open(first);
+    c.setFraming(start: Duration.zero, end: seconds(8), crop: null);
+    c.addTime(
+      timing: TimeEdit(kind: TimeKind.pause, hold: seconds(5)),
+      start: seconds(6),
+      end: seconds(7),
+    );
+    final pause = c.selected!;
+    c.add(
+      start: seconds(10),
+      end: seconds(11),
+      text: 'Inside',
+      outputTime: true,
+    );
+    expect(c.groupLayers({pause.id, c.selected!.id}, 'Moment'), isTrue);
+    final initial = c.layers;
+    expect(c.moveGroup(seconds(8), timeline: true), isFalse);
+    expect(c.layers, initial);
+    await c.flush();
+  });
 
   test(
     'the time track is chronological and disjoint, including bypassed edits',

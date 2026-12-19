@@ -277,29 +277,31 @@ class _TimeSettings extends StatelessWidget {
     final theme = Theme.of(context);
     final input = layer.end - layer.start;
     final output = layer.bypassed ? input : _edit.outputDuration(input);
-    final showMute = _edit.kind != TimeKind.freezeFrame;
+    final showMute =
+        _edit.kind != TimeKind.freezeFrame && _edit.kind != TimeKind.pause;
     return Column(
       spacing: 8,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CaptionTimes(controller: controller, layer: layer, onSeek: onSeek),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          spacing: 6,
-          children: [
-            Text(
-              '${l10n.timeSource} · ${timecode(input)}',
-              style: theme.textTheme.bodySmall,
-            ),
-            Text(
-              '${l10n.timeResult} · ${timecode(output)}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.accentColor,
-                fontWeight: FontWeight.w700,
+        if (_edit.kind != TimeKind.pause)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 6,
+            children: [
+              Text(
+                '${l10n.timeSource} · ${timecode(input)}',
+                style: theme.textTheme.bodySmall,
               ),
-            ),
-          ],
-        ),
+              Text(
+                '${l10n.timeResult} · ${timecode(output)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.accentColor,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         const Divider(height: 4),
         Text(
           timeEditHint(context, _edit.kind),
@@ -405,7 +407,7 @@ class _TimeSettings extends StatelessWidget {
             onChanged: (speed) => _update(edit.copyWith(endSpeed: speed)),
           ),
         ];
-      case TimeKind.freezeFrame:
+      case TimeKind.freezeFrame || TimeKind.pause:
         const holds = [
           Duration(milliseconds: 250),
           Duration(milliseconds: 500),

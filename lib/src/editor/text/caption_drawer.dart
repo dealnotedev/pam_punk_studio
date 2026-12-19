@@ -615,7 +615,11 @@ class LayerPicker extends StatelessWidget {
           PunkMenuItem(
             value: layer.id,
             icon: layerGlyph(layer),
-            label: layerLabel(context, order[layer.id], layer),
+            label: layerLabel(
+              context,
+              order[layer.id],
+              controller.timelineSpan(layer),
+            ),
           ),
       ],
     );

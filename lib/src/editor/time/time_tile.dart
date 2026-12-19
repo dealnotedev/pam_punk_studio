@@ -14,6 +14,7 @@ String timeEditHint(BuildContext context, TimeKind kind) {
     TimeKind.speedUp => l10n.timeFastHint,
     TimeKind.speedRamp => l10n.timeRampHint,
     TimeKind.freezeFrame => l10n.timeFreezeHint,
+    TimeKind.pause => l10n.timePauseHint,
     TimeKind.reverse => l10n.timeReverseHint,
     TimeKind.replay => l10n.timeReplayHint,
     TimeKind.boomerang => l10n.timeBoomerangHint,
@@ -141,6 +142,7 @@ class _TimeThumbnailState extends State<TimeThumbnail>
     }
     final base = switch (widget.kind) {
       TimeKind.stutter => const Duration(milliseconds: 320),
+      TimeKind.pause => _edit.hold,
       TimeKind.boomerang ||
       TimeKind.replay => const Duration(milliseconds: 840),
       _ => const Duration(milliseconds: 1600),
@@ -156,7 +158,15 @@ class _TimeThumbnailState extends State<TimeThumbnail>
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(painter: _Flight(_clock, _edit, widget.active)),
+    child: CustomPaint(
+      painter: _Flight(_clock, _edit, widget.active),
+      child: widget.kind == TimeKind.pause
+          ? const Align(
+              alignment: Alignment(-.9, -.8),
+              child: PunkIcon(PunkGlyph.pause, size: 16, color: _Flight._white),
+            )
+          : null,
+    ),
   );
 }
 
@@ -173,6 +183,7 @@ class _Flight extends CustomPainter {
     Color(0xffe4fd59),
     Color(0xffff79e7),
     Color(0xff70baff),
+    Color(0xffff889b),
     Color(0xffff936f),
     Color(0xffa88cff),
     Color(0xff63ffb8),
@@ -189,6 +200,10 @@ class _Flight extends CustomPainter {
           ? 2 - 3 * t
           : 3 * t - 2,
     TimeKind.freezeFrame => .52,
+    // The flight and hold have equal lengths. Pause halfway across the tile.
+    TimeKind.pause when t < .25 => 2 * t,
+    TimeKind.pause when t > .75 => 2 * t - 1,
+    TimeKind.pause => .5,
     // Integrate the linear rate curve and normalize by the mean speed.
     TimeKind.speedRamp =>
       t * (edit.speed + edit.speedAt(t)) / (edit.speed + edit.endSpeed),
@@ -199,7 +214,6 @@ class _Flight extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final kind = edit.kind;
     final tint = _tints[kind.index];
-    final freeze = kind == TimeKind.freezeFrame;
     final tick = active
         ? clock.value
         : switch (kind) {
@@ -321,7 +335,7 @@ class _Flight extends CustomPainter {
       ship(-gap * 2, .2);
       ship(-gap, .5);
     }
-    if (freeze) {
+    if (kind == TimeKind.freezeFrame || (kind == TimeKind.pause && t == .5)) {
       for (int i = 0; i < 3; i++) {
         final width = 43.0 + i * 7;
         canvas.drawRect(

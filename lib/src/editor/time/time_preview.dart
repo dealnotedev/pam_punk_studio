@@ -95,6 +95,7 @@ final class TimePreview {
   double _rate = 1, _volume = 100;
   Duration _anchor = Duration.zero;
   Duration _position = Duration.zero;
+  Duration? _previewEnd;
   bool _disposed = false, _running = false, _loop = false;
   bool _drawing = false, _first = false;
   Future<void>? _pendingDraw;
@@ -171,6 +172,7 @@ final class TimePreview {
     bool adjust = false,
     bool play = true,
     bool loop = false,
+    Duration? until,
   }) {
     if (_disposed) return;
     prepare(
@@ -184,6 +186,7 @@ final class TimePreview {
     final continuing = adjust && previous != null && !completed;
     final start = continuing ? next.remapFrom(previous, _elapsed) : position;
     _clock = next;
+    _previewEnd = play && until != null && until < map.duration ? until : null;
     _loop = loop;
     _rate = rate;
     _volume = volume;
@@ -284,11 +287,13 @@ final class TimePreview {
   }
 
   void seek(Duration to) {
+    _previewEnd = null;
     if (active) _start(to, play: playing);
   }
 
   void toggle() {
     if (!active) return;
+    _previewEnd = null;
     if (_running) {
       _pause();
     } else if (completed) {
@@ -326,6 +331,15 @@ final class TimePreview {
   void _tick(Duration _) {
     if (!active || _first || !_running) return;
     final time = _elapsed;
+    final limit = _previewEnd;
+    if (limit != null && time >= limit) {
+      // Preview a layer on the full result clock, even when both ends lie
+      // inside the same frozen frame or the second pass of a replay.
+      _previewEnd = null;
+      _render(limit - const Duration(microseconds: 1));
+      _pause();
+      return;
+    }
     if (time >= clock!.duration) {
       if (_loop) {
         _start(Duration.zero, play: true);
@@ -363,7 +377,13 @@ final class TimePreview {
     if (atSourceEnd) _positions.add(time);
     if (output == _output) return;
     _output = output;
-    if (!atSourceEnd) _positions.add(clock.timeAt(output));
+    // An explicit paused seek can start a layer between two video samples.
+    // Keep its cursor exact even when the decoded picture stays unchanged.
+    if (!atSourceEnd) {
+      _positions.add(
+        !playing && clock.map.plan != null ? position : clock.timeAt(output),
+      );
+    }
     _target = clock.sample(output);
     _request();
   }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 /// One continuous pass through a range of the trimmed recording. Input and
 /// output offsets are relative to the start of their respective clips.
+/// A pause has equal [from] and [to] because it consumes no source time.
 final class TimePass {
   const TimePass({
     required this.from,
@@ -49,6 +50,7 @@ final class TimePass {
   }
 
   Duration outputAt(Duration source) {
+    if (from == to) return start;
     final s = ((source - from).inMicroseconds / input.inMicroseconds).clamp(
       0.0,
       1.0,

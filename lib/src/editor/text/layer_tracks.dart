@@ -3,15 +3,41 @@ part of 'caption_timeline.dart';
 /// A group is represented by its earliest real member. Its visual extent
 /// and drag bounds cover every member, without introducing a synthetic layer.
 class _TrackRow {
-  _TrackRow(this.layer) : end = layer.end, count = 1, selectGroup = null;
+  _TrackRow(this.source, this.spans, [this.index = 0])
+    : count = 1,
+      selectGroup = null;
 
-  _TrackRow.group(List<Caption> members, this.selectGroup)
-    : layer = members.reduce((a, b) => a.start <= b.start ? a : b),
-      end = members.map((l) => l.end).reduce((a, b) => a > b ? a : b),
-      count = members.length;
+  _TrackRow._group(this.source, Caption extent, this.count, this.selectGroup)
+    : spans = [extent],
+      index = 0;
 
-  final Caption layer;
-  final Duration end;
+  factory _TrackRow.group(
+    List<_TrackRow> members,
+    ValueChanged<Caption> select,
+  ) {
+    final leader = members.reduce(
+      (a, b) => a.layer.start <= b.layer.start ? a : b,
+    );
+    final end = members
+        .expand((m) => m.spans)
+        .map((l) => l.end)
+        .reduce((a, b) => a > b ? a : b);
+    return _TrackRow._group(
+      leader.source,
+      leader.layer.copyWith(end: end),
+      members.length,
+      select,
+    );
+  }
+
+  // Selection and storage use the original layer. One result bar is drawn
+  // for each pass through its interval.
+  final Caption source;
+  final List<Caption> spans;
+  final int index;
+  Caption get layer => spans[index];
+  Caption get editable => !isGroup && source.isTime ? source : layer;
+  Duration get end => layer.end;
   final int count;
   final ValueChanged<Caption>? selectGroup;
   bool get isGroup => selectGroup != null;
@@ -57,9 +83,11 @@ class _LayerTracksState extends State<_LayerTracks> {
   final _rows = <_TrackRow>[];
   Map<int, int> _stackOrder = const {};
   List<Caption>? _layers;
+  TimeMap? _timeMap;
   Widget? _list;
   double? _width;
   int? _selected;
+  int _selectedSpan = 0;
   int? _selectedGroup;
   int? _selectingHeader;
 
@@ -109,9 +137,16 @@ class _LayerTracksState extends State<_LayerTracks> {
     _selectingHeader = null;
     _selected = id;
     _selectedGroup = group;
-    if (changed) _list = null;
+    if (changed || _selectedSpan != _controller.selectedSpanIndex) {
+      _selectedSpan = _controller.selectedSpanIndex;
+      _list = null;
+    }
     final opened = changed && !header && _collapsed.remove(group);
-    if (opened || !identical(_layers, _controller.layers)) _buildRows();
+    if (opened ||
+        !identical(_layers, _controller.layers) ||
+        !identical(_timeMap, _controller.timeMap)) {
+      _buildRows();
+    }
     if (!changed || id == null || header) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || _selected != id) return;
@@ -133,22 +168,27 @@ class _LayerTracksState extends State<_LayerTracks> {
     _list = null;
     final layers = _controller.layers;
     _layers = layers;
+    final clock = _timeMap = _controller.timeMap;
     _rows.clear();
-    final groups = <int, List<Caption>>{};
-    for (final layer in layers.reversed) {
-      if (layer.groupId case final id?) (groups[id] ??= []).add(layer);
+    final rows = [
+      for (final layer in layers.reversed)
+        _TrackRow(layer, clock.timelineSpans(layer)),
+    ];
+    final groups = <int, List<_TrackRow>>{};
+    for (final row in rows) {
+      if (row.layer.groupId case final id?) (groups[id] ??= []).add(row);
     }
     // Grouping can put nonadjacent objects next to each other in the list.
     // Keep their actual back-to-front order visible, including hidden members.
     _stackOrder = layerStackOrder(layers);
     _collapsed.retainAll(groups.keys);
-    for (final layer in layers.reversed) {
-      final id = layer.groupId;
+    for (final row in rows) {
+      final id = row.layer.groupId;
       if (id == null) {
-        _rows.add(_TrackRow(layer));
+        _rows.add(row);
       } else if (groups.remove(id) case final members?) {
         _rows.add(_TrackRow.group(members, _selectGroup));
-        if (!_collapsed.contains(id)) _rows.addAll(members.map(_TrackRow.new));
+        if (!_collapsed.contains(id)) _rows.addAll(members);
       }
     }
   }
@@ -270,7 +310,7 @@ class _LayerTracksState extends State<_LayerTracks> {
         ? row.layer.groupId == _selectedGroup
         : row.layer.id == _selected;
     final select = _timeline.enabled
-        ? () => (row.selectGroup ?? widget.onSelect)(row.layer)
+        ? () => (row.selectGroup ?? widget.onSelect)(row.source)
         : null;
     return DecoratedBox(
       key: row.key,
@@ -357,7 +397,8 @@ class _LayerTracksState extends State<_LayerTracks> {
     if (row.isGroup) return _groupLabel(row, title);
     final selection = _timeline.selection;
     final outside =
-        selection != null && !selection.intersects(layer.start, layer.end);
+        selection != null &&
+        !layer.intersectsTrim(selection.start, selection.end);
     final clipped =
         selection != null &&
         (layer.start < selection.start || layer.end > selection.end);
@@ -411,7 +452,7 @@ class _LayerTracksState extends State<_LayerTracks> {
             size: 15,
             padding: 6,
             tooltip: '${context.l10n.funEdit} · $name',
-            onTap: _timeline.enabled ? () => inspect(layer) : null,
+            onTap: _timeline.enabled ? () => inspect(row.source) : null,
           ),
       ],
     );

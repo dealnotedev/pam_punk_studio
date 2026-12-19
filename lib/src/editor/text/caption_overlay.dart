@@ -27,7 +27,6 @@ class CaptionOverlay extends StatefulWidget {
     this.onEditEnd,
     this.onEditCancel,
     this.onDoubleTap,
-    this.onPreviewSelect,
   });
 
   final List<Caption> captions;
@@ -42,9 +41,6 @@ class CaptionOverlay extends StatefulWidget {
   final VoidCallback? onEditEnd;
   final VoidCallback? onEditCancel;
   final ValueChanged<int>? onDoubleTap;
-
-  /// A paused result can select the original layer without changing its pose.
-  final ValueChanged<int>? onPreviewSelect;
 
   @override
   State<CaptionOverlay> createState() => _CaptionOverlayState();
@@ -131,7 +127,7 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
-      ignoring: !widget.editing && widget.onPreviewSelect == null,
+      ignoring: !widget.editing,
       child: RepaintBoundary(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -154,13 +150,7 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
               final allowDoubleTap =
                   widget.editing && widget.onDoubleTap != null;
               final image = CustomPaint(painter: _Layer(pose));
-              void select() {
-                if (widget.editing) {
-                  widget.onSelect(caption.id);
-                } else {
-                  widget.onPreviewSelect?.call(caption.id);
-                }
-              }
+              void select() => widget.onSelect(caption.id);
 
               layers.add(
                 MouseRegion(
@@ -171,9 +161,6 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
                   hitTestBehavior: HitTestBehavior.deferToChild,
                   child: Semantics(
                     label: caption.text,
-                    hint: !widget.editing && widget.onPreviewSelect != null
-                        ? context.l10n.timeBack
-                        : null,
                     selected: active,
                     onTap: select,
                     child: GestureDetector(
@@ -181,7 +168,6 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
                       excludeFromSemantics: true,
                       onTap: allowDoubleTap ? null : select,
                       onPanStart: (event) {
-                        if (!widget.editing) return select();
                         // A click selects the top layer. A drag inside the
                         // current selection moves it even under other artwork.
                         final current = selected;

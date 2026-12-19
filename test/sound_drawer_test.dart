@@ -20,6 +20,7 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -467,6 +468,37 @@ void main() {
       clock.add(const Duration(milliseconds: 1750));
       await tester.pump();
       expect(tester.widget<Waveform>(waveform).position, isNull);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'a sound inside Pause uses the edited clock for trimming and seeking',
+    (tester) async {
+      await load(tester, playhead: const Duration(milliseconds: 13250));
+      const at = Duration(seconds: 11);
+      controller.addTime(
+        timing: const TimeEdit(
+          kind: TimeKind.pause,
+          hold: Duration(seconds: 4),
+        ),
+        start: at,
+        end: at + const Duration(microseconds: 1),
+      );
+      controller.addSound(
+        id: 'boom',
+        label: 'Big boom',
+        start: const Duration(seconds: 13),
+        end: const Duration(seconds: 14),
+        duration: const Duration(seconds: 1),
+        outputTime: true,
+      );
+      await tester.pumpAndSettle();
+      await enterTime(tester, 3, '0.75');
+      expect(controller.selected!.end, const Duration(milliseconds: 13750));
+      final waveform = find.byWidgetPredicate((w) => w is Waveform && w.trim);
+      expect(tester.widget<Waveform>(waveform).position, .25);
+      expect(seeks.single, const Duration(seconds: 13));
       await controller.flush();
     },
   );

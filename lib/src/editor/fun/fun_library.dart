@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../library_failure.dart';
 import '../sounds/sound_source.dart';
 import '../text/caption.dart';
+import '../time/time_map.dart';
 import 'fun_preset.dart';
 
 /// Only user-created recipes go on disk. Media stays in the sticker and sound
@@ -117,15 +118,33 @@ final class FunLibrary {
     throw const FormatException('Invalid Fun preset');
   }
 
-  Future<FunPreset> save(String name, List<Caption> layers) {
+  Future<FunPreset> save(
+    String name,
+    List<Caption> layers, {
+    TimeMap? timeline,
+  }) {
     final selection = Caption.ordered(layers);
     return _serial(() async {
       if (!_ready) throw StateError('Fun preset library unavailable');
       if (selection.isEmpty) throw const FormatException('No layers selected');
+      if (selection.any((l) => l.start.isNegative)) {
+        throw const FormatException('Invalid layer start');
+      }
+      // Remove any shift contributed by earlier edits outside the recipe.
+      // The recipe itself still owns separate source and output intervals.
+      final source = selection.where((l) => !l.outputTime);
+      var shift = Duration.zero;
+      if (timeline != null && source.isNotEmpty) {
+        final first = source
+            .map((l) => l.start)
+            .reduce((a, b) => a < b ? a : b);
+        shift = timeline.timelinePosition(first) - first;
+      }
       final start = selection
-          .map((l) => l.start)
+          .map((l) => l.outputTime ? l.start - shift : l.start)
           .reduce((a, b) => a < b ? a : b);
-      if (start.isNegative) throw const FormatException('Invalid layer start');
+      Duration origin(Caption layer) =>
+          layer.outputTime ? start + shift : start;
       final random = Random.secure();
       final token = List.generate(
         16,
@@ -141,8 +160,8 @@ final class FunLibrary {
                 .copyWith(
                   id: index + 1,
                   clearGroup: true,
-                  start: l.start - start,
-                  end: l.end - start,
+                  start: l.start - origin(l),
+                  end: l.end - origin(l),
                 )
                 .toJson(),
         ],

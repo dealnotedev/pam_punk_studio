@@ -5,9 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
-import '../app/ui/buttons.dart';
 import '../app/ui/ripple_icon.dart';
-import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 
 class PreviewPosition extends StatelessWidget {
@@ -31,28 +29,6 @@ class PreviewPosition extends StatelessWidget {
     final value = l10n.playbackPosition(timecode(position), timecode(duration));
     return Text('$label · $value', style: style);
   }
-}
-
-class PreviewSourceButton extends StatelessWidget {
-  const PreviewSourceButton({super.key, required this.onReturn});
-
-  final VoidCallback? onReturn;
-
-  @override
-  Widget build(BuildContext context) => Shortcuts(
-    shortcuts: const {
-      SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-    },
-    child: CustomButton(
-      theme: Themes.dark,
-      style: CustomButtonStyle.secondary,
-      text: context.l10n.timeMonitor,
-      tooltip: context.l10n.timeBack,
-      suffixIcon: PunkGlyph.close,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      onTap: onReturn,
-    ),
-  );
 }
 
 class PreviewCopyFrameButton extends StatelessWidget {

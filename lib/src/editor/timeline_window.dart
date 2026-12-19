@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'timeline_position.dart';
 
-/// A view in source time. Moving it never edits the trim or the project.
+/// A view on the editor ruler. Moving it never edits the trim or the project.
 typedef TimelineWindow = ({Duration start, Duration end});
 
 TimelineWindow fullTimeline(Duration duration) =>

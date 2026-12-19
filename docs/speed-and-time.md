@@ -4,7 +4,13 @@
 
 ## Edit a section
 
-Choose **Edit video** and pause at the event. Open **+ → Speed & Time** above the filmstrip and hover over a tile for a motion preview. Click it to add an interval and play the result directly from the recording. Adjust the speed while it plays or pause to inspect a frame. Moving the speed controls preserves the current source moment. Drag the cyan strip to move the edit, drag either end to resize it, or enter exact times in the inspector. Adjacent edits can touch. An overlapping edit is rejected, including when it belongs to a group. Bypassed edits keep their position reserved.
+Choose **Edit video** and pause at the event. Open **+ → Speed & Time** above the filmstrip and hover over a tile for a motion preview. Click to add the edit. Drag the cyan strip to move it. The ruler, filmstrip, playhead and layer bars all follow the edited sequence. The dimmed margins show the unused parts of the recording. The inspector lets you select exact source boundaries for edits that consume footage.
+
+Adjacent time edits can touch. For example, place the playhead at the right edge of **Pause** and choose **Slow Motion** to slow down the action from the first resumed frame. If there is less footage available than the default length, the edit stops at the next time edit or the end of the cut.
+
+**Result start** and **Result end** match the ruler. Use the copy buttons to keep the full timestamp, including fractional milliseconds. **Source start** and **Source end** select the original footage to process. To close a gap before a pause, choose **Align to previous end** or paste the previous edit's **Result end** into **Pause at (result)**. When the pause already touches both neighbors, the inspector confirms the alignment and keeps **Hold** editable.
+
+An overlapping time edit is rejected, including when it belongs to a group. The warning gives the occupied interval on the edited timeline. Bypassed time edits keep their position reserved. Text, stickers, effects and sounds can overlap any time edit.
 
 | Mode | What happens to the selected section |
 | --- | --- |
@@ -12,14 +18,21 @@ Choose **Edit video** and pause at the event. Open **+ → Speed & Time** above 
 | Speed Up | Starts at 2×. At 8×, eight seconds take one second. |
 | Speed Ramp | Changes speed linearly over output time. Drag either graph handle, use the shortcuts or swap the endpoints. |
 | Freeze Frame | Replaces the interval with its first frame for 50 ms to 10 s. The recording is silent during the hold. |
+| Pause | Inserts a still frame for 50 ms to 10 s. Video and original audio resume at the point of insertion. |
 | Reverse | Plays the frames and original sound in reverse order. |
 | Replay | Plays the interval 2–8 times in total. |
 | Boomerang | Plays forward, backward, then forward again. Each pass includes both endpoints. |
 | Stutter | Repeats a short burst. The default is four plays of 120 ms each. |
 
-**Mute source audio** silences the recording inside the edit. Speed adjustments change its pitch. Added sounds keep their original pitch and length, subject to the final cut. Independent sound cues can fire again on repeated passes. Slow motion repeats available frames. It does not synthesize intermediate movement.
+## Add a layer during a pause
 
-The timeline uses source timestamps at every zoom level. **Selection** shows the input duration and **Result** shows the duration used for the export budget and posting checks. The small speed control on the video changes monitoring speed only. **Preview edit** plays just that interval. The preview clock follows the edited result, including repeats and reverse passes. Layers use source time, so click **Edited preview · Layers locked** to return to the corresponding paused source frame. Clicking a visible caption or sticker while paused also returns to the source and selects the layer. Space plays the edited selection from the playhead. Seeking into a repeated section selects its first pass.
+1. Move to 5.000 s and add **Pause**. Drag the right edge of the cyan strip to 7.000 s or set **Hold** to two seconds. The striped filmstrip shows the added time. Drag the center to move the pause.
+2. Click at 5.500 s and choose **+ → Text**. The caption starts half a second into the pause. Its initial end stays inside the hold. Drag its right edge to 6.500 s to hide it before playback resumes, or extend it into the following action.
+3. Add a sound or a visual effect at any other point in the hold. Sounds keep playing across the end of a pause or freeze, up to the end of the cut. Press **Space** to play from the cursor. At 7.000 s the recording continues from the original 5.000 s frame.
+
+The same controls work inside a particular replay or backward pass. **Preview edit** plays the selected section. Pausing and selecting a visible caption or sticker keeps the current position in the result. The speed control on the video only changes monitoring speed.
+
+**Mute source audio** silences the recording inside the edit. Speed adjustments change its pitch. Added sounds keep their original pitch and play for their selected length, subject to the final cut. Slow motion repeats available frames.
 
 ## Time presets
 
@@ -35,10 +48,11 @@ The [demo](images/time-demo.mp4) starts with a six-second 360 × 640 recording a
 
 ## Timing model
 
-- [TimeMap](../lib/src/editor/time/time_map.dart) intersects the edits with the trim, preserves normal gaps and builds ordered passes on a zero-based output clock. The [layer records](../lib/src/editor/text/layer_record.dart) keep start and end times in microseconds on the source timeline. Trimming into a ramp applies both endpoint speeds to the remaining source span. Trimming into a freeze holds the first surviving frame.
+- [TimeMap](../lib/src/editor/time/time_map.dart) intersects time edits with the source trim and builds ordered passes on a zero-based output clock. The editor adds the leading trim margin to display those positions. A pause consumes no source time. Trimming into a ramp applies both endpoint speeds to the remaining source span. Trimming into a freeze holds the first surviving frame.
+- Layers already attached to footage follow it through changes in speed and repeated passes. Layers added on the edited timeline use independent result timestamps in microseconds. Editing the timing of a single occurrence separates it from the other passes. [Output ripple](../lib/src/editor/text/output_ripple.dart) moves later layers when the duration of a time edit changes.
 - Given initial speed **a**, final speed **b**, and source length **L**, a ramp lasts **2L / (a + b)**. At normalized output time **t**, the source fraction is **t(2a + (b − a)t) / (a + b)**. [TimePass](../lib/src/media/time_plan.dart) inverts this function for seeking. Video and audio boundaries use absolute frame and sample indices.
 - [TimeFilters](../lib/src/media/time_filters.dart) samples up to 240 source frames per second before applying the output rate. At half speed, one second of 120 fps footage supplies 120 distinct frames for a two-second 60 fps export. At 30 fps, three 817 ms passes receive 25, 24 and 25 frames in both memory and disk modes.
-- Audio uses independent 48 kHz boundaries. A ramp uses up to 64 audio windows, targeting 30 ms each. The mixer applies cues and ducking on the edited clock. Grouped visuals span the recipe. Independent visuals follow each selected pass, merging adjacent pieces across rate changes.
+- Audio uses independent 48 kHz boundaries. A ramp uses up to 64 audio windows, targeting 30 ms each. The mixer applies cues and ducking on the edited clock. Source-timed visuals merge adjacent pieces across rate changes.
 - A visible layer falling between output samples gets the nearest frame inside the trim. The export dialog lists affected spans in output time and flags consecutive layers that would appear together. Fully trimmed or disabled layers stay out of the export.
 - [TimePreview](../lib/src/editor/time/time_preview.dart) uses [PlaybackClock](../lib/src/editor/time/playback_clock.dart) to choose a source frame for each output frame. The same clock drives foreground layers, effects, sounds and the timeline. A rate change keeps the current source position. A repeat count change keeps the current pass when it still exists.
 - [SourcePlayer](../lib/src/editor/source_player.dart) shares one [FrameDecoder](../lib/src/editor/time/frame_decoder.dart) across playback of the recording and time edits. The decoder runs [FFmpeg](../windows/ffmpeg/pam_preview.c) on a separate isolate. Reverse playback decodes short windows in forward order and displays them backwards. [Preview quality](preview-quality.md) controls playback resolution. Available graphics memory determines the cache size, up to 180 images. The clock addresses up to 240 source frames per second and skips intermediate requests when decoding falls behind.
@@ -48,7 +62,7 @@ The [demo](images/time-demo.mp4) starts with a six-second 360 × 640 recording a
 
 ## Hardware preview on Windows
 
-All eight modes, including time edits in Fun Presets, share the same video path. The [Windows runner](../windows/runner/preview_textures.cpp) identifies Flutter's graphics adapter. The [decoder](../windows/ffmpeg/pam_preview.c) opens a D3D11VA device on that adapter and requests hardware frames from FFmpeg. During a seek it can skip non-reference H.264 and HEVC pictures that occur before the requested interval. Reverse starts with a short window of preceding frames and fills earlier windows during playback.
+All modes, including time edits in Fun Presets, share the same video path. The [Windows runner](../windows/runner/preview_textures.cpp) identifies Flutter's graphics adapter. The [decoder](../windows/ffmpeg/pam_preview.c) opens a D3D11VA device on that adapter and requests hardware frames from FFmpeg. During a seek it can skip non-reference H.264 and HEVC pictures that occur before the requested interval. Reverse starts with a short window of preceding frames and fills earlier windows during playback.
 
 The [D3D11 video processor](../windows/ffmpeg/pam_surface.h) crops out padding, scales, rotates and converts NV12 or P010 frames to preview-sized BGRA textures. The worker keeps these textures in its bounded cache and copies each requested image to one persistent shared DXGI texture on the GPU. Flutter displays it under the existing effect and foreground layers. Ordinary playback sends no pixel buffers through Dart. **Copy frame** reads a preview-sized image back when requested. The cache limit covers image data. Decoder surfaces, driver allocations and the shared display texture use additional memory.
 

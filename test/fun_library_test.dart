@@ -84,7 +84,8 @@ void main() {
     expect(timed, hasLength(16));
     expect(
       timed.map((p) => p.layers.first.timing!.kind).toSet(),
-      TimeKind.values.toSet(),
+      // Pause is available as a standalone edit and in custom presets.
+      TimeKind.values.toSet()..remove(TimeKind.pause),
     );
     expect(
       library.presets.map((p) => p.name),
@@ -215,6 +216,104 @@ void main() {
         byId['to-be-continued']!.layers.first.timing!.kind,
         TimeKind.freezeFrame,
       );
+    },
+  );
+
+  test(
+    'a mixed preset keeps a title inside its own pause on another result',
+    () async {
+      final lib = create();
+      await lib.open({});
+      Duration ms(int n) => Duration(milliseconds: n);
+      Caption pause(int id, int start, int hold) => Caption(
+        id: id,
+        text: 'Pause',
+        start: ms(start),
+        end: ms(start) + const Duration(microseconds: 1),
+        timing: TimeEdit(kind: TimeKind.pause, hold: ms(hold)),
+      );
+      final selected = pause(2, 5000, 2000);
+      final title = words.copyWith(
+        outputTime: true,
+        start: ms(9000),
+        end: ms(9500),
+      );
+      final project = TimeMap(
+        layers: [pause(1, 1000, 3000), selected, title],
+        start: ms(500),
+        end: ms(10000),
+      );
+      await lib.save('Stop', [selected, title], timeline: project);
+      final reopened = create();
+      await reopened.open({});
+      final saved = reopened.presets.singleWhere((p) => p.custom);
+      expect(saved.duration, const Duration(microseconds: 1));
+      expect(saved.outputDuration, const Duration(microseconds: 2000001));
+      expect(saved.layers.last.start, ms(1000));
+      final slow = Caption(
+        id: 12,
+        text: 'Slow Motion',
+        start: ms(1000),
+        end: ms(3000),
+        timing: TimeEdit.defaults(TimeKind.slowMotion),
+      );
+      final target = TimeMap(layers: [slow], start: ms(500), end: ms(6500));
+      final placed = saved.place(
+        at: ms(6000),
+        start: target.start,
+        end: target.end,
+        timeline: target,
+      );
+      expect(placed.shifted, isFalse);
+      expect(placed.omitted, isEmpty);
+      expect(placed.shortened, isEmpty);
+      expect(placed.layers.first.start, ms(6000));
+      expect(placed.layers.last.start, ms(9000));
+      expect(placed.layers.last.end, ms(9500));
+      final result = TimeMap(
+        layers: [slow, ...placed.layers],
+        start: target.start,
+        end: target.end,
+      );
+      expect(result.timelineSource(placed.layers.last.start), ms(6000));
+      expect(result.timelineSource(placed.layers.last.end), ms(6000));
+    },
+  );
+
+  test(
+    'a short selection trims mixed preset cues on the result clock',
+    () async {
+      final lib = create();
+      await lib.open({});
+      Duration ms(int n) => Duration(milliseconds: n);
+      final fast = words.copyWith(
+        timing: TimeEdit.defaults(TimeKind.speedUp),
+        start: ms(1000),
+        end: ms(3000),
+      );
+      final replay = words.copyWith(
+        timing: TimeEdit.defaults(TimeKind.replay),
+        start: ms(5000),
+        end: ms(7000),
+      );
+      final project = TimeMap(
+        layers: [fast, replay],
+        start: ms(0),
+        end: ms(10000),
+      );
+      final preset = await lib.save('Twice', [
+        replay,
+        words.copyWith(outputTime: true, start: ms(6500), end: ms(7500)),
+        words.copyWith(outputTime: true, start: ms(7500), end: ms(9500)),
+        words.copyWith(outputTime: true, start: ms(8500), end: ms(9000)),
+      ], timeline: project);
+      expect(preset.duration, ms(3500));
+      expect(preset.outputDuration, ms(5500));
+      final placement = preset.place(at: ms(0), start: ms(0), end: ms(2000));
+      expect(placement.shortened, [preset.layers[2]]);
+      expect(placement.omitted, [preset.layers[3]]);
+      expect(placement.layers[1].start, ms(2500));
+      expect(placement.layers[2].end, ms(4000));
     },
   );
 

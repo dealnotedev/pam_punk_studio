@@ -19,6 +19,7 @@ import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/time/time_preview.dart';
 import 'package:pam_punk_studio/src/editor/timeline_frame_reader.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -352,6 +353,143 @@ void _cases() {
       expect(await capture(p), 0);
     },
   );
+
+  test(
+    'scrubbing inside a pause edits layers without leaving the held frame',
+    () async {
+      final p = player();
+      await p.openVideo(source);
+      await p.pause();
+      await p.firstFrame.timeout(const Duration(seconds: 5));
+      final layers = [
+        Caption(
+          id: 1,
+          text: 'Pause',
+          start: const Duration(seconds: 2),
+          end: const Duration(microseconds: 2000001),
+          timing: TimeEdit.defaults(TimeKind.pause),
+        ),
+      ];
+      final map = TimeMap(
+        layers: layers,
+        start: const Duration(seconds: 1),
+        end: const Duration(seconds: 4),
+      );
+      p.updateLayers(layers, const {});
+      const cursor = Duration(milliseconds: 1315);
+      final paused = p.displayPositions.firstWhere(
+        (t) => t >= const Duration(milliseconds: 1300),
+      );
+      p.showEdit(map, position: cursor, play: false);
+      expect(p.isPlaying, isFalse);
+      expect(await capture(p), 60);
+      p.updateLayers([
+        ...layers,
+        const Caption(
+          id: 2,
+          text: 'Here',
+          outputTime: true,
+          start: Duration(milliseconds: 2315),
+          end: Duration(milliseconds: 2600),
+        ),
+      ], const {});
+      expect(await paused.timeout(const Duration(seconds: 2)), cursor);
+      expect(p.editedLayers.single.visibleAt(p.position), isTrue);
+      await p.seek(const Duration(milliseconds: 1700));
+      expect(await capture(p), 60);
+      expect(p.editedLayers.single.visibleAt(p.position), isFalse);
+      await p.seek(const Duration(milliseconds: 2200));
+      expect(await capture(p), 66);
+      // The dimmed margin uses raw source timestamps. Only the cue in
+      // the margin should appear there, shifted back by the added second.
+      p.updateLayers([
+        ...layers,
+        const Caption(
+          id: 3,
+          text: 'Inside',
+          outputTime: true,
+          start: Duration(milliseconds: 4100),
+          end: Duration(milliseconds: 4600),
+        ),
+        const Caption(
+          id: 4,
+          text: 'Outside',
+          outputTime: true,
+          start: Duration(milliseconds: 5200),
+          end: Duration(milliseconds: 5400),
+        ),
+      ], const {});
+      p.returnToSource(const Duration(milliseconds: 4300));
+      expect(
+        p.editedLayers
+            .where((layer) => !layer.isTime && layer.visibleAt(p.position))
+            .map((layer) => layer.id),
+        [4],
+      );
+    },
+  );
+
+  test('the right edge of a resized slow pass stays on the last source picture after a hold', () async {
+    final p = player();
+    await p.openVideo(source);
+    await p.pause();
+    await p.firstFrame.timeout(const Duration(seconds: 5));
+    const anchor = Duration(seconds: 2);
+    final resume = anchor + TimeKind.pause.duration;
+    final slow = TimeEdit.defaults(TimeKind.slowMotion);
+    final before = [
+      Caption(
+        id: 1,
+        text: 'Slow',
+        start: const Duration(seconds: 1),
+        end: anchor,
+        timing: slow,
+      ),
+      Caption(
+        id: 2,
+        text: 'Pause',
+        start: anchor,
+        end: resume,
+        timing: const TimeEdit(
+          kind: TimeKind.pause,
+          hold: Duration(milliseconds: 1800),
+        ),
+      ),
+    ];
+    final positions = <Duration>[];
+    final events = p.displayPositions.listen(positions.add);
+    addTearDown(events.cancel);
+    for (final (ms, frame) in [
+      (3000, 89),
+      (3200, 95),
+      (3500, 104),
+      (3100, 92),
+    ]) {
+      final last = Caption(
+        id: 3,
+        text: 'Slow',
+        start: resume,
+        end: Duration(milliseconds: ms),
+        timing: slow,
+      );
+      final layers = [...before, last];
+      final map = TimeMap(
+        layers: layers,
+        start: Duration.zero,
+        end: source.duration,
+      );
+      final edge = stepTimelineFrame(
+        map.timelineSpans(last).single.end,
+        30,
+        -1,
+      );
+      p.updateLayers(layers, const {}, selection: map);
+      p.showEdit(map, position: edge, play: false);
+      expect(await capture(p), frame);
+      expect(positions, [edge]);
+      positions.clear();
+    }
+  });
 
   test('gallery reopens at the first frame with bounded resolution and releases the file', () async {
     final p = player(refine: false);

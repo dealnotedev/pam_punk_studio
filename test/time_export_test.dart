@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_frame.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_track.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
@@ -236,6 +238,25 @@ void _cases() {
     tones: [(550, 0), (850, 0)],
   );
   verify(
+    'Pause inserts a silent hold and resumes on the same frame',
+    [_edit(TimeEdit(kind: TimeKind.pause, hold: _ms(600)))],
+    [...List.filled(18, 30), ...forward],
+    tones: [(450, 0), (850, 0), (1050, 300), (1250, 300), (1450, 500)],
+  );
+  verify(
+    'Slow Motion starts 200 ms after Pause with no skipped footage',
+    [
+      _edit(TimeEdit(kind: TimeKind.pause, hold: _ms(600))),
+      _edit(TimeEdit.defaults(TimeKind.slowMotion), from: 1200),
+    ],
+    [
+      ...List.filled(18, 30),
+      ..._range(30, 36),
+      for (final frame in _range(36, 54)) ...[frame, frame],
+    ],
+    tones: [(850, 0), (1050, 300), (1350, 150), (1800, 250)],
+  );
+  verify(
     'Slow motion',
     [_edit(const TimeEdit(kind: TimeKind.slowMotion, speed: .5))],
     [for (var i = 0; i < 48; i++) 30 + i ~/ 2],
@@ -276,6 +297,147 @@ void _cases() {
     bed: false,
     mix: true,
   );
+
+  test(
+    'a visual effect and sound can start and end inside one pause',
+    () async {
+      final layers = [
+        _edit(TimeEdit.defaults(TimeKind.pause), to: 1001),
+        Caption(
+          id: 2,
+          text: 'Negative',
+          effect: EffectKind.negative,
+          start: _ms(1200),
+          end: _ms(1400),
+          outputTime: true,
+        ),
+        Caption(
+          id: 3,
+          text: 'Tone',
+          soundId: 'tone',
+          soundDuration: _ms(300),
+          start: _ms(1500),
+          end: _ms(1800),
+          outputTime: true,
+        ),
+      ];
+      final map = TimeMap(layers: layers, start: _ms(600), end: _ms(2200));
+      final projected = map.project(layers);
+      final output = '${work.path}/layers-in-pause.mp4';
+      final plan = ExportPlan.forClip(
+        duration: map.duration,
+        frameSize: source.frameSize,
+        frameRate: source.averageFrameRate,
+        hasAudio: true,
+      )!;
+      final tone = SoundSource(
+        id: 'tone',
+        label: 'Tone',
+        category: 'Test',
+        samples: _stereoTone(),
+      );
+      await engine
+          .encode(
+            video: source,
+            start: map.start,
+            end: map.end,
+            outputPath: output,
+            plan: plan,
+            timing: map.plan,
+            effects: EffectFrame.track(projected, plan.width / plan.height),
+            audio: soundTrack(projected, {'tone': tone}),
+          )
+          .result;
+      await _verifyStreams(output, 78, audio: true);
+      await _verifyFrames(output, [
+        ..._range(18, 30),
+        ...List.filled(6, 30),
+        ...List.filled(6, 225),
+        ...List.filled(18, 30),
+        ..._range(30, 66),
+      ], ramp: false);
+      final pcm = Int16List.sublistView(
+        await _run(_generator, [
+          '-i',
+          output,
+          '-map',
+          '0:a:0',
+          '-f',
+          's16le',
+          '-',
+        ]),
+      );
+      _checkTone(pcm, 650, 1200, 0);
+      _checkTone(pcm, 950, 1200, 6000 / 32768);
+      _checkTone(pcm, 1250, 1200, 0);
+      _checkTone(pcm, 1450, 300, .16);
+    },
+  );
+
+  test('full length sound across Pause and Slow Motion', () async {
+    final pause = _edit(TimeEdit(kind: TimeKind.pause, hold: _ms(2360)));
+    final slow = _edit(TimeEdit.defaults(TimeKind.slowMotion)).copyWith(
+      id: 2,
+      start: const Duration(microseconds: 1000001),
+      end: const Duration(microseconds: 1620001),
+    );
+    final map = TimeMap(
+      layers: [pause, slow],
+      start: Duration.zero,
+      end: _ms(3000),
+    );
+    final tone = SoundSource(
+      id: 'tone',
+      label: 'Tone',
+      category: 'Test',
+      samples: _stereoTone(milliseconds: 3200),
+    );
+    final range = map.insertionRange(_ms(1790), tone.duration);
+    final cue = Caption(
+      id: 3,
+      text: tone.label,
+      soundId: tone.id,
+      soundDuration: tone.duration,
+      start: range.start,
+      end: range.end,
+      outputTime: true,
+    );
+    final plan = ExportPlan.forClip(
+      duration: map.duration,
+      frameSize: source.frameSize,
+      frameRate: source.averageFrameRate,
+      hasAudio: true,
+    )!;
+    final output = '${work.path}/across-pause.mp4';
+    await engine
+        .encode(
+          video: source,
+          start: map.start,
+          end: map.end,
+          outputPath: output,
+          plan: plan,
+          timing: map.plan,
+          audio: soundTrack(map.project([cue]), {tone.id: tone}),
+        )
+        .result;
+    final pcm = Int16List.sublistView(
+      await _run(_generator, [
+        '-i',
+        output,
+        '-map',
+        '0:a:0',
+        '-f',
+        's16le',
+        '-',
+      ]),
+    );
+    _checkTone(pcm, 1650, 1200, 0);
+    for (final ms in [1850, 3300, 3500, 4550, 4850]) {
+      _checkTone(pcm, ms, 1200, 6000 / 32768);
+      _checkTone(pcm, ms, 1600, 6000 / 32768, channel: 1);
+    }
+    _checkTone(pcm, 5030, 1200, 0);
+  });
 
   Future<void> verifyTiming(
     VideoInfo input,
@@ -724,15 +886,24 @@ Future<void> _verifyFrames(
   }
 }
 
-AudioMix _mix() {
-  final pcm = Int16List(300 * 96);
+Int16List _stereoTone({int milliseconds = 300}) {
+  final pcm = Int16List(milliseconds * 96);
   for (var i = 0; i < pcm.length ~/ 2; i++) {
     final angle = 2 * math.pi * i / 48000;
     pcm[2 * i] = (6000 * math.sin(1200 * angle)).round();
     pcm[2 * i + 1] = (6000 * math.sin(1600 * angle)).round();
   }
+  return pcm;
+}
+
+AudioMix _mix() {
   return AudioMix([
-    SoundCue(samples: pcm, start: _ms(2100), end: _ms(2400), duck: .5),
+    SoundCue(
+      samples: _stereoTone(),
+      start: _ms(2100),
+      end: _ms(2400),
+      duck: .5,
+    ),
   ]);
 }
 

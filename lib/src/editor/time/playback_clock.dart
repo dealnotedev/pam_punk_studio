@@ -32,6 +32,12 @@ final class PlaybackClock {
       orElse: () => plan.passes.last,
     );
     final first = _grid(pass.from);
+    if (pass.from == pass.to) {
+      // Like the export filter, hold the last available frame if the
+      // insertion point rounds up to the exclusive end of the clip.
+      final last = math.max(0, _grid(map.end - map.start) - 1);
+      return (index: offset + math.min(first, last), reverse: false);
+    }
     final count = math.max(1, _grid(pass.to) - first);
     final start = _grid(pass.start);
     final length = math.max(1, _grid(pass.end) - start);

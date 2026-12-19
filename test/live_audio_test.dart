@@ -455,6 +455,15 @@ void main() {
       });
     }
 
+    test('pause resumes with the first unplayed stereo sample', () {
+      final mixer = _mixer(TimeEdit.defaults(TimeKind.pause));
+      expect(mixer.length, 48016);
+      expect(mixer.lookAhead(0, 48000), isEmpty);
+      final transition = _render(mixer, 5, frame: 47998);
+      expect(transition, [0, 0, 0, 0, 100, -100, 200, -200, 300, -300]);
+      expect(_render(mixer, 1, frame: 48015), [1600, -1600]);
+    });
+
     test('a freeze and a muted pass silence only the recording', () {
       final mix = AudioMix([
         SoundCue(

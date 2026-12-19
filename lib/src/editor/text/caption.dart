@@ -21,6 +21,9 @@ typedef MotionTransform = ({
 
 enum CaptionPreset { studio, meme, clean, neon, comic }
 
+/// Remember a cue's placement if its pass is temporarily bypassed or trimmed.
+typedef OutputAnchor = ({int editId, Duration offset});
+
 enum CaptionFont {
   studio(Themes.fontFamily),
   sans('Arial'),
@@ -31,7 +34,7 @@ enum CaptionFont {
   final String family;
 }
 
-/// One interval on the source timeline. Text doubles as a display name for
+/// One interval on the timeline. Text doubles as a display name for
 /// stickers, effects, sounds and time edits. Position is relative to the
 /// final crop and doubles as the focus point for effects.
 /// Font and stroke sizes use a 1080-unit reference width at every aspect ratio.
@@ -45,6 +48,8 @@ final class Caption {
     required this.text,
     required this.start,
     required this.end,
+    this.outputTime = false,
+    this.suspendedAnchor,
     this.stickerId,
     this.animateSticker = true,
     this.effect,
@@ -82,7 +87,9 @@ final class Caption {
     this.bold = true,
     this.italic = true,
     this.alignment = TextAlign.center,
-  }) : assert(effect == null || stickerId == null),
+  }) : assert(timing == null || !outputTime),
+       assert(outputTime || suspendedAnchor == null),
+       assert(effect == null || stickerId == null),
        assert(soundId == null || stickerId == null && effect == null),
        assert(
          timing == null ||
@@ -129,14 +136,25 @@ final class Caption {
     return sticker.period > standard ? sticker.period : standard;
   }
 
-  static List<Caption> _timeTrack(Iterable<Caption> layers) =>
-      layers.where((layer) => layer.isTime).toList()
-        ..sort((a, b) => a.start.compareTo(b.start));
+  /// A pause owns one source timestamp. Its visible width comes from Hold.
+  /// A saved preview range must never reserve the resumed footage.
+  Caption withPauseAnchor() {
+    if (timing?.kind != TimeKind.pause ||
+        end - start <= TimeKind.pause.duration) {
+      return this;
+    }
+    return copyWith(end: start + TimeKind.pause.duration);
+  }
+
+  static List<Caption> timeTrack(Iterable<Caption> layers) => [
+    for (final layer in layers)
+      if (layer.isTime) layer.withPauseAnchor(),
+  ]..sort((a, b) => a.start.compareTo(b.start));
 
   /// Bypassed edits reserve their ranges so re-enabling one is always safe.
   static bool validTimeTrack(Iterable<Caption> layers) {
     var end = Duration.zero;
-    for (final layer in _timeTrack(layers)) {
+    for (final layer in timeTrack(layers)) {
       if (!layer.timing!.isValid ||
           layer.start < end ||
           layer.end <= layer.start) {
@@ -150,7 +168,7 @@ final class Caption {
   /// Keep the source passes underneath the freely ordered foreground.
   /// Time edits play in source order. The other tracks keep their order.
   static List<Caption> ordered(List<Caption> layers) => [
-    ..._timeTrack(layers),
+    ...timeTrack(layers),
     ...layers.where((l) => l.isEffect),
     ...layers.where((l) => l.isSound),
     ...layers.where((l) => l.isForeground),
@@ -161,6 +179,11 @@ final class Caption {
   bool get hasContent => isSticker || isText && text.trim().isNotEmpty;
   final Duration start;
   final Duration end;
+
+  /// These timestamps refer to a specific occurrence in the edited result,
+  /// including the leading untrimmed footage. Time edits use source positions.
+  final bool outputTime;
+  final OutputAnchor? suspendedAnchor;
   final double x, y, angle, width;
   final CaptionMotion entrance, exit;
   final Duration motionDuration;
@@ -172,6 +195,11 @@ final class Caption {
   final TextAlign alignment;
 
   bool visibleAt(Duration position) => position >= start && position < end;
+
+  /// A pause belongs to its insertion point. Trimming it away removes the hold.
+  bool intersectsTrim(Duration from, Duration to) =>
+      start < to &&
+      (timing?.kind == TimeKind.pause ? start >= from : end > from);
 
   // Freezing the artwork leaves entrance and exit motion on the layer clock.
   Duration stickerTimeAt(Duration position) =>
@@ -362,6 +390,8 @@ final class Caption {
     bool? animateSticker,
     Duration? start,
     Duration? end,
+    bool? outputTime,
+    OutputAnchor? suspendedAnchor,
     double? x,
     double? y,
     double? angle,
@@ -404,6 +434,14 @@ final class Caption {
     flipY: flipY ?? this.flipY,
     start: start ?? this.start,
     end: end ?? this.end,
+    outputTime: outputTime ?? this.outputTime,
+    // Moving or duplicating the layer explicitly detaches it from a hidden
+    // pass. This also keeps project IDs out of saved presets.
+    suspendedAnchor:
+        suspendedAnchor ??
+        (id == null && start == null && end == null && outputTime != false
+            ? this.suspendedAnchor
+            : null),
     x: x ?? this.x,
     y: y ?? this.y,
     angle: angle ?? this.angle,
@@ -453,6 +491,12 @@ final class Caption {
     if (groupId != null) ...{'groupId': groupId, 'groupName': groupName},
     'startUs': start.inMicroseconds,
     'endUs': end.inMicroseconds,
+    if (outputTime) 'outputTime': true,
+    if (suspendedAnchor case final anchor?)
+      'suspendedAnchor': {
+        'id': anchor.editId,
+        'offsetUs': anchor.offset.inMicroseconds,
+      },
     'x': x,
     'y': y,
     'angle': angle,
@@ -526,6 +570,18 @@ final class Caption {
     final timing = json.containsKey('timing')
         ? TimeEdit.fromJson(field<Map<String, dynamic>>('timing'))
         : null;
+    final outputTime =
+        json.containsKey('outputTime') && field<bool>('outputTime');
+    if (outputTime && timing != null) invalid('outputTime');
+    OutputAnchor? anchor;
+    if (json.containsKey('suspendedAnchor')) {
+      if (json['suspendedAnchor'] case {'id': int id, 'offsetUs': int offset}
+          when outputTime && id > 0 && offset >= 0) {
+        anchor = (editId: id, offset: Duration(microseconds: offset));
+      } else {
+        invalid('suspendedAnchor');
+      }
+    }
     if (timing != null &&
         (effect != null || sound != null || sticker != null)) {
       invalid('timing');
@@ -583,6 +639,8 @@ final class Caption {
       flipY: sticker != null && field<bool>('flipY'),
       start: Duration(microseconds: start),
       end: Duration(microseconds: end),
+      outputTime: outputTime,
+      suspendedAnchor: anchor,
       x: number('x', 0, 1),
       y: number('y', 0, 1),
       angle: number('angle', -2 * math.pi, 2 * math.pi),
@@ -640,6 +698,8 @@ final class Caption {
           other.id == id &&
           other.start == start &&
           other.end == end &&
+          other.outputTime == outputTime &&
+          other.suspendedAnchor == suspendedAnchor &&
           other.x == x &&
           other.y == y &&
           other.angle == angle &&
@@ -661,8 +721,7 @@ final class Caption {
   @override
   int get hashCode => Object.hash(
     id,
-    start,
-    end,
+    (start, end, outputTime, suspendedAnchor),
     x,
     y,
     angle,

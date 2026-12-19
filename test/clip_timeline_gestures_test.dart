@@ -1,11 +1,102 @@
+import 'dart:convert';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 
 void main() {
+  testWidgets('the last loaded strip stays visible while a pause is resized', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEklEQVR4nGP4y8CAFWEXJUsCAE2eH6EtU7PFAAAAAElFTkSuQmCC',
+    );
+    final loaded = List<Uint8List?>.filled(8, png);
+    await timeline.mount(tester, frames: loaded);
+    expect(find.byType(Image), findsNWidgets(8));
+    final requests = <List<Duration>>[];
+    final map = TimeMap(
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Pause',
+          start: const Duration(seconds: 5),
+          end: const Duration(seconds: 6),
+          timing: TimeEdit.defaults(TimeKind.pause),
+        ),
+      ],
+      start: _TimelineFixture.start,
+      end: const Duration(seconds: 8),
+    );
+    await timeline.mount(
+      tester,
+      frames: loaded,
+      timeMap: map,
+      onEdited: requests.add,
+    );
+    expect(find.byType(Image), findsNWidgets(8));
+    await tester.pump(const Duration(milliseconds: 250));
+    await timeline.mount(
+      tester,
+      timeMap: map,
+      framePositions: requests.single,
+      frames: List.filled(8, null),
+    );
+    expect(find.byType(Image), findsNWidgets(8));
+  });
+
+  testWidgets(
+    'same-length edits replace filmstrip samples without remapping taps',
+    (tester) async {
+      final timeline = _TimelineFixture();
+      final requests = <List<Duration>>[];
+      Future<void> show(int anchor) => timeline.mount(
+        tester,
+        timeMap: TimeMap(
+          layers: [
+            Caption(
+              id: 1,
+              text: 'Pause',
+              start: Duration(seconds: anchor),
+              end: Duration(seconds: anchor + 1),
+              timing: const TimeEdit(
+                kind: TimeKind.pause,
+                hold: Duration(seconds: 3),
+              ),
+            ),
+          ],
+          start: _TimelineFixture.start,
+          end: const Duration(seconds: 6),
+        ),
+        onEdited: requests.add,
+      );
+      await show(4);
+      expect(
+        requests.single.where((t) => t == const Duration(seconds: 4)),
+        hasLength(2),
+      );
+      await show(4);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(requests, hasLength(1));
+      await show(5);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(requests, hasLength(2));
+      expect(
+        requests.last.where((t) => t == const Duration(seconds: 5)),
+        hasLength(2),
+      );
+      await tester.tapAt(timeline.point(tester, const Duration(seconds: 7)));
+      expect(timeline.seeks, [const Duration(seconds: 7)]);
+    },
+  );
+
   testWidgets('thumbnail density follows the settled width of the track', (
     tester,
   ) async {
@@ -147,6 +238,21 @@ void main() {
     expect(timeline.previews, isEmpty);
   });
 
+  testWidgets(
+    'a changing output duration does not move a released trim twice',
+    (tester) async {
+      final timeline = _TimelineFixture();
+      await timeline.mount(tester);
+      final pointer = await tester.startGesture(
+        timeline.point(tester, _TimelineFixture.end),
+      );
+      await pointer.moveTo(timeline.point(tester, const Duration(seconds: 8)));
+      await timeline.mount(tester, fullDuration: const Duration(seconds: 16));
+      await pointer.up();
+      expect(timeline.endChanges, [const Duration(seconds: 8)]);
+    },
+  );
+
   testWidgets('a trim drag previews after idle and again on release', (
     tester,
   ) async {
@@ -262,9 +368,14 @@ class _TimelineFixture {
     WidgetTester tester, {
     bool enabled = true,
     double width = 400,
+    Duration fullDuration = duration,
     ({int width, int height})? frameSize,
     double? frameRate,
     ValueChanged<int>? onThumbnailCountChanged,
+    TimeMap? timeMap,
+    List<Duration>? framePositions,
+    List<Uint8List?> frames = const [],
+    ValueChanged<List<Duration>>? onEdited,
     Duration minimumRange = Duration.zero,
   }) {
     return tester.pumpWidget(
@@ -279,15 +390,19 @@ class _TimelineFixture {
             child: SizedBox(
               width: width,
               child: ClipTimeline(
-                duration: duration,
+                duration: fullDuration,
                 frameSize: frameSize,
                 frameRate: frameRate,
+                timeMap: timeMap,
+                onEditedThumbnailsRequested: (positions, _) =>
+                    onEdited?.call(positions),
                 onThumbnailsRequested: (count, _) =>
                     onThumbnailCountChanged?.call(count),
                 start: start,
                 end: end,
                 position: Duration.zero,
-                thumbnails: const [],
+                thumbnails: frames,
+                framePositions: framePositions,
                 enabled: enabled,
                 onStart: startChanges.add,
                 onTrimBegin: () => gestures.add('begin'),

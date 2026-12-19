@@ -15,6 +15,7 @@ class TimelineTimecodes extends StatelessWidget {
     super.key,
     required this.duration,
     this.outputDuration,
+    this.sourceDuration,
     required this.start,
     required this.end,
     required this.position,
@@ -27,6 +28,7 @@ class TimelineTimecodes extends StatelessWidget {
 
   final Duration duration;
   final Duration? outputDuration;
+  final Duration? sourceDuration;
   final Duration start;
   final Duration end;
   final Duration position;
@@ -88,7 +90,7 @@ class TimelineTimecodes extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              l10n.segmentDuration(timecode(end - start)),
+              l10n.segmentDuration(timecode(sourceDuration ?? end - start)),
               style: TextStyle(
                 color: theme.textColorSecondary,
                 fontFeatures: const [FontFeature.tabularFigures()],
@@ -118,6 +120,7 @@ class TimecodeField extends StatefulWidget {
     required this.bounds,
     required this.enabled,
     required this.onChanged,
+    this.showFullPrecision = false,
   });
 
   final String label;
@@ -125,6 +128,7 @@ class TimecodeField extends StatefulWidget {
   final ({Duration min, Duration max}) bounds;
   final bool enabled;
   final ValueChanged<Duration> onChanged;
+  final bool showFullPrecision;
 
   @override
   State<TimecodeField> createState() => _TimecodeFieldState();
@@ -136,10 +140,13 @@ class _TimecodeFieldState extends State<TimecodeField> {
   String? _textAtFocus;
   String? _error;
 
+  String _format(Duration value) =>
+      widget.showFullPrecision ? editableTimecode(value) : timecode(value);
+
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: timecode(widget.value));
+    _controller = TextEditingController(text: _format(widget.value));
     _focus.addListener(_focusChanged);
   }
 
@@ -151,7 +158,9 @@ class _TimecodeFieldState extends State<TimecodeField> {
       _error = null;
       _display(widget.value);
       _focus.unfocus();
-    } else if (!_focus.hasFocus && oldWidget.value != widget.value) {
+    } else if (!_focus.hasFocus &&
+        (oldWidget.value != widget.value ||
+            oldWidget.showFullPrecision != widget.showFullPrecision)) {
       _display(widget.value);
     }
   }
@@ -166,8 +175,7 @@ class _TimecodeFieldState extends State<TimecodeField> {
 
   void _focusChanged() {
     if (_focus.hasFocus) {
-      // Show the full frame timestamp only for editing. An unchanged field
-      // must never write its shorter idle label back to the timeline.
+      // An unchanged field must never write a shortened idle label back.
       final exact = editableTimecode(widget.value);
       _textAtFocus = exact;
       if (_controller.text != exact) {
@@ -182,7 +190,7 @@ class _TimecodeFieldState extends State<TimecodeField> {
   }
 
   void _display(Duration value) {
-    final text = timecode(value);
+    final text = _format(value);
     if (_controller.text == text) return;
     _controller.value = TextEditingValue(
       text: text,

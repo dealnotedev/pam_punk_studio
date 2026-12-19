@@ -8,6 +8,7 @@ import '../../catalog/clip_file_key.dart';
 import '../../catalog/clip_rating_store.dart';
 import '../../export/encoding_plan.dart';
 import '../../media/video_engine.dart';
+import '../time/time_map.dart';
 import 'caption.dart';
 import 'layer_record.dart';
 

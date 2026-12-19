@@ -15,6 +15,7 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -306,6 +307,33 @@ void main() {
       expect(controller.selected, first);
       expect(find.byType(PunkTextField), findsNothing);
       expect(find.text('VHS'), findsOneWidget);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'duration shortcuts can place an effect past the source end inside Pause',
+    (tester) async {
+      await load(tester);
+      const from = Duration(seconds: 11);
+      controller.addTime(
+        timing: const TimeEdit(
+          kind: TimeKind.pause,
+          hold: Duration(seconds: 5),
+        ),
+        start: from,
+        end: from + const Duration(microseconds: 1),
+      );
+      controller.add(
+        effect: EffectKind.punchZoom,
+        outputTime: true,
+        start: const Duration(seconds: 13),
+        end: const Duration(seconds: 14),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('2 s'));
+      expect(controller.selected!.end, const Duration(seconds: 15));
+      expect(seeks.single, const Duration(seconds: 14));
       await controller.flush();
     },
   );

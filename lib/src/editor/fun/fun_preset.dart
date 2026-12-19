@@ -5,6 +5,7 @@ import '../sounds/sound_source.dart';
 import '../stickers/sticker_pack.dart';
 import '../text/caption.dart';
 import '../time/time_edit.dart';
+import '../time/time_map.dart';
 
 typedef PresetPlacement = ({
   Duration at,
@@ -23,17 +24,32 @@ final class FunPreset {
     required List<Caption> layers,
     this.custom = false,
   }) : layers = List.unmodifiable(layers),
-       duration = layers.map((l) => l.end).reduce((a, b) => a > b ? a : b);
+       duration = _sourceLength(layers);
 
   final String id;
   final String name;
   final bool custom;
   final List<Caption> layers;
 
-  /// Insertion and trimming always use the original recording clock.
+  /// Timed recipes reserve source time. Independent overlays inside the
+  /// edited interval already fit and only their overhang needs extra input.
   final Duration duration;
   bool get hasTime => layers.any((l) => l.isTime);
   Duration get outputDuration => editedLength(duration, layers);
+
+  static Duration _sourceLength(List<Caption> layers) {
+    var source = Duration.zero;
+    var result = Duration.zero;
+    for (final layer in layers) {
+      if (layer.outputTime) {
+        if (layer.end > result) result = layer.end;
+      } else if (layer.end > source) {
+        source = layer.end;
+      }
+    }
+    final extra = result - editedLength(source, layers);
+    return extra.isNegative ? source : source + extra;
+  }
 
   /// Fit the whole recipe on the source clock. If even the entire selection
   /// is too short, report every affected member before the editor can commit.
@@ -41,6 +57,7 @@ final class FunPreset {
     required Duration at,
     required Duration start,
     required Duration end,
+    TimeMap? timeline,
   }) {
     if (end <= start || !Caption.validTimeTrack(layers)) {
       throw const FormatException('Invalid preset or selection');
@@ -57,25 +74,41 @@ final class FunPreset {
         ? latest
         : requested;
     final placed = <Caption>[], shortened = <Caption>[], omitted = <Caption>[];
+    // Plain presets already receive output coordinates from the editor.
+    final outputOrigin = hasTime
+        ? timeline?.timelinePosition(origin) ?? origin
+        : origin;
+    late final available = end - origin;
+    late final outputEnd = hasTime
+        ? (timeline?.timelineEnd ?? end) +
+              TimeMap(
+                layers: layers,
+                start: Duration.zero,
+                end: available,
+              ).duration -
+              available
+        : end;
     for (final member in layers) {
       Caption.fromJson(member.toJson());
-      final from = origin + member.start;
-      final to = origin + member.end;
-      if (from >= end) {
+      final base = member.outputTime ? outputOrigin : origin;
+      final limit = member.outputTime ? outputEnd : end;
+      final from = base + member.start;
+      final to = base + member.end;
+      if (from >= limit) {
         omitted.add(member);
         continue;
       }
       final layer = member.copyWith(start: from, end: to);
-      if (to > end) {
+      if (to > limit) {
         shortened.add(member);
-        placed.add(layer.trimTo(from, end));
+        placed.add(layer.trimTo(from, limit));
       } else {
         placed.add(layer);
       }
     }
     if (placed.isEmpty) throw const FormatException('Empty preset');
     return (
-      at: origin,
+      at: outputOrigin,
       shifted: origin != requested,
       layers: List.unmodifiable(placed),
       shortened: List.unmodifiable(shortened),
