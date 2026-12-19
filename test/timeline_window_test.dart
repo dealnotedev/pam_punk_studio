@@ -54,4 +54,24 @@ void main() {
     ]);
     expect(fullTimeline(Duration.zero).ticks(step), isEmpty);
   });
+
+  test('ticks can count from the start of the cut', () {
+    const origin = Duration(milliseconds: 2250);
+    final window = (
+      start: const Duration(milliseconds: 1000),
+      end: const Duration(milliseconds: 4300),
+    );
+    expect(
+      window
+          .ticks(second, origin: origin)
+          .map((t) => (t - origin).inMilliseconds),
+      [-1000, 0, 1000, 2000],
+    );
+    expect(window.ticks(second).map((t) => t.inMilliseconds), [
+      1000,
+      2000,
+      3000,
+      4000,
+    ]);
+  });
 }

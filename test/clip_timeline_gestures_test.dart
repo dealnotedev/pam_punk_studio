@@ -9,6 +9,7 @@ import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 
 void main() {
   testWidgets('the last loaded strip stays visible while a pause is resized', (
@@ -203,6 +204,21 @@ void main() {
     expect(timeline.seeks.last, filmstripPosition);
   });
 
+  testWidgets('a click on a trim grip gives the arrow keys to the playhead', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    await timeline.mount(tester);
+    await tester.tapAt(
+      timeline.point(tester, _TimelineFixture.end, offset: -5),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    expect(timeline.seeks, [_TimelineFixture.end]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(timeline.steps, [(TimelineTarget.playhead, 1)]);
+  });
+
   testWidgets('Escape rolls back a trim drag until the pointer is released', (
     tester,
   ) async {
@@ -351,6 +367,251 @@ void main() {
       expect(timeline.seeks, isEmpty);
     },
   );
+
+  for (final (name, position, direction) in [
+    ('away from a handle', const Duration(seconds: 6), 1),
+    ('on the start handle', _TimelineFixture.start, 1),
+    ('on the end handle', _TimelineFixture.end, -1),
+  ]) {
+    testWidgets('dragging the playhead knob $name scrubs', (tester) async {
+      final timeline = _TimelineFixture();
+      await timeline.mount(tester, position: position);
+      final mouse = await tester.startGesture(
+        timeline.point(tester, position, ruler: true),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(Offset(20.0 * direction, 0));
+      await mouse.up();
+      expect(timeline.startChanges, isEmpty);
+      expect(timeline.endChanges, isEmpty);
+      expect(timeline.gestures, isEmpty);
+      expect(timeline.seeks, isNotEmpty);
+      expect(
+        (timeline.seeks.last - position) * direction,
+        greaterThan(Duration.zero),
+      );
+    });
+  }
+
+  testWidgets('a trim handle reacts only to its own grip', (tester) async {
+    final timeline = _TimelineFixture();
+    await timeline.mount(tester);
+    final near = timeline.point(tester, _TimelineFixture.start, offset: 10);
+    final mouse = await tester.startGesture(
+      near,
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.moveBy(const Offset(20, 0));
+    await mouse.up();
+    expect(timeline.startChanges, isEmpty);
+    expect(timeline.seeks.first, greaterThan(_TimelineFixture.start));
+    final grip = await tester.startGesture(
+      timeline.point(tester, _TimelineFixture.start, offset: 7),
+      kind: PointerDeviceKind.mouse,
+    );
+    await grip.moveBy(const Offset(20, 0));
+    await grip.up();
+    expect(timeline.startChanges, isNotEmpty);
+  });
+
+  testWidgets('clicking the filmstrip lets the arrow keys step the playhead', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    await timeline.mount(tester);
+    await tester.tapAt(
+      timeline.point(tester, const Duration(seconds: 6)),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    expect(timeline.steps, [
+      (TimelineTarget.playhead, 1),
+      (TimelineTarget.playhead, -1),
+    ]);
+  });
+
+  testWidgets('time edits are labelled on the filmstrip with plain hints', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    final map = TimeMap(
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Slow',
+          start: const Duration(seconds: 4),
+          end: const Duration(milliseconds: 4500),
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+        ),
+        Caption(
+          id: 4,
+          text: 'Freeze',
+          start: const Duration(seconds: 5),
+          end: const Duration(milliseconds: 5500),
+          timing: TimeEdit.defaults(TimeKind.freezeFrame),
+        ),
+        Caption(
+          id: 2,
+          text: 'Replay',
+          start: const Duration(seconds: 6),
+          end: const Duration(seconds: 7),
+          timing: TimeEdit.defaults(TimeKind.replay),
+        ),
+        Caption(
+          id: 3,
+          text: 'Pause',
+          start: const Duration(seconds: 8),
+          end: const Duration(seconds: 8) + TimeKind.pause.duration,
+          timing: TimeEdit.defaults(TimeKind.pause),
+        ),
+      ],
+      start: _TimelineFixture.start,
+      end: _TimelineFixture.end,
+    );
+    await timeline.mount(tester, width: 1200, timeMap: map);
+    for (final label in [
+      '0.5×',
+      'Freeze & Skip 1 s',
+      'Replay 1/2',
+      'Replay 2/2',
+      'Pause 1 s',
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    final pause = tester.widget<Tooltip>(
+      find.ancestor(of: find.text('Pause 1 s'), matching: find.byType(Tooltip)),
+    );
+    expect(pause.message, contains('Pause 1 s · '));
+    expect(pause.message, contains('snap to the edges'));
+    final slow = tester.widget<Tooltip>(
+      find.ancestor(of: find.text('0.5×'), matching: find.byType(Tooltip)),
+    );
+    expect(slow.message, isNot(contains('snap')));
+    // Both dimmed margins explain themselves.
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Tooltip &&
+            w.message == 'Not in your video · Drag the handles to include it',
+      ),
+      findsNWidgets(2),
+    );
+    expect(find.bySemanticsLabel(RegExp(r'^Replay 2/2 · ')), findsOneWidget);
+  });
+
+  testWidgets('a band that starts before a zoomed view keeps its label in '
+      'view', (tester) async {
+    final map = TimeMap(
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Slow',
+          start: const Duration(seconds: 4),
+          end: const Duration(seconds: 7),
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+        ),
+      ],
+      start: _TimelineFixture.start,
+      end: _TimelineFixture.end,
+    );
+    // The Slow Motion plays from 4 s to 10 s on the ruler. The view shows
+    // 6-9 s.
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: TimelineViewport(
+                window: (
+                  start: const Duration(seconds: 6),
+                  end: const Duration(seconds: 9),
+                ),
+                child: ClipTimeline(
+                  duration: const Duration(seconds: 15),
+                  timeMap: map,
+                  start: _TimelineFixture.start,
+                  end: map.timelineEnd,
+                  position: Duration.zero,
+                  thumbnails: const [],
+                  enabled: true,
+                  onStart: (_) {},
+                  onEnd: (_) {},
+                  onSeek: (_) {},
+                  onStep: (_, _) {},
+                  onPreviewStart: () {},
+                  onPreviewEnd: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final label = find.text('0.5×');
+    expect(label, findsOneWidget);
+    final strip = tester.getRect(find.byType(ClipTimeline));
+    expect(tester.getRect(label).left, greaterThanOrEqualTo(strip.left));
+  });
+
+  testWidgets('a dragged trim handle stays under the pointer until release', (
+    tester,
+  ) async {
+    // Across a time edit the new cut lands on a different ruler position.
+    var start = _TimelineFixture.start;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: StatefulBuilder(
+                builder: (context, setState) => ClipTimeline(
+                  duration: _TimelineFixture.duration,
+                  start: start,
+                  end: _TimelineFixture.end,
+                  position: Duration.zero,
+                  thumbnails: const [],
+                  enabled: true,
+                  onStart: (value) => setState(
+                    () => start = value - const Duration(seconds: 1),
+                  ),
+                  onEnd: (_) {},
+                  onSeek: (_) {},
+                  onStep: (_, _) {},
+                  onPreviewStart: () {},
+                  onPreviewEnd: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final timeline = _TimelineFixture();
+    final handle = find.bySemanticsLabel('Trim start marker');
+    final mouse = await tester.startGesture(
+      timeline.point(tester, _TimelineFixture.start),
+      kind: PointerDeviceKind.mouse,
+    );
+    final pointer = timeline.point(tester, const Duration(seconds: 6));
+    await mouse.moveTo(pointer);
+    await tester.pump();
+    expect(start, const Duration(seconds: 5));
+    expect(tester.getCenter(handle).dx, closeTo(pointer.dx, 1));
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      tester.getCenter(handle).dx,
+      closeTo(timeline.point(tester, const Duration(seconds: 5)).dx, 1),
+    );
+  });
 }
 
 class _TimelineFixture {
@@ -363,6 +624,7 @@ class _TimelineFixture {
   final endChanges = <Duration>[];
   final previews = <String>[];
   final gestures = <String>[];
+  final steps = <(TimelineTarget, int)>[];
 
   Future<void> mount(
     WidgetTester tester, {
@@ -377,6 +639,7 @@ class _TimelineFixture {
     List<Uint8List?> frames = const [],
     ValueChanged<List<Duration>>? onEdited,
     Duration minimumRange = Duration.zero,
+    Duration position = Duration.zero,
   }) {
     return tester.pumpWidget(
       MaterialApp(
@@ -400,7 +663,7 @@ class _TimelineFixture {
                     onThumbnailCountChanged?.call(count),
                 start: start,
                 end: end,
-                position: Duration.zero,
+                position: position,
                 thumbnails: frames,
                 framePositions: framePositions,
                 enabled: enabled,
@@ -410,7 +673,7 @@ class _TimelineFixture {
                 onTrimCancel: () => gestures.add('cancel'),
                 onEnd: endChanges.add,
                 onSeek: seeks.add,
-                onStep: (_, _) {},
+                onStep: (target, direction) => steps.add((target, direction)),
                 onPreviewStart: () => previews.add('start'),
                 onPreviewEnd: () => previews.add('end'),
                 minimumRange: minimumRange,
@@ -422,7 +685,12 @@ class _TimelineFixture {
     );
   }
 
-  Offset point(WidgetTester tester, Duration time, {double offset = 0}) {
+  Offset point(
+    WidgetTester tester,
+    Duration time, {
+    double offset = 0,
+    bool ruler = false,
+  }) {
     final bounds = tester.getRect(find.byType(ClipTimeline));
     const trackPadding = 9.0;
     final fraction = time.inMilliseconds / duration.inMilliseconds;
@@ -431,7 +699,8 @@ class _TimelineFixture {
           trackPadding +
           (bounds.width - 2 * trackPadding) * fraction +
           offset,
-      bounds.center.dy,
+      // The playhead knob sits in the ruler band above the frames.
+      ruler ? bounds.top + 4 : bounds.center.dy,
     );
   }
 }

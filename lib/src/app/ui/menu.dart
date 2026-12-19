@@ -195,7 +195,7 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
           crossAxisUnconstrained: false,
           clipBehavior: Clip.antiAlias,
           alignmentOffset: widget.offset,
-          style: _menuStyle(theme),
+          style: _menuStyle(theme, widget.menuConstraints),
           builder: (context, controller, _) => Shortcuts(
             shortcuts: const {
               SingleActivator(LogicalKeyboardKey.arrowDown): ActivateIntent(),
@@ -204,24 +204,7 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
             child: _trigger(theme, controller.isOpen, selected),
           ),
           menuChildren: [
-            if (widget.title case final title?)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: theme.textColorSecondary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
+            if (widget.title case final title?) _MenuTitle(title),
             for (final item in widget.items)
               _MenuRow(
                 key: ValueKey(item.value),
@@ -236,22 +219,6 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
       ),
     );
   }
-
-  MenuStyle _menuStyle(ThemeData theme) => MenuStyle(
-    alignment: AlignmentDirectional.bottomStart,
-    visualDensity: VisualDensity.standard,
-    minimumSize: WidgetStatePropertyAll(widget.menuConstraints.smallest),
-    maximumSize: WidgetStatePropertyAll(widget.menuConstraints.biggest),
-    backgroundColor: WidgetStatePropertyAll(theme.surfaceSecondary),
-    surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-    shadowColor: WidgetStatePropertyAll(
-      Colors.black.withValues(alpha: theme.dark ? .42 : .16),
-    ),
-    elevation: const WidgetStatePropertyAll(6),
-    padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
-    side: WidgetStatePropertyAll(BorderSide(color: theme.border)),
-    shape: WidgetStatePropertyAll(_bevel(9)),
-  );
 
   Widget _trigger(ThemeData theme, bool open, PunkMenuItem<T>? selected) {
     final builder = widget.triggerBuilder;
@@ -360,6 +327,182 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
         widget.items.any((item) => item.value == value && item.enabled)) {
       widget.onSelected?.call(value);
     }
+  }
+}
+
+MenuStyle _menuStyle(
+  ThemeData theme,
+  BoxConstraints constraints, {
+  AlignmentGeometry alignment = AlignmentDirectional.bottomStart,
+}) => MenuStyle(
+  alignment: alignment,
+  visualDensity: VisualDensity.standard,
+  minimumSize: WidgetStatePropertyAll(constraints.smallest),
+  maximumSize: WidgetStatePropertyAll(constraints.biggest),
+  backgroundColor: WidgetStatePropertyAll(theme.surfaceSecondary),
+  surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+  shadowColor: WidgetStatePropertyAll(
+    Colors.black.withValues(alpha: theme.dark ? .42 : .16),
+  ),
+  elevation: const WidgetStatePropertyAll(6),
+  padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
+  side: WidgetStatePropertyAll(BorderSide(color: theme.border)),
+  shape: WidgetStatePropertyAll(_bevel(9)),
+);
+
+class _MenuTitle extends StatelessWidget {
+  const _MenuTitle(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    child: Semantics(
+      header: true,
+      child: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          color: Theme.of(context).textColorSecondary,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Opens a [PunkContextMenu] where the user right-clicked.
+class PunkContextMenuController {
+  _PunkContextMenuState<Object>? _menu;
+
+  bool get isOpen => _menu?._controller.isOpen ?? false;
+
+  /// Opens the menu at a global position, usually the pointer.
+  void open(Offset globalPosition) => _menu?._open(globalPosition);
+
+  void close() => _menu?._controller.close();
+}
+
+/// A right-click menu with the same rows as [PunkMenu]. Wrap the area that
+/// offers it and call [PunkContextMenuController.open] from the pointer
+/// handler, after selecting the object under the pointer.
+class PunkContextMenu<T extends Object> extends StatefulWidget {
+  const PunkContextMenu({
+    super.key,
+    required this.controller,
+    required this.items,
+    required this.onSelected,
+    required this.child,
+    this.title,
+    this.menuConstraints = PunkMenu._defaultConstraints,
+  });
+
+  final PunkContextMenuController controller;
+
+  /// Values must be unique. Read when the menu builds, so the list can
+  /// follow a selection made by the same click.
+  final List<PunkMenuItem<T>> items;
+
+  /// Called after the menu closes. Null keeps the menu closed.
+  final ValueChanged<T>? onSelected;
+  final String? title;
+  final BoxConstraints menuConstraints;
+  final Widget child;
+
+  @override
+  State<PunkContextMenu<T>> createState() => _PunkContextMenuState<T>();
+}
+
+class _PunkContextMenuState<T extends Object>
+    extends State<PunkContextMenu<T>> {
+  final _controller = MenuController();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller._menu = this;
+  }
+
+  @override
+  void didUpdateWidget(PunkContextMenu<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      if (identical(oldWidget.controller._menu, this)) {
+        oldWidget.controller._menu = null;
+      }
+      widget.controller._menu = this;
+    }
+    // A menu with nothing left to offer, for example after its layer was
+    // deleted, closes.
+    if ((widget.onSelected == null || widget.items.isEmpty) &&
+        _controller.isOpen) {
+      _controller.close();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (identical(widget.controller._menu, this)) {
+      widget.controller._menu = null;
+    }
+    super.dispose();
+  }
+
+  void _open(Offset globalPosition) {
+    final box = context.findRenderObject();
+    if (!mounted || widget.onSelected == null || box is! RenderBox) return;
+    _controller.open(position: box.globalToLocal(globalPosition));
+  }
+
+  void _select(T value) {
+    if (mounted &&
+        widget.items.any((item) => item.value == value && item.enabled)) {
+      widget.onSelected?.call(value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasIcons = widget.items.any((item) => item.icon != null);
+    final initial = widget.items.where((item) => item.enabled).firstOrNull;
+    return Shortcuts(
+      shortcuts: _PunkMenuState._activationShortcuts,
+      child: MenuAnchor(
+        controller: _controller,
+        consumeOutsideTap: true,
+        crossAxisUnconstrained: false,
+        clipBehavior: Clip.antiAlias,
+        style: _menuStyle(
+          theme,
+          widget.menuConstraints,
+          alignment: AlignmentDirectional.topStart,
+        ),
+        menuChildren: [
+          if (widget.title case final title?) _MenuTitle(title),
+          for (final item in widget.items)
+            _MenuRow(
+              key: ValueKey(item.value),
+              item: item,
+              selected: null,
+              reserveIcon: hasIcons,
+              autofocus: item == initial,
+              onSelected: _select,
+            ),
+        ],
+        // The anchor counts as part of the menu, so a click on it would
+        // leave the menu open for whatever the click selects. Close it.
+        child: Listener(
+          onPointerDown: (_) {
+            if (_controller.isOpen) _controller.close();
+          },
+          child: widget.child,
+        ),
+      ),
+    );
   }
 }
 

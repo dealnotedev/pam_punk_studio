@@ -38,6 +38,8 @@ class SoundDrawer extends StatefulWidget {
     required this.onClose,
     required this.position,
     this.positions,
+    this.composePreset = false,
+    this.onComposed,
   });
 
   final LayerToolMode mode;
@@ -62,6 +64,10 @@ class SoundDrawer extends StatefulWidget {
   final VoidCallback onClose;
   final Duration position;
   final Stream<Duration>? positions;
+
+  /// Opens the Fun Presets editor for a new preset.
+  final bool composePreset;
+  final VoidCallback? onComposed;
 
   @override
   State<SoundDrawer> createState() => _SoundDrawerState();
@@ -165,6 +171,8 @@ class _SoundDrawerState extends State<SoundDrawer> {
                 onSelect: widget.onSelect,
                 onPreview: widget.onPreview,
                 onSeek: widget.onSeek,
+                compose: widget.composePreset,
+                onComposed: widget.onComposed,
               )
             else ...[
               if (widget.mode.showsSettings && controller.layers.isNotEmpty)

@@ -1045,6 +1045,55 @@ void _cases() {
     skip: !_recovery,
   );
 
+  test(
+    'a retry inside the edited cut keeps the edit and its result-time layers',
+    () async {
+      final playback = player();
+      await playback.openVideo(source);
+      await playback.pause();
+      await playback.firstFrame.timeout(const Duration(seconds: 4));
+      const caption = Caption(
+        id: 7,
+        text: 'GG',
+        start: Duration(milliseconds: 2000),
+        end: Duration(milliseconds: 2500),
+        outputTime: true,
+      );
+      final layers = [
+        Caption(
+          id: 1,
+          text: 'Slow',
+          start: const Duration(milliseconds: 1000),
+          end: const Duration(milliseconds: 1500),
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+        ),
+        caption,
+      ];
+      final clock = TimeMap(
+        layers: layers,
+        start: const Duration(milliseconds: 500),
+        end: const Duration(milliseconds: 3500),
+      );
+      playback.updateLayers(layers, const {}, selection: clock);
+      const output = Duration(milliseconds: 1600);
+      playback.showEdit(clock, position: output, play: false);
+      await playback
+          .openVideo(source, retryAt: playback.sourcePosition)
+          .timeout(const Duration(seconds: 4));
+      expect(playback.edited, isTrue);
+      expect(playback.editMap, same(clock));
+      expect(playback.position, output);
+      expect(playback.isPlaying, isFalse);
+      expect(playback.editedLayers.map((l) => l.id), contains(caption.id));
+      // A playhead moved to the recording before the retry stays there.
+      await playback
+          .openVideo(source, retryAt: const Duration(milliseconds: 100))
+          .timeout(const Duration(seconds: 4));
+      expect(playback.edited, isFalse);
+      expect(playback.sourcePosition, const Duration(milliseconds: 100));
+    },
+  );
+
   test('preview reports the source error, releases a pending copy and recovers on retry', () async {
     final video = await damaged(21);
     var failures = 0;

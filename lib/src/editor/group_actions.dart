@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -10,8 +11,9 @@ import '../app/ui/punk_text_field.dart';
 import '../app/ui/ripple_icon.dart';
 import 'text/caption.dart';
 import 'text/caption_controller.dart';
+import 'text/layer_label.dart';
 
-enum _Action { inspect, rename, ungroup, remove }
+enum _Action { inspect, rename, duplicate, savePreset, leave, ungroup, remove }
 
 Future<void> confirmGroupRemoval(
   BuildContext context,
@@ -48,6 +50,7 @@ class GroupActions extends StatelessWidget {
     required this.onClear,
     required this.onInspectGroup,
     required this.compact,
+    this.onSavePreset,
   });
 
   final CaptionController controller;
@@ -55,6 +58,9 @@ class GroupActions extends StatelessWidget {
   final VoidCallback onClear;
   final VoidCallback onInspectGroup;
   final bool compact;
+
+  /// Opens the preset editor with the checked layers or the group.
+  final VoidCallback? onSavePreset;
 
   String _defaultName(String base) {
     final names = controller.layers.map((l) => l.groupName).toSet();
@@ -68,10 +74,16 @@ class GroupActions extends StatelessWidget {
   Future<void> _nameGroup(BuildContext context, {Caption? member}) async {
     final ids = checked.toSet();
     final initial = member?.groupName ?? _defaultName(context.l10n.layerGroup);
+    final splits = member == null ? controller.groupingSplits(ids) : 0;
     final name = await showDialog<String>(
       context: context,
-      builder: (context) =>
-          _NameDialog(initial: initial, rename: member != null),
+      builder: (context) => _NameDialog(
+        initial: initial,
+        rename: member != null,
+        warning: splits > 0
+            ? context.l10n.layerGroupSplitWarning(splits)
+            : null,
+      ),
     );
     if (!context.mounted || name == null) return;
     if (member != null) {
@@ -91,12 +103,15 @@ class GroupActions extends StatelessWidget {
     }
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: compact ? 112 : 178, maxHeight: 36),
-      child: checked.isEmpty ? _menu(context, member!) : _selection(context),
+      child: checked.isEmpty
+          ? _menu(context, member!)
+          : _selection(context, member?.groupId == null ? null : member),
     );
   }
 
-  Widget _selection(BuildContext context) {
+  Widget _selection(BuildContext context, Caption? member) {
     final l10n = context.l10n;
+    if (member != null) return _addition(context, member);
     final ready = checked.length >= 2;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -116,6 +131,44 @@ class GroupActions extends StatelessWidget {
             onTap: ready ? () => _nameGroup(context) : null,
           ),
         ),
+        if (onSavePreset case final save?)
+          RippleIcon(
+            iconWidget: const PunkIcon(PunkGlyph.savedPreset, size: 16),
+            size: 16,
+            padding: compact ? 4 : 8,
+            tooltip: l10n.layerGroupSavePreset,
+            onTap: save,
+          ),
+        RippleIcon(
+          iconWidget: const PunkIcon(PunkGlyph.close, size: 16),
+          size: 16,
+          padding: compact && onSavePreset != null ? 4 : 8,
+          tooltip: l10n.funSelectNone,
+          onTap: onClear,
+        ),
+      ],
+    );
+  }
+
+  /// With a group selected, the checked layers join it instead.
+  Widget _addition(BuildContext context, Caption member) {
+    final l10n = context.l10n;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 4,
+      children: [
+        Flexible(
+          child: CustomButton(
+            text: compact
+                ? '${checked.length}'
+                : '${l10n.layerGroupAdd} (${checked.length})',
+            style: CustomButtonStyle.secondary,
+            prefixIcon: PunkGlyph.add,
+            tooltip: l10n.layerGroupAddTo(member.groupName!),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            onTap: () => _join(context, member),
+          ),
+        ),
         RippleIcon(
           iconWidget: const PunkIcon(PunkGlyph.close, size: 16),
           size: 16,
@@ -124,6 +177,30 @@ class GroupActions extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  /// Adding a layer that shows in every play of a replay splits it. Ask
+  /// first, because each play then changes on its own.
+  Future<void> _join(BuildContext context, Caption member) async {
+    final ids = checked.toSet();
+    final group = member.groupId!;
+    final layers = controller.layers;
+    final splits = controller.groupingSplits(ids, group: group);
+    if (splits > 0) {
+      final l10n = context.l10n;
+      final confirmed = await confirmPunkAction(
+        context,
+        title: l10n.layerGroupAddTo(member.groupName!),
+        message: l10n.layerGroupSplitWarning(splits),
+        action: l10n.layerGroupAdd,
+      );
+      if (!confirmed ||
+          !context.mounted ||
+          !identical(layers, controller.layers)) {
+        return;
+      }
+    }
+    if (controller.addToGroup(ids, group)) onClear();
   }
 
   Widget _menu(BuildContext context, Caption member) {
@@ -145,6 +222,25 @@ class GroupActions extends StatelessWidget {
           icon: PunkGlyph.edit,
         ),
         PunkMenuItem(
+          value: _Action.duplicate,
+          label: l10n.layerGroupDuplicate,
+          icon: PunkGlyph.duplicate,
+          enabled: controller.canDuplicateGroup,
+        ),
+        if (onSavePreset != null)
+          PunkMenuItem(
+            value: _Action.savePreset,
+            label: l10n.layerGroupSavePreset,
+            icon: PunkGlyph.savedPreset,
+          ),
+        // Only a selected member can leave. A selected group acts as a whole.
+        if (!controller.groupSelected)
+          PunkMenuItem(
+            value: _Action.leave,
+            label: l10n.layerGroupLeave(layerName(context, member)),
+            icon: PunkGlyph.close,
+          ),
+        PunkMenuItem(
           value: _Action.ungroup,
           label: l10n.funUngroup,
           icon: PunkGlyph.ungroup,
@@ -162,6 +258,14 @@ class GroupActions extends StatelessWidget {
             onInspectGroup();
           case _Action.rename:
             _nameGroup(context, member: member);
+          case _Action.duplicate:
+            controller.duplicateGroup();
+          case _Action.savePreset:
+            onSavePreset?.call();
+          case _Action.leave:
+            if (controller.selected?.id == member.id) {
+              controller.removeFromGroup(member.id);
+            }
           case _Action.ungroup:
             controller.ungroup();
           case _Action.remove:
@@ -173,10 +277,17 @@ class GroupActions extends StatelessWidget {
 }
 
 class _NameDialog extends StatefulWidget {
-  const _NameDialog({required this.initial, required this.rename});
+  const _NameDialog({
+    required this.initial,
+    required this.rename,
+    this.warning,
+  });
 
   final String initial;
   final bool rename;
+
+  /// Says how grouping changes the layers, shown below the name.
+  final String? warning;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
@@ -238,12 +349,22 @@ class _NameDialogState extends State<_NameDialog> {
             includeRepeats: false,
           ): _submit,
         },
-        child: PunkTextField(
-          label: l10n.layerGroupName,
-          controller: _name,
-          focusNode: _focus,
-          maxCharacters: Caption.maxLength,
-          onChanged: (_) => setState(() {}),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PunkTextField(
+              label: l10n.layerGroupName,
+              controller: _name,
+              focusNode: _focus,
+              maxCharacters: Caption.maxLength,
+              onChanged: (_) => setState(() {}),
+            ),
+            if (widget.warning case final warning?) ...[
+              const Gap(12),
+              Text(warning, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ],
         ),
       ),
     );

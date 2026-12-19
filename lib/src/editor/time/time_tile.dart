@@ -77,23 +77,36 @@ class _TimeTileState extends State<TimeTile> {
                     horizontal: 8,
                     vertical: 6,
                   ),
-                  child: Row(
-                    spacing: 4,
+                  child: Column(
+                    spacing: 2,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Text(
-                          kind.label,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                      Row(
+                        spacing: 4,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              kind.label,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
-                        ),
+                          PunkIcon(
+                            PunkGlyph.add,
+                            size: 15,
+                            color: active
+                                ? theme.accentColor
+                                : theme.textColorSecondary,
+                          ),
+                        ],
                       ),
-                      PunkIcon(
-                        PunkGlyph.add,
-                        size: 15,
-                        color: active
-                            ? theme.accentColor
-                            : theme.textColorSecondary,
+                      // The outcome is visible before a creator picks a tile.
+                      Text(
+                        timeEditHint(context, kind),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.textColorSecondary,
+                        ),
                       ),
                     ],
                   ),

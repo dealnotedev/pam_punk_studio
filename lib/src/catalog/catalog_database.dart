@@ -51,7 +51,10 @@ final class CatalogDatabase {
     return (_factory ?? _defaultFactory).openDatabase(
       await path,
       options: OpenDatabaseOptions(
-        version: 6,
+        // Version 7 keeps the tables of version 6. Its layers can be timed on
+        // the edited video and include Pause, which release 1.7.0 would
+        // misread, so older builds must refuse the catalog.
+        version: 7,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');

@@ -1,5 +1,9 @@
 import 'package:flutter/gestures.dart'
-    show PointerScrollEvent, PointerSignalEvent;
+    show
+        GestureBinding,
+        PointerPanZoomUpdateEvent,
+        PointerScrollEvent,
+        PointerSignalEvent;
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,20 +13,24 @@ import '../../l10n/l10n.dart';
 import '../app/ui/menu.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
-import '../app/ui/timecode.dart';
 import 'clip_timeline.dart';
 import 'crop_controls.dart';
 import 'editing_workspace.dart';
 import 'group_actions.dart';
+import 'layer_commands.dart';
 import 'source_audio_button.dart';
 import 'text/caption.dart';
 import 'text/caption_controller.dart';
 import 'text/caption_drawer.dart';
 import 'text/caption_timeline.dart';
 import 'timeline_window.dart';
+import 'video_clock.dart';
 
 /// The filmstrip owns the time scale. Layer selection and the set being
 /// grouped are independent so that inspecting a layer never loses a check.
+/// Every time shown here is video time: 0:00 is the start of the cut.
+/// The checks live in [CaptionController.checked], so the preset editor and
+/// Esc can read them too.
 class EditingTimeline extends StatefulWidget {
   const EditingTimeline({
     super.key,
@@ -34,6 +42,9 @@ class EditingTimeline extends StatefulWidget {
     required this.onInspect,
     required this.onInspectGroup,
     required this.onSeek,
+    this.onScrub,
+    this.onSelectGroup,
+    this.onSavePreset,
     this.crop,
     this.soundPeaks,
   });
@@ -47,6 +58,17 @@ class EditingTimeline extends StatefulWidget {
   final ValueChanged<Caption> onInspect;
   final VoidCallback onInspectGroup;
   final ValueChanged<Duration> onSeek;
+
+  /// A click or drag on an empty layer track. Like the filmstrip, it keeps
+  /// playback running. Defaults to [onSeek].
+  final ValueChanged<Duration>? onScrub;
+
+  /// Selects a whole group from its header row or bar. Defaults to
+  /// [CaptionController.selectGroup].
+  final ValueChanged<Caption>? onSelectGroup;
+
+  /// Opens the preset editor with the checked layers or the selected group.
+  final VoidCallback? onSavePreset;
   final List<double>? Function(String)? soundPeaks;
 
   @override
@@ -56,22 +78,132 @@ class EditingTimeline extends StatefulWidget {
 class _EditingTimelineState extends State<EditingTimeline> {
   static const _verticalInset = 3.0;
 
-  Set<int> _checked = const {};
+  /// Leaving and reopening the layer editor keeps the view of the same cut.
+  static final _views =
+      Expando<
+        ({
+          Key? clip,
+          Duration duration,
+          Duration start,
+          Duration end,
+          TimelineWindow? view,
+        })
+      >('timeline view');
+
+  final _menu = PunkContextMenuController();
   CaptionController get _controller => widget.controller;
   ClipTimeline get _clip => widget.filmstrip;
   TimelineWindow? _view;
   TimelineWindow? _dragWindow;
+  // A drag that ends where it started sends no notification. Never let its
+  // frozen scale outlive the gesture.
   TimelineWindow get _window =>
-      _dragWindow ?? _view ?? fullTimeline(_clip.duration);
+      (_controller.gestureActive ? _dragWindow : null) ??
+      _view ??
+      fullTimeline(_clip.duration);
+  Duration? _followed;
+  int? _revealed;
+  double _pinch = 1;
+
+  /// The user zoomed or panned away from the playhead. Playback leaves the
+  /// view alone until the playhead is back in view.
+  bool _userMoved = false;
 
   void _show(TimelineWindow window) {
     if (!_clip.enabled || _controller.gestureActive || window == _window) {
       return;
     }
-    setState(() => _view = window);
+    setState(() {
+      _dragWindow = null;
+      _view = window;
+    });
+  }
+
+  /// A view the user chose stays put during playback.
+  void _choose(TimelineWindow window) {
+    _userMoved = true;
+    _show(window);
+  }
+
+  /// Panning keeps the scale, so a drag past the edge can scroll the view.
+  void _reveal(Duration time) {
+    final window = _window;
+    if (!_clip.enabled || window.containsTime(time)) return;
+    final by = time < window.start ? time - window.start : time - window.end;
+    _panView(window.pan(by, _clip.duration));
+  }
+
+  // Page along when playback or a seek moves the playhead out of view. A
+  // zoom or pan that leaves it outside stays where the user put it.
+  void _follow(Duration position) {
+    final previous = _followed;
+    _followed = position;
+    if (previous == null || previous == position) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _followed != position) return;
+      final window = _window;
+      if (window.containsTime(position)) {
+        _userMoved = false;
+        return;
+      }
+      if (_userMoved) return;
+      final start = position > window.end
+          ? position - window.span ~/ 10
+          : position - window.span * 9 ~/ 10;
+      _show(window.pan(start - window.start, _clip.duration));
+    });
+  }
+
+  // A layer selected on the canvas or in the inspector scrolls into view. A
+  // selected group stays put while any part of it is in view.
+  void _revealSelection() {
+    final selected = _controller.selected;
+    if (selected?.id == _revealed) return;
+    _revealed = selected?.id;
+    if (selected == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _controller.selected?.id != selected.id) return;
+      final span = _controller.timelineSpan(_controller.selected!);
+      final group = _controller.groupSelected;
+      final from =
+          (group ? _controller.timelineGroupStart : null) ?? span.start;
+      final to = (group ? _controller.timelineGroupEnd : null) ?? span.end;
+      final window = _window;
+      if (window.intersects(from, to) || window.containsTime(from)) {
+        return;
+      }
+      final start = from - window.span ~/ 10;
+      _show(window.pan(start - window.start, _clip.duration));
+    });
+  }
+
+  // A short cut of a long recording opens fitted to the cut.
+  TimelineWindow? _fitCut() {
+    final cut = _clip.end - _clip.start;
+    if (cut <= Duration.zero ||
+        cut.inMicroseconds >= _clip.duration.inMicroseconds * .6) {
+      return null;
+    }
+    return fitTimeline(_clip.duration, _clip.start, _clip.end);
+  }
+
+  // Layer bars pan the view during a drag near the edge and after a
+  // keyboard step out of view. The scale never changes. A whole ruler that
+  // grew during a drag is shown whole again after release.
+  void _panView(TimelineWindow window) {
+    if (!_clip.enabled || window == _window) return;
+    setState(() {
+      if (_view == null && _controller.gestureActive) {
+        _dragWindow = window;
+      } else {
+        _view = window;
+        if (_dragWindow != null) _dragWindow = window;
+      }
+    });
   }
 
   void _zoom(double factor, [double? anchor]) {
+    _userMoved = true;
     final position =
         context.getInheritedWidgetOfExactType<TimelinePlayhead>()?.position ??
         _clip.position;
@@ -81,26 +213,73 @@ class _EditingTimelineState extends State<EditingTimeline> {
     _show(_window.zoom(factor, pivot, _clip.duration));
   }
 
-  void _scroll(PointerSignalEvent event, double width) {
+  // Ctrl+wheel zooms and Shift+wheel pans anywhere over the time area. The
+  // resolver lets these win over the layer list, which keeps plain wheels.
+  void _scroll(PointerSignalEvent event, double origin, double width) {
     if (event is! PointerScrollEvent || width <= 0) return;
     final keys = HardwareKeyboard.instance;
     final delta = event.scrollDelta;
+    final anchor = ((event.localPosition.dx - origin) / width).clamp(0.0, 1.0);
     if (keys.isControlPressed && delta.dy != 0) {
-      final anchor =
-          ((event.localPosition.dx - ClipTimeline.trackInset) / width).clamp(
-            0.0,
-            1.0,
-          );
-      _zoom(delta.dy < 0 ? .8 : 1.25, anchor);
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => _zoom(delta.dy < 0 ? .8 : 1.25, anchor),
+      );
     } else if (keys.isShiftPressed || delta.dx != 0) {
       final pixels = delta.dx != 0 ? delta.dx : delta.dy;
-      _show(_window.pan(_window.span * (pixels / width), _clip.duration));
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => _pan(pixels / width),
+      );
     }
   }
+
+  // Panning keeps the scale, so it also works during a drag.
+  void _pan(double fraction) {
+    _userMoved = true;
+    _panView(_window.pan(_window.span * fraction, _clip.duration));
+  }
+
+  // Precision touchpads pinch to zoom and swipe sideways to pan.
+  void _panZoom(PointerPanZoomUpdateEvent event, double origin, double width) {
+    if (width <= 0) return;
+    if (event.scale > 0 && event.scale != _pinch) {
+      final anchor = ((event.localPosition.dx - origin) / width).clamp(
+        0.0,
+        1.0,
+      );
+      final factor = _pinch / event.scale;
+      _pinch = event.scale;
+      _zoom(factor, anchor);
+    }
+    final dx = event.localPanDelta.dx;
+    if (dx != 0) _pan(-dx / width);
+  }
+
+  Widget _gestures({
+    required double origin,
+    required double width,
+    required Widget child,
+  }) => Listener(
+    onPointerSignal: (event) => _scroll(event, origin, width),
+    onPointerPanZoomStart: (_) => _pinch = 1,
+    onPointerPanZoomUpdate: (event) => _panZoom(event, origin, width),
+    child: child,
+  );
 
   @override
   void initState() {
     super.initState();
+    final saved = _views[_controller];
+    _view =
+        saved != null &&
+            saved.clip == _clip.key &&
+            saved.duration == _clip.duration &&
+            saved.start == _clip.start &&
+            saved.end == _clip.end
+        ? saved.view
+        : _fitCut();
+    _revealed = _controller.selected?.id;
     _controller.addListener(_prune);
   }
 
@@ -109,7 +288,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filmstrip.key != _clip.key ||
         oldWidget.controller != _controller) {
-      _view = null;
+      _view = _fitCut();
       _dragWindow = null;
     } else if (oldWidget.filmstrip.duration != _clip.duration) {
       // Resizing a hold or rate interval changes the ruler itself. Keep
@@ -117,18 +296,25 @@ class _EditingTimelineState extends State<EditingTimeline> {
       if (_controller.gestureActive) {
         _dragWindow ??= _view ?? fullTimeline(oldWidget.filmstrip.duration);
       } else {
+        _dragWindow = null;
         _fitView();
       }
     }
     if (oldWidget.controller != _controller) {
       oldWidget.controller.removeListener(_prune);
-      _checked = const {};
       _controller.addListener(_prune);
     }
   }
 
   @override
   void dispose() {
+    _views[_controller] = (
+      clip: _clip.key,
+      duration: _clip.duration,
+      start: _clip.start,
+      end: _clip.end,
+      view: _view,
+    );
     _controller.removeListener(_prune);
     super.dispose();
   }
@@ -140,12 +326,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
         _fitView();
       });
     }
-    if (_checked.isEmpty) return;
-    final remaining = {
-      for (final layer in _controller.layers)
-        if (layer.groupId == null && _checked.contains(layer.id)) layer.id,
-    };
-    if (remaining.length != _checked.length) _checked = remaining;
+    _revealSelection();
   }
 
   void _fitView() {
@@ -156,11 +337,108 @@ class _EditingTimelineState extends State<EditingTimeline> {
         : view.pan(Duration.zero, _clip.duration);
   }
 
-  void _check(int id) {
-    setState(() {
-      _checked = {..._checked};
-      if (!_checked.add(id)) _checked.remove(id);
-    });
+  List<PunkMenuItem<_LayerMenu>> _menuItems(BuildContext context) {
+    final l10n = context.l10n;
+    final layer = _controller.selected;
+    if (layer == null) return const [];
+    if (_controller.groupSelected) {
+      return [
+        PunkMenuItem(
+          value: _LayerMenu.edit,
+          label: l10n.layerGroupEdit,
+          icon: PunkGlyph.fun,
+        ),
+        PunkMenuItem(
+          value: _LayerMenu.duplicate,
+          label: l10n.layerGroupDuplicate,
+          icon: PunkGlyph.duplicate,
+          enabled: _controller.canDuplicateGroup,
+        ),
+        if (widget.onSavePreset != null)
+          PunkMenuItem(
+            value: _LayerMenu.savePreset,
+            label: l10n.layerGroupSavePreset,
+            icon: PunkGlyph.savedPreset,
+          ),
+        PunkMenuItem(
+          value: _LayerMenu.ungroup,
+          label: l10n.funUngroup,
+          icon: PunkGlyph.ungroup,
+        ),
+        PunkMenuItem(
+          value: _LayerMenu.delete,
+          label: l10n.funRemove,
+          icon: PunkGlyph.delete,
+          destructive: true,
+        ),
+      ];
+    }
+    return [
+      PunkMenuItem(
+        value: _LayerMenu.edit,
+        label: l10n.funEdit,
+        icon: PunkGlyph.edit,
+      ),
+      PunkMenuItem(
+        value: _LayerMenu.duplicate,
+        label: l10n.captionDuplicate,
+        icon: PunkGlyph.duplicate,
+        enabled: _controller.canDuplicate,
+      ),
+      if (layer.isForeground) ...[
+        PunkMenuItem(
+          value: _LayerMenu.forward,
+          label: l10n.captionMoveForward,
+          icon: PunkGlyph.layerUp,
+          enabled: _controller.canMoveForward,
+        ),
+        PunkMenuItem(
+          value: _LayerMenu.backward,
+          label: l10n.captionMoveBackward,
+          icon: PunkGlyph.layerDown,
+          enabled: _controller.canMoveBackward,
+        ),
+        PunkMenuItem(
+          value: _LayerMenu.hide,
+          label: l10n.layerHide,
+          checked: layer.bypassed,
+        ),
+      ],
+      PunkMenuItem(
+        value: _LayerMenu.delete,
+        label: l10n.captionRemove,
+        icon: PunkGlyph.delete,
+        destructive: true,
+      ),
+    ];
+  }
+
+  void _onMenu(_LayerMenu action) {
+    final layer = _controller.selected;
+    if (layer == null || !_clip.enabled || !_controller.ready) return;
+    final group = _controller.groupSelected;
+    switch (action) {
+      case _LayerMenu.edit:
+        if (group) {
+          widget.onInspectGroup();
+        } else {
+          widget.onInspect(layer);
+        }
+      case _LayerMenu.duplicate:
+        duplicateSelection(context, _controller);
+      case _LayerMenu.forward:
+        _controller.moveForward();
+      case _LayerMenu.backward:
+        _controller.moveBackward();
+      case _LayerMenu.hide:
+        _controller.update(layer.copyWith(bypassed: !layer.bypassed));
+      case _LayerMenu.savePreset:
+        widget.onSavePreset?.call();
+      case _LayerMenu.ungroup:
+        _controller.ungroup();
+      case _LayerMenu.delete:
+        deleteSelection(context, _controller);
+    }
   }
 
   @override
@@ -168,6 +446,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
     final theme = Theme.of(context);
     return TimelineViewport(
       window: _window,
+      origin: _clip.origin,
+      onReveal: _reveal,
       child: DecoratedBox(
         decoration: theme.cardDecoration,
         child: Padding(
@@ -187,12 +467,20 @@ class _EditingTimelineState extends State<EditingTimeline> {
         box.maxWidth - 44 - (crop == null ? 0 : CropControls.width + 6);
     final gap = box.maxHeight >= 196 ? 4.0 : 0.0;
     final divider = Divider(height: 1, color: theme.border);
+    const inset = ClipTimeline.trackInset;
+    // The layer rows leave a strip at the right for their scrollbar.
+    final trackWidth =
+        box.maxWidth -
+        CaptionTimeline.labelWidth -
+        2 * inset -
+        CaptionTimeline.scrollGutter;
     return ListenableBuilder(
       listenable: _controller,
       child: _video(context, cropByClip ? widget.crop : null),
       builder: (context, video) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _Follow(fallback: _clip.position, onPosition: _follow),
           const Gap(_verticalInset),
           SizedBox(
             height: 42,
@@ -213,21 +501,46 @@ class _EditingTimelineState extends State<EditingTimeline> {
             Gap(gap),
             divider,
             Expanded(
-              child: Builder(
-                builder: (context) => CaptionTimeline(
-                  padding: EdgeInsets.only(top: gap, bottom: _verticalInset),
-                  controller: _controller,
-                  duration: _clip.duration,
-                  selection: (start: _clip.start, end: _clip.end),
-                  position: TimelinePlayhead.of(context, _clip.position),
-                  frameRate: _clip.frameRate,
-                  enabled: _clip.enabled,
-                  onSeek: widget.onSeek,
-                  onSelect: widget.onSelect,
-                  onInspect: widget.onInspect,
-                  checked: _checked,
-                  onCheck: _check,
-                  soundPeaks: widget.soundPeaks,
+              child: _gestures(
+                origin: CaptionTimeline.labelWidth + inset,
+                width: trackWidth,
+                child: PunkContextMenu<_LayerMenu>(
+                  controller: _menu,
+                  title: _menuTitle(context),
+                  items: _menuItems(context),
+                  onSelected: _clip.enabled ? _onMenu : null,
+                  child: Builder(
+                    builder: (context) => CaptionTimeline(
+                      padding: EdgeInsets.only(
+                        top: gap,
+                        bottom: _verticalInset,
+                      ),
+                      controller: _controller,
+                      duration: _clip.duration,
+                      selection: (start: _clip.start, end: _clip.end),
+                      position: TimelinePlayhead.of(context, _clip.position),
+                      frameRate: _clip.frameRate,
+                      enabled: _clip.enabled,
+                      onSeek: widget.onSeek,
+                      onScrub: widget.onScrub,
+                      onSelect: widget.onSelect,
+                      onSelectGroup: widget.onSelectGroup,
+                      onInspect: widget.onInspect,
+                      onContextMenu: _menu.open,
+                      checked: _controller.checked,
+                      onCheck: _controller.toggleChecked,
+                      soundPeaks: widget.soundPeaks,
+                      onPan: _panView,
+                      // The rows sit inside the list and line up with
+                      // this area, so they claim Ctrl+wheel before the
+                      // list scrolls.
+                      onPointerSignal: (event) => _scroll(
+                        event,
+                        CaptionTimeline.labelWidth + inset,
+                        trackWidth,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -302,6 +615,42 @@ class _EditingTimelineState extends State<EditingTimeline> {
     );
   }
 
+  String? _menuTitle(BuildContext context) {
+    final layer = _controller.selected;
+    if (layer == null) return null;
+    return _controller.groupSelected
+        ? layer.groupName
+        : layerName(context, layer);
+  }
+
+  Widget _groupButtons(BuildContext context) {
+    final l10n = context.l10n;
+    Widget action(PunkGlyph glyph, String label, VoidCallback? onTap) =>
+        RippleIcon(
+          iconWidget: PunkIcon(glyph, size: 18),
+          tooltip: label,
+          onTap: onTap,
+          size: 18,
+          padding: 7,
+          borderRadius: BorderRadius.circular(5),
+        );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        action(
+          PunkGlyph.duplicate,
+          l10n.layerGroupDuplicate,
+          _controller.canDuplicateGroup ? _controller.duplicateGroup : null,
+        ),
+        action(
+          PunkGlyph.delete,
+          l10n.funRemove,
+          () => confirmGroupRemoval(context, _controller),
+        ),
+      ],
+    );
+  }
+
   Widget _actions(
     BuildContext context, {
     required double room,
@@ -310,6 +659,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final selected = _controller.selected;
+    final group = _controller.groupSelected;
+    final checked = _controller.checked;
     final count = _controller.layers.length;
     final enabled = _clip.enabled && _controller.ready;
     Widget history(PunkGlyph icon, String tooltip, VoidCallback? action) =>
@@ -362,32 +713,47 @@ class _EditingTimelineState extends State<EditingTimeline> {
             ],
           ),
         ),
-        if (_checked.isNotEmpty || selected?.groupId != null)
+        if (checked.isNotEmpty || selected?.groupId != null)
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: tight ? 86 : 178),
+            constraints: BoxConstraints(
+              maxWidth: !tight
+                  ? 178
+                  : checked.isNotEmpty && widget.onSavePreset != null
+                  ? 112
+                  : 86,
+            ),
             child: GroupActions(
               controller: _controller,
-              checked: _checked,
-              onClear: () => setState(() => _checked = const {}),
+              checked: checked,
+              onClear: _controller.clearChecked,
               onInspectGroup: widget.onInspectGroup,
+              onSavePreset: widget.onSavePreset,
               compact: room < 800,
             ),
           ),
-        if (selected != null && _checked.isEmpty)
+        // Checking layers for a group keeps the selected layer's actions.
+        if (selected != null && group)
+          _groupButtons(context)
+        else if (selected != null)
           LayerActions(
             controller: _controller,
-            reorder: selected.isForeground,
-            reserveOrder: true,
+            reorder: selected.isForeground && (checked.isEmpty || !tight),
+            reserveOrder: checked.isEmpty || !tight,
           ),
         Expanded(
           child: Text(
-            _checked.length > 1
+            checked.isNotEmpty && selected?.groupName != null
+                ? l10n.layerGroupAddHint(selected!.groupName!)
+                : checked.length > 1
                 ? l10n.layerGroupCreate
-                : _checked.isNotEmpty
+                : checked.isNotEmpty
                 ? l10n.layerGroupHint
                 : selected == null
                 ? ''
-                : layerName(context, selected),
+                : group
+                ? '${selected.groupName} · '
+                      '${l10n.editLayerCount(_controller.selectedGroup.length)}'
+                : layerFullName(context, selected),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -432,10 +798,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
 
   Widget _playhead(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
-    final time = timecode(TimelinePlayhead.of(context, _clip.position));
-    final label = _clip.timeMap?.plan == null
-        ? context.l10n.timeSource
-        : context.l10n.timeResult;
+    final time = VideoClock(_clip.origin)
+        .format(TimelinePlayhead.of(context, _clip.position));
+    final label = context.l10n.timelineVideoTime;
     return Padding(
       padding: const EdgeInsetsDirectional.only(top: 4, end: 6, bottom: 4),
       child: FittedBox(
@@ -480,13 +845,13 @@ class _EditingTimelineState extends State<EditingTimeline> {
         PunkGlyph.fitSelection,
         l10n.timelineFit,
         view != fitted,
-        () => _show(fitted),
+        () => _choose(fitted),
       ),
       (
         PunkGlyph.showAll,
         l10n.timelineShowAll,
         view != full,
-        () => _show(full),
+        () => _choose(full),
       ),
       (
         PunkGlyph.zoomIn,
@@ -575,8 +940,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
           child: LayoutBuilder(
             builder: (context, box) {
               final width = box.maxWidth - 2 * ClipTimeline.trackInset;
-              return Listener(
-                onPointerSignal: (event) => _scroll(event, width),
+              return _gestures(
+                origin: ClipTimeline.trackInset,
+                width: width,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -588,8 +954,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
                         window: _window,
                         width: width,
                         duration: _clip.duration,
+                        clock: VideoClock(_clip.origin),
                         onPan: _clip.enabled
-                            ? (fraction) => _show(
+                            ? (fraction) => _choose(
                                 _window.pan(
                                   _window.span * fraction,
                                   _clip.duration,
@@ -605,8 +972,35 @@ class _EditingTimelineState extends State<EditingTimeline> {
             },
           ),
         ),
+        // Line up with the layer bars beside the list's scrollbar.
+        const Gap(CaptionTimeline.scrollGutter),
       ],
     );
+  }
+}
+
+enum _LayerMenu {
+  edit,
+  duplicate,
+  forward,
+  backward,
+  hide,
+  savePreset,
+  ungroup,
+  delete,
+}
+
+/// Reports every playhead position without rebuilding the timeline.
+class _Follow extends StatelessWidget {
+  const _Follow({required this.fallback, required this.onPosition});
+
+  final Duration fallback;
+  final ValueChanged<Duration> onPosition;
+
+  @override
+  Widget build(BuildContext context) {
+    onPosition(TimelinePlayhead.of(context, fallback));
+    return const SizedBox.shrink();
   }
 }
 
@@ -615,12 +1009,14 @@ class _TimelineLabels extends StatelessWidget {
     required this.window,
     required this.width,
     required this.duration,
+    required this.clock,
     required this.onPan,
   });
 
   final TimelineWindow window;
   final double width;
   final Duration duration;
+  final VideoClock clock;
   final ValueChanged<double>? onPan;
 
   @override
@@ -646,7 +1042,7 @@ class _TimelineLabels extends StatelessWidget {
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              timecode(time, showMilliseconds: ms),
+              clock.format(time, showMilliseconds: ms),
               style: TextStyle(
                 color: theme.textColorSecondary,
                 fontSize: 11,
@@ -671,7 +1067,7 @@ class _TimelineLabels extends StatelessWidget {
               bottom: 0,
               child: ColoredBox(color: theme.accentColor),
             ),
-          for (final t in window.ticks(step)) label(t),
+          for (final t in window.ticks(step, origin: clock.origin)) label(t),
         ],
       ),
     );

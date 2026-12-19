@@ -3,20 +3,25 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../app/ui/buttons.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
-import '../../app/ui/timecode.dart';
+import '../video_clock.dart';
 
-/// Exact ruler positions. A movable pause edits the start in this same row.
+/// Where a time edit sits in the video, on the same clock as the ruler.
+/// [startField] edits the start in this row.
 class TimeResultRange extends StatelessWidget {
   const TimeResultRange({
     super.key,
     required this.start,
     required this.end,
+    required this.clock,
     this.startField,
   });
 
+  /// Timeline positions, shown on [clock].
   final Duration start, end;
+  final VideoClock clock;
   final Widget? startField;
 
   Future<void> _copy(BuildContext context, String value) async {
@@ -42,7 +47,9 @@ class TimeResultRange extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     Widget edge(bool first) {
-      final value = editableTimecode(first ? start : end);
+      // Show milliseconds. Copy the exact time, so a pasted value lines up.
+      final position = first ? start : end;
+      final exact = clock.formatExact(position);
       final field = first ? startField : null;
       return Row(
         children: [
@@ -61,7 +68,7 @@ class TimeResultRange extends StatelessWidget {
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        value,
+                        clock.format(position),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontFeatures: const [FontFeature.tabularFigures()],
                           color: theme.accentColor,
@@ -81,7 +88,7 @@ class TimeResultRange extends StatelessWidget {
             ),
             size: 15,
             padding: 6,
-            onTap: () => _copy(context, value),
+            onTap: () => _copy(context, exact),
           ),
         ],
       );
@@ -104,6 +111,46 @@ class TimeResultRange extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// The exact recording frames a time edit uses, collapsed by default. Most
+/// creators place an edit on the video timeline and never need them.
+class TimeRecordingFrames extends StatefulWidget {
+  const TimeRecordingFrames({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<TimeRecordingFrames> createState() => _TimeRecordingFramesState();
+}
+
+class _TimeRecordingFramesState extends State<TimeRecordingFrames> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      spacing: 8,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Semantics(
+            expanded: _open,
+            child: CustomButton(
+              style: CustomButtonStyle.secondary,
+              prefixIcon: _open
+                  ? PunkGlyph.chevronDown
+                  : PunkGlyph.chevronRight,
+              text: context.l10n.timeRecordingFrames,
+              onTap: () => setState(() => _open = !_open),
+            ),
+          ),
+        ),
+        if (_open) widget.child,
+      ],
     );
   }
 }

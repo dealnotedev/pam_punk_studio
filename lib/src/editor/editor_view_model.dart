@@ -31,6 +31,10 @@ final class PreviewProject {
 
 abstract interface class EditorPlayback {
   Duration get sourcePosition;
+
+  /// Whether the preview plays the edited clip. Its positions are then on
+  /// the edited clock, not in the recording.
+  bool get edited;
   Stream<Duration> get positions;
   Stream<String> get errors;
   bool get isPlaying;
@@ -219,9 +223,15 @@ final class EditorViewModel {
       if (!current()) return;
       _previewError = null;
       _publish();
-      // The user can still adjust the trim or playhead during a retry.
+      // The user can still adjust the trim or playhead during a retry. A
+      // retry can resume the edited clip, whose clock never takes a time
+      // in the recording.
       final latest = _precisePosition;
-      if (latest != null && latest != position) _requestSeek(latest);
+      if (_playback.edited) {
+        enterEditedPreview();
+      } else if (latest != null && latest != position) {
+        _requestSeek(latest);
+      }
     } catch (error) {
       if (current()) _setPreviewError(error);
     } finally {

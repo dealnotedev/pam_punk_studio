@@ -6,19 +6,26 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../app/ui/units.dart';
 import 'timeline_position.dart';
+import 'video_clock.dart';
 
 const _timeFontSize = 13.0;
 
+/// Precise trim. Start and End name moments in the recording, so a typed
+/// timestamp from OBS or ShadowPlay always cuts at that footage. The playhead
+/// uses [clock], which is video time in the layer editor.
 class TimelineTimecodes extends StatelessWidget {
   const TimelineTimecodes({
     super.key,
     required this.duration,
     this.outputDuration,
-    this.sourceDuration,
     required this.start,
     required this.end,
     required this.position,
+    this.playheadDuration,
+    this.clock = VideoClock.recording,
+    this.layerEditor = false,
     required this.minimumRange,
     required this.enabled,
     required this.onStart,
@@ -26,12 +33,24 @@ class TimelineTimecodes extends StatelessWidget {
     required this.onSeek,
   });
 
+  /// The length of the recording. [start] and [end] are recording times.
   final Duration duration;
+
+  /// The length of the edited video, shown when time edits change it.
   final Duration? outputDuration;
-  final Duration? sourceDuration;
   final Duration start;
   final Duration end;
+
+  /// The playhead as a timeline position, shown and typed on [clock].
   final Duration position;
+
+  /// The end of the playhead's timeline. Defaults to [duration].
+  final Duration? playheadDuration;
+  final VideoClock clock;
+
+  /// The layer editor reads the playhead in video time. The label names the
+  /// clock, because Start and End always use recording time.
+  final bool layerEditor;
   final Duration minimumRange;
   final bool enabled;
   final ValueChanged<Duration> onStart;
@@ -43,10 +62,21 @@ class TimelineTimecodes extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scale = MediaQuery.textScalerOf(context).scale(_timeFontSize);
+    final timeline = playheadDuration ?? duration;
     final fieldWidth =
         18.0 +
-        (duration.inHours > 0 ? 110.0 : 91.0) *
+        (timeline.inHours > 0 || duration.inHours > 0 ? 110.0 : 91.0) *
             math.max(1.0, scale / _timeFontSize);
+    ({Duration min, Duration max}) bounds(TimelineTarget target) =>
+        target == TimelineTarget.playhead
+        ? (min: Duration.zero, max: timeline)
+        : timelineBounds(
+            target,
+            duration: duration,
+            start: start,
+            end: end,
+            minimumRange: minimumRange,
+          );
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -58,27 +88,31 @@ class TimelineTimecodes extends StatelessWidget {
           runSpacing: 8,
           children: [
             for (final (target, label, value, onChanged) in [
-              (TimelineTarget.start, l10n.timelineStartTime, start, onStart),
+              (
+                TimelineTarget.start,
+                l10n.timelineStartInRecording,
+                start,
+                onStart,
+              ),
               (
                 TimelineTarget.playhead,
-                l10n.timelinePlayheadTime,
+                layerEditor
+                    ? l10n.timelinePlayheadVideo
+                    : l10n.timelinePlayheadRecording,
                 position,
                 onSeek,
               ),
-              (TimelineTarget.end, l10n.timelineEndTime, end, onEnd),
+              (TimelineTarget.end, l10n.timelineEndInRecording, end, onEnd),
             ])
               SizedBox(
                 width: fieldWidth,
                 child: TimecodeField(
                   label: label,
                   value: value,
-                  bounds: timelineBounds(
-                    target,
-                    duration: duration,
-                    start: start,
-                    end: end,
-                    minimumRange: minimumRange,
-                  ),
+                  bounds: bounds(target),
+                  clock: target == TimelineTarget.playhead
+                      ? clock
+                      : VideoClock.recording,
                   enabled: enabled,
                   onChanged: onChanged,
                 ),
@@ -90,7 +124,7 @@ class TimelineTimecodes extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              l10n.segmentDuration(timecode(sourceDuration ?? end - start)),
+              l10n.segmentDuration(timecode(end - start)),
               style: TextStyle(
                 color: theme.textColorSecondary,
                 fontFeatures: const [FontFeature.tabularFigures()],
@@ -98,7 +132,7 @@ class TimelineTimecodes extends StatelessWidget {
             ),
             if (outputDuration case final result?)
               Text(
-                '${l10n.timeResult} ${timecode(result)}',
+                '${l10n.timeVideo} ${timecode(result)}',
                 style: TextStyle(
                   color: theme.colorScheme.secondary,
                   fontWeight: FontWeight.w700,
@@ -120,7 +154,8 @@ class TimecodeField extends StatefulWidget {
     required this.bounds,
     required this.enabled,
     required this.onChanged,
-    this.showFullPrecision = false,
+    this.clock = VideoClock.recording,
+    this.seconds = false,
   });
 
   final String label;
@@ -128,7 +163,13 @@ class TimecodeField extends StatefulWidget {
   final ({Duration min, Duration max}) bounds;
   final bool enabled;
   final ValueChanged<Duration> onChanged;
-  final bool showFullPrecision;
+
+  /// Shows and reads times on this clock. [value], [bounds] and [onChanged]
+  /// stay in timeline positions.
+  final VideoClock clock;
+
+  /// Shows a length in seconds, such as 1.5 s, instead of a position.
+  final bool seconds;
 
   @override
   State<TimecodeField> createState() => _TimecodeFieldState();
@@ -140,8 +181,36 @@ class _TimecodeFieldState extends State<TimecodeField> {
   String? _textAtFocus;
   String? _error;
 
-  String _format(Duration value) =>
-      widget.showFullPrecision ? editableTimecode(value) : timecode(value);
+  /// At rest the field shows milliseconds. Focus reveals the exact value.
+  String _format(Duration value) => widget.seconds
+      ? _secondsText(value, exact: false)
+      : widget.clock.format(value);
+
+  String _exact(Duration value) => widget.seconds
+      ? _secondsText(value, exact: true)
+      : widget.clock.formatExact(value);
+
+  static String _secondsText(Duration value, {required bool exact}) {
+    final microseconds = exact
+        ? value.inMicroseconds
+        : value.inMilliseconds * Duration.microsecondsPerMillisecond;
+    final whole = microseconds ~/ Duration.microsecondsPerSecond;
+    final fraction = (microseconds % Duration.microsecondsPerSecond)
+        .toString()
+        .padLeft(6, '0')
+        .replaceFirst(RegExp(r'0+$'), '');
+    return fraction.isEmpty ? '$whole' : '$whole.$fraction';
+  }
+
+  /// The typed time as shown, before [VideoClock.read].
+  Duration? _parse(String text) {
+    if (!widget.seconds) return parseSignedTimecode(text);
+    var length = text.trim();
+    if (length.endsWith('s')) {
+      length = length.substring(0, length.length - 1).trimRight();
+    }
+    return parseTimecode(length.startsWith('.') ? '0$length' : length);
+  }
 
   @override
   void initState() {
@@ -160,7 +229,8 @@ class _TimecodeFieldState extends State<TimecodeField> {
       _focus.unfocus();
     } else if (!_focus.hasFocus &&
         (oldWidget.value != widget.value ||
-            oldWidget.showFullPrecision != widget.showFullPrecision)) {
+            oldWidget.clock != widget.clock ||
+            oldWidget.seconds != widget.seconds)) {
       _display(widget.value);
     }
   }
@@ -176,7 +246,7 @@ class _TimecodeFieldState extends State<TimecodeField> {
   void _focusChanged() {
     if (_focus.hasFocus) {
       // An unchanged field must never write a shortened idle label back.
-      final exact = editableTimecode(widget.value);
+      final exact = _exact(widget.value);
       _textAtFocus = exact;
       if (_controller.text != exact) {
         _controller.value = TextEditingValue(
@@ -216,8 +286,23 @@ class _TimecodeFieldState extends State<TimecodeField> {
       return true;
     }
 
-    final value = parseTimecode(_controller.text);
+    final typed = _parse(_controller.text);
+    var value = typed == null || widget.seconds
+        ? typed
+        : widget.clock.read(typed);
     final (:min, :max) = widget.bounds;
+    // Idle fields show milliseconds. A time typed from one of them can miss
+    // a boundary, such as the end of the previous edit, by less than one
+    // millisecond. Snap it so the two line up exactly. A time typed with
+    // more digits is taken as it is.
+    if (value != null && typed!.inMicroseconds.remainder(1000) == 0) {
+      const tolerance = Duration(milliseconds: 1);
+      if ((value - min).abs() < tolerance) {
+        value = min;
+      } else if ((value - max).abs() < tolerance) {
+        value = max;
+      }
+    }
     if (value == null || value < min || value > max) {
       if (!showError) {
         _restore();
@@ -225,11 +310,20 @@ class _TimecodeFieldState extends State<TimecodeField> {
       }
       final l10n = context.l10n;
       _setError(
-        value == null
+        widget.seconds
+            ? value == null
+                  ? l10n.timelineInvalidLength
+                  : l10n.timelineLengthOutOfRange(
+                      formatSeconds(l10n, min),
+                      formatSeconds(l10n, max),
+                    )
+            : value == null
             ? l10n.timelineInvalidTime
+            // Milliseconds are enough: a bound typed from this message is
+            // within a millisecond of it, so it snaps to the exact bound.
             : l10n.timelineTimeOutOfRange(
-                editableTimecode(min),
-                editableTimecode(max),
+                widget.clock.format(min),
+                widget.clock.format(max),
               ),
       );
       return false;
@@ -296,6 +390,9 @@ class _TimecodeFieldState extends State<TimecodeField> {
         decoration: InputDecoration(
           labelText: widget.label,
           labelStyle: TextStyle(color: theme.textColorSecondary, fontSize: 13),
+          suffixText: widget.seconds
+              ? context.l10n.durationSeconds('').trim()
+              : null,
           floatingLabelBehavior: FloatingLabelBehavior.always,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 9,

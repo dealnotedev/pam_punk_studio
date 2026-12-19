@@ -8,6 +8,9 @@ import '../../l10n/l10n.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/timecode.dart';
 
+/// The time chip on the preview. [edited] positions are video time, where
+/// 0:00 is the first frame of the exported clip. Otherwise the chip shows
+/// recording time.
 class PreviewPosition extends StatelessWidget {
   const PreviewPosition({
     super.key,
@@ -25,7 +28,7 @@ class PreviewPosition extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final label = edited ? l10n.timeResult : l10n.timeSource;
+    final label = edited ? l10n.timeVideo : l10n.timeRecording;
     final value = l10n.playbackPosition(timecode(position), timecode(duration));
     return Text('$label · $value', style: style);
   }

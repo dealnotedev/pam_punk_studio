@@ -74,8 +74,81 @@ void main() {
     expect(frames(TimeKind.boomerang), [19, 22, 16, 21]);
     expect(frames(TimeKind.slowMotion), [17, 19, 21, 23]);
     expect(frames(TimeKind.speedUp), [16, 18, 20, 22]);
-    // At 8 fps the 0.8 s ramp spans six frames. Its four slot centers
-    // land on output frames 0, 2, 4 and 5.
-    expect(frames(TimeKind.speedRamp), [16, 17, 20, 22]);
+    // At 8 fps seven output frames fall inside the 0.8 s ramp. Its four
+    // slot centers land on output frames 0, 2, 4 and 5.
+    expect(frames(TimeKind.speedRamp), [16, 17, 19, 20]);
+  });
+
+  test('every pass of a time edit gets a band and a freeze marks its skip', () {
+    final map = TimeMap(
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Slow',
+          start: ms(2000),
+          end: ms(3000),
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+        ),
+        Caption(
+          id: 2,
+          text: 'Replay',
+          start: ms(4000),
+          end: ms(5000),
+          timing: TimeEdit.defaults(TimeKind.replay),
+        ),
+        Caption(
+          id: 3,
+          text: 'Freeze',
+          start: ms(6000),
+          end: ms(6500),
+          timing: TimeEdit.defaults(TimeKind.freezeFrame),
+        ),
+        Caption(
+          id: 4,
+          text: 'Pause',
+          start: ms(7000),
+          end: ms(7000) + TimeKind.pause.duration,
+          timing: TimeEdit.defaults(TimeKind.pause),
+        ),
+      ],
+      start: ms(1000),
+      end: ms(9000),
+    );
+    final strip = FilmstripLayout(
+      map,
+      (start: Duration.zero, end: map.timelineEnd),
+      24,
+      30,
+    );
+    expect(
+      [
+        for (final band in strip.bands)
+          (band.edit.kind, band.pass, band.count, band.start, band.end),
+      ],
+      [
+        (TimeKind.slowMotion, 1, 1, ms(2000), ms(4000)),
+        (TimeKind.replay, 1, 2, ms(5000), ms(6000)),
+        (TimeKind.replay, 2, 2, ms(6000), ms(7000)),
+        (TimeKind.freezeFrame, 1, 1, ms(8000), ms(9000)),
+        (TimeKind.pause, 1, 1, ms(9500), ms(10500)),
+      ],
+    );
+    // The pause resumes the same frame. Only the freeze skips footage.
+    expect(strip.holds, [
+      (start: ms(8000), end: ms(9000)),
+      (start: ms(9500), end: ms(10500)),
+    ]);
+    expect(strip.skips, [ms(9000)]);
+    // A zoomed window keeps only the visible passes.
+    final zoomed = FilmstripLayout(
+      map,
+      (start: ms(6500), end: ms(8500)),
+      8,
+      30,
+    );
+    expect(
+      [for (final band in zoomed.bands) (band.edit.kind, band.pass)],
+      [(TimeKind.replay, 2), (TimeKind.freezeFrame, 1)],
+    );
   });
 }

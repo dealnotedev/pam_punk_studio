@@ -1,7 +1,13 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/editor/fun/fun_preset.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
+import 'package:pam_punk_studio/src/media/frame_grid.dart';
 import 'package:pam_punk_studio/src/media/time_filters.dart';
 
 Duration _ms(int n) => Duration(milliseconds: n);
@@ -26,8 +32,25 @@ Caption _layer(
 TimeMap _map(List<Caption> layers) =>
     TimeMap(layers: layers, start: _ms(1000), end: _ms(5000));
 
+int _rounded(Duration value) => (value.inMicroseconds / 1000).round();
+
+List<(int, int)> _spans(Iterable<Caption> layers) => [
+  for (final layer in layers) (_rounded(layer.start), _rounded(layer.end)),
+];
+
+/// The first output frame of every video pass and the total frame count.
+List<int> _passFrames(String graph) {
+  final starts = [0];
+  for (final match in RegExp(
+    r'tpad=stop_mode=clone:stop=(\d+),trim=end_frame=\1',
+  ).allMatches(graph)) {
+    starts.add(starts.last + int.parse(match.group(1)!));
+  }
+  return starts;
+}
+
 void main() {
-  test('trim boundaries advance through reverse and repeated sections without jumping', () {
+  test('a trim edge inside a reverse or repeat snaps to the nearer edge', () {
     for (final kind in [
       TimeKind.reverse,
       TimeKind.replay,
@@ -39,11 +62,77 @@ void main() {
       final section = clock.timelineSpans(edit).single;
       for (var i = 0; i <= 20; i++) {
         final at = section.start + (section.end - section.start) * (i / 20);
+        // Cutting part of a pass would change every pass and the frames
+        // before the handle, so the edit stays whole or leaves the cut.
+        final expected = i * 2 < 20 ? _ms(2000) : _ms(4000);
+        for (final end in [false, true]) {
+          expect(
+            clock.trimSource(at, end: end),
+            expected,
+            reason: '$kind at $at',
+          );
+          expect(
+            clock.trimPosition(at, end: end),
+            expected == _ms(2000) ? section.start : section.end,
+            reason: '$kind at $at',
+          );
+        }
+      }
+    }
+  });
+
+  test('a trim end inside a hold keeps the whole hold', () {
+    for (final kind in [TimeKind.pause, TimeKind.freezeFrame]) {
+      final edit = _layer(
+        2000,
+        kind == TimeKind.pause ? 2000 : 2500,
+        edit: TimeEdit(kind: kind, hold: _ms(2000)),
+      );
+      final layer = kind == TimeKind.pause
+          ? edit.copyWith(end: edit.start + TimeKind.pause.duration)
+          : edit;
+      final clock = _map([layer]);
+      final hold = clock.timelineSpans(layer).single;
+      expect(hold.end - hold.start, _ms(2000), reason: kind.name);
+      for (final at in [_ms(2100), _ms(2800), _ms(3900)]) {
+        final end = clock.trimSource(at, end: true);
+        expect(layer.intersectsTrim(_ms(1000), end), isTrue, reason: '$at');
         expect(
-          clock.trimSource(at),
-          _ms(2000 + 100 * i),
+          TimeMap(layers: [layer], start: _ms(1000), end: end).timelineEnd,
+          hold.end + (kind == TimeKind.pause ? end - layer.start : _ms(0)),
           reason: '$kind at $at',
         );
+        expect(
+          clock.trimPosition(at, end: true),
+          greaterThanOrEqualTo(hold.end),
+        );
+      }
+      // Ending exactly where the hold starts leaves it out.
+      final before = clock.trimSource(hold.start, end: true);
+      expect(layer.intersectsTrim(_ms(1000), before), isFalse);
+      expect(clock.trimPosition(hold.start, end: true), hold.start);
+    }
+  });
+
+  test('a trim edge inside a speed change stays under the pointer', () {
+    for (final edit in [
+      TimeEdit.defaults(TimeKind.slowMotion),
+      TimeEdit.defaults(TimeKind.speedUp),
+      TimeEdit.defaults(TimeKind.speedRamp),
+    ]) {
+      final layer = _layer(2000, 3000, edit: edit);
+      final clock = _map([layer]);
+      final span = clock.timelineSpans(layer).single;
+      for (var i = 0; i <= 10; i++) {
+        final at = span.start + (span.end - span.start) * (i / 10);
+        for (final end in [false, true]) {
+          final position = clock.trimPosition(at, end: end);
+          expect(
+            (position - at).inMicroseconds.abs(),
+            lessThanOrEqualTo(2),
+            reason: '${edit.kind} at $at',
+          );
+        }
       }
     }
   });
@@ -104,8 +193,9 @@ void main() {
       start: _ms(3000),
       end: _ms(4000),
     ));
+    // On the last frame of the result a new layer moves back to fit.
     expect(map.visualInsertionRange(_ms(5950), _ms(900)), (
-      start: _ms(5950),
+      start: _ms(5100),
       end: _ms(6000),
     ));
   });
@@ -231,6 +321,7 @@ void main() {
       ]);
       expect(map.sourceAt(_ms(1900)), _ms(2000));
       expect(map.plan!.passes[1].mute, isTrue);
+      // Footage skipped by the freeze keeps its place on the hold.
       final layers = map.project([
         _layer(900, 2100),
         _layer(2200, 2400),
@@ -238,7 +329,7 @@ void main() {
       ]);
       expect(
         layers.map((c) => (c.start.inMilliseconds, c.end.inMilliseconds)),
-        [(-100, 2000), (2000, 2350)],
+        [(-100, 2000), (1400, 1800), (2000, 2350)],
       );
     },
   );
@@ -330,6 +421,378 @@ void main() {
     ]);
   });
 
+  test('a sound in a backward pass fires when its first frame is shown', () {
+    final bonk = _layer(5000, 5400, sound: true);
+    TimeMap map(TimeKind kind) => TimeMap(
+      layers: [_layer(4500, 5700, edit: TimeEdit.defaults(kind))],
+      start: Duration.zero,
+      end: _ms(10000),
+    );
+    final reverse = map(TimeKind.reverse);
+    expect(reverse.timelinePosition(bonk.start), _ms(5200));
+    expect(_spans(reverse.project([bonk])), [(5200, 5600)]);
+    // Forward, backward and forward again: each play shows the hit frame.
+    expect(_spans(map(TimeKind.boomerang).project([bonk])), [
+      (5000, 5400),
+      (6400, 6800),
+      (7400, 7800),
+    ]);
+  });
+
+  test(
+    'a sound already playing when an edit repeats or reverses fires once',
+    () {
+      final roll = _layer(2000, 3680, sound: true);
+      for (final kind in [
+        TimeKind.replay,
+        TimeKind.reverse,
+        TimeKind.boomerang,
+        TimeKind.stutter,
+      ]) {
+        final map = _map([_layer(3000, 3900, edit: TimeEdit.defaults(kind))]);
+        expect(_spans(map.project([roll])), [(1000, 2680)], reason: kind.name);
+        expect(map.timelineSpans(roll), hasLength(1), reason: kind.name);
+      }
+    },
+  );
+
+  test('a censor beep covers the same footage as the word it hides', () {
+    final beep = Caption(
+      id: 9,
+      text: 'Censor beep',
+      start: _ms(4000),
+      end: _ms(4600),
+      soundId: SoundSource.censorId,
+      soundDuration: _ms(600),
+      duck: 1,
+    );
+    final word = _layer(4000, 4600);
+    for (final kind in [
+      TimeKind.slowMotion,
+      TimeKind.speedUp,
+      TimeKind.replay,
+      TimeKind.reverse,
+      TimeKind.boomerang,
+    ]) {
+      final map = TimeMap(
+        layers: [_layer(3800, 5050, edit: TimeEdit.defaults(kind))],
+        start: Duration.zero,
+        end: _ms(10000),
+      );
+      final cues = map.project([beep]);
+      expect(_spans(cues), _spans(map.project([word])), reason: kind.name);
+      for (final cue in cues) {
+        expect(cue.validSound, isTrue, reason: kind.name);
+        expect(cue.soundDuration, cue.end - cue.start, reason: kind.name);
+      }
+    }
+    // The beep keeps sounding through a pause inside the word and covers
+    // the rest of the word after the hold.
+    final pause = TimeMap(
+      layers: [
+        _layer(
+          4300,
+          4301,
+          edit: TimeEdit(kind: TimeKind.pause, hold: _ms(2000)),
+        ),
+      ],
+      start: Duration.zero,
+      end: _ms(10000),
+    );
+    expect(_spans(pause.project([beep])), [(4000, 6600)]);
+    // An ordinary sound effect still keeps its own length.
+    final slow = TimeMap(
+      layers: [
+        _layer(3800, 5050, edit: TimeEdit.defaults(TimeKind.slowMotion)),
+      ],
+      start: Duration.zero,
+      end: _ms(10000),
+    );
+    expect(_spans(slow.project([_layer(4000, 4600, sound: true)])), [
+      (4200, 4800),
+    ]);
+  });
+
+  test('layers on footage skipped by a Freeze Frame appear on the hold', () {
+    final map = _map([
+      _layer(2000, 2500, edit: TimeEdit.defaults(TimeKind.freezeFrame)),
+    ]);
+    final flash = _layer(2100, 2450);
+    expect(_spans(map.project([flash])), [(1200, 1900)]);
+    final bar = map.timelineSpans(flash).single;
+    expect((bar.start, bar.end), (_ms(2200), _ms(2900)));
+    expect(map.includes(flash), isTrue);
+    expect(_spans(map.project([_layer(2100, 2300, sound: true)])), [
+      (1200, 1400),
+    ]);
+  });
+
+  test('ungrouping a freeze preset keeps every member playing', () {
+    SoundSource sound(String id, int ms) => SoundSource(
+      id: id,
+      label: id,
+      category: 'test',
+      samples: Int16List(96 * ms),
+    );
+    final preset = FunPreset.builtIns({
+      'crack': sound('crack', 400),
+      'trombone': sound('trombone', 2150),
+    }).firstWhere((p) => p.id == 'directed-by');
+    final placed = preset.place(
+      at: _ms(1000),
+      start: Duration.zero,
+      end: _ms(10000),
+    );
+    var id = 1;
+    final grouped = [
+      for (final layer in placed.layers)
+        layer.copyWith(id: id++, groupId: 7, groupName: preset.name),
+    ];
+    final ungrouped = [
+      for (final layer in grouped) layer.copyWith(clearGroup: true),
+    ];
+    Set<String> played(List<Caption> layers) => TimeMap(
+      layers: layers,
+      start: Duration.zero,
+      end: _ms(10000),
+    ).project(layers).map((l) => l.text).toSet();
+    expect(played(grouped), hasLength(placed.layers.length - 1));
+    expect(played(ungrouped), played(grouped));
+  });
+
+  test('trimming into a grouped Replay keeps each member on its play', () {
+    const group = 7;
+    final replay = Caption(
+      id: 1,
+      text: 'Replay',
+      start: _ms(4000),
+      end: _ms(5200),
+      timing: TimeEdit.defaults(TimeKind.replay),
+      groupId: group,
+    );
+    // The second half of the recipe: the whole second play.
+    final title = _layer(4600, 5200, group: group);
+    TimeMap cut(int start, int end) =>
+        TimeMap(layers: [replay], start: _ms(start), end: _ms(end));
+    expect(_spans(cut(0, 10000).project([title])), [(5200, 6400)]);
+    // The cut removes 0.3 s from each play. The title still starts with
+    // the second play.
+    final late = cut(4300, 10000);
+    expect(late.plan!.passes[1].start, _ms(900));
+    expect(_spans(late.project([title])), [(900, 1800)]);
+    final early = cut(0, 4900);
+    expect(early.plan!.passes[2].start, _ms(4900));
+    expect(_spans(early.project([title])), [(4900, 5800)]);
+    // A member on the part of the first play that was cut away disappears.
+    expect(late.project([_layer(4000, 4250, group: group)]), isEmpty);
+  });
+
+  test('trimming into a grouped Freeze Frame keeps members on the hold', () {
+    const group = 7;
+    final freeze = Caption(
+      id: 1,
+      text: 'Freeze',
+      start: _ms(1000),
+      end: _ms(3450),
+      timing: const TimeEdit(
+        kind: TimeKind.freezeFrame,
+        hold: Duration(milliseconds: 3100),
+      ),
+      groupId: group,
+    );
+    final credit = _layer(1490, 3350, group: group);
+    final whole = TimeMap(
+      layers: [freeze],
+      start: Duration.zero,
+      end: _ms(10000),
+    );
+    final trimmed = TimeMap(
+      layers: [freeze],
+      start: _ms(2000),
+      end: _ms(10000),
+    );
+    final before = whole.project([credit]).single;
+    final after = trimmed.project([credit]).single;
+    final hold = whole.plan!.passes[1].start;
+    expect(after.start, before.start - hold);
+    expect(after.end, before.end - hold);
+  });
+
+  test('new layers at the end of the result keep a useful length', () {
+    final map = _map([
+      _layer(3000, 4000, edit: TimeEdit.defaults(TimeKind.slowMotion)),
+    ]);
+    expect(map.timelineEnd, _ms(6000));
+    // The playhead rests on the last 30 fps frame after playback.
+    final last = map.timelineEnd - const Duration(microseconds: 33334);
+    expect(map.visualInsertionRange(last, _ms(2000)), (
+      start: _ms(4000),
+      end: _ms(6000),
+    ));
+    expect(map.insertionRange(last, _ms(1500)), (
+      start: _ms(4500),
+      end: _ms(6000),
+    ));
+    // A short sound that still fits starts at the playhead.
+    expect(map.insertionRange(last, _ms(20)).start, last);
+    // On the last frame of a hold, a caption covers the hold instead.
+    final pause = _map([
+      _layer(2000, 2001, edit: TimeEdit.defaults(TimeKind.pause)),
+    ]);
+    expect(
+      pause.visualInsertionRange(
+        _ms(3000) - const Duration(microseconds: 33334),
+        _ms(2000),
+      ),
+      (start: _ms(2000), end: _ms(3000)),
+    );
+  });
+
+  test('the playhead keeps its play when another edit changes', () {
+    final replay = _layer(2000, 3000, edit: TimeEdit.defaults(TimeKind.replay));
+    final slow = _layer(
+      4000,
+      4500,
+      edit: TimeEdit.defaults(TimeKind.slowMotion),
+    );
+    final early = _layer(
+      1200,
+      1400,
+      edit: TimeEdit.defaults(TimeKind.slowMotion),
+    );
+    final before = _map([early, replay, slow]);
+    // Second play of the replay, 0.5 s into it.
+    final second = before.plan!.passes[4];
+    expect(second.from, _ms(1000));
+    final output = second.start + _ms(500);
+    // Removing a later edit keeps the result time.
+    expect(_map([early, replay]).remapOutput(before, output), output);
+    // Removing an earlier edit keeps the second play, 0.2 s sooner.
+    expect(_map([replay, slow]).remapOutput(before, output), output - _ms(200));
+    // Without the replay the frame has only one play.
+    expect(_map([early, slow]).remapOutput(before, output), isNull);
+    // The middle of a hold keeps its elapsed time.
+    final pause = _layer(2000, 2001, edit: TimeEdit.defaults(TimeKind.pause));
+    final held = _map([pause, slow]);
+    expect(held.plan!.passes[1].freeze, isTrue);
+    expect(_map([pause]).remapOutput(held, _ms(1500)), _ms(1500));
+    expect(_map([early, pause]).remapOutput(held, _ms(1500)), _ms(1700));
+  });
+
+  test('the preview resumes on the same play, or else on the first one', () {
+    final replay = _layer(2000, 3000, edit: TimeEdit.defaults(TimeKind.replay));
+    final slow = _layer(
+      4000,
+      4500,
+      edit: TimeEdit.defaults(TimeKind.slowMotion),
+    );
+    final before = _map([replay, slow]);
+    // 0.5 s into the second play shows the recording at 2.5 s.
+    final output = before.plan!.passes[2].start + _ms(500);
+    final source = before.timelineSource(before.start + output);
+    expect(source, _ms(2500));
+    // Undo of the Slow Motion keeps the second play.
+    expect(_map([replay]).resumeOutput(before, output, source), output);
+    // Without the Replay, the frame plays once.
+    final plain = _map([slow]);
+    expect(plain.resumeOutput(before, output, source), plain.outputAt(source));
+    // A preview that was not edited starts from the frame.
+    expect(
+      _map([replay]).resumeOutput(null, output, source),
+      _map([replay]).outputAt(source),
+    );
+  });
+
+  test('edit passes, layers and effects switch on the same export frame', () {
+    // A 144 fps recording paused on source frame 145, exported at 60 fps.
+    const sourceFps = 144.0;
+    const fps = 60.0;
+    final at = Duration(microseconds: (145 * 1000000 / sourceFps).round());
+    final pause = Caption(
+      id: 1,
+      text: 'Pause',
+      start: at,
+      end: at + TimeKind.pause.duration,
+      timing: const TimeEdit(kind: TimeKind.pause, hold: Duration(seconds: 1)),
+    );
+    final map = TimeMap(
+      layers: [pause],
+      start: Duration.zero,
+      end: const Duration(seconds: 10),
+    );
+    final hold = map.plan!.passes[1];
+    final range = map.visualInsertionRange(
+      map.start + hold.start,
+      const Duration(seconds: 3),
+    );
+    expect(range.end, map.start + hold.end);
+    final caption = map.project([
+      Caption(
+        id: 2,
+        text: 'Wait for it',
+        start: range.start,
+        end: range.end,
+        outputTime: true,
+      ),
+    ]).single;
+    final graph = TimeFilters(map.plan!)
+        .prepareVideo('60', fps, pixels: 1080 * 1920, sourceFps: sourceFps)
+        .graph;
+    final starts = _passFrames(graph);
+    expect(starts, hasLength(4));
+    final overlay = FrameGrid(
+      Duration.zero,
+      map.duration,
+      fps,
+    ).span(caption.start, caption.end)!;
+    expect((overlay.first, overlay.end), (starts[1], starts[2]));
+    // The preview clock places the same pass edges on its own grid.
+    final clock = PlaybackClock(map, fps);
+    expect(
+      clock.sample(starts[1] - 1).index,
+      isNot(clock.sample(starts[1]).index),
+    );
+    expect(clock.sample(starts[1]).index, clock.sample(starts[2] - 1).index);
+  });
+
+  test('pass edges match layer edges at fractional output phases', () {
+    for (final fps in [30.0, 59.94, 60.0]) {
+      for (var shift = 0; shift < 40; shift++) {
+        final from = 1000 + shift * 7;
+        final map = TimeMap(
+          layers: [
+            _layer(
+              from,
+              from + 1,
+              edit: TimeEdit(kind: TimeKind.pause, hold: _ms(503 + shift)),
+            ),
+            _layer(
+              from + 400,
+              from + 900,
+              edit: TimeEdit.defaults(TimeKind.slowMotion),
+            ),
+          ],
+          start: Duration.zero,
+          end: _ms(4000),
+        );
+        final graph = TimeFilters(map.plan!)
+            .prepareVideo('$fps', fps, pixels: 320 * 180)
+            .graph;
+        final grid = FrameGrid(Duration.zero, map.duration, fps);
+        final starts = _passFrames(graph);
+        final passes = map.plan!.passes;
+        expect(starts, hasLength(passes.length + 1));
+        for (final (i, pass) in passes.indexed) {
+          expect(
+            starts[i],
+            grid.boundary(pass.start),
+            reason: '$fps fps, shift $shift, pass $i',
+          );
+        }
+      }
+    }
+  });
+
   test('expensive frame reordering uses one scratch copy and ordinary clips stay in memory', () {
     final map = _map([
       _layer(2000, 3000, edit: TimeEdit.defaults(TimeKind.boomerang)),
@@ -342,5 +805,136 @@ void main() {
     final graph = filters.video('60', 60, pixels: 3840 * 2160);
     expect(graph, contains('pamloop=slot=1:plays=3:backwards=2'));
     expect('pamloop'.allMatches(graph), hasLength(1));
+  });
+
+  test('a frame step on the edited playhead shows the next result frame', () {
+    const fps = 30.0;
+    // A dragged trim start lands on an arbitrary microsecond.
+    final map = TimeMap(
+      layers: [
+        _layer(74000, 76000, edit: TimeEdit.defaults(TimeKind.slowMotion)),
+      ],
+      start: const Duration(microseconds: 72012300),
+      end: _ms(80000),
+    );
+    final clock = PlaybackClock(map, fps);
+    for (final frame in [0, 12, 90]) {
+      final position = map.start + clock.timeAt(frame);
+      final next = map.stepFrame(position, fps, 1);
+      expect(clock.indexAt(next - map.start), frame + 1, reason: '$frame');
+      final back = map.stepFrame(next, fps, -1);
+      expect(clock.indexAt(back - map.start), frame, reason: '$frame');
+    }
+    // The margins keep the recording's own frames.
+    expect(
+      map.stepFrame(_ms(1000), fps, 1),
+      const Duration(microseconds: 1033333),
+    );
+    expect(
+      map.stepFrame(map.timelineEnd, fps, 1) - map.timelineEnd,
+      const Duration(microseconds: 33333),
+    );
+  });
+
+  test('every keyboard step of the trim end changes the edited clip', () {
+    final freeze = _layer(
+      10000,
+      10500,
+      edit: TimeEdit.defaults(TimeKind.freezeFrame),
+    );
+    Duration ending(Duration end) =>
+        TimeMap(layers: [freeze], start: Duration.zero, end: end).timelineEnd;
+    var end = _ms(10200);
+    final results = [ending(end)];
+    for (var i = 0; i < 4; i++) {
+      final next = stepTrimEdge(
+        [freeze],
+        start: Duration.zero,
+        end: end,
+        endEdge: true,
+        direction: -1,
+        frameRate: 30,
+        bounds: (min: _ms(1000), max: _ms(60000)),
+      );
+      expect(next, isNotNull);
+      end = next!;
+      results.add(ending(end));
+    }
+    // The first press removes the whole hold, then each press is a frame.
+    expect(results.first, _ms(11000));
+    expect(results[1], _ms(10000));
+    for (var i = 1; i < results.length; i++) {
+      expect(results[i], lessThan(results[i - 1]));
+    }
+    expect(results[1] - results[2], const Duration(microseconds: 33333));
+    // Stepping forward again brings the freeze back in one press.
+    final back = stepTrimEdge(
+      [freeze],
+      start: Duration.zero,
+      end: _ms(10000),
+      endEdge: true,
+      direction: 1,
+      frameRate: 30,
+      bounds: (min: _ms(1000), max: _ms(60000)),
+    );
+    expect(ending(back!), _ms(11000));
+    // An edge on its limit cannot move.
+    expect(
+      stepTrimEdge(
+        [freeze],
+        start: Duration.zero,
+        end: _ms(60000),
+        endEdge: true,
+        direction: 1,
+        frameRate: 30,
+        bounds: (min: _ms(1000), max: _ms(60000)),
+      ),
+      isNull,
+    );
+  });
+
+  test('keyboard steps stop where a pause starts and skip a reverse', () {
+    const bounds = (min: Duration.zero, max: Duration(seconds: 60));
+    final pause = Caption(
+      id: 1,
+      text: 'Cue',
+      start: _ms(10000),
+      end: _ms(10000) + TimeKind.pause.duration,
+      timing: TimeEdit(kind: TimeKind.pause, hold: _ms(2000)),
+    );
+    Duration? step(
+      List<Caption> layers,
+      Duration edge,
+      int direction, {
+      bool end = true,
+    }) => stepTrimEdge(
+      layers,
+      start: end ? Duration.zero : edge,
+      end: end ? edge : _ms(60000),
+      endEdge: end,
+      direction: direction,
+      frameRate: 30,
+      bounds: bounds,
+    );
+    // The first press back from the end of the hold leaves the pause out and
+    // keeps the frame before it.
+    expect(step([pause], pause.end, -1), pause.start);
+    expect(step([pause], pause.start, 1), pause.end);
+
+    final reverse = _layer(
+      10000,
+      11200,
+      edit: TimeEdit.defaults(TimeKind.reverse),
+    );
+    for (final end in [true, false]) {
+      expect(step([reverse], reverse.end, -1, end: end), reverse.start);
+      expect(step([reverse], reverse.start, 1, end: end), reverse.end);
+    }
+    // A bypassed edit does not stop the step.
+    final off = reverse.copyWith(bypassed: true);
+    expect(
+      step([off], reverse.end, -1),
+      reverse.end - const Duration(microseconds: 33333),
+    );
   });
 }

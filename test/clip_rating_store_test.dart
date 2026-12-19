@@ -5,6 +5,7 @@ import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -62,7 +63,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 6);
+      expect(await database.getVersion(), 7);
       final row = (await database.query('clips')).single;
       expect(row, {
         'id': isA<int>(),
@@ -334,7 +335,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 6);
+      expect(await upgraded.getVersion(), 7);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
@@ -378,6 +379,47 @@ void main() {
     );
     expect((await editor.readProject(key))!.sourceMuted, isTrue);
   });
+
+  test(
+    'version six projects keep video-timed layers and pauses after the upgrade',
+    () async {
+      final original = openStore();
+      const key = (pathKey: 'recording', sizeBytes: 42, modifiedAtUs: 1);
+      const layers = [
+        Caption(
+          id: 1,
+          text: 'Pause',
+          start: Duration(seconds: 8),
+          end: Duration(seconds: 8, microseconds: 1),
+          timing: TimeEdit(kind: TimeKind.pause, hold: Duration(seconds: 4)),
+        ),
+        Caption(
+          id: 2,
+          text: 'Outro',
+          start: Duration(seconds: 12),
+          end: Duration(seconds: 14),
+          outputTime: true,
+        ),
+      ];
+      final project = CaptionProject(layers: layers);
+      await CaptionStore(database: original.database)
+          .writeProject(key, project);
+      await original.database.use((db) => db.setVersion(6));
+      await original.close();
+
+      final editor = CaptionStore(database: openStore().database);
+      final restored = (await editor.readProject(key))!;
+      expect(restored.projectId, project.projectId);
+      expect(restored.layers, layers);
+      final upgraded = await databaseFactoryFfi.openDatabase(
+        databasePath,
+        options: OpenDatabaseOptions(readOnly: true),
+      );
+      addTearDown(upgraded.close);
+      // Release 1.7.0 opens catalogs up to version 6 and would misread these.
+      expect(await upgraded.getVersion(), 7);
+    },
+  );
 
   for (final version in [2, 3, 4]) {
     test(

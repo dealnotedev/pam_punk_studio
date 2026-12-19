@@ -168,6 +168,18 @@ void main() {
     expect(video.selected, isNull);
   });
 
+  testWidgets('a hidden layer is skipped until it is selected', (tester) async {
+    final video = _Video()..layers = [_layer.copyWith(bypassed: true)];
+    await video.mount(tester);
+    expect(find.byKey(const ValueKey(1)), findsNothing);
+    await tester.tapAt(_center);
+    expect(video.taps, 1);
+    expect(video.selected, isNull);
+    video.selected = _layer.id;
+    await video.mount(tester);
+    expect(find.byKey(const ValueKey(1)), findsOneWidget);
+  });
+
   testWidgets('double-clicking a caption requests text entry', (tester) async {
     int? focus;
     final video = _Video()..onDoubleTap = (id) => focus = id;

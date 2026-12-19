@@ -185,6 +185,29 @@ void main() {
     expect(playback.isPlaying, isFalse);
   });
 
+  test('a retry that resumes the edited clip never seeks it to a time in '
+      'the recording', () async {
+    final playback = _FakePlayback();
+    final model = _editor(playback);
+    await model.loadClip('clip.mp4');
+    playback.errorsController.add('Driver lost');
+    await pumpEventQueue();
+    final reopened = Completer<void>();
+    playback.retryGate = reopened.future;
+    final retry = model.retryPreview();
+    await pumpEventQueue();
+    // A trim change during the retry asks for a time in the recording.
+    model.setStart(const Duration(seconds: 4));
+    playback.edited = true;
+    playback.calls.clear();
+    reopened.complete();
+    await retry;
+    await pumpEventQueue();
+    expect(model.state.current.previewError, isNull);
+    expect(playback.calls.where((call) => call.startsWith('seek')), isEmpty);
+    expect(model.state.current.precisePosition, isNull);
+  });
+
   test(
     'a failed reopen cannot reset the next retry to the beginning',
     () async {
@@ -1100,6 +1123,9 @@ final class _FakePlayback implements EditorPlayback {
   double rate = 1;
 
   Duration position = Duration.zero;
+
+  @override
+  bool edited = false;
 
   @override
   Duration get sourcePosition => position;

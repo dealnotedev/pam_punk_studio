@@ -7,7 +7,6 @@ import '../../app/ui/menu.dart';
 import '../../app/ui/punk_toggle.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
-import '../../app/ui/timecode.dart';
 import '../../app/ui/units.dart';
 import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
@@ -18,6 +17,7 @@ import '../text/caption.dart';
 import '../text/caption_controller.dart';
 import '../text/caption_drawer.dart';
 import '../timeline_timecodes.dart';
+import '../video_clock.dart';
 import 'library_text_field.dart';
 import 'preset_tile.dart';
 
@@ -33,6 +33,8 @@ class FunPanel extends StatefulWidget {
     required this.onSelect,
     required this.onPreview,
     required this.onSeek,
+    this.compose = false,
+    this.onComposed,
   });
 
   final LayerToolMode mode;
@@ -45,6 +47,12 @@ class FunPanel extends StatefulWidget {
   final VoidCallback onPreview;
   final ValueChanged<Duration> onSeek;
 
+  /// Opens the preset editor, for example from **Save as preset**.
+  final bool compose;
+
+  /// Lets the caller reset [compose] once the editor is open.
+  final VoidCallback? onComposed;
+
   @override
   State<FunPanel> createState() => _FunPanelState();
 }
@@ -56,6 +64,25 @@ class _FunPanelState extends State<FunPanel> {
   int _moveRevision = 0;
   bool _creating = false;
   CaptionController get _controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.compose) _requestCompose();
+  }
+
+  @override
+  void didUpdateWidget(FunPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.compose && !oldWidget.compose) _requestCompose();
+  }
+
+  void _requestCompose() {
+    _creating = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onComposed?.call();
+    });
+  }
 
   void _compose(bool creating) {
     setState(() => _creating = creating);
@@ -82,7 +109,7 @@ class _FunPanelState extends State<FunPanel> {
         SnackBar(
           content: Text(
             conflict == null
-                ? context.l10n.timeCollision
+                ? context.l10n.funMoveBlocked
                 : timeConflictLabel(context, _controller, conflict!),
           ),
         ),
@@ -131,7 +158,8 @@ class _FunPanelState extends State<FunPanel> {
     }
     final occurrences = <String, int>{};
     String groupLabel(Caption first) {
-      final label = '${first.groupName} · ${timecode(first.start)}';
+      final label =
+          '${first.groupName} · ${VideoClock.of(_controller).format(first.start)}';
       final index = occurrences.update(
         label,
         (count) => count + 1,
@@ -171,7 +199,7 @@ class _FunPanelState extends State<FunPanel> {
                       ),
                   ],
                   onSelected: (id) {
-                    _controller.select(groups[id]!.id);
+                    _controller.selectGroup(groups[id]!.id);
                     widget.onSeek(_controller.timelineGroupStart!);
                   },
                 ),
@@ -283,6 +311,7 @@ class _GroupSettings extends StatelessWidget {
           key: ValueKey(group.first.groupId),
           label: l10n.funStart,
           enabled: controller.ready,
+          clock: VideoClock.of(controller),
           value: start,
           bounds: (
             min: Duration.zero,
@@ -300,7 +329,7 @@ class _GroupSettings extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              '${l10n.funEnd} · ${timecode(end)}',
+              '${l10n.funEnd} · ${VideoClock.of(controller).format(end)}',
               style: theme.textTheme.bodySmall,
             ),
             if (timed && !group.any((l) => l.outputTime))
@@ -414,16 +443,25 @@ class _PresetEditorState extends State<_PresetEditor> {
   final _selected = <int>{};
   bool _saving = false;
 
+  // Start from what the user picked: the selected group, the checked
+  // layers, then the selected layer. Never tick every layer by default.
   @override
   void initState() {
     super.initState();
     final controller = widget.controller;
-    final group = controller.selectedGroup;
-    _name.text = (controller.selected?.groupName ?? '').characters
+    final checked = controller.checked;
+    final group = controller.groupSelected || checked.isEmpty
+        ? controller.selectedGroup
+        : const <Caption>[];
+    _name.text = (group.firstOrNull?.groupName ?? '').characters
         .take(FunLibrary.maxNameLength)
         .toString();
     _selected.addAll(
-      (group.isEmpty ? controller.layers : group).map((layer) => layer.id),
+      group.isNotEmpty
+          ? group.map((layer) => layer.id)
+          : checked.isNotEmpty
+          ? checked
+          : [?controller.selected?.id],
     );
   }
 
@@ -509,6 +547,7 @@ class _PresetEditorState extends State<_PresetEditor> {
                 context,
                 order[layer.id],
                 widget.controller.timelineSpan(layer),
+                clock: VideoClock.of(widget.controller),
               ),
               value: _selected.contains(layer.id),
               onChanged: _saving

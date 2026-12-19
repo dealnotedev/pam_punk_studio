@@ -5,7 +5,7 @@ enum TimeKind {
   slowMotion('Slow Motion', 1250),
   speedUp('Speed Up', 2000),
   speedRamp('Speed Ramp', 1800),
-  freezeFrame('Freeze Frame', 500),
+  freezeFrame('Freeze & Skip', 500),
   pause('Pause', 0),
   reverse('Reverse', 1200),
   replay('Replay', 900),

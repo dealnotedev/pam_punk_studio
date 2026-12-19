@@ -15,6 +15,7 @@ class PunkCheckbox extends _PunkToggle {
   }) : super(isSwitch: false);
 
   /// A standalone indicator with an accessible name for compact layouts.
+  /// Its 24 × 24 target surrounds the box, so a near miss still checks it.
   const PunkCheckbox.iconOnly({
     super.key,
     required super.label,
@@ -165,7 +166,15 @@ sealed class _PunkToggle extends StatelessWidget {
         enabled: change != null,
         child: Stack(
           children: [
-            ExcludeSemantics(child: _indicator(theme, duration)),
+            if (iconOnly)
+              SizedBox.square(
+                dimension: 24,
+                child: Center(
+                  child: ExcludeSemantics(child: _indicator(theme, duration)),
+                ),
+              )
+            else
+              ExcludeSemantics(child: _indicator(theme, duration)),
             Positioned.fill(
               child: Material(
                 type: MaterialType.transparency,

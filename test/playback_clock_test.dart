@@ -114,7 +114,9 @@ void main() {
     );
     expect(c.sample(11).index, 71);
     expect(c.sample(12).index, 72);
-    expect(c.sample(19).index, 72);
+    // Output frame 19 (316.7 ms) still lies in the first 120 ms play.
+    expect(c.sample(19).index, 78);
+    expect(c.sample(20).index, 72);
     expect(c.sample(70).index, 79);
     // The last 41 input frames occupy 40 output slots after rounding.
     // FFmpeg samples source frames 79 through 118 in those slots.

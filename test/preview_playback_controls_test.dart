@@ -15,7 +15,7 @@ const _fade = Duration(milliseconds: 150);
 
 void main() {
   testWidgets(
-    'the preview clock distinguishes output from the source playhead',
+    'the preview clock distinguishes video time from recording time',
     (tester) async {
       await _mountPreview(
         tester,
@@ -26,7 +26,7 @@ void main() {
           edited: true,
         ),
       );
-      expect(find.text('Result · 00:03.200 / 00:08.400'), findsOneWidget);
+      expect(find.text('Video · 00:03.200 / 00:08.400'), findsOneWidget);
       await _mountPreview(
         tester,
         playing: false,
@@ -36,7 +36,7 @@ void main() {
           edited: false,
         ),
       );
-      expect(find.text('Source · 00:01.600 / 00:35.000'), findsOneWidget);
+      expect(find.text('Recording · 00:01.600 / 00:35.000'), findsOneWidget);
     },
   );
 

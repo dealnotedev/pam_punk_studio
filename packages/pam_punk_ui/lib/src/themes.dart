@@ -152,6 +152,19 @@ extension ThemeExt on ThemeData {
   Color get positiveSubtle =>
       dark ? const Color(0xFF353E2B) : const Color(0xFFEFF7DA);
 
+  // Layer bars on the editor timeline. Each type keeps at least 4.5:1
+  // against the track and row surfaces in both themes. Time edits use
+  // `colorScheme.secondary`.
+  Color get layerTextColor => accentColor;
+
+  Color get layerStickerColor =>
+      dark ? const Color(0xFFFF7AC0) : const Color(0xFFB0266F);
+
+  Color get layerSoundColor =>
+      dark ? const Color(0xFFFFB04A) : const Color(0xFF9A4A00);
+
+  Color get layerEffectColor => positiveColor;
+
   Color get buttonColorPrimary => Themes._lime;
 
   Color get buttonTextColorPrimary => const Color(0xFF1B2307);

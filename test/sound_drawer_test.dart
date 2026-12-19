@@ -67,9 +67,12 @@ void main() {
     double scale = 1,
     bool preset = false,
     bool muted = false,
+    bool hasAudio = true,
     LayerToolMode mode = LayerToolMode.combined,
     Duration playhead = const Duration(seconds: 1),
     Stream<Duration>? positions,
+    bool compose = false,
+    VoidCallback? onComposed,
   }) async {
     controller = CaptionController(store: _Store());
     addTearDown(controller.dispose);
@@ -80,10 +83,10 @@ void main() {
     saved = [];
     previews = playback = imports = 0;
     await controller.open(
-      const VideoInfo(
+      VideoInfo(
         path: 'clip.mp4',
-        duration: Duration(seconds: 12),
-        hasAudio: true,
+        duration: const Duration(seconds: 12),
+        hasAudio: hasAudio,
         averageFrameRate: 60,
       ),
     );
@@ -163,6 +166,8 @@ void main() {
                 onClose: () {},
                 position: playhead,
                 positions: positions,
+                composePreset: compose,
+                onComposed: onComposed,
               ),
             ),
           ),
@@ -196,7 +201,7 @@ void main() {
     await tap(tester, find.text('Censor beep'));
     expect(controller.selected!.soundId, SoundSource.censorId);
     expect(controller.selected!.duck, 1);
-    expect(find.text('Source out'), findsNothing);
+    expect(find.text('End in sound'), findsNothing);
     await enterTime(tester, 1, '6.25');
     expect(controller.selected!.end, const Duration(milliseconds: 6250));
     expect(tester.widget<Waveform>(find.byType(Waveform)).end, 1);
@@ -225,6 +230,21 @@ void main() {
     await tap(tester, find.byType(Slider).last);
     expect(controller.selected!.duck, .5);
     await controller.flush();
+  });
+
+  testWidgets('a recording without audio offers no way to lower it', (
+    tester,
+  ) async {
+    const hint = 'Reduce the original audio while this sound plays.';
+    for (final hasAudio in [true, false]) {
+      await load(tester, mode: LayerToolMode.insert, hasAudio: hasAudio);
+      await tap(tester, find.text('Big boom'));
+      final shown = hasAudio ? findsOneWidget : findsNothing;
+      expect(find.text('Lower original audio'), shown);
+      expect(find.text(hint), shown);
+      expect(find.text('Mute sound'), findsOneWidget);
+      await controller.flush();
+    }
   });
 
   testWidgets(
@@ -425,6 +445,36 @@ void main() {
       await controller.flush();
     },
   );
+
+  testWidgets('group times count from the start of the cut', (tester) async {
+    await load(tester, preset: true);
+    await tap(tester, find.text('Bruh'));
+    final original = controller.selectedGroup;
+    controller.setFraming(
+      start: const Duration(seconds: 1),
+      end: controller.duration,
+      crop: null,
+    );
+    await tester.pumpAndSettle();
+    final start = tester.widget<TextField>(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Group start',
+      ),
+    );
+    expect(start.controller!.text, '-00:01.000');
+    await enterTime(tester, 0, '2.175');
+    const delta = Duration(milliseconds: 3175);
+    expect(
+      controller.selectedGroup.map((l) => l.start),
+      original.map((l) => l.start + delta),
+    );
+    controller.select(null);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Critical Hit'));
+    await tap(tester, find.byTooltip('Select a group'));
+    expect(find.text('Bruh · 00:02.175'), findsOneWidget);
+    await controller.flush();
+  });
 
   testWidgets('same-name groups sharing a timestamp remain selectable', (
     tester,
@@ -653,9 +703,9 @@ void main() {
         );
       }
       await tap(tester, find.text('Directed by...'));
-      expect(find.textContaining('Source length'), findsOneWidget);
-      expect(find.textContaining('Edited length'), findsOneWidget);
-      await tap(tester, find.text('Freeze Frame'));
+      expect(find.textContaining('Gameplay length'), findsOneWidget);
+      expect(find.textContaining('Video length'), findsOneWidget);
+      await tap(tester, find.text('Freeze & Skip'));
       expect(
         selected.single,
         controller.selectedGroup.singleWhere((l) => l.isTime),
@@ -681,17 +731,24 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, find.text('Create preset'));
       await tap(tester, find.textContaining('First'));
+      // Only the selected layer starts ticked, and its label stays passive.
       expect(
         tester.widget<PunkCheckbox>(find.byType(PunkCheckbox).first).value,
+        isFalse,
+      );
+      expect(
+        tester.widget<PunkCheckbox>(find.byType(PunkCheckbox).last).value,
         isTrue,
       );
-      await tap(
-        tester,
-        find.descendant(
-          of: find.byType(PunkCheckbox).last,
-          matching: find.byType(InkWell),
-        ),
-      );
+      for (final box in [
+        find.byType(PunkCheckbox).first,
+        find.byType(PunkCheckbox).last,
+      ]) {
+        await tap(
+          tester,
+          find.descendant(of: box, matching: find.byType(InkWell)),
+        );
+      }
       await tester.enterText(find.byType(PunkTextField), 'My preset');
       await tester.pumpAndSettle();
       await tap(tester, find.text('Save preset'));
@@ -703,6 +760,49 @@ void main() {
       await controller.flush();
     },
   );
+
+  testWidgets('a new preset starts with the checked layers', (tester) async {
+    await load(tester, preset: true);
+    for (final text in ['First', 'Second', 'Third']) {
+      controller.add(
+        start: Duration.zero,
+        end: const Duration(seconds: 3),
+        text: text,
+      );
+    }
+    final [first, _, third] = controller.layers;
+    controller.toggleChecked(first.id);
+    controller.toggleChecked(third.id);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Create preset'));
+    expect(find.text('Choose layers · 2/3'), findsOneWidget);
+    expect(
+      [
+        for (final box in tester.widgetList<PunkCheckbox>(
+          find.byType(PunkCheckbox),
+        ))
+          box.value,
+      ],
+      [true, false, true],
+    );
+    await controller.flush();
+  });
+
+  testWidgets('Save as preset opens the preset editor directly', (
+    tester,
+  ) async {
+    var composed = 0;
+    await load(
+      tester,
+      preset: true,
+      compose: true,
+      onComposed: () => composed++,
+    );
+    expect(find.text('Save preset'), findsOneWidget);
+    expect(find.text('Choose layers · 0/0'), findsOneWidget);
+    expect(composed, 1);
+    await controller.flush();
+  });
 
   testWidgets('narrow drawers scroll with enlarged labels and short sounds', (
     tester,

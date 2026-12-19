@@ -88,19 +88,22 @@ class SoundInspector extends StatelessWidget {
                 );
               },
             ),
-        LayerSlider(
-          controller: controller,
-          label: l10n.soundDuck,
-          value: layer.duck * 100,
-          suffix: '%',
-          onChanged: (v) => controller.update(layer.copyWith(duck: v / 100)),
-        ),
-        Text(
-          l10n.soundDuckHint,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.textColorSecondary,
+        // Ducking lowers only the recording's own audio.
+        if (controller.source?.hasAudio != false) ...[
+          LayerSlider(
+            controller: controller,
+            label: l10n.soundDuck,
+            value: layer.duck * 100,
+            suffix: '%',
+            onChanged: (v) => controller.update(layer.copyWith(duck: v / 100)),
           ),
-        ),
+          Text(
+            l10n.soundDuckHint,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.textColorSecondary,
+            ),
+          ),
+        ],
         PunkSwitch(
           dense: true,
           label: l10n.soundMute,

@@ -22,7 +22,8 @@ typedef MotionTransform = ({
 enum CaptionPreset { studio, meme, clean, neon, comic }
 
 /// Remember a cue's placement if its pass is temporarily bypassed or trimmed.
-typedef OutputAnchor = ({int editId, Duration offset});
+/// [endOffset] is set when the layer also ends inside that pass.
+typedef OutputAnchor = ({int editId, Duration offset, Duration? endOffset});
 
 enum CaptionFont {
   studio(Themes.fontFamily),
@@ -104,6 +105,9 @@ final class Caption {
   final EffectKind? effect;
   final TimeEdit? timing;
   final double intensity;
+
+  /// Effects and time edits are bypassed. Hidden text and stickers stay on
+  /// the timeline, but the preview, copied frames and exports skip them.
   final bool bypassed;
   final String? soundId;
 
@@ -205,8 +209,14 @@ final class Caption {
   Duration stickerTimeAt(Duration position) =>
       animateSticker ? position - start : Duration.zero;
 
+  /// The first frame after the entrance motion, where the layer is fully
+  /// visible. A fade or pop at [start] would show an empty selection box.
+  Duration get restPosition => entrance == CaptionMotion.none
+      ? start
+      : start + Duration(microseconds: motionMicroseconds);
+
   Duration selectionPosition(Duration playhead) =>
-      visibleAt(playhead) ? playhead : start;
+      visibleAt(playhead) ? playhead : restPosition;
 
   static final _soundId = RegExp(
     r'^(?:(?!file-)[a-z][a-z0-9_-]{0,63}|file-[a-f0-9]{64})$',
@@ -477,7 +487,8 @@ final class Caption {
       'intensity': intensity,
     },
     if (timing case final edit?) 'timing': edit.toJson(),
-    if (isEffect || isTime) 'bypassed': bypassed,
+    // Visible text and stickers keep the format older versions wrote.
+    if (isEffect || isTime || isForeground && bypassed) 'bypassed': bypassed,
     if (isSound) ...{
       'soundId': soundId,
       'soundDurationUs': soundDuration.inMicroseconds,
@@ -496,6 +507,7 @@ final class Caption {
       'suspendedAnchor': {
         'id': anchor.editId,
         'offsetUs': anchor.offset.inMicroseconds,
+        if (anchor.endOffset case final end?) 'endOffsetUs': end.inMicroseconds,
       },
     'x': x,
     'y': y,
@@ -575,9 +587,26 @@ final class Caption {
     if (outputTime && timing != null) invalid('outputTime');
     OutputAnchor? anchor;
     if (json.containsKey('suspendedAnchor')) {
-      if (json['suspendedAnchor'] case {'id': int id, 'offsetUs': int offset}
-          when outputTime && id > 0 && offset >= 0) {
-        anchor = (editId: id, offset: Duration(microseconds: offset));
+      final saved = json['suspendedAnchor'];
+      if (saved case {'id': int id, 'offsetUs': int offset}
+          when outputTime && id > 0) {
+        // A layer that ends after the hidden pass follows the footage.
+        final endOffset = switch (saved) {
+          {'endOffsetUs': int end} when end > offset => Duration(
+            microseconds: end,
+          ),
+          {'endOffsetUs': _} => invalid('suspendedAnchor'),
+          _ => null,
+        };
+        // A layer that starts before the pass is anchored by its end.
+        if (offset < 0 && (endOffset == null || endOffset <= Duration.zero)) {
+          invalid('suspendedAnchor');
+        }
+        anchor = (
+          editId: id,
+          offset: Duration(microseconds: offset),
+          endOffset: endOffset,
+        );
       } else {
         invalid('suspendedAnchor');
       }
@@ -624,7 +653,11 @@ final class Caption {
       effect: effect,
       timing: timing,
       intensity: effect == null ? 1 : number('intensity', 0, 1),
-      bypassed: (effect != null || timing != null) && field<bool>('bypassed'),
+      bypassed: effect != null || timing != null
+          ? field<bool>('bypassed')
+          : sound == null && json.containsKey('bypassed')
+          ? field<bool>('bypassed')
+          : false,
       soundId: sound,
       soundDuration: audioTime('soundDurationUs'),
       soundOffset: audioTime('soundOffsetUs'),

@@ -55,4 +55,18 @@ void main() {
       expect(parseTimecode(invalid), isNull, reason: invalid);
     }
   });
+
+  test('times before the cut read and parse with a leading minus', () {
+    const before = Duration(minutes: -1, seconds: -12, microseconds: -250001);
+    expect(timecode(before), '-01:12.250');
+    expect(timecode(before, showMilliseconds: false), '-01:12');
+    expect(editableTimecode(before), '-01:12.250001');
+    expect(parseSignedTimecode(editableTimecode(before)), before);
+    expect(parseSignedTimecode(' -2.5 '), const Duration(milliseconds: -2500));
+    expect(parseSignedTimecode('\u22121:00'), const Duration(minutes: -1));
+    expect(parseSignedTimecode('00:03'), const Duration(seconds: 3));
+    for (final invalid in ['--1', '-', '- x', '1-']) {
+      expect(parseSignedTimecode(invalid), isNull, reason: invalid);
+    }
+  });
 }

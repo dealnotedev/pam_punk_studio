@@ -53,14 +53,37 @@ final class FunPreset {
 
   /// Fit the whole recipe on the source clock. If even the entire selection
   /// is too short, report every affected member before the editor can commit.
+  ///
+  /// A timed recipe also fits between the [timeEdits] already in the clip,
+  /// like a single time edit: it moves earlier or is shortened to end before
+  /// the next one. When [at] lies inside a time edit the editor reports it.
   PresetPlacement place({
     required Duration at,
     required Duration start,
     required Duration end,
     TimeMap? timeline,
+    Iterable<Caption> timeEdits = const [],
   }) {
     if (end <= start || !Caption.validTimeTrack(layers)) {
       throw const FormatException('Invalid preset or selection');
+    }
+    if (hasTime) {
+      var floor = start, limit = end;
+      var inside = false;
+      for (final other in timeEdits) {
+        if (!other.isTime) continue;
+        if (other.end <= at) {
+          if (other.end > floor) floor = other.end;
+        } else if (other.start >= at) {
+          if (other.start < limit) limit = other.start;
+        } else {
+          inside = true;
+        }
+      }
+      if (!inside && floor < limit) {
+        start = floor;
+        end = limit;
+      }
     }
     final requested = at < start
         ? start

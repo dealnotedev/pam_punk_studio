@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'audio_mix.dart';
+import 'frame_grid.dart';
 import 'time_plan.dart';
 
 /// FFmpeg graphs for export. All endpoints are rounded
@@ -24,10 +25,14 @@ final class TimeFilters {
     required int pixels,
     double? sourceFps,
   }) {
-    int frame(Duration d) => (d.inMicroseconds * fps / 1000000).round();
+    final total = math.max(
+      1,
+      (plan.duration.inMicroseconds * fps / 1000000).round(),
+    );
+    // Pass edges use the same frame rule as layers and effects.
+    int frame(Duration d) => math.min(total, outputFrame(d, fps));
     int source(Duration d) =>
         (d.inMicroseconds * (sourceFps ?? fps) / 1000000).round();
-    final total = math.max(1, frame(plan.duration));
     int end(TimePass pass) =>
         pass.end == plan.duration ? total : frame(pass.end);
     final input = math.max(1, source(plan.passes.last.to));

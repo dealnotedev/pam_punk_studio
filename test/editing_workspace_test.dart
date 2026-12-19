@@ -1,5 +1,7 @@
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
+import 'package:pam_punk_studio/src/editor/sounds/library_text_field.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
@@ -184,6 +187,236 @@ void main() {
     await tester.tap(find.text('Done'));
     expect(done, isTrue);
   });
+
+  Future<void> showWorkspace(
+    WidgetTester tester, {
+    Widget? timelineOverride,
+    Widget? palette,
+    VoidCallback? onDone,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    EditorTool? tool = palette == null ? null : EditorTool.sounds;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, update) => EditingWorkspace(
+              filename: 'clip.mp4',
+              controller: controller,
+              enabled: true,
+              tool: tool,
+              inspecting: false,
+              preview: const SizedBox.expand(),
+              previewAspectRatio: 16 / 9,
+              timeline: timelineOverride ?? timeline((_) {}),
+              palette: tool == null ? null : palette,
+              onDismiss: () => update(() => tool = null),
+              onDone: onDone ?? () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Escape clears the checks, then the selection, then leaves the editor',
+    (tester) async {
+      for (final text in ['First', 'Second']) {
+        controller.add(
+          text: text,
+          start: Duration.zero,
+          end: const Duration(seconds: 2),
+        );
+      }
+      var done = 0;
+      await showWorkspace(tester, onDone: () => done++);
+      controller.toggleChecked(controller.layers.first.id);
+      await tester.pumpAndSettle();
+      expect(controller.selected?.text, 'Second');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(controller.checked, isEmpty);
+      expect(controller.selected?.text, 'Second');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(controller.selected, isNull);
+      expect(done, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(done, 1);
+      await tester.pump(const Duration(milliseconds: 500));
+    },
+  );
+
+  testWidgets('Escape clears a library search before it closes the library', (
+    tester,
+  ) async {
+    final query = TextEditingController();
+    addTearDown(query.dispose);
+    final searches = <String>[];
+    await showWorkspace(
+      tester,
+      palette: LibraryTextField(
+        label: 'Search sounds',
+        controller: query,
+        onChanged: searches.add,
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'boom');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(query.text, isEmpty);
+    expect(searches.last, isEmpty);
+    expect(find.byType(LibraryTextField), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(LibraryTextField), findsNothing);
+  });
+
+  testWidgets(
+    'Delete and Backspace remove the selection and Ctrl+D duplicates it',
+    (tester) async {
+      controller.add(
+        text: 'GG',
+        start: Duration.zero,
+        end: const Duration(seconds: 2),
+      );
+      await showWorkspace(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(controller.layers.map((l) => l.text), ['GG', 'GG']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      expect(controller.layers, hasLength(1));
+      expect(controller.selected, isNull);
+      expect(find.text('Deleted GG'), findsOneWidget);
+      controller.select(controller.layers.single.id);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(controller.layers, isEmpty);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(controller.layers.single.text, 'GG');
+      await tester.pump(const Duration(seconds: 5));
+    },
+  );
+
+  testWidgets('the layer menu closes on a click in the timeline and keeps '
+      'Delete to itself', (tester) async {
+    for (final (text, start) in [('Intro', 0), ('Outro', 6)]) {
+      controller.add(
+        text: text,
+        start: Duration(seconds: start),
+        end: Duration(seconds: start + 3),
+      );
+    }
+    controller.select(null);
+    await showWorkspace(tester);
+    await tester.tap(
+      find.bySemanticsLabel('Move text interval · Intro'),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    final delete = find.widgetWithText(MenuItemButton, 'Delete layer');
+    expect(delete, findsOneWidget);
+    expect(controller.selected?.text, 'Intro');
+    // The first item has the keyboard. Delete never acts behind the menu.
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(controller.layers, hasLength(2));
+    expect(delete, findsOneWidget);
+    // A click on another bar closes the menu.
+    await tester.tap(
+      find.bySemanticsLabel('Move text interval · Outro'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(delete, findsNothing);
+    expect(controller.layers, hasLength(2));
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('Delete and Backspace keep editing text in a field', (
+    tester,
+  ) async {
+    controller.add(
+      text: 'GG',
+      start: Duration.zero,
+      end: const Duration(seconds: 2),
+    );
+    await showWorkspace(tester, timelineOverride: const TextField());
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(controller.layers, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('Delete on a selected group asks before removing every member', (
+    tester,
+  ) async {
+    for (final text in ['First', 'Second']) {
+      controller.add(
+        text: text,
+        start: Duration.zero,
+        end: const Duration(seconds: 2),
+      );
+    }
+    expect(
+      controller.groupLayers({
+        for (final layer in controller.layers) layer.id,
+      }, 'Combo'),
+      isTrue,
+    );
+    controller.selectGroup(controller.layers.first.id);
+    await showWorkspace(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove group and layers?'), findsOneWidget);
+    expect(controller.layers, hasLength(2));
+    await tester.tap(find.text('Remove all layers'));
+    await tester.pumpAndSettle();
+    expect(controller.layers, isEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets(
+    'the timeline height and palette position survive reopening the editor',
+    (tester) async {
+      await showWorkspace(tester, palette: const Text('Library'));
+      final tracks = find.byType(EditingTimeline);
+      final height = tester.getSize(tracks).height;
+      final handle = find.byTooltip('Drag to move');
+      final divider = find.byTooltip(
+        'Drag to resize the timeline. Double-click to reset.',
+      );
+      await tester.drag(divider, const Offset(0, -60));
+      await tester.drag(handle, const Offset(-120, 40));
+      await tester.pumpAndSettle();
+      final resized = tester.getSize(tracks).height;
+      final moved = tester.getCenter(handle);
+      expect(resized, greaterThan(height + 40));
+      await tester.pumpWidget(const SizedBox());
+      await showWorkspace(tester, palette: const Text('Library'));
+      expect(tester.getSize(tracks).height, resized);
+      expect(tester.getCenter(handle), moved);
+    },
+  );
 
   testWidgets('layer undo and redo work with Cyrillic and Latin layouts', (
     tester,
@@ -358,6 +591,11 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(PunkTextField), findsNothing);
+      // The next Escape clears the selection before leaving the editor.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(controller.selected, isNull);
+      expect(find.text('Edit video'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('Edit video'), findsOneWidget);

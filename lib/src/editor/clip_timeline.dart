@@ -9,8 +9,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../app/ui/units.dart';
 import 'filmstrip_layout.dart';
+import 'time/time_edit.dart';
 import 'time/time_map.dart';
+import 'time/time_tile.dart';
 import 'timeline_position.dart';
 import 'timeline_window.dart';
 
@@ -20,17 +23,40 @@ class TimelineViewport extends InheritedWidget {
   const TimelineViewport({
     super.key,
     required this.window,
+    this.origin = Duration.zero,
+    this.onReveal,
     required super.child,
   });
   final TimelineWindow window;
+
+  /// Ruler ticks count from here. The layer editor uses the start of the cut.
+  final Duration origin;
+
+  /// Pans the window, keeping its scale, until the time is in view.
+  final ValueChanged<Duration>? onReveal;
 
   static TimelineWindow of(BuildContext context, Duration duration) =>
       context.dependOnInheritedWidgetOfExactType<TimelineViewport>()?.window ??
       fullTimeline(duration);
 
+  static Duration originOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TimelineViewport>()?.origin ??
+      Duration.zero;
+
+  /// Only the layer editor counts video time. Elsewhere a filmstrip shows
+  /// recording time.
+  static bool countsVideo(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TimelineViewport>() != null;
+
+  /// Dragging past the edge of a zoomed view scrolls it along.
+  static void reveal(BuildContext context, Duration time) => context
+      .getInheritedWidgetOfExactType<TimelineViewport>()
+      ?.onReveal
+      ?.call(time);
+
   @override
   bool updateShouldNotify(TimelineViewport oldWidget) =>
-      window != oldWidget.window;
+      window != oldWidget.window || origin != oldWidget.origin;
 }
 
 /// Only the timeline clock and the two marker tracks need every playback tick.
@@ -82,6 +108,8 @@ class ClipTimeline extends StatefulWidget {
     this.frameSize,
     this.frameRate,
     this.minimumRange = Duration.zero,
+    this.stepPreview,
+    this.clockOrigin,
   });
 
   final Duration duration;
@@ -109,6 +137,16 @@ class ClipTimeline extends StatefulWidget {
   final double? frameRate;
   final Duration minimumRange;
 
+  /// Where [onStep] would move a marker on the ruler, or null if it cannot
+  /// move. Screen readers announce it. Without it a step is one frame.
+  final Duration? Function(TimelineTarget target, int direction)? stepPreview;
+
+  /// Where 0:00 of the video clock sits on the ruler. A trim drag keeps the
+  /// clock of the cut it started with, like the ruler, until release.
+  final Duration? clockOrigin;
+
+  Duration get origin => clockOrigin ?? start;
+
   @override
   State<ClipTimeline> createState() => _ClipTimelineState();
 }
@@ -120,6 +158,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
   static const double _trackBottom = 3;
   static const _filmstripHeight = 51.0;
   static const _maxTileWidth = 64.0;
+  static const _bandHeight = 13.0;
   static const double _handleDragSlop = 3;
   static const _previewDelay = Duration(milliseconds: 200);
   static const _resizeDelay = Duration(milliseconds: 200);
@@ -140,15 +179,38 @@ class _ClipTimelineState extends State<ClipTimeline> {
   bool _draggingHandle = false;
   late TimelineWindow _trimWindow;
   late ({Duration min, Duration max}) _trimBounds;
+  // A trim drag draws the strip and both handles on the ruler it started
+  // with, so the dragged handle stays under the pointer across time edits.
+  TimeMap? _trimMap;
+  late ({Duration duration, Duration start, Duration end}) _trimAxis;
   VoidCallback? _cancelTrim;
   final _handles = {
-    TimelineTarget.start: FocusNode(),
-    TimelineTarget.end: FocusNode(),
+    for (final target in TimelineTarget.values) target: FocusNode(),
   };
   Duration? _lastDragPosition;
   Timer? _previewTimer;
+  // A trim handle held past the end of a zoomed view keeps scrolling it.
+  Timer? _edgePan;
+  double _edgeX = 0;
+  double _edgeWidth = 1;
   var _target = TimelineTarget.playhead;
   TimelineTarget? _focusedMarker;
+  ClipTimeline? _previewFor;
+  final _stepPreviews = <(TimelineTarget, int), Duration?>{};
+
+  TimeMap? get _map => _draggingHandle ? _trimMap : widget.timeMap;
+  Duration get _duration =>
+      _draggingHandle ? _trimAxis.duration : widget.duration;
+  Duration get _start => !_draggingHandle
+      ? widget.start
+      : _target == TimelineTarget.start
+      ? _lastDragPosition ?? _trimAxis.start
+      : _trimAxis.start;
+  Duration get _end => !_draggingHandle
+      ? widget.end
+      : _target == TimelineTarget.end
+      ? _lastDragPosition ?? _trimAxis.end
+      : _trimAxis.end;
 
   @override
   void didUpdateWidget(ClipTimeline oldWidget) {
@@ -159,6 +221,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
   @override
   void dispose() {
     _finishPointer(canceled: true, deferCancel: true);
+    _stopEdgePan();
     for (final handle in _handles.values) {
       handle.dispose();
     }
@@ -186,7 +249,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   void _requestThumbnails(int count) {
-    final map = widget.timeMap;
+    final map = _map;
     final inputs = (count, _window, map, widget.frameRate);
     if (inputs == _layoutInputs) return;
     _layoutInputs = inputs;
@@ -228,7 +291,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
 
   void _update(double x, double trackWidth) {
     if (!widget.enabled) return;
-    final portion = ((x - _edge - _pointerOffset) / trackWidth).clamp(0.0, 1.0);
+    final pointer = (x - _edge - _pointerOffset) / trackWidth;
+    final portion = pointer.clamp(0.0, 1.0);
     if (_target == TimelineTarget.playhead) {
       widget.onSeek(_window.timeAt(portion));
       return;
@@ -241,18 +305,43 @@ class _ClipTimelineState extends State<ClipTimeline> {
       // Keep the original scale and limits until this gesture finishes.
       _trimWindow = _window;
       _trimBounds = _bounds(_target);
+      _trimMap = widget.timeMap;
+      _trimAxis = (
+        duration: widget.duration,
+        start: widget.start,
+        end: widget.end,
+      );
       _handles[_target]?.requestFocus();
       _cancelTrim = widget.onTrimCancel;
       widget.onTrimBegin?.call();
     }
     _draggingHandle = true;
-    final position = clampTimelinePosition(
+    _edgeX = x;
+    _edgeWidth = trackWidth;
+    if (pointer < 0 || pointer > 1) {
+      _edgePan ??= Timer.periodic(
+        const Duration(milliseconds: 16),
+        (_) => _panPastEdge(),
+      );
+    } else {
+      _stopEdgePan();
+    }
+    final end = _target == TimelineTarget.end;
+    var position = clampTimelinePosition(
       _trimWindow.timeAt(portion),
       _trimBounds.min,
       _trimBounds.max,
     );
+    // Inside a hold or repeat the cut snaps to an edge. Show it there.
+    if (_trimMap case final map?) {
+      position = clampTimelinePosition(
+        map.trimPosition(position, end: end),
+        _trimBounds.min,
+        _trimBounds.max,
+      );
+    }
     if (_lastDragPosition == position) return;
-    _lastDragPosition = position;
+    setState(() => _lastDragPosition = position);
 
     if (_target == TimelineTarget.start) {
       widget.onStart(position);
@@ -261,6 +350,32 @@ class _ClipTimelineState extends State<ClipTimeline> {
     }
     _previewTimer?.cancel();
     _previewTimer = Timer(_previewDelay, _previewHandle);
+  }
+
+  /// Scrolls the view a little on every tick while the handle is held past
+  /// its edge, faster the further out the pointer is. The handle then
+  /// follows the pointer onto the footage that scrolled in.
+  void _panPastEdge() {
+    if (!mounted || !_draggingHandle) return _stopEdgePan();
+    final pointer = (_edgeX - _edge - _pointerOffset) / _edgeWidth;
+    if (pointer >= 0 && pointer <= 1) return _stopEdgePan();
+    final beyond = (pointer < 0 ? -pointer : pointer - 1).clamp(.02, .25);
+    final window = _trimWindow;
+    final step = window.span * (beyond / 5);
+    TimelineViewport.reveal(
+      context,
+      pointer < 0 ? window.start - step : window.end + step,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _draggingHandle && _trimWindow != window) {
+        _update(_edgeX, _edgeWidth);
+      }
+    });
+  }
+
+  void _stopEdgePan() {
+    _edgePan?.cancel();
+    _edgePan = null;
   }
 
   void _previewHandle() {
@@ -272,6 +387,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   void _finishPointer({required bool canceled, bool deferCancel = false}) {
+    _stopEdgePan();
     final dragged = _draggingHandle;
     final cancel = _cancelTrim;
     _cancelTrim = null;
@@ -280,6 +396,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
     _pointer = null;
     _draggingHandle = false;
     _lastDragPosition = null;
+    _trimMap = null;
+    // Redraw on the ruler after the trim instead of the frozen one.
+    if (dragged && !deferCancel && mounted) setState(() {});
     if (dragged) {
       if (!canceled) {
         widget.onTrimEnd?.call();
@@ -301,6 +420,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
       widget.onSeek(
         _target == TimelineTarget.start ? widget.start : widget.end,
       );
+      // A click only moved the playhead, so Left and Right step it.
+      _handles[TimelineTarget.playhead]!.requestFocus();
     }
   }
 
@@ -313,23 +434,53 @@ class _ClipTimelineState extends State<ClipTimeline> {
         minimumRange: widget.minimumRange,
       );
 
+  // Trim steps can skip over a hold. Ask the owner once per configuration.
+  Duration? _stepPreview(TimelineTarget target, int direction) {
+    final preview = widget.stepPreview!;
+    if (target == TimelineTarget.playhead) return preview(target, direction);
+    if (!identical(_previewFor, widget)) {
+      _previewFor = widget;
+      _stepPreviews.clear();
+    }
+    return _stepPreviews.putIfAbsent((
+      target,
+      direction,
+    ), () => preview(target, direction));
+  }
+
   Widget _focusMarker(TimelineTarget target, Widget child) {
     final l10n = context.l10n;
     final (label, position) = switch (target) {
-      TimelineTarget.start => (l10n.timelineStartMarker, widget.start),
+      TimelineTarget.start => (l10n.timelineStartMarker, _start),
       TimelineTarget.playhead => (l10n.timelinePlayheadMarker, _position),
-      TimelineTarget.end => (l10n.timelineEndMarker, widget.end),
+      TimelineTarget.end => (l10n.timelineEndMarker, _end),
     };
     final bounds = _bounds(target);
-    Duration step(int direction) => clampTimelinePosition(
-      stepTimelineFrame(position, widget.frameRate, direction),
-      bounds.min,
-      bounds.max,
-    );
+    Duration step(int direction) {
+      if (widget.stepPreview != null && !_draggingHandle) {
+        return _stepPreview(target, direction) ?? position;
+      }
+      return clampTimelinePosition(
+        stepTimelineFrame(position, widget.frameRate, direction),
+        bounds.min,
+        bounds.max,
+      );
+    }
+
     final increased = step(1);
     final decreased = step(-1);
     final canIncrease = widget.enabled && increased > position;
     final canDecrease = widget.enabled && decreased < position;
+    // The trim markers read recording time, like Start and End in recording.
+    // The playhead reads video time in the layer editor, like its readout,
+    // and recording time in the simple trim view.
+    final video =
+        target == TimelineTarget.playhead &&
+        TimelineViewport.countsVideo(context);
+    final origin = TimelineViewport.originOf(context);
+    final map = target == TimelineTarget.playhead ? widget.timeMap : _map;
+    String read(Duration time) =>
+        timecode(video ? time - origin : map?.timelineSource(time) ?? time);
     final order = target.index.toDouble();
     return FocusTraversalOrder(
       order: NumericFocusOrder(order),
@@ -369,13 +520,13 @@ class _ClipTimelineState extends State<ClipTimeline> {
             focusable: widget.enabled,
             focused: widget.enabled ? _focusedMarker == target : null,
             label: label,
-            value: timecode(position),
+            value: read(position),
             hint: widget.enabled ? l10n.timelineMarkerHint : null,
             onFocus: widget.enabled
                 ? Focus.of(context, createDependency: false).requestFocus
                 : null,
-            increasedValue: canIncrease ? timecode(increased) : null,
-            decreasedValue: canDecrease ? timecode(decreased) : null,
+            increasedValue: canIncrease ? read(increased) : null,
+            decreasedValue: canDecrease ? read(decreased) : null,
             onIncrease: canIncrease ? () => widget.onStep(target, 1) : null,
             onDecrease: canDecrease ? () => widget.onStep(target, -1) : null,
             child: child,
@@ -387,7 +538,12 @@ class _ClipTimelineState extends State<ClipTimeline> {
 
   @override
   Widget build(BuildContext context) {
-    _window = TimelineViewport.of(context, widget.duration);
+    final viewport = TimelineViewport.of(context, widget.duration);
+    // Follow a pan of the shared ruler. A rescale waits for the release.
+    if (_draggingHandle && viewport.span == _trimWindow.span) {
+      _trimWindow = viewport;
+    }
+    _window = _draggingHandle ? _trimWindow : viewport;
     _position = TimelinePlayhead.of(context, widget.position);
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -403,11 +559,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
         );
         final thumbnailCount = _thumbnailCountFor(trackWidth);
         _requestThumbnails(thumbnailCount);
-        final left = _edge + _window.fraction(widget.start) * trackWidth;
-        final right = _edge + _window.fraction(widget.end) * trackWidth;
+        final left = _edge + _window.fraction(_start) * trackWidth;
+        final right = _edge + _window.fraction(_end) * trackWidth;
         final playhead = _edge + _window.fraction(_position) * trackWidth;
-        final showStart = _window.containsTime(widget.start);
-        final showEnd = _window.containsTime(widget.end);
+        final showStart = _window.containsTime(_start);
+        final showEnd = _window.containsTime(_end);
         final showPosition = _window.containsTime(_position);
         final focusedPosition = switch (_focusedMarker) {
           TimelineTarget.start when showStart => left,
@@ -419,9 +575,12 @@ class _ClipTimelineState extends State<ClipTimeline> {
           container: true,
           explicitChildNodes: true,
           enabled: widget.enabled,
+          // The selection is the part of the recording in the cut.
           label: l10n.timelineSelectionLabel(
-            timecode(widget.start),
-            timecode(widget.end),
+            timecode(
+              widget.timeMap?.timelineSource(widget.start) ?? widget.start,
+            ),
+            timecode(widget.timeMap?.timelineSource(widget.end) ?? widget.end),
           ),
           child: MouseRegion(
             cursor: widget.enabled
@@ -436,21 +595,33 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 _pointer = event.pointer;
                 final x = event.localPosition.dx;
                 _pointerDownX = x;
-                final distanceToStart = showStart
+                // The ruler band above the strip always scrubs, even when
+                // the playhead sits on a handle. A handle only takes a press
+                // on its own grip.
+                final strip = event.localPosition.dy >= _trackTop;
+                const grip = _handleWidth / 2 + 1;
+                final distanceToStart = showStart && strip
                     ? (x - left).abs()
                     : double.infinity;
-                final distanceToEnd = showEnd
+                final distanceToEnd = showEnd && strip
                     ? (x - right).abs()
                     : double.infinity;
-                if (distanceToStart <= 11 && distanceToStart <= distanceToEnd) {
+                // Any press on the filmstrip takes the arrow keys from a
+                // layer bar. A trim grip keeps them while it is dragged.
+                if (distanceToStart <= grip &&
+                    distanceToStart <= distanceToEnd) {
                   _target = TimelineTarget.start;
                   _pointerOffset = x - left;
-                } else if (distanceToEnd <= 11) {
+                  _handles[_target]!.requestFocus();
+                } else if (distanceToEnd <= grip) {
                   _target = TimelineTarget.end;
                   _pointerOffset = x - right;
+                  _handles[_target]!.requestFocus();
                 } else {
                   _target = TimelineTarget.playhead;
                   _pointerOffset = 0;
+                  // Left and Right then step the playhead.
+                  _handles[TimelineTarget.playhead]!.requestFocus();
                   _update(x, trackWidth);
                 }
               },
@@ -484,26 +655,36 @@ class _ClipTimelineState extends State<ClipTimeline> {
                           painter: _TimelineRuler(
                             theme.textColorSecondary.withValues(alpha: 0.55),
                             _window,
+                            TimelineViewport.originOf(context),
                           ),
                         ),
                       ),
-                      _filmstrip(left, right, theme, accent, thumbnailCount),
-                      if (widget.duration > Duration.zero) ...[
-                        if (showStart)
-                          _handle(
-                            TimelineTarget.start,
-                            left,
-                            accent,
-                            theme.textColorPrimaryInverted,
-                          ),
-                        if (showEnd)
-                          _handle(
-                            TimelineTarget.end,
-                            right,
-                            accent,
-                            theme.textColorPrimaryInverted,
-                          ),
-                        if (showPosition) _playhead(playhead, theme),
+                      _filmstrip(
+                        left,
+                        right,
+                        theme,
+                        accent,
+                        thumbnailCount,
+                        trackWidth,
+                      ),
+                      // Markers outside a zoomed view stay mounted, so a
+                      // focused one keeps focus while the view follows it.
+                      if (_duration > Duration.zero) ...[
+                        _handle(
+                          TimelineTarget.start,
+                          left,
+                          accent,
+                          theme.textColorPrimaryInverted,
+                          visible: showStart,
+                        ),
+                        _handle(
+                          TimelineTarget.end,
+                          right,
+                          accent,
+                          theme.textColorPrimaryInverted,
+                          visible: showEnd,
+                        ),
+                        _playhead(playhead, theme, visible: showPosition),
                         if (widget.enabled && focusedPosition != null)
                           _focusIndicator(focusedPosition),
                       ],
@@ -524,7 +705,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
     ThemeData theme,
     Color accent,
     int thumbnailCount,
+    double trackWidth,
   ) {
+    final margin = context.l10n.timelineMargin;
     return Positioned.fill(
       left: _edge,
       right: _edge,
@@ -542,21 +725,39 @@ class _ClipTimelineState extends State<ClipTimeline> {
           children: [
             _frameRow(thumbnailCount, theme),
             if (_layout case final layout? when layout.holds.isNotEmpty)
-              CustomPaint(painter: _HeldFrames(layout.holds, _window, accent)),
-            if (widget.duration > Duration.zero) ...[
+              CustomPaint(
+                painter: _HeldFrames(
+                  layout.holds,
+                  layout.skips,
+                  _window,
+                  accent,
+                ),
+              ),
+            if (_layout case final layout?)
+              for (final band in layout.bands)
+                _band(band, trackWidth, theme, accent),
+            if (_duration > Duration.zero) ...[
               Positioned(
                 left: 0,
                 width: left - _edge,
                 top: 0,
                 bottom: 0,
-                child: const ColoredBox(color: Colors.black54),
+                child: Tooltip(
+                  message: margin,
+                  excludeFromSemantics: true,
+                  child: const ColoredBox(color: Colors.black54),
+                ),
               ),
               Positioned(
                 left: right - _edge,
                 right: 0,
                 top: 0,
                 bottom: 0,
-                child: const ColoredBox(color: Colors.black54),
+                child: Tooltip(
+                  message: margin,
+                  excludeFromSemantics: true,
+                  child: const ColoredBox(color: Colors.black54),
+                ),
               ),
               Positioned(
                 left: left - _edge,
@@ -670,14 +871,107 @@ class _ClipTimelineState extends State<ClipTimeline> {
     );
   }
 
-  Widget _handle(TimelineTarget target, double x, Color accent, Color grip) {
+  String _bandLabel(TimeBand band) {
+    final l10n = context.l10n;
+    final edit = band.edit;
+    return switch (edit.kind) {
+      TimeKind.slowMotion || TimeKind.speedUp => formatRate(l10n, edit.speed),
+      TimeKind.speedRamp => l10n.timelineBandRamp(
+        formatRate(l10n, edit.speed),
+        formatRate(l10n, edit.endSpeed),
+      ),
+      TimeKind.pause => l10n.timelineBandPause(formatSeconds(l10n, edit.hold)),
+      TimeKind.freezeFrame => l10n.timelineBandFreeze(
+        formatSeconds(l10n, edit.hold),
+      ),
+      TimeKind.reverse => l10n.timelineBandReverse,
+      TimeKind.replay => l10n.timelineBandReplay(band.pass, band.count),
+      TimeKind.boomerang => l10n.timelineBandBoomerang(band.pass, band.count),
+      TimeKind.stutter => l10n.timelineBandStutter(band.pass, band.count),
+    };
+  }
+
+  /// Speed and time edits are labelled above the frames they change.
+  Widget _band(TimeBand band, double width, ThemeData theme, Color color) {
+    final l10n = context.l10n;
+    final kind = band.edit.kind;
+    final left = _window.fraction(band.start) * width;
+    final right = _window.fraction(band.end) * width;
+    // In a zoomed view a band can start before the view. Keep its label on
+    // the part that is in view.
+    final hidden = left < 0 ? -left : 0.0;
+    final shown = (right < width ? right : width) - left - hidden;
+    final label = _bandLabel(band);
+    final speed =
+        kind == TimeKind.slowMotion ||
+        kind == TimeKind.speedUp ||
+        kind == TimeKind.speedRamp;
+    final hold = kind == TimeKind.pause || kind == TimeKind.freezeFrame;
+    final message = [
+      l10n.timelineBandTooltip(label, timeEditHint(context, kind)),
+      if (!speed) l10n.timelineBandSnap,
+    ].join('\n');
+    final strip = Container(
+      height: _bandHeight,
+      margin: const EdgeInsets.only(right: 1),
+      padding: EdgeInsets.only(left: 3 + hidden, right: 3),
+      alignment: Alignment.centerLeft,
+      color: color.withValues(alpha: .88),
+      child: shown < 20
+          ? null
+          : Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.fade,
+              style: TextStyle(
+                color: theme.colorScheme.onSecondary,
+                fontSize: 9.5,
+                height: 1,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+    );
     return Positioned(
+      left: left,
+      width: right - left,
+      top: 3,
+      // A hold explains its hatching over the whole height.
+      bottom: hold ? 3 : null,
+      height: hold ? null : _bandHeight,
+      child: Semantics(
+        container: true,
+        label: message,
+        child: Tooltip(
+          message: message,
+          excludeFromSemantics: true,
+          child: ColoredBox(
+            color: Colors.transparent,
+            child: ExcludeSemantics(
+              child: Align(alignment: Alignment.topLeft, child: strip),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _handle(
+    TimelineTarget target,
+    double x,
+    Color accent,
+    Color grip, {
+    required bool visible,
+  }) {
+    return Positioned(
+      key: ValueKey(target),
       left: x - _handleWidth / 2,
       width: _handleWidth,
       top: _trackTop,
       bottom: _trackBottom,
-      child: _focusMarker(
+      child: _offstage(
         target,
+        visible,
         MouseRegion(
           cursor: widget.enabled
               ? SystemMouseCursors.resizeLeftRight
@@ -704,15 +998,31 @@ class _ClipTimelineState extends State<ClipTimeline> {
     );
   }
 
-  Widget _playhead(double x, ThemeData theme) {
+  // Hidden trim handles keep their focus but leave keyboard traversal. The
+  // playhead stays reachable: a step brings it back into view.
+  Widget _offstage(TimelineTarget target, bool visible, Widget child) =>
+      Offstage(
+        offstage: !visible,
+        child: ExcludeFocus(
+          excluding:
+              !visible &&
+              target != TimelineTarget.playhead &&
+              _focusedMarker != target,
+          child: _focusMarker(target, child),
+        ),
+      );
+
+  Widget _playhead(double x, ThemeData theme, {required bool visible}) {
     const color = Color(0xFFF5F4FF);
     return Positioned(
+      key: const ValueKey(TimelineTarget.playhead),
       left: x - _handleWidth / 2,
       width: _handleWidth,
       top: 0,
       bottom: _trackBottom,
-      child: _focusMarker(
+      child: _offstage(
         TimelineTarget.playhead,
+        visible,
         IgnorePointer(
           child: Stack(
             children: [
@@ -750,6 +1060,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   Widget _focusIndicator(double x) => Positioned(
+    key: const ValueKey('focus'),
     left: x - _handleWidth / 2 - 2,
     width: _handleWidth + 4,
     top: _focusedMarker == TimelineTarget.playhead ? 0 : _trackTop - 2,
@@ -775,9 +1086,10 @@ class _ClipTimelineState extends State<ClipTimeline> {
 }
 
 class _HeldFrames extends CustomPainter {
-  const _HeldFrames(this.holds, this.window, this.color);
+  const _HeldFrames(this.holds, this.skips, this.window, this.color);
 
   final List<TimelineWindow> holds;
+  final List<Duration> skips;
   final TimelineWindow window;
   final Color color;
 
@@ -801,27 +1113,49 @@ class _HeldFrames extends CustomPainter {
       }
       canvas.restore();
     }
+    // A Freeze & Skip resumes later footage. Mark the jump with a tick.
+    final tick = Paint()..color = color;
+    final outline = Paint()..color = Colors.black54;
+    for (final skip in skips) {
+      if (!window.containsTime(skip)) continue;
+      final x = window.fraction(skip) * size.width;
+      final mark = Path()
+        ..moveTo(x - 1, 0)
+        ..lineTo(x + 1, 0)
+        ..lineTo(x + 1, size.height - 9)
+        ..lineTo(x + 6, size.height - 5)
+        ..lineTo(x + 1, size.height - 1)
+        ..lineTo(x - 1, size.height - 1)
+        ..close();
+      canvas.drawPath(mark.shift(const Offset(.75, .75)), outline);
+      canvas.drawPath(mark, tick);
+    }
   }
 
   @override
   bool shouldRepaint(_HeldFrames old) =>
-      old.window != window || old.holds != holds || old.color != color;
+      old.window != window ||
+      old.holds != holds ||
+      old.skips != skips ||
+      old.color != color;
 }
 
 class _TimelineRuler extends CustomPainter {
-  const _TimelineRuler(this.color, this.window);
+  const _TimelineRuler(this.color, this.window, this.origin);
 
   final Color color;
   final TimelineWindow window;
+  final Duration origin;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final step = window.tickStep(size.width);
     final paint = Paint()..color = color;
-    for (final time in window.ticks(step ~/ 4)) {
+    for (final time in window.ticks(step ~/ 4, origin: origin)) {
       final x = window.fraction(time) * size.width;
-      final height = time.inMicroseconds % step.inMicroseconds == 0 ? 7.0 : 4.0;
+      final major = (time - origin).inMicroseconds % step.inMicroseconds == 0;
+      final height = major ? 7.0 : 4.0;
       canvas.drawLine(
         Offset(x, size.height - height - 1),
         Offset(x, size.height - 1),
@@ -832,5 +1166,7 @@ class _TimelineRuler extends CustomPainter {
 
   @override
   bool shouldRepaint(_TimelineRuler oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.window != window;
+      oldDelegate.color != color ||
+      oldDelegate.window != window ||
+      oldDelegate.origin != origin;
 }

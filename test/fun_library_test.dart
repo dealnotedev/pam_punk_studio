@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/fun/fun_library.dart';
 import 'package:pam_punk_studio/src/editor/fun/fun_preset.dart';
+import 'package:pam_punk_studio/src/editor/library_failure.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
 import 'package:pam_punk_studio/src/editor/stickers/sticker_pack.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -72,6 +73,50 @@ void main() {
       expect(recipe.layers.last.end, const Duration(seconds: 4));
     },
   );
+
+  test('a timed preset fits between time edits like a single edit', () {
+    final preset = FunPreset.builtIns(const {})
+        .singleWhere((preset) => preset.id == 'instant-replay');
+    final member = preset.layers.singleWhere((l) => l.isTime);
+    Duration ms(int value) => Duration(milliseconds: value);
+    Caption edit(int id, TimeKind kind, int start, int end) => Caption(
+      id: id,
+      text: kind.label,
+      start: ms(start),
+      end: ms(end),
+      timing: TimeEdit.defaults(kind),
+    );
+    final replay = edit(10, TimeKind.replay, 5000, 5900);
+    PresetPlacement place(int at, List<Caption> edits) => preset.place(
+      at: ms(at),
+      start: Duration.zero,
+      end: ms(10000),
+      timeEdits: edits,
+    );
+    Caption timed(PresetPlacement placement) =>
+        placement.layers.singleWhere((l) => l.isTime);
+
+    // Only 0.4 s are free before the Replay: the 1.2 s preset moves earlier.
+    final shifted = place(4600, [replay]);
+    expect(shifted.shifted, isTrue);
+    expect((timed(shifted).start, timed(shifted).end), (ms(3800), ms(5000)));
+    expect(shifted.shortened, isEmpty);
+    expect(shifted.omitted, isEmpty);
+
+    // Between two edits with less room than the preset, it is shortened.
+    final trimmed = place(4600, [
+      edit(11, TimeKind.reverse, 4000, 4500),
+      replay,
+    ]);
+    expect((timed(trimmed).start, timed(trimmed).end), (ms(4500), ms(5000)));
+    expect(trimmed.shortened.map((l) => l.id), [member.id]);
+    expect(trimmed.omitted, isNotEmpty);
+
+    // Inside an existing edit nothing moves, so the editor reports it.
+    final inside = place(5300, [replay]);
+    expect(timed(inside).start, ms(5300));
+    expect(inside.shifted, isFalse);
+  });
 
   test('each built-in combines real media with editable layers', () async {
     final sounds = {for (final s in buildSoundPack()) s.id: s};
@@ -353,6 +398,60 @@ void main() {
   });
 
   test(
+    'recipes with a Pause or video-timed members are refused by older versions',
+    () async {
+      Duration ms(int n) => Duration(milliseconds: n);
+      final library = create();
+      await library.open({});
+      // Without a time edit both clocks place a member the same way.
+      await library.save('Plain', [
+        words.copyWith(outputTime: true, start: ms(500), end: ms(900)),
+      ]);
+      expect(jsonDecode(await index.readAsString())['version'], 1);
+      // Release 1.7.0 would show a hidden title.
+      final hidden = await library.save('Hidden', [
+        words.copyWith(bypassed: true),
+      ]);
+      expect(jsonDecode(await index.readAsString())['version'], 3);
+      await library.delete(hidden.id);
+      expect(jsonDecode(await index.readAsString())['version'], 1);
+      final pause = Caption(
+        id: 2,
+        text: 'Pause',
+        start: ms(1000),
+        end: ms(1000) + const Duration(microseconds: 1),
+        timing: TimeEdit(kind: TimeKind.pause, hold: ms(2000)),
+      );
+      final paused = await library.save('Hold', [pause, words]);
+      expect(jsonDecode(await index.readAsString())['version'], 3);
+      await library.delete(paused.id);
+      final replay = words.copyWith(timing: TimeEdit.defaults(TimeKind.replay));
+      await library.save('Twice', [replay, words]);
+      expect(jsonDecode(await index.readAsString())['version'], 2);
+      final title = await library.save('Twice titled', [
+        replay,
+        words.copyWith(outputTime: true, start: ms(3000), end: ms(3500)),
+      ]);
+      final contents = await index.readAsString();
+      expect(jsonDecode(contents)['version'], 3);
+      final reopened = create();
+      await reopened.open({});
+      expect(
+        reopened.presets.singleWhere((p) => p.id == title.id).layers,
+        title.layers,
+      );
+      // A library from a newer version stays untouched.
+      final newer = jsonEncode({...jsonDecode(contents) as Map, 'version': 4});
+      await index.writeAsString(newer);
+      await expectLater(
+        create().open({}),
+        throwsA(isA<NewerLibraryException>()),
+      );
+      expect(await index.readAsString(), newer);
+    },
+  );
+
+  test(
     'preset labels and stickers stay on the canvas throughout their motion',
     () async {
       const fonts = 'packages/pam_punk_ui/assets/fonts/chakra_petch';
@@ -525,7 +624,7 @@ void main() {
       final reader = create();
       for (final broken in [
         '{',
-        '{"version":3,"presets":[]}',
+        '{"version":4,"presets":[]}',
         jsonEncode({
           'version': 1,
           'presets': [row, row],

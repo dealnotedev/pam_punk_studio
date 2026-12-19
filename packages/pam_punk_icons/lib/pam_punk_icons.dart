@@ -14,6 +14,7 @@ enum PunkGlyph {
   arrowBack,
   arrowForward,
   bold,
+  bypass,
   centerFrame,
   chat,
   check,
@@ -408,6 +409,10 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
         (13.5, 6),
         (8, 6),
       ]);
+    // A layer that is switched off: hidden or bypassed.
+    case PunkGlyph.bypass:
+      draw.statusFrame();
+      draw.line([(7.5, 16.5), (16.5, 7.5)]);
     case PunkGlyph.chat:
       draw.outline([
         (3, 4),

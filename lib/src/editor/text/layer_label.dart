@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../app/ui/timecode.dart';
+import '../video_clock.dart';
 import 'caption.dart';
 import 'caption_controller.dart';
 
@@ -21,9 +21,10 @@ String timeConflictLabel(
   Caption other,
 ) {
   final bar = controller.timelineSpan(other);
+  final clock = VideoClock.of(controller);
   return context.l10n.timeConflictRange(
-    editableTimecode(bar.start),
-    editableTimecode(bar.end),
+    clock.format(bar.start),
+    clock.format(bar.end),
   );
 }
 
@@ -35,11 +36,20 @@ PunkGlyph layerGlyph(Caption layer) {
   return PunkGlyph.text;
 }
 
+/// A short name for messages that cannot truncate it by layout.
 String layerName(BuildContext context, Caption layer) {
+  final text = layerFullName(context, layer);
+  return text.characters.length <= 34 ? text : '${text.characters.take(33)}…';
+}
+
+/// The whole name on one line. Timeline labels truncate it by layout, and
+/// tooltips and screen readers use all of it. Only a pasted wall of text is
+/// shortened.
+String layerFullName(BuildContext context, Caption layer) {
   final text =
       layer.timing?.kind.label ??
       layer.effect?.label ??
       layer.text.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (text.isEmpty) return context.l10n.captionUntitled;
-  return text.characters.length <= 34 ? text : '${text.characters.take(33)}…';
+  return text.characters.length <= 200 ? text : '${text.characters.take(199)}…';
 }

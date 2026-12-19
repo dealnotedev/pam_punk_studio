@@ -85,6 +85,38 @@ void main() {
     },
   );
 
+  testWidgets('an icon-only checkbox keeps a 24 px target around its box', (
+    tester,
+  ) async {
+    var checked = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        home: Scaffold(
+          body: Center(
+            child: StatefulBuilder(
+              builder: (context, setState) => PunkCheckbox.iconOnly(
+                label: 'Group layer',
+                value: checked,
+                onChanged: (v) => setState(() => checked = v),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final target = find.bySemanticsLabel('Group layer');
+    final bounds = tester.getRect(target);
+    expect(bounds.size, const Size.square(24));
+    // The box is 19 px. A click in the corner of the target still checks it.
+    await tester.tapAt(bounds.topLeft + const Offset(1, 1));
+    await tester.pumpAndSettle();
+    expect(checked, isTrue);
+    await tester.tapAt(bounds.topLeft - const Offset(1, 1));
+    await tester.pumpAndSettle();
+    expect(checked, isTrue);
+  });
+
   testWidgets('disabled controls have no tap action or keyboard focus', (
     tester,
   ) async {

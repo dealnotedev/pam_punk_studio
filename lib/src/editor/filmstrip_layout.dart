@@ -1,6 +1,17 @@
 import 'time/playback_clock.dart';
+import 'time/time_edit.dart';
 import 'time/time_map.dart';
 import 'timeline_window.dart';
+
+/// One pass of a time edit that changes how the footage plays. [pass] counts
+/// from one, and [count] is the number of passes of the same edit.
+typedef TimeBand = ({
+  Duration start,
+  Duration end,
+  TimeEdit edit,
+  int pass,
+  int count,
+});
 
 /// A visible output window sampled on the same source frame grid as preview.
 /// Tile widths are measured in output microseconds and sum to the window span.
@@ -14,8 +25,22 @@ final class FilmstripLayout {
       final end = map.start + pass.end;
       if (!window.intersects(start, end)) continue;
       holds.add((start: start, end: end));
+      // A Freeze & Skip replaces footage. Playback continues after it.
+      if (pass.to > pass.from) skips.add(end);
       if (start > window.start) edges.add(start);
       if (end < window.end) edges.add(end);
+    }
+    for (final (:edit, :passes) in map.timeEdits) {
+      for (final (i, pass) in passes.indexed) {
+        if (!window.intersects(pass.start, pass.end)) continue;
+        bands.add((
+          start: pass.start,
+          end: pass.end,
+          edit: edit,
+          pass: i + 1,
+          count: passes.length,
+        ));
+      }
     }
     edges.add(window.end);
     // Snap tile boundaries to held frames. For dense edits keep the normal
@@ -57,4 +82,10 @@ final class FilmstripLayout {
   final positions = <Duration>[];
   final widths = <int>[];
   final holds = <TimelineWindow>[];
+
+  /// Where a Freeze & Skip resumes later footage.
+  final skips = <Duration>[];
+
+  /// Labelled passes of every time edit in the window, in playback order.
+  final bands = <TimeBand>[];
 }

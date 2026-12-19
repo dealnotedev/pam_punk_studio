@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../media/frame_grid.dart';
 import 'time_map.dart';
 
 /// Evaluate the same half-open, rounded frame intervals as the export
@@ -11,6 +12,11 @@ final class PlaybackClock {
   final double fps;
 
   int _grid(Duration t) => (t.inMicroseconds * fps / 1000000).round();
+
+  // Pass edges on the output clock use the same rule as the export filters.
+  int _edge(Duration t) => t >= map.duration
+      ? _grid(map.duration)
+      : math.min(_grid(map.duration), outputFrame(t, fps));
 
   // timeAt rounds to the closest microsecond. Allow that rounding error at
   // any frame rate without mapping the last microsecond of a pass past it.
@@ -28,7 +34,7 @@ final class PlaybackClock {
     final plan = map.plan;
     if (plan == null) return (index: offset + output, reverse: false);
     final pass = plan.passes.firstWhere(
-      (p) => _grid(p.end) > output,
+      (p) => _edge(p.end) > output,
       orElse: () => plan.passes.last,
     );
     final first = _grid(pass.from);
@@ -39,8 +45,8 @@ final class PlaybackClock {
       return (index: offset + math.min(first, last), reverse: false);
     }
     final count = math.max(1, _grid(pass.to) - first);
-    final start = _grid(pass.start);
-    final length = math.max(1, _grid(pass.end) - start);
+    final start = _edge(pass.start);
+    final length = math.max(1, _edge(pass.end) - start);
     final t = ((output - start) / length).clamp(0.0, 1.0);
     final at = pass.freeze
         ? 0

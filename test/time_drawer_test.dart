@@ -15,6 +15,7 @@ import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/time_rate.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -44,6 +45,7 @@ void main() {
     LayerToolMode mode = LayerToolMode.combined,
     Duration playhead = const Duration(seconds: 1),
     Duration duration = const Duration(seconds: 12),
+    bool hasAudio = true,
   }) async {
     controller = CaptionController(store: _Store());
     addTearDown(controller.dispose);
@@ -53,7 +55,7 @@ void main() {
       VideoInfo(
         path: 'clip.mp4',
         duration: duration,
-        hasAudio: false,
+        hasAudio: hasAudio,
         averageFrameRate: 60,
       ),
     );
@@ -134,7 +136,7 @@ void main() {
   }
 
   testWidgets(
-    'result boundaries copy exact timestamps and a touching pause is already aligned',
+    'video boundaries copy exact timestamps and a touching pause is already aligned',
     (tester) async {
       await load(
         tester,
@@ -160,12 +162,14 @@ void main() {
         end: end,
       );
       await tester.pumpAndSettle();
-      expect(find.text('Source end'), findsOneWidget);
-      expect(find.text('00:19.343437'), findsOneWidget);
-      expect(find.text('Result start'), findsOneWidget);
-      expect(find.text('Result end'), findsOneWidget);
-      await tap(tester, find.byTooltip('Copy result start'));
-      await tap(tester, find.byTooltip('Copy result end'));
+      expect(find.text('End in recording'), findsNothing);
+      await tap(tester, find.text('Exact frames in the recording'));
+      expect(find.text('End in recording'), findsOneWidget);
+      expect(find.text('00:19.343'), findsOneWidget);
+      expect(find.text('Start'), findsOneWidget);
+      expect(find.text('End'), findsOneWidget);
+      await tap(tester, find.byTooltip('Copy start time'));
+      await tap(tester, find.byTooltip('Copy end time'));
       expect(clipboard, ['00:19.136407', '00:20.792647']);
       expect(seeks, isEmpty);
       final resume = end + TimeKind.pause.duration;
@@ -187,8 +191,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Aligned with both neighboring edits.'), findsOneWidget);
       expect(find.byType(EditableText), findsOneWidget);
-      await tap(tester, find.byTooltip('Copy result start'));
-      await tap(tester, find.byTooltip('Copy result end'));
+      await tap(tester, find.byTooltip('Copy start time'));
+      await tap(tester, find.byTooltip('Copy end time'));
       expect(clipboard.skip(2), ['00:20.792647', '00:22.592647']);
       await tap(tester, find.text('2 s'));
       expect(controller.selected!.timing!.hold, const Duration(seconds: 2));
@@ -220,7 +224,7 @@ void main() {
       expect(controller.selected!.start, end);
       expect(controller.selected!.timing!.hold, hold);
       expect(seeks, [const Duration(microseconds: 3792647)]);
-      expect(find.text('00:03.792647'), findsOneWidget);
+      expect(find.text('00:03.792'), findsOneWidget);
       expect(find.text('Starts at the previous edit’s end.'), findsOneWidget);
       expect(find.text('Align to previous end'), findsNothing);
       controller.undo();
@@ -240,6 +244,212 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Align to previous end'), findsNothing);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'typing the end shown for the previous edit aligns a pause exactly',
+    (tester) async {
+      await load(tester, mode: LayerToolMode.inspect);
+      const end = Duration(microseconds: 2343437);
+      controller.addTime(
+        timing: TimeEdit.defaults(TimeKind.slowMotion).copyWith(speed: .125),
+        start: const Duration(microseconds: 2136407),
+        end: end,
+      );
+      final slow = controller.selected!;
+      controller.addTime(
+        timing: TimeEdit.defaults(TimeKind.pause),
+        start: const Duration(seconds: 3),
+        end: const Duration(seconds: 3) + TimeKind.pause.duration,
+      );
+      final pause = controller.selected!;
+      controller.select(slow.id);
+      await tester.pumpAndSettle();
+      // The slow motion ends at 00:03.792647 on the ruler.
+      expect(find.text('00:03.792'), findsOneWidget);
+      controller.select(pause.id);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).first, '3.792');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(controller.selected!.start, end);
+      expect(find.text('Starts at the previous edit’s end.'), findsOneWidget);
+      // A time typed with more digits is still taken as it is.
+      controller.undo();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).first, '3.792646');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Enter a time between'), findsOneWidget);
+      expect(controller.selected!.start, const Duration(seconds: 3));
+      await controller.flush();
+    },
+  );
+
+  for (final kind in [TimeKind.slowMotion, TimeKind.pause]) {
+    testWidgets('${kind.label} times show milliseconds until focused', (
+      tester,
+    ) async {
+      await load(tester, mode: LayerToolMode.inspect);
+      // Frame 301 of a 60 fps recording falls between two milliseconds.
+      final at = playerFramePosition(const Duration(microseconds: 5016667), 60);
+      expect(at.inMicroseconds.remainder(1000), isNot(0));
+      controller.addTime(
+        timing: TimeEdit.defaults(kind),
+        start: at,
+        end: at + kind.duration,
+      );
+      await tester.pumpAndSettle();
+      if (kind != TimeKind.pause) {
+        await tap(tester, find.text('Exact frames in the recording'));
+      }
+      final microseconds = RegExp(r'\d\d:\d\d\.\d{6}');
+      List<String> shown() => [
+        for (final text in tester.widgetList<Text>(find.byType(Text)))
+          ?text.data,
+        for (final field in tester.widgetList<EditableText>(
+          find.byType(EditableText),
+        ))
+          field.controller.text,
+      ];
+      expect(shown().where(microseconds.hasMatch), isEmpty);
+      expect(find.text('00:05.016'), findsWidgets);
+      final start = find.byType(EditableText).first;
+      await tester.tap(start);
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(start).controller.text,
+        '00:05.016667',
+      );
+      await controller.flush();
+    });
+  }
+
+  testWidgets('a slow motion inspector sums up its timing in one line', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.inspect);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.slowMotion),
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 2) + TimeKind.slowMotion.duration,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Video length'), findsOneWidget);
+    expect(
+      find.text('1.25 s of gameplay becomes 2.5 s in your video'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Source'), findsNothing);
+    expect(find.textContaining('Result'), findsNothing);
+    // The video length, Start and End. Recording frames stay collapsed.
+    final timecode = RegExp(r'\d\d:\d\d\.\d{3}');
+    final times = [
+      for (final text in tester.widgetList<Text>(find.byType(Text)))
+        if (text.data case final data? when timecode.hasMatch(data)) data,
+      for (final field in tester.widgetList<EditableText>(
+        find.byType(EditableText),
+      ))
+        if (timecode.hasMatch(field.controller.text)) field.controller.text,
+    ];
+    expect(times, hasLength(lessThanOrEqualTo(3)), reason: '$times');
+    expect(find.text('Start in recording'), findsNothing);
+    await controller.flush();
+  });
+
+  testWidgets('Freeze & Skip names the skipped action and holds in seconds', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.inspect);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.freezeFrame),
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 2) + TimeKind.freezeFrame.duration,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Skips 0.5 s of gameplay and shows a still frame for 1 s'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Show a still frame and skip the action underneath it.'),
+      findsOneWidget,
+    );
+    final length = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == 'Freeze length',
+    );
+    expect(tester.widget<TextField>(length).controller!.text, '1');
+    await tester.enterText(length, '1.5');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(
+      controller.selected!.timing!.hold,
+      const Duration(milliseconds: 1500),
+    );
+    expect(tester.widget<TextField>(length).controller!.text, '1.5');
+    await tester.enterText(length, '20');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a length between 0.05 s and 10 s.'),
+      findsOneWidget,
+    );
+    await controller.flush();
+  });
+
+  testWidgets('a recording without audio offers no mute switch', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.inspect, hasAudio: false);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.slowMotion),
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 2) + TimeKind.slowMotion.duration,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mute original audio'), findsNothing);
+    expect(find.text('Turn off (keep settings)'), findsOneWidget);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'the library shows Pause before Freeze & Skip and explains both',
+    (tester) async {
+      await load(tester, mode: LayerToolMode.insert, width: 640);
+      final pause = find.byKey(const ValueKey(TimeKind.pause));
+      final freeze = find.byKey(const ValueKey(TimeKind.freezeFrame));
+      final pauseAt = tester.getTopLeft(pause);
+      final freezeAt = tester.getTopLeft(freeze);
+      expect(
+        pauseAt.dy < freezeAt.dy ||
+            pauseAt.dy == freezeAt.dy && pauseAt.dx < freezeAt.dx,
+        isTrue,
+      );
+      for (final (tile, hint) in [
+        (
+          pause,
+          'Stop the action for a moment, then continue from the same frame.',
+        ),
+        (freeze, 'Show a still frame and skip the action underneath it.'),
+      ]) {
+        expect(
+          find.descendant(of: tile, matching: find.text(hint)),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.bySemanticsLabel('Add time edit · Freeze & Skip'),
+        findsOneWidget,
+      );
+      // Tiles in a row share one height, however their hints wrap.
+      final rows = <double, Set<double>>{};
+      for (final kind in TimeKind.values) {
+        final tile = tester.getRect(find.byKey(ValueKey(kind)));
+        rows.putIfAbsent(tile.top, () => {}).add(tile.height);
+      }
+      expect(rows.values.every((heights) => heights.length == 1), isTrue);
       await controller.flush();
     },
   );
@@ -271,7 +481,8 @@ void main() {
     await tap(tester, find.text('Slow Motion'));
     expect(find.byType(TimeThumbnail), findsNothing);
     expect(find.text('00:15.000'), findsOneWidget);
-    expect(find.text('Source start'), findsOneWidget);
+    expect(find.text('Start'), findsOneWidget);
+    expect(find.text('Exact frames in the recording'), findsOneWidget);
     await tap(tester, find.text('0.125×'));
     expect(controller.selected!.timing!.speed, .125);
     await controller.flush();
@@ -280,7 +491,8 @@ void main() {
   testWidgets(
     'each illustrated time edit inserts its default source interval',
     (tester) async {
-      await load(tester);
+      // Wide enough that the test font keeps each switch label on one line.
+      await load(tester, width: 440);
       expect(find.byType(TimeThumbnail), findsNWidgets(TimeKind.values.length));
       expect(find.text('00:15.000'), findsOneWidget);
       for (final kind in TimeKind.values) {
@@ -289,14 +501,16 @@ void main() {
         expect(layer.timing, TimeEdit.defaults(kind));
         expect(layer.end - layer.start, kind.duration);
         if (kind == TimeKind.pause) {
-          expect(find.text('Pause at (result)'), findsOneWidget);
-          expect(find.text('Source end'), findsNothing);
+          expect(find.text('Pause at'), findsOneWidget);
+          expect(find.text('Exact frames in the recording'), findsNothing);
         } else {
-          expect(find.text('Source start'), findsOneWidget);
-          expect(find.text('Source end'), findsOneWidget);
+          expect(find.text('Start'), findsOneWidget);
+          await tap(tester, find.text('Exact frames in the recording'));
+          expect(find.text('Start in recording'), findsOneWidget);
+          expect(find.text('End in recording'), findsOneWidget);
         }
-        final mute = find.bySemanticsLabel('Mute source audio');
-        final bypass = find.bySemanticsLabel('Bypass time edit');
+        final mute = find.bySemanticsLabel('Mute original audio');
+        final bypass = find.bySemanticsLabel('Turn off (keep settings)');
         expect(bypass, findsOneWidget);
         if (kind == TimeKind.freezeFrame || kind == TimeKind.pause) {
           expect(mute, findsNothing);
@@ -348,12 +562,15 @@ void main() {
       final original = controller.selected!;
       await tap(tester, find.text('0.125×'));
       expect(controller.selected!.timing!.speed, .125);
-      expect(find.text('Result · 00:10.000'), findsOneWidget);
+      expect(
+        find.text('1.25 s of gameplay becomes 10 s in your video'),
+        findsOneWidget,
+      );
       await tap(tester, find.text('8×'));
       expect(controller.selected!.timing!.speed, 8);
       expect(controller.selected!.timing!.kind, TimeKind.speedUp);
-      await tap(tester, find.text('Mute source audio'));
-      await tap(tester, find.text('Bypass time edit'));
+      await tap(tester, find.text('Mute original audio'));
+      await tap(tester, find.text('Turn off (keep settings)'));
       expect(controller.selected!.timing!.muteAudio, isFalse);
       expect(controller.selected!.bypassed, isFalse);
       for (final index in [0, 1]) {
@@ -367,7 +584,10 @@ void main() {
       }
       expect(controller.selected!.timing!.muteAudio, isTrue);
       expect(controller.selected!.bypassed, isTrue);
-      expect(find.text('Result · 00:01.250'), findsOneWidget);
+      expect(
+        find.text('Turned off. This part plays normally.'),
+        findsOneWidget,
+      );
       await tap(tester, find.byTooltip('Reset time edit'));
       expect(controller.selected!.timing, TimeEdit.defaults(TimeKind.speedUp));
       expect(controller.selected!.start, original.start);
@@ -416,7 +636,10 @@ void main() {
     (tester) async {
       await load(tester);
       await tap(tester, find.text('Speed Ramp'));
-      expect(find.text('Result · 00:01.440'), findsOneWidget);
+      expect(
+        find.text('1.8 s of gameplay becomes 1.44 s in your video'),
+        findsOneWidget,
+      );
       final panel = find.byType(RampGraph);
       final graph = find
           .descendant(of: panel, matching: find.byType(CustomPaint))
@@ -439,7 +662,10 @@ void main() {
         ),
       );
       expect(controller.selected!.timing!.endSpeed, 4);
-      expect(find.text('Result · 00:00.600'), findsOneWidget);
+      expect(
+        find.text('1.8 s of gameplay becomes 0.6 s in your video'),
+        findsOneWidget,
+      );
       await controller.flush();
     },
   );
@@ -449,8 +675,8 @@ void main() {
   ) async {
     await load(tester, mode: LayerToolMode.insert);
     await tap(tester, find.text('Pause'));
-    expect(find.text('Pause at (result)'), findsOneWidget);
-    expect(find.text('Hold'), findsOneWidget);
+    expect(find.text('Pause at'), findsOneWidget);
+    expect(find.text('Pause length'), findsOneWidget);
     expect(find.byType(EditableText), findsNWidgets(2));
     await tester.enterText(find.byType(EditableText).first, '2.500');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -458,9 +684,8 @@ void main() {
     await tap(tester, find.text('2 s'));
     expect(controller.selected!.start, const Duration(milliseconds: 2500));
     expect(controller.selected!.timing!.hold, const Duration(seconds: 2));
-    expect(find.textContaining('Source ·'), findsNothing);
-    expect(find.textContaining('Result ·'), findsNothing);
-    expect(find.text('Mute source audio'), findsNothing);
+    expect(find.text('Adds 2 s to your video'), findsOneWidget);
+    expect(find.text('Mute original audio'), findsNothing);
     await tap(tester, find.text('Preview edit'));
     expect(previews, 1);
     await controller.flush();
@@ -470,7 +695,7 @@ void main() {
     'freeze accepts exact hold times and repeats include the initial play',
     (tester) async {
       await load(tester);
-      await tap(tester, find.text('Freeze Frame'));
+      await tap(tester, find.text('Freeze & Skip'));
       await tap(tester, find.text('0.25 s'));
       expect(
         controller.selected!.timing!.hold,
@@ -488,7 +713,10 @@ void main() {
       expect(find.text('8×'), findsNothing);
       await tap(tester, find.text('8 plays'));
       expect(controller.selected!.timing!.repeats, 8);
-      expect(find.text('Result · 00:00.960'), findsOneWidget);
+      expect(
+        find.text('0.12 s of gameplay becomes 0.96 s in your video'),
+        findsOneWidget,
+      );
       await controller.flush();
     },
   );

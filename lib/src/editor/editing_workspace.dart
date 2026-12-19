@@ -11,6 +11,7 @@ import '../../l10n/l10n.dart';
 import '../app/desktop_header.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
+import 'layer_commands.dart';
 import 'panel_focus.dart';
 import 'text/caption_controller.dart';
 
@@ -73,6 +74,59 @@ KeyEventResult handleProjectHistory(
   return KeyEventResult.handled;
 }
 
+bool _typing() =>
+    primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+    null;
+
+/// An open menu has the keyboard. Its keys never act on the layer behind it.
+bool _inMenu() {
+  final context = primaryFocus?.context;
+  return context != null &&
+      (context.findAncestorWidgetOfExactType<MenuItemButton>() != null ||
+          context.findAncestorWidgetOfExactType<SubmenuButton>() != null);
+}
+
+/// Delete or Backspace removes the selection and Ctrl+D duplicates it,
+/// unless a text field has focus or a drag is still running.
+KeyEventResult _handleLayerKeys(
+  BuildContext context,
+  CaptionController controller,
+  KeyEvent event,
+) {
+  if (event is! KeyDownEvent ||
+      !controller.ready ||
+      controller.gestureActive ||
+      controller.selected == null ||
+      _typing() ||
+      _inMenu()) {
+    return KeyEventResult.ignored;
+  }
+  final keys = HardwareKeyboard.instance;
+  final key = event.logicalKey;
+  final plain =
+      !keys.isControlPressed && !keys.isAltPressed && !keys.isMetaPressed;
+  if (plain &&
+      (key == LogicalKeyboardKey.delete ||
+          key == LogicalKeyboardKey.backspace)) {
+    deleteSelection(context, controller);
+    return KeyEventResult.handled;
+  }
+  final d =
+      key.keyId >= LogicalKeyboardKey.keyA.keyId &&
+          key.keyId <= LogicalKeyboardKey.keyZ.keyId
+      ? key == LogicalKeyboardKey.keyD
+      : event.physicalKey == PhysicalKeyboardKey.keyD;
+  if (d &&
+      keys.isControlPressed &&
+      !keys.isAltPressed &&
+      !keys.isMetaPressed &&
+      !keys.isShiftPressed) {
+    duplicateSelection(context, controller);
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
+}
+
 /// The preview and the timeline keep their positions when a library opens.
 /// Only the floating tool changes when switching from insertion to inspection.
 class EditingWorkspace extends StatefulWidget {
@@ -110,11 +164,18 @@ class EditingWorkspace extends StatefulWidget {
 }
 
 class _EditingWorkspaceState extends State<EditingWorkspace> {
+  /// The timeline height and palette positions survive leaving and
+  /// reopening the layer editor.
+  static final _layouts =
+      Expando<({double? timelineHeight, Offset? inspector, Offset? library})>(
+        'workspace layout',
+      );
+
   final _scope = FocusScopeNode();
   ValueChanged<EditorHeader?>? _header;
-  double? _timelineHeight;
-  Offset? _inspector;
-  Offset? _library;
+  late double? _timelineHeight = _layouts[widget.controller]?.timelineHeight;
+  late Offset? _inspector = _layouts[widget.controller]?.inspector;
+  late Offset? _library = _layouts[widget.controller]?.library;
 
   @override
   void initState() {
@@ -163,8 +224,32 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     });
   }
 
+  /// Esc steps back one level at a time: a drag, the crop frame, the open
+  /// tool, the grouping checks, the selection, then the layer editor.
+  void _escape() {
+    final controller = widget.controller;
+    if (controller.gestureActive) {
+      controller.cancelGesture();
+    } else if (widget.onCancelCrop case final cancel?) {
+      cancel();
+    } else if (widget.tool != null) {
+      widget.onDismiss();
+    } else if (controller.checked.isNotEmpty) {
+      controller.clearChecked();
+    } else if (controller.selected != null) {
+      controller.select(null);
+    } else {
+      widget.onDone();
+    }
+  }
+
   @override
   void dispose() {
+    _layouts[widget.controller] = (
+      timelineHeight: _timelineHeight,
+      inspector: _inspector,
+      library: _library,
+    );
     final header = _header;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       header?.call(null);
@@ -177,22 +262,18 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
       if (widget.enabled)
-        const SingleActivator(
-          LogicalKeyboardKey.escape,
-          includeRepeats: false,
-        ): () {
-          if (widget.controller.gestureActive) {
-            widget.controller.cancelGesture();
-          } else {
-            (widget.onCancelCrop ??
-                (widget.tool == null ? widget.onDone : widget.onDismiss))();
-          }
-        },
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            _escape,
     },
     child: FocusScope(
       node: _scope,
       onKeyEvent: widget.enabled && widget.onCancelCrop == null
-          ? (_, event) => handleProjectHistory(widget.controller, event)
+          ? (_, event) {
+              final history = handleProjectHistory(widget.controller, event);
+              return history == KeyEventResult.ignored
+                  ? _handleLayerKeys(context, widget.controller, event)
+                  : history;
+            }
           : null,
       child: Semantics(
         container: true,

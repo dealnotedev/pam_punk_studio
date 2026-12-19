@@ -9,6 +9,7 @@ import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/group_actions.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 class _Store extends CaptionStore {
@@ -30,6 +31,7 @@ void main() {
     WidgetTester tester, {
     int count = 2,
     bool compact = false,
+    VoidCallback? onSavePreset,
   }) async {
     controller = CaptionController(store: _Store());
     addTearDown(controller.dispose);
@@ -60,6 +62,7 @@ void main() {
                   compact: compact,
                   onClear: () => setState(checked.clear),
                   onInspectGroup: () => inspected = true,
+                  onSavePreset: onSavePreset,
                 ),
               ),
             ),
@@ -122,6 +125,100 @@ void main() {
     await tester.pumpAndSettle();
     expect(checked, isEmpty);
     expect(controller.selectedGroup, isEmpty);
+    await controller.flush();
+  });
+
+  for (final compact in [false, true]) {
+    testWidgets(
+      'checked layers join the selected group in one step (compact: $compact)',
+      (tester) async {
+        await load(tester, count: 0, compact: compact);
+        final pair = controller.layers.map((l) => l.id).toSet();
+        expect(controller.groupLayers(pair, 'Pals'), isTrue);
+        final member = controller.selected!;
+        controller.add(start: Duration.zero, end: const Duration(seconds: 2));
+        final extra = controller.selected!;
+        checked = {extra.id};
+        controller.select(member.id);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(find.byType(GroupActions)).width,
+          lessThanOrEqualTo(compact ? 112 : 178),
+        );
+        await tester.tap(find.byTooltip('Add to group · Pals'));
+        await tester.pumpAndSettle();
+        expect(checked, isEmpty);
+        expect(controller.selected!.id, member.id);
+        expect(controller.selectedGroup.map((l) => l.id), contains(extra.id));
+        expect(controller.selectedGroup, hasLength(3));
+        controller.undo();
+        expect(controller.selectedGroup, hasLength(2));
+        await controller.flush();
+      },
+    );
+  }
+
+  testWidgets('grouping a layer that shows in every play says it splits', (
+    tester,
+  ) async {
+    await load(tester, count: 1);
+    final legacy = checked.single;
+    expect(
+      controller.addTime(
+        timing: const TimeEdit(kind: TimeKind.replay),
+        start: Duration.zero,
+        end: const Duration(seconds: 1),
+      ),
+      isTrue,
+    );
+    checked.add(controller.selected!.id);
+    controller.select(legacy);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Group (2)');
+    expect(
+      find.text(
+        'One layer shows in every play of a replay. Grouping makes it one '
+        'layer per play, and each play then changes on its own.',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, 'Create');
+    expect(controller.layers.where((l) => l.groupId != null), hasLength(3));
+
+    // Adding another one to the group asks first.
+    final other = controller.layers.firstWhere((l) => l.groupId == null).id;
+    controller.select(controller.layers.firstWhere((l) => l.isTime).id);
+    checked.add(other);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Add to group (1)');
+    expect(find.text('Add to group · Group 1'), findsOneWidget);
+    await tap(tester, 'Cancel');
+    expect(controller.layers.where((l) => l.groupId == null), hasLength(1));
+    await tap(tester, 'Add to group (1)');
+    await tester.tap(find.widgetWithText(CustomButton, 'Add to group'));
+    await tester.pumpAndSettle();
+    expect(controller.layers.where((l) => l.groupId == null), isEmpty);
+    await controller.flush();
+  });
+
+  testWidgets('a member leaves its group from the group menu', (tester) async {
+    await load(tester, count: 0);
+    final ids = controller.layers.map((l) => l.id).toSet();
+    controller.add(start: Duration.zero, end: const Duration(seconds: 2));
+    expect(
+      controller.groupLayers({...ids, controller.selected!.id}, 'Trio'),
+      isTrue,
+    );
+    final member = controller.selected!;
+    await tester.pumpAndSettle();
+    await tap(tester, 'Group');
+    await tester.tap(find.textContaining('Remove from group · '));
+    await tester.pumpAndSettle();
+    expect(controller.selected!.id, member.id);
+    expect(controller.selected!.groupId, isNull);
+    expect(controller.layers.where((l) => l.groupName == 'Trio'), hasLength(2));
+    controller.undo();
+    expect(controller.selected!.groupName, 'Trio');
     await controller.flush();
   });
 
@@ -220,6 +317,49 @@ void main() {
     expect(controller.layers, isEmpty);
     controller.undo();
     expect(controller.selectedGroup, hasLength(2));
+    await controller.flush();
+  });
+
+  for (final compact in [false, true]) {
+    testWidgets(
+      'checked layers and groups offer Save as preset (compact: $compact)',
+      (tester) async {
+        var saves = 0;
+        await load(tester, compact: compact, onSavePreset: () => saves++);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('Save as preset'));
+        await tester.pumpAndSettle();
+        expect(saves, 1);
+        await tap(tester, compact ? '2' : 'Group (2)');
+        await tap(tester, 'Create');
+        await tap(tester, 'Group');
+        await tap(tester, 'Save as preset');
+        expect(saves, 2);
+        await tap(tester, 'Group');
+        await tap(tester, 'Duplicate group');
+        expect(controller.layers, hasLength(4));
+        expect(controller.groupSelected, isTrue);
+        expect(controller.selectedGroup, hasLength(2));
+        await controller.flush();
+      },
+    );
+  }
+
+  testWidgets('removing a group of one layer uses the singular', (
+    tester,
+  ) async {
+    await load(tester, count: 0);
+    final solo = controller.layers.first.copyWith(id: 0);
+    expect(controller.addPreset('Solo', [solo]), isTrue);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Group');
+    await tap(tester, 'Remove group');
+    expect(
+      find.textContaining('This removes 1 layer from the timeline.'),
+      findsOneWidget,
+    );
+    await tap(tester, 'Remove all layers');
+    expect(controller.layers, hasLength(2));
     await controller.flush();
   });
 }

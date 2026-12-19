@@ -103,13 +103,15 @@ class _CaptionOverlayState extends State<CaptionOverlay> {
 
   @override
   Widget build(BuildContext context) {
+    // A hidden layer shows only as a faint ghost while it is selected.
     final visible = {
       for (final layer in widget.captions)
         if (layer.visibleAt(widget.position) &&
             (!layer.isSticker ||
                 widget.stickers.containsKey(layer.stickerId)) &&
             (widget.editing && layer.id == widget.selectedId ||
-                layer.opacity > 0 &&
+                !layer.bypassed &&
+                    layer.opacity > 0 &&
                     layer.motionAt(widget.position).opacity > 0 &&
                     layer.hasContent))
           layer.id: layer,
@@ -401,10 +403,18 @@ class _Layer extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final hidden = pose.caption.bypassed;
+    if (hidden) {
+      canvas.saveLayer(
+        null,
+        Paint()..color = const Color.fromRGBO(0, 0, 0, .3),
+      );
+    }
     canvas.save();
     canvas.scale(pose.sx, pose.sy);
     pose.art.draw(canvas, pose.caption, pose.position);
     canvas.restore();
+    if (hidden) canvas.restore();
   }
 
   @override

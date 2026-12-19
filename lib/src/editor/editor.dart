@@ -56,6 +56,7 @@ import 'clip_workspace.dart';
 import 'crop_controls.dart';
 import 'crop_overlay.dart';
 import 'effects/effect_drawer.dart';
+import 'effects/effect_focus_overlay.dart';
 import 'effects/effect_frame.dart';
 import 'effects/effect_kind.dart';
 import 'effects/effect_preview.dart';
@@ -89,15 +90,18 @@ import 'text/caption_drawer.dart';
 import 'text/caption_export.dart';
 import 'text/caption_overlay.dart';
 import 'text/caption_store.dart';
+import 'text/caption_timeline.dart' show releaseLayerFocus;
 import 'time/time_drawer.dart';
 import 'time/time_edit.dart';
 import 'time/time_edit_monitor.dart';
+import 'time/time_insertion_notice.dart';
 import 'time/time_map.dart';
 import 'timeline_frame_reader.dart';
 import 'timeline_header.dart';
 import 'timeline_position.dart';
 import 'timeline_timecodes.dart';
 import 'trim_controls.dart';
+import 'video_clock.dart';
 
 const _timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
 
@@ -195,6 +199,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _exportOpen = false;
   EditorTool? _tool;
   bool _inspecting = false;
+  bool _composingPreset = false;
   int? _typingLayer;
   int _toolRequest = 0;
   bool _warnedAboutEffects = false;
@@ -852,7 +857,11 @@ class _ClipEditorState extends State<ClipEditor> {
     if (_typingLayer != layer?.id) _typingLayer = null;
     if (!_inspecting || !mounted) return;
     if (_tool == EditorTool.fun && layer?.groupId != null) return;
-    final tool = layer == null ? null : _toolFor(layer);
+    final tool = layer == null
+        ? null
+        : _captions.groupSelected
+        ? EditorTool.fun
+        : _toolFor(layer);
     if (_tool != tool) _showTool(tool, inspect: layer != null);
   }
 
@@ -864,6 +873,7 @@ class _ClipEditorState extends State<ClipEditor> {
         .where(
           (layer) =>
               _missingSticker(layer) &&
+              !layer.bypassed &&
               (at != null
                   ? layer.visibleAt(at)
                   : _selectionMap().includes(layer)),
@@ -1179,14 +1189,30 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Duration get _timelinePosition => _resultPosition(_monitorPosition);
 
+  /// After the result plays to the end the preview rests on its last frame.
+  /// Insert from the end of the cut there, so a new layer keeps its length.
+  Duration _insertionPosition(TimeMap clock) =>
+      _player.edited && _player.completed
+      ? clock.timelineEnd
+      : _timelinePosition;
+
+  // A trim drag keeps the ruler it started with until release.
   Duration _resultPosition(Duration reported) {
     final clock = _player.editMap;
-    if (clock != null) return clock.start + reported;
-    return _selectionMap().timelinePosition(_textPosition(reported));
+    final frozen = _trimClock;
+    if (clock != null) {
+      if (frozen == null || identical(frozen, clock)) {
+        return clock.start + reported;
+      }
+      return frozen.timelinePosition(clock.sourceAt(reported));
+    }
+    return (frozen ?? _selectionMap()).timelinePosition(
+      _textPosition(reported),
+    );
   }
 
   Duration _timelineDuration(VideoInfo video) {
-    final clock = _selectionMap();
+    final clock = _trimClock ?? _selectionMap();
     return video.duration + (clock.timelineEnd - clock.end);
   }
 
@@ -1264,7 +1290,10 @@ class _ClipEditorState extends State<ClipEditor> {
       return;
     }
     final frame = _captions.framing;
-    if (frame.start != state.start || frame.end != state.end) {
+    // A trim drag records its cut on release. Until then the new range lives
+    // only in the view model.
+    final trimming = _trimClock != null && _captions.gestureActive;
+    if (!trimming && (frame.start != state.start || frame.end != state.end)) {
       _returnToSource(seek: false);
       _viewModel.restoreRange(video, frame.start, frame.end);
       _showTrimBoundary();
@@ -1272,7 +1301,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (_framing.applied != frame.crop) _framing.restore(frame.crop);
   }
 
-  void _recordFraming() {
+  void _recordFraming({Object? coalesceKey}) {
     final state = _viewModel.state.current;
     if (state.loading ||
         !_captions.ready ||
@@ -1283,6 +1312,7 @@ class _ClipEditorState extends State<ClipEditor> {
       start: state.start,
       end: state.end,
       crop: _framing.applied,
+      coalesceKey: coalesceKey,
     );
   }
 
@@ -1297,20 +1327,86 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  // A trim drag records the new cut on release, so the layer bars stay on
+  // the same ruler as the filmstrip until then.
   void _trimStart(Duration position) {
     final source = (_trimClock ?? _selectionMap()).trimSource(position);
+    _returnToSource(seek: false);
+    _viewModel.setStart(source);
+    if (_trimClock == null) _recordFraming();
+    _showTrimBoundary();
+  }
+
+  void _trimEnd(Duration position) {
+    final source = (_trimClock ?? _selectionMap()).trimSource(
+      position,
+      end: true,
+    );
+    _returnToSource(seek: false);
+    _viewModel.setEnd(source);
+    if (_trimClock == null) _recordFraming();
+    _showTrimBoundary();
+  }
+
+  // Precise trim fields name a moment in the recording. Apply it as typed,
+  // without mapping it through the edited timeline.
+  void _typeTrimStart(Duration source) {
     _returnToSource(seek: false);
     _viewModel.setStart(source);
     _recordFraming();
     _showTrimBoundary();
   }
 
-  void _trimEnd(Duration position) {
-    final source = (_trimClock ?? _selectionMap()).trimSource(position);
+  void _typeTrimEnd(Duration source) {
     _returnToSource(seek: false);
     _viewModel.setEnd(source);
     _recordFraming();
     _showTrimBoundary();
+  }
+
+  /// Every keyboard step changes the edited clip, even across a hold.
+  Duration? _trimStep(VideoInfo video, TimelineTarget target, int direction) {
+    final state = _viewModel.state.current;
+    return stepTrimEdge(
+      _captions.layers,
+      start: state.start,
+      end: state.end,
+      endEdge: target == TimelineTarget.end,
+      direction: direction,
+      frameRate: video.averageFrameRate,
+      bounds: timelineBounds(
+        target,
+        duration: video.duration,
+        start: state.start,
+        end: state.end,
+        minimumRange: state.minimumClip,
+      ),
+    );
+  }
+
+  /// Where a keyboard step moves a marker on the edited ruler.
+  Duration? _stepPreview(
+    VideoInfo video,
+    TimelineTarget target,
+    int direction,
+  ) {
+    final map = _selectionMap();
+    if (target == TimelineTarget.playhead) {
+      return map.stepFrame(
+        _timelinePosition,
+        video.averageFrameRate,
+        direction,
+      );
+    }
+    final next = _trimStep(video, target, direction);
+    if (next == null) return null;
+    if (target == TimelineTarget.start) return next;
+    final state = _viewModel.state.current;
+    return TimeMap(
+      layers: _captions.layers,
+      start: state.start,
+      end: next,
+    ).timelineEnd;
   }
 
   void _resetTrim() {
@@ -1322,9 +1418,10 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _addTime(TimeKind kind) {
     if (!_canEdit || !_captions.ready) return;
+    final cursor = _timelinePosition;
     final (:start, :end) = _captions.timeInsertionRange(
       kind,
-      _timelinePosition,
+      _insertionPosition(_selectionMap()),
     );
     if (!_captions.addTime(
       timing: TimeEdit.defaults(kind),
@@ -1335,6 +1432,23 @@ class _ClipEditorState extends State<ClipEditor> {
       return;
     }
     _showTool(EditorTool.time, inspect: true);
+    // Tell the creator when there was no room at the playhead, and show it.
+    final bar = _captions.timelineSpan(_captions.selected!);
+    final notice = timeInsertionNotice(
+      context.l10n,
+      kind: kind,
+      length: end - start,
+      start: bar.start,
+      cursor: cursor,
+      frame: Duration(
+        microseconds:
+            (Duration.microsecondsPerSecond / (_captions.frameRate ?? 30))
+                .ceil(),
+      ),
+      clock: VideoClock.of(_captions),
+    );
+    if (notice.moved) _seekLayer(bar.start);
+    if (notice.message case final message?) _notify(message);
   }
 
   void _updatePreviewLayers({bool force = false}) => _player.updateLayers(
@@ -1356,11 +1470,26 @@ class _ClipEditorState extends State<ClipEditor> {
       editingTime: _tool == EditorTool.time,
       refresh: () {
         final clock = _captions.timeMap;
-        if (clock.plan == null) {
+        final position = _position;
+        // The margins play the recording itself. Never clamp a playhead
+        // outside the cut to the first or last frame of the result.
+        if (clock.plan == null ||
+            !_player.edited &&
+                (position < clock.start || position >= clock.end)) {
           _returnToSource();
           setState(() {});
         } else {
-          _showResult(clock, position: clock.outputAt(_position), play: false);
+          // Stay on the same play of a repeated frame or the same moment
+          // of a hold when another edit changes, is undone or is bypassed.
+          _showResult(
+            clock,
+            position: clock.resumeOutput(
+              _player.editMap,
+              _monitorPosition,
+              _position,
+            ),
+            play: false,
+          );
         }
       },
       preview: (bar, play, adjust) {
@@ -1407,14 +1536,14 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!_canEdit || !_captions.ready) return;
     _audio.audition(null);
     final map = _selectionMap();
-    final range = map.insertionRange(_timelinePosition, sound.duration);
+    final range = map.insertionRange(_insertionPosition(map), sound.duration);
     _captions.addSound(
       id: sound.id,
       label: sound.label,
       start: range.start,
       end: range.end,
       duration: sound.duration,
-      outputTime: map.plan != null,
+      outputTime: true,
     );
     _seekLayer(range.start);
     _showTool(EditorTool.sounds, inspect: true);
@@ -1436,14 +1565,17 @@ class _ClipEditorState extends State<ClipEditor> {
     final frame = _currentFrame;
     final l10n = context.l10n;
     final clock = _selectionMap();
-    final outputTime = !preset.hasTime && clock.plan != null;
+    // Members of a timed preset follow its time edit on the source clock.
+    final outputTime = !preset.hasTime;
+    final cursor = _insertionPosition(clock);
     final PresetPlacement plan;
     try {
       plan = preset.place(
         timeline: clock,
+        timeEdits: _captions.layers,
         at: outputTime
-            ? _timelinePosition
-            : clock.timeEditSource(_timelinePosition),
+            ? cursor
+            : clock.timeInsertionSource(cursor, frame: _captions.framePeriod),
         start: frame.start,
         end: outputTime ? clock.timelineEnd : frame.end,
       );
@@ -1463,13 +1595,13 @@ class _ClipEditorState extends State<ClipEditor> {
         item: PunkDialogItem(icon: PunkGlyph.savedPreset, label: preset.name),
         message: trimmed
             ? [
-                l10n.funTrimDetails(editableTimecode(plan.at)),
+                l10n.funTrimDetails(VideoClock(clock.start).format(plan.at)),
                 for (final layer in plan.shortened)
                   '${l10n.funTrimmed} · ${layerName(context, layer)}',
                 for (final layer in plan.omitted)
                   '${l10n.funOmitted} · ${layerName(context, layer)}',
               ].join('\n')
-            : l10n.funShiftDetails(editableTimecode(plan.at)),
+            : l10n.funShiftDetails(VideoClock(clock.start).format(plan.at)),
         action: trimmed ? l10n.funTrim : l10n.funShift,
       );
       if (!approved ||
@@ -1650,11 +1782,11 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!_canEdit || !_captions.ready) return;
     final map = _selectionMap();
     final length = Caption.insertionDuration(sticker: sticker, effect: effect);
-    final range = map.visualInsertionRange(_timelinePosition, length);
+    final range = map.visualInsertionRange(_insertionPosition(map), length);
     _captions.add(
       start: range.start,
       end: range.end,
-      outputTime: map.plan != null,
+      outputTime: true,
       text: sticker?.label ?? context.l10n.captionDefault,
       stickerId: sticker?.id,
       effect: effect,
@@ -1675,6 +1807,28 @@ class _ClipEditorState extends State<ClipEditor> {
         _captions.timelineSpan(selected).selectionPosition(_timelinePosition),
       );
     }
+  }
+
+  void _selectGroup(Caption leader) {
+    _framing.apply();
+    if (_tool != null && !_inspecting) _dismissTool();
+    _captions.selectGroup(leader.id);
+    final start = _captions.timelineGroupStart;
+    final end = _captions.timelineGroupEnd;
+    if (start == null || end == null || _captions.timelineSeekPending) return;
+    final position = _timelinePosition;
+    _seekLayer(position >= start && position < end ? position : start);
+  }
+
+  /// **Save as preset** opens the Fun Presets editor with the checked
+  /// layers or the selected group already ticked.
+  Future<void> _composePreset() async {
+    if (!_canEdit || !_captions.ready) return;
+    if (_tool != EditorTool.fun || _inspecting) {
+      await _openTool(EditorTool.fun);
+      if (!mounted || _tool != EditorTool.fun || _inspecting) return;
+    }
+    setState(() => _composingPreset = true);
   }
 
   void _selectPreviewLayer(int id) {
@@ -1820,7 +1974,10 @@ class _ClipEditorState extends State<ClipEditor> {
           video,
           (time) => Column(
             spacing: 18,
-            children: [_trimControls(time), _timecodes(video, time)],
+            children: [
+              _trimControls(time),
+              _timecodes(video, time, layerEditor: true),
+            ],
           ),
         ),
       );
@@ -1868,6 +2025,8 @@ class _ClipEditorState extends State<ClipEditor> {
               onClose: _dismissTool,
               position: _timelinePosition,
               positions: _timelinePositions,
+              composePreset: _composingPreset,
+              onComposed: () => setState(() => _composingPreset = false),
             ),
           )
         : _tool == EditorTool.effects
@@ -2282,9 +2441,12 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
         soundPeaks: _peaks,
         onSeek: _seekLayer,
+        onScrub: (position) => _seekLayer(position, preservePlayback: true),
         onSelect: _selectLayer,
+        onSelectGroup: _selectGroup,
         onInspect: _inspectLayer,
         onInspectGroup: () => _showTool(EditorTool.fun, inspect: true),
+        onSavePreset: _composePreset,
       );
       return EditingWorkspace(
         filename: filename,
@@ -2653,6 +2815,53 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  /// The zoom center of the selected effect can be placed on the video.
+  Widget? _effectFocus(VideoInfo video, bool playing) {
+    final layer = _captions.selected;
+    if (!_editing ||
+        !_canEdit ||
+        playing ||
+        layer == null ||
+        _captions.groupSelected ||
+        layer.effect?.hasFocus != true) {
+      return null;
+    }
+    void move(Offset point, {Object? coalesceKey}) {
+      final current = _captions.selected;
+      if (current == null || current.id != layer.id) return;
+      _captions.update(
+        current.copyWith(
+          x: point.dx.clamp(0.0, 1.0),
+          y: point.dy.clamp(0.0, 1.0),
+        ),
+        coalesceKey: coalesceKey,
+      );
+    }
+
+    return Center(
+      child: AspectRatio(
+        aspectRatio: _canvasSize(video).aspectRatio,
+        child: EffectFocusOverlay(
+          key: ValueKey(('effect-focus', layer.id)),
+          focus: Offset(layer.x, layer.y),
+          onStart: _captions.beginGesture,
+          onMove: move,
+          onEnd: _captions.endGesture,
+          onCancel: _captions.cancelGesture,
+          tracking: () => _captions.gestureActive,
+          onNudge: (delta) {
+            final current = _captions.selected;
+            if (current == null || current.id != layer.id) return;
+            move(
+              Offset(current.x, current.y) + delta,
+              coalesceKey: ('effect-focus', layer.id),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _textPreview(VideoInfo video, bool playing) {
     final size = _canvasSize(video);
     return Center(
@@ -2751,6 +2960,22 @@ class _ClipEditorState extends State<ClipEditor> {
         stream: _positions,
         initialData: _monitorPosition,
         builder: (context, snapshot) {
+          if (_editing) {
+            // The layer editor shows video time, also in the margins. A trim
+            // drag keeps the clock it started with, like the ruler.
+            final clock = _trimClock ?? _selectionMap();
+            return PreviewPosition(
+              position: VideoClock(clock.start).show(
+                _displayPosition(
+                  _resultPosition(snapshot.data ?? _monitorPosition),
+                  _timelineDuration(video),
+                ),
+              ),
+              duration: clock.duration,
+              edited: true,
+              style: chipStyle,
+            );
+          }
           final duration = _player.editMap?.duration ?? video.duration;
           return PreviewPosition(
             position: _displayPosition(
@@ -2842,6 +3067,7 @@ class _ClipEditorState extends State<ClipEditor> {
               onTap: _canEdit ? _togglePlayback : null,
               child: viewport,
             ),
+            ?_effectFocus(video, playing),
             if (_visibleLayers.any((layer) => layer.isForeground))
               _textPreview(video, playing),
             PositionedDirectional(
@@ -2984,7 +3210,12 @@ class _ClipEditorState extends State<ClipEditor> {
             padding: playbackPadding,
             background: overlay,
             foreground: foreground,
-            child: preview(snapshot.data ?? false),
+            // A click on the preview gives the arrow keys back from a layer
+            // bar.
+            child: Listener(
+              onPointerDown: (_) => releaseLayerFocus(),
+              child: preview(snapshot.data ?? false),
+            ),
           ),
         );
       },
@@ -2993,7 +3224,9 @@ class _ClipEditorState extends State<ClipEditor> {
 
   ClipTimeline _filmstrip(VideoInfo video, Duration position) {
     final state = _viewModel.state.current;
-    final map = _selectionMap();
+    // During a trim drag, show the new cut on the ruler the drag started on.
+    final frozen = _trimClock;
+    final map = frozen ?? _selectionMap();
     final duration = _timelineDuration(video);
     return ClipTimeline(
       key: ObjectKey(video),
@@ -3004,8 +3237,9 @@ class _ClipEditorState extends State<ClipEditor> {
       minimumRange: map.duration < state.minimumClip
           ? map.duration
           : state.minimumClip,
-      start: state.start,
-      end: map.timelineEnd,
+      start: frozen?.timelinePosition(state.start) ?? state.start,
+      end: frozen?.timelinePosition(state.end) ?? map.timelineEnd,
+      clockOrigin: map.start,
       position: position,
       thumbnails: state.frames,
       frameWindow: state.frameWindow,
@@ -3019,7 +3253,13 @@ class _ClipEditorState extends State<ClipEditor> {
       },
       onTrimEnd: () {
         _trimClock = null;
-        _captions.endGesture();
+        if (_captions.gestureActive) {
+          _recordFraming();
+          _captions.endGesture();
+        } else {
+          // Undo ended the gesture during the drag. Keep what it restored.
+          _syncFraming();
+        }
         _showTrimBoundary();
       },
       onTrimCancel: () {
@@ -3043,9 +3283,14 @@ class _ClipEditorState extends State<ClipEditor> {
         }
       },
       onSeek: (position) => _seekLayer(position, preservePlayback: true),
+      stepPreview: map.plan == null
+          ? null
+          : (target, direction) => _stepPreview(video, target, direction),
       onStep: (target, direction) {
-        if (target == TimelineTarget.playhead && map.plan != null) {
-          final next = stepTimelineFrame(
+        final current = _selectionMap();
+        if (target == TimelineTarget.playhead && current.plan != null) {
+          // The edited clip counts frames from the cut start.
+          final next = current.stepFrame(
             _timelinePosition,
             video.averageFrameRate,
             direction,
@@ -3053,9 +3298,23 @@ class _ClipEditorState extends State<ClipEditor> {
           _seekLayer(_displayPosition(next, duration));
           return;
         }
+        if (current.plan != null) {
+          final next = _trimStep(video, target, direction);
+          if (next == null) return;
+          _returnToSource(seek: false);
+          if (target == TimelineTarget.start) {
+            _viewModel.setStart(next);
+          } else {
+            _viewModel.setEnd(next);
+          }
+          _recordFraming(coalesceKey: ('trim', target));
+          _showTrimBoundary();
+          return;
+        }
         _returnToSource(seek: false);
         _viewModel.stepTimelinePosition(target, direction);
-        _recordFraming();
+        // Holding an arrow key on a trim handle is one undo step.
+        _recordFraming(coalesceKey: ('trim', target));
         _showTrimBoundary();
       },
       onPreviewStart: () {
@@ -3086,27 +3345,39 @@ class _ClipEditorState extends State<ClipEditor> {
     onReset: _canEdit ? _resetTrim : null,
   );
 
-  Widget _timecodes(VideoInfo video, Duration position) {
-    final state = _viewModel.state.current;
-    final clock = _selectionMap();
+  /// Start and End always use recording time. The playhead uses video time
+  /// in the layer editor and recording time in the simple trim view.
+  Widget _timecodes(
+    VideoInfo video,
+    Duration position, {
+    bool layerEditor = false,
+  }) {
     return ListenableBuilder(
       listenable: _captions,
-      builder: (context, _) => TimelineTimecodes(
-        key: ValueKey(video.path),
-        outputDuration: clock.plan?.duration,
-        sourceDuration: state.end - state.start,
-        duration: _timelineDuration(video),
-        minimumRange: clock.duration < state.minimumClip
-            ? clock.duration
-            : state.minimumClip,
-        start: state.start,
-        end: clock.timelineEnd,
-        position: position,
-        enabled: _canEdit,
-        onStart: _trimStart,
-        onEnd: _trimEnd,
-        onSeek: _seekLayer,
-      ),
+      builder: (context, _) {
+        final state = _viewModel.state.current;
+        // A trim drag keeps the clock it started with, like the ruler.
+        final live = _selectionMap();
+        final clock = _trimClock ?? live;
+        return TimelineTimecodes(
+          key: ValueKey(video.path),
+          outputDuration: live.plan?.duration,
+          duration: video.duration,
+          minimumRange: state.minimumClip,
+          start: state.start,
+          end: state.end,
+          position: layerEditor ? position : clock.timelineSource(position),
+          playheadDuration: layerEditor ? _timelineDuration(video) : null,
+          clock: layerEditor ? VideoClock(clock.start) : VideoClock.recording,
+          layerEditor: layerEditor,
+          enabled: _canEdit,
+          onStart: _typeTrimStart,
+          onEnd: _typeTrimEnd,
+          onSeek: layerEditor
+              ? _seekLayer
+              : (source) => _seekLayer(clock.timelinePosition(source)),
+        );
+      },
     );
   }
 
@@ -3131,6 +3402,9 @@ class _ClipEditorState extends State<ClipEditor> {
     final l10n = context.l10n;
     final state = _viewModel.state.current;
     final duration = _timelineDuration(video);
+    // The simple trim view keeps recording time, also after time edits. A
+    // trim drag reads it on the ruler the drag started on.
+    final recording = (_trimClock ?? _selectionMap()).timelineSource;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3158,8 +3432,8 @@ class _ClipEditorState extends State<ClipEditor> {
                 ? null
                 : Text(
                     l10n.playbackPosition(
-                      timecode(position),
-                      timecode(duration),
+                      timecode(recording(position)),
+                      timecode(video.duration),
                     ),
                     style: _timeStyle.copyWith(color: theme.textColorSecondary),
                   ),
@@ -3175,7 +3449,7 @@ class _ClipEditorState extends State<ClipEditor> {
                   Flexible(
                     child: Text(
                       timecode(
-                        tick,
+                        recording(tick),
                         showMilliseconds: duration < const Duration(seconds: 3),
                       ),
                       maxLines: 1,

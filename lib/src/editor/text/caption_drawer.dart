@@ -13,12 +13,13 @@ import '../../app/ui/punk_emoji_picker.dart';
 import '../../app/ui/punk_text_field.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
-import '../../app/ui/timecode.dart';
 import '../../app/ui/workspace_toolbar.dart';
 import '../../export/export_card.dart';
 import '../control_letter.dart';
+import '../layer_commands.dart';
 import '../stickers/sticker_browser.dart';
 import '../stickers/sticker_library.dart';
+import '../video_clock.dart';
 import 'caption.dart';
 import 'caption_controller.dart';
 import 'caption_inspector.dart';
@@ -513,10 +514,15 @@ class LayerTileGrid extends StatelessWidget {
   const LayerTileGrid({
     super.key,
     this.minimumWidth = 136,
+    this.equalHeights = false,
     required this.children,
   });
 
   final double minimumWidth;
+
+  /// Stretches the tiles in each row to the tallest one, for tiles whose
+  /// text wraps to a different number of lines.
+  final bool equalHeights;
   final List<Widget> children;
 
   @override
@@ -529,6 +535,25 @@ class LayerTileGrid extends StatelessWidget {
         4,
       );
       final width = (box.maxWidth - (columns - 1) * gap) / columns;
+      if (equalHeights) {
+        return Column(
+          spacing: gap,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < children.length; i += columns)
+              IntrinsicHeight(
+                child: Row(
+                  spacing: gap,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final child in children.skip(i).take(columns))
+                      SizedBox(width: width, child: child),
+                  ],
+                ),
+              ),
+          ],
+        );
+      }
       return Wrap(
         spacing: gap,
         runSpacing: gap,
@@ -554,6 +579,12 @@ class LayerActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // An older footage layer appears once per play of a Replay. Both actions
+    // apply to every play, like the timeline selection.
+    final layer = controller.selected;
+    final plays = layer == null || layer.isTime
+        ? 1
+        : controller.timeMap.timelineSpans(layer).length;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       mainAxisSize: MainAxisSize.min,
@@ -576,10 +607,18 @@ class LayerActions extends StatelessWidget {
         ],
         _action(
           PunkGlyph.duplicate,
-          l10n.captionDuplicate,
-          controller.canDuplicate ? controller.duplicate : null,
+          plays > 1
+              ? l10n.captionDuplicateRepeated(plays)
+              : l10n.captionDuplicate,
+          controller.canDuplicate
+              ? () => duplicateLayer(context, controller)
+              : null,
         ),
-        _action(PunkGlyph.delete, l10n.captionRemove, controller.remove),
+        _action(
+          PunkGlyph.delete,
+          plays > 1 ? l10n.captionRemoveRepeated(plays) : l10n.captionRemove,
+          () => deleteSelection(context, controller),
+        ),
       ],
     );
   }
@@ -619,6 +658,7 @@ class LayerPicker extends StatelessWidget {
               context,
               order[layer.id],
               controller.timelineSpan(layer),
+              clock: VideoClock.of(controller),
             ),
           ),
       ],
@@ -626,8 +666,14 @@ class LayerPicker extends StatelessWidget {
   }
 }
 
-String layerLabel(BuildContext context, int? order, Caption layer) {
+/// [layer] holds timeline positions, shown on [clock].
+String layerLabel(
+  BuildContext context,
+  int? order,
+  Caption layer, {
+  VideoClock clock = VideoClock.recording,
+}) {
   final label = layerName(context, layer);
-  final start = timecode(layer.start);
+  final start = clock.format(layer.start);
   return order == null ? '$label · $start' : '#$order · $label · $start';
 }

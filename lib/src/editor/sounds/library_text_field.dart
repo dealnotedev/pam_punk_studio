@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/ui/punk_text_field.dart';
 
 /// Drawer fields keep spaces for typing instead of triggering editor playback.
+/// Esc clears a filled field before it reaches the editor.
 class LibraryTextField extends StatelessWidget {
   const LibraryTextField({
     super.key,
@@ -23,9 +24,19 @@ class LibraryTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Focus(
     canRequestFocus: false,
-    onKeyEvent: (_, event) => event.logicalKey == LogicalKeyboardKey.space
-        ? KeyEventResult.skipRemainingHandlers
-        : KeyEventResult.ignored,
+    onKeyEvent: (_, event) {
+      if (event.logicalKey == LogicalKeyboardKey.space) {
+        return KeyEventResult.skipRemainingHandlers;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.escape &&
+          event is KeyDownEvent &&
+          controller.text.isNotEmpty) {
+        controller.clear();
+        onChanged('');
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
     child: PunkTextField(
       label: label,
       controller: controller,

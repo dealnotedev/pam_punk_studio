@@ -85,6 +85,7 @@ final class SourcePlayer implements EditorPlayback {
   AudioFailure? get audioFailure => _preview.audioFailure;
   void retryAudio() => _preview.retryAudio();
   bool get completed => _preview.completed;
+  @override
   bool get edited => _preview.clock?.plan != null;
   TimeMap? get editMap => edited ? _preview.clock : null;
   List<Caption> get editedLayers => _preview.layers;
@@ -143,6 +144,10 @@ final class SourcePlayer implements EditorPlayback {
     required bool loop,
   }) async {
     if (_disposed) throw StateError('Player closed');
+    // A retry after a failure in the edited preview resumes that edit.
+    final resume = project == null && retryAt != null
+        ? _preview.resumableEdit
+        : null;
     final closed = _stop(clearLayers: retryAt == null);
     if (project != null) {
       _selection = project.selection;
@@ -166,8 +171,11 @@ final class SourcePlayer implements EditorPlayback {
       final size = video.frameSize ?? (width: 960, height: 540);
       _size.value = Size(size.width.toDouble(), size.height.toDouble());
       final selection = project?.selection;
+      final edit = retryAt == null ? null : _resumePosition(retryAt, resume);
       if (selection != null && selection.plan != null) {
         showEdit(selection, position: Duration.zero);
+      } else if (edit != null) {
+        showEdit(_selection!, position: edit, play: false);
       } else {
         // Ordinary playback and trim stops use absolute source positions.
         _showSource(
@@ -183,6 +191,22 @@ final class SourcePlayer implements EditorPlayback {
       _cancelFirst(error);
       rethrow;
     }
+  }
+
+  /// The edited position to reopen, or null to show the recording. The
+  /// layers may have changed behind the error panel, so map the frame onto
+  /// the current clock unless it is the same one.
+  Duration? _resumePosition(
+    Duration retryAt,
+    ({TimeMap map, Duration output, Duration source})? lost,
+  ) {
+    final map = _selection;
+    if (lost == null || map == null || map.plan == null) return null;
+    // The user moved the playhead to the recording before retrying.
+    if (lost.source != retryAt) return null;
+    if (identical(map, lost.map)) return lost.output;
+    if (retryAt < map.start || retryAt >= map.end) return null;
+    return map.outputAt(retryAt);
   }
 
   void _showSource(Duration at, {bool play = false, bool loop = false}) {

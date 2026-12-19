@@ -59,6 +59,14 @@ class _CaptionInspectorState extends State<CaptionInspector> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
+          // Hiding keeps the layer and its settings for a quick comparison.
+          PunkSwitch(
+            label: l10n.layerHide,
+            padding: EdgeInsets.zero,
+            value: _layer.bypassed,
+            onChanged: (value) =>
+                _controller.update(_layer.copyWith(bypassed: value)),
+          ),
           if (widget.animated)
             PunkSwitch(
               label: l10n.stickerAnimate,

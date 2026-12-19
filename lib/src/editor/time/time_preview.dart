@@ -121,6 +121,17 @@ final class TimePreview {
   Stream<bool> get playback => _playing.stream;
   TimeMap? get clock => _clock?.map;
   List<Caption> get layers => _layers;
+
+  /// The edited frame on screen, or the one that was on screen when the
+  /// decoder last failed. A retry resumes it instead of the plain recording.
+  ({TimeMap map, Duration output, Duration source})? get resumableEdit {
+    final map = clock;
+    if (map == null) return _lostEdit;
+    if (map.plan == null) return null;
+    return (map: map, output: position, source: sourcePositionAt(position));
+  }
+
+  ({TimeMap map, Duration output, Duration source})? _lostEdit;
   AudioFailure? get audioFailure => _audio.failure;
 
   void retryAudio() {
@@ -175,6 +186,7 @@ final class TimePreview {
     Duration? until,
   }) {
     if (_disposed) return;
+    _lostEdit = null;
     prepare(
       video: video,
       ffmpeg: ffmpeg,
@@ -464,7 +476,9 @@ final class TimePreview {
         _failure = error is PreviewDecodeFailure ? error : null;
         // The edit clock disappears on release. Keep its source time so a
         // retry can resume on the same frame, including during reverse.
+        final lost = resumableEdit;
         unawaited(_release(sourcePositionAt(position)));
+        _lostEdit = lost;
         onChanged();
         onError();
       }

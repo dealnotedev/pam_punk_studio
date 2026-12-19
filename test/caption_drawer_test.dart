@@ -225,13 +225,39 @@ void main() {
     await tap(tester, find.textContaining('First line Second line'));
     expect(controller.selected, source);
     expect(field.controller!.text, source.text);
+    // Deleting leaves nothing selected, so a second click cannot remove a
+    // layer the user never chose.
     await tap(tester, findPunkGlyph(PunkGlyph.delete));
+    expect(controller.selected, isNull);
+    expect(content, findsNothing);
+    controller.select(controller.layers.single.id);
+    await tester.pumpAndSettle();
     expect(controller.selected!.text, 'New layer');
     await tap(tester, findPunkGlyph(PunkGlyph.delete));
     expect(controller.selected, isNull);
     expect(content, findsNothing);
     await tap(tester, findPunkGlyph(PunkGlyph.undo));
     expect(controller.selected!.text, 'New layer');
+    await controller.flush();
+  });
+
+  testWidgets('Hide layer keeps the text on the timeline and is undoable', (
+    tester,
+  ) async {
+    await load(tester);
+    final layer = controller.selected!;
+    final hide = find.widgetWithText(PunkSwitch, 'Hide layer');
+    expect(hide, findsOneWidget);
+    await tap(tester, find.text('Hide layer'));
+    expect(controller.selected!.bypassed, isFalse);
+    await tap(
+      tester,
+      find.descendant(of: hide, matching: find.byType(InkWell)),
+    );
+    expect(controller.selected!.bypassed, isTrue);
+    expect(controller.layers.single.id, layer.id);
+    await tap(tester, findPunkGlyph(PunkGlyph.undo));
+    expect(controller.selected!.bypassed, isFalse);
     await controller.flush();
   });
 
@@ -364,7 +390,7 @@ void main() {
       await tap(
         tester,
         find.descendant(
-          of: find.byType(PunkSwitch),
+          of: find.widgetWithText(PunkSwitch, 'Drop shadow'),
           matching: find.byType(InkWell),
         ),
       );

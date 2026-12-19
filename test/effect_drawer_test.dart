@@ -253,7 +253,7 @@ void main() {
       await tester.tapAt(tester.getCenter(focus) + const Offset(32, 0));
       await tester.pumpAndSettle();
       expect(controller.selected!.x, greaterThan(.5));
-      await tap(tester, find.text('Bypass effect'));
+      await tap(tester, find.text('Turn off (keep settings)'));
       expect(controller.selected!.bypassed, isFalse);
       await tap(
         tester,
@@ -295,7 +295,8 @@ void main() {
       await tap(tester, findPunkGlyph(PunkGlyph.duplicate));
       expect(controller.layers.length, 3);
       await tap(tester, findPunkGlyph(PunkGlyph.delete));
-      expect(controller.selected, first);
+      // Deleting never selects a neighbor the user did not choose.
+      expect(controller.selected, isNull);
       await tap(tester, findPunkGlyph(PunkGlyph.undo));
       expect(controller.layers.length, 3);
       await tap(tester, findPunkGlyph(PunkGlyph.redo));

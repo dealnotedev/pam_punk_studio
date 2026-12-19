@@ -680,14 +680,16 @@ void _cases() {
           start: Duration.zero,
           end: _ms(817),
         );
-        // 24.51 frames per pass. Boundaries are 0, 25, 49, 74.
+        // 24.51 frames per pass. Output frame 49 (1.633 s) still belongs
+        // to the second pass, like layers on the same frame. Boundaries are
+        // 0, 25, 50, 74.
         final expected = [
           ..._range(0, 25),
           if (kind == TimeKind.replay)
-            ..._range(0, 24)
+            ..._range(0, 25)
           else
-            ..._range(1, 25).reversed,
-          ..._range(0, 25),
+            ..._range(0, 25).reversed,
+          ..._range(0, 24),
         ];
         for (final pixels in [320 * 180, 3840 * 2160]) {
           final graph = TimeFilters(map.plan!).video('30', 30, pixels: pixels);

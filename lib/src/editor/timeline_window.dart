@@ -49,7 +49,7 @@ extension TimelineScale on TimelineWindow {
     return (start: left, end: left + length);
   }
 
-  // Major ticks are aligned to recording time, even after a pan.
+  // Major ticks stay on whole steps from their origin, even after a pan.
   Duration tickStep(double width) {
     final target = span.inMicroseconds / math.max(1, width / 90);
     const steps = [
@@ -79,10 +79,19 @@ extension TimelineScale on TimelineWindow {
     return Duration(hours: (target / Duration.microsecondsPerHour).ceil());
   }
 
-  Iterable<Duration> ticks(Duration step) sync* {
+  /// Ticks fall on whole steps from [origin]. The layer editor counts from
+  /// the start of the cut, so its labels read 0:00, 0:05 and so on.
+  Iterable<Duration> ticks(
+    Duration step, {
+    Duration origin = Duration.zero,
+  }) sync* {
     final us = step.inMicroseconds;
     if (span <= Duration.zero || us <= 0) return;
-    final first = (start.inMicroseconds + us - 1) ~/ us * us;
+    final offset = start.inMicroseconds - origin.inMicroseconds;
+    // Round up to the next whole step on either side of the origin.
+    final first =
+        origin.inMicroseconds +
+        (offset >= 0 ? (offset + us - 1) ~/ us * us : -(-offset ~/ us * us));
     for (var time = first; time <= end.inMicroseconds; time += us) {
       yield Duration(microseconds: time);
     }

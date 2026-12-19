@@ -5,15 +5,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/app/ui/timecode.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 import 'package:pam_punk_studio/src/editor/effects/effect_kind.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit_monitor.dart';
+import 'package:pam_punk_studio/src/editor/timeline_window.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -24,6 +27,8 @@ void main() {
   late CaptionController controller;
   late _Store store;
   final seeks = <Duration>[];
+  // The zoomed view, when a test sets one. Bars pan it unless it is fixed.
+  ValueNotifier<TimelineWindow>? view;
 
   Future<void> show(
     WidgetTester tester, {
@@ -36,11 +41,15 @@ void main() {
     ValueChanged<Caption>? onInspect,
     ValueChanged<int>? onCheck,
     List<double>? Function(String)? soundPeaks,
+    TimelineWindow? zoom,
+    bool fixedView = false,
   }) async {
     seeks.clear();
     store = _Store();
     controller = CaptionController(store: store);
     addTearDown(controller.dispose);
+    final zoomed = view = zoom == null ? null : ValueNotifier(zoom);
+    if (zoomed != null) addTearDown(zoomed.dispose);
     await controller.open(
       const VideoInfo(
         path: 'source.mp4',
@@ -62,7 +71,8 @@ void main() {
         home: Scaffold(
           body: Center(
             child: SizedBox(
-              width: width,
+              // The scrollbar strip comes on top of the track width.
+              width: fields ? width : width + CaptionTimeline.scrollGutter,
               height: fields ? null : height,
               child: fields
                   ? ListenableBuilder(
@@ -74,19 +84,29 @@ void main() {
                       ),
                     )
                   : ListenableBuilder(
-                      listenable: controller,
-                      builder: (_, _) => CaptionTimeline(
-                        controller: controller,
-                        duration: controller.timelineDuration,
-                        position: position,
-                        frameRate: 30,
-                        enabled: enabled,
-                        onSeek: seeks.add,
-                        onSelect: onSelect,
-                        onInspect: onInspect,
-                        onCheck: onCheck,
-                        soundPeaks: soundPeaks,
-                      ),
+                      listenable: Listenable.merge([controller, ?zoomed]),
+                      builder: (_, _) {
+                        final timeline = CaptionTimeline(
+                          controller: controller,
+                          duration: controller.timelineDuration,
+                          position: position,
+                          frameRate: 30,
+                          enabled: enabled,
+                          onSeek: seeks.add,
+                          onSelect: onSelect,
+                          onInspect: onInspect,
+                          onCheck: onCheck,
+                          soundPeaks: soundPeaks,
+                          onPan: zoomed == null || fixedView
+                              ? null
+                              : (window) => zoomed.value = window,
+                        );
+                        if (zoomed == null) return timeline;
+                        return TimelineViewport(
+                          window: zoomed.value,
+                          child: timeline,
+                        );
+                      },
                     ),
             ),
           ),
@@ -99,16 +119,21 @@ void main() {
     final box = tester.getRect(find.byType(CaptionTimeline));
     const gutter = CaptionTimeline.labelWidth;
     const inset = ClipTimeline.trackInset;
-    final width = box.width - gutter - 2 * inset;
+    final width = box.width - gutter - 2 * inset - CaptionTimeline.scrollGutter;
     final y = tester.getCenter(find.bySemanticsLabel('Select layer · $row')).dy;
+    final window = view?.value;
     return Offset(
       box.left +
           gutter +
           inset +
-          seconds *
-              width *
-              1000000 /
-              controller.timelineDuration.inMicroseconds,
+          (window == null
+              ? seconds *
+                    width *
+                    1000000 /
+                    controller.timelineDuration.inMicroseconds
+              : (seconds * 1000000 - window.start.inMicroseconds) *
+                    width /
+                    window.span.inMicroseconds),
       y,
     );
   }
@@ -140,39 +165,48 @@ void main() {
     );
   }
 
-  testWidgets('selecting a sticker ignores its entrance animation', (
-    tester,
-  ) async {
-    const position = Duration(seconds: 3);
-    await show(tester, position: position);
-    controller.add(
-      text: 'Star',
-      stickerId: 'star',
-      start: const Duration(seconds: 2),
-      end: const Duration(seconds: 6),
-    );
-    final sticker = controller.selected!;
-    const later = Duration(seconds: 4);
-    final fading = sticker.copyWith(
-      entrance: CaptionMotion.fade,
-      motionDuration: const Duration(milliseconds: 1500),
-    );
-    for (final (layer, expected) in [
-      (sticker, position),
-      (fading, position),
-      (fading.copyWith(start: position), position),
-      (fading.copyWith(end: position), sticker.start),
-      (fading.copyWith(start: later), later),
-    ]) {
-      controller.update(layer);
-      await tester.pump();
-      seeks.clear();
-      await tester.tap(findPunkGlyph(PunkGlyph.sticker));
-      await tester.pump();
-      expect(seeks, [expected]);
-    }
-    await controller.flush();
-  });
+  testWidgets(
+    'selecting a sticker keeps a playhead inside it and otherwise shows it after its entrance',
+    (tester) async {
+      const position = Duration(seconds: 3);
+      await show(tester, position: position);
+      controller.add(
+        text: 'Star',
+        stickerId: 'star',
+        start: const Duration(seconds: 2),
+        end: const Duration(seconds: 6),
+      );
+      final sticker = controller.selected!;
+      const later = Duration(seconds: 4);
+      final fading = sticker.copyWith(
+        entrance: CaptionMotion.fade,
+        motionDuration: const Duration(milliseconds: 1500),
+      );
+      for (final (layer, expected) in [
+        (sticker, position),
+        (fading, position),
+        (fading.copyWith(start: position), position),
+        // The fade lasts half of the one-second layer.
+        (
+          fading.copyWith(end: position),
+          sticker.start + const Duration(milliseconds: 500),
+        ),
+        (
+          fading.copyWith(start: later),
+          later + const Duration(milliseconds: 1000),
+        ),
+      ]) {
+        controller.update(layer);
+        await tester.pump();
+        seeks.clear();
+        // The row icon. The bar shows the same glyph.
+        await tester.tap(findPunkGlyph(PunkGlyph.sticker).first);
+        await tester.pump();
+        expect(seeks, [expected]);
+      }
+      await controller.flush();
+    },
+  );
 
   testWidgets('the layer icon shares row selection and the title keeps focus', (
     tester,
@@ -181,7 +215,8 @@ void main() {
     final layer = controller.selected!;
     controller.select(null);
     await tester.pump();
-    final icon = findPunkGlyph(PunkGlyph.text);
+    // The row icon comes before the bar's glyph.
+    final icon = findPunkGlyph(PunkGlyph.text).first;
     expect(
       find.ancestor(of: icon, matching: find.byType(InkWell)),
       findsNothing,
@@ -243,7 +278,7 @@ void main() {
       await tester.scrollUntilVisible(checkFirst, 80);
       await tester.pumpAndSettle();
       final box = tester.getRect(checkFirst);
-      expect(box.size, const Size.square(19));
+      expect(box.size, const Size.square(24));
       await tester.tap(find.byTooltip('Edit layer · Hello'));
       expect(inspected, [first]);
       expect(controller.selected, latest);
@@ -283,10 +318,11 @@ void main() {
     expect(checked, isEmpty);
     expect(seeks, isEmpty);
 
+    // A click inside the selected bar seeks to that point, like the track.
     await tester.tapAt(track);
     await tester.tapAt(at(tester, 9));
     expect(chosen, [layer, layer]);
-    expect(seeks, [layer.start, const Duration(seconds: 9)]);
+    expect(seeks, [const Duration(seconds: 4), const Duration(seconds: 9)]);
     await controller.flush();
   });
 
@@ -309,11 +345,13 @@ void main() {
       find.ancestor(of: short, matching: find.byType(Tooltip)),
       findsNothing,
     );
+    // The sticker's wide bar shows its name, and the tooltip adds it again.
+    expect(find.text(name), findsOneWidget);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(long));
     addTearDown(mouse.removePointer);
     await tester.pumpAndSettle();
-    expect(find.text(name), findsOneWidget);
+    expect(find.text(name), findsNWidgets(2));
     await tester.tap(long);
     expect(seeks, [Duration.zero]);
     await controller.flush();
@@ -386,7 +424,7 @@ void main() {
     },
   );
 
-  testWidgets('a rejected group drag identifies the visible pause interval', (
+  testWidgets('a group drag stops at a pause and identifies its interval', (
     tester,
   ) async {
     await show(tester, height: 240);
@@ -408,12 +446,135 @@ void main() {
     final group = find.bySemanticsLabel('Move group · Reaction');
     final drag = await tester.startGesture(tester.getCenter(group));
     await drag.moveBy(const Offset(100, 0));
+    await tester.pump();
+    // The group stops flush against the pause and says why while dragging.
+    expect(controller.groupStart, const Duration(seconds: 3));
+    expect(find.textContaining('00:04.000 to 00:05.000'), findsOneWidget);
     await drag.up();
     await tester.pumpAndSettle();
-    expect(controller.groupStart, const Duration(seconds: 2));
-    expect(find.textContaining('00:04.000 – 00:05.000'), findsOneWidget);
+    expect(controller.groupStart, const Duration(seconds: 3));
+    expect(find.textContaining('00:04.000 to 00:05.000'), findsOneWidget);
     await controller.flush();
   });
+
+  testWidgets('drag readouts and conflicts count from the start of the cut', (
+    tester,
+  ) async {
+    await show(tester, height: 240);
+    final title = controller.selected!;
+    controller.setFraming(
+      start: const Duration(seconds: 1),
+      end: _duration,
+      crop: null,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Text start · Hello')).value,
+      '00:01.000',
+    );
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Text end · Hello')).value,
+      '00:05.000',
+    );
+    final drag = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('Move text interval · Hello')),
+    );
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final moved = controller.timelineSpan(controller.selected!);
+    expect(moved.start, greaterThan(const Duration(seconds: 2)));
+    String video(Duration t) => timecode(t - const Duration(seconds: 1));
+    expect(
+      find.text('${video(moved.start)} – ${video(moved.end)} · 4 s'),
+      findsOneWidget,
+    );
+    await drag.up();
+    await tester.pumpAndSettle();
+    controller.undo();
+
+    addTiming(4, 5, kind: TimeKind.pause);
+    final timing = controller.selected!;
+    expect(
+      controller.addPreset('Reaction', [
+        timing.copyWith(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: const Duration(seconds: 2),
+          end: const Duration(seconds: 3),
+        ),
+        title.copyWith(text: 'Headline', end: const Duration(seconds: 3)),
+      ]),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    final group = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('Move group · Reaction')),
+    );
+    await group.moveBy(const Offset(100, 0));
+    await group.up();
+    await tester.pumpAndSettle();
+    // The group stops flush against the pause and names it on the video
+    // clock.
+    expect(controller.groupStart, const Duration(seconds: 3));
+    expect(find.textContaining('00:03.000 to 00:04.000'), findsOneWidget);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'a group with a time edit never jumps across the next time edit',
+    (tester) async {
+      await show(tester, height: 240);
+      expect(
+        controller.addPreset('Combo', [
+          const Caption(
+            id: 0,
+            text: 'Reverse',
+            start: Duration(seconds: 2),
+            end: Duration(seconds: 3),
+            timing: TimeEdit(kind: TimeKind.reverse),
+          ),
+          const Caption(
+            id: 0,
+            text: 'Headline',
+            start: Duration(seconds: 2),
+            end: Duration(seconds: 3),
+          ),
+        ]),
+        isTrue,
+      );
+      addTiming(5, 6, kind: TimeKind.slowMotion);
+      final slow = controller.selected!;
+      Caption reverse() => controller.layers.firstWhere(
+        (l) => l.groupName == 'Combo' && l.isTime,
+      );
+      controller.select(reverse().id);
+      await tester.pumpAndSettle();
+      final start = tester.getCenter(
+        find.bySemanticsLabel('Move group · Combo'),
+      );
+      final drag = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      final perSecond =
+          at(tester, 1, row: 'Hello').dx - at(tester, 0, row: 'Hello').dx;
+      final starts = <Duration>[];
+      // Sweep six seconds to the right, across the slow motion.
+      for (var i = 1; i <= 24; i++) {
+        await drag.moveTo(start + Offset(i * .25 * perSecond, 0));
+        await tester.pump();
+        starts.add(reverse().start);
+      }
+      await drag.up();
+      await tester.pump();
+      expect(reverse().end, slow.start, reason: 'Reverse starts: $starts');
+      for (final (i, value) in starts.indexed.skip(1)) {
+        expect(value, greaterThanOrEqualTo(starts[i - 1]));
+      }
+      // Half speed shows the second of slow motion for two seconds.
+      expect(find.textContaining('00:05.000 to 00:07.000'), findsOneWidget);
+      await controller.flush();
+    },
+  );
 
   testWidgets(
     'a collapsed group moves as one interval and undo restores all offsets',
@@ -433,7 +594,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Select layer · World'), findsNothing);
       expect(controller.selected, title);
-      await tester.tap(find.text('Greeting'));
+      await tester.tap(find.bySemanticsLabel('Select group · Greeting'));
       await tester.pumpAndSettle();
       expect(controller.selected!.groupName, 'Greeting');
       expect(find.byTooltip('Expand group · Greeting'), findsOneWidget);
@@ -475,7 +636,9 @@ void main() {
       expect(find.text('#1 · Hello'), findsOneWidget);
       expect(find.text('#2 · Middle'), findsOneWidget);
       expect(find.text('#3 · Top'), findsOneWidget);
-      expect(find.text('Pop'), findsOneWidget);
+      // Sounds have no stacking number.
+      expect(find.bySemanticsLabel('Select layer · Pop'), findsOneWidget);
+      expect(find.textContaining('· Pop'), findsNothing);
       controller.moveForward();
       await tester.pump();
       expect(find.text('#2 · Hello'), findsOneWidget);
@@ -582,6 +745,66 @@ void main() {
     enabled = true;
     controller.addListener(changed);
   }
+
+  testWidgets(
+    'changing a time edit outside the cut keeps the playhead in the margin',
+    (tester) async {
+      await show(tester, height: 240);
+      addTiming(2, 3, kind: TimeKind.slowMotion);
+      expect(
+        controller.addTime(
+          timing: TimeEdit.defaults(TimeKind.replay),
+          start: const Duration(seconds: 7),
+          end: const Duration(seconds: 8),
+        ),
+        isTrue,
+      );
+      final replay = controller.selected!;
+      controller.setFraming(
+        start: Duration.zero,
+        end: const Duration(seconds: 6),
+        crop: null,
+      );
+      controller.select(replay.id);
+      final monitor = TimeEditMonitor();
+      final previews = <Caption>[];
+      var refreshes = 0;
+      void changed() => monitor.update(
+        controller,
+        enabled: true,
+        editingTime: true,
+        refresh: () => refreshes++,
+        preview: (bar, play, adjust) => previews.add(bar),
+      );
+      changed();
+      previews.clear();
+      refreshes = 0;
+      controller.addListener(changed);
+      controller.update(
+        replay.copyWith(timing: replay.timing!.copyWith(repeats: 3)),
+      );
+      expect(previews, isEmpty);
+      expect(refreshes, 1);
+      // An edit that starts before the cut previews only its part inside.
+      controller.removeListener(changed);
+      controller.select(controller.layers.first.id);
+      controller.setFraming(
+        start: const Duration(milliseconds: 2500),
+        end: const Duration(seconds: 6),
+        crop: null,
+      );
+      changed();
+      controller.addListener(changed);
+      final slow = controller.selected!;
+      controller.update(
+        slow.copyWith(timing: slow.timing!.copyWith(speed: .25)),
+      );
+      final map = controller.timeMap;
+      expect(previews.single.start, map.start);
+      expect(previews.single.end, lessThanOrEqualTo(map.timelineEnd));
+      await controller.flush();
+    },
+  );
 
   for (final editingTime in [true, false]) {
     testWidgets(
@@ -783,8 +1006,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    final start = find.byType(TextField).first;
-    final end = find.byType(TextField).last;
+    await tester.tap(find.text('Exact frames in the recording'));
+    await tester.pumpAndSettle();
+    final start = _field('Start in recording');
+    final end = _field('End in recording');
     await submit(start, '1.999999');
     expect(find.textContaining('Enter a time between'), findsOneWidget);
     await submit(start, '2.125001');
@@ -800,10 +1025,106 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('dragging the second replay occurrence preserves the first', (
+  testWidgets(
+    'a time edit moves to a start typed from the ruler and keeps its footage',
+    (tester) async {
+      await show(tester, fields: true, width: 320);
+      // The cut starts at 0.5 s. Slow Motion over 1-2 s adds one second.
+      controller.setFraming(
+        start: const Duration(milliseconds: 500),
+        end: _duration,
+        crop: null,
+      );
+      addTiming(1, 2, kind: TimeKind.slowMotion);
+      addTiming(5, 7, kind: TimeKind.speedUp);
+      await tester.pumpAndSettle();
+      final start = _field('Start');
+      expect(_text(tester, start), '00:05.500');
+      expect(find.text('Start in recording'), findsNothing);
+
+      // The creator reads 0:05 on the ruler and wants the edit to begin there.
+      await tester.enterText(start, '5');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final moved = controller.selected!;
+      expect(
+        controller.timelineSpan(moved).start,
+        const Duration(seconds: 5, milliseconds: 500),
+      );
+      expect(moved.start, const Duration(milliseconds: 4500));
+      expect(moved.end - moved.start, const Duration(seconds: 2));
+      expect(seeks.last, controller.timelineSpan(moved).start);
+      expect(_text(tester, start), '00:05.000');
+
+      // The slowed section ends at 2.5 s on the video. An earlier start is
+      // inside it and is rejected. Its exact end is accepted.
+      await tester.enterText(start, '2.4');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Enter a time between 00:02.500 and 00:08.500.'),
+        findsOneWidget,
+      );
+      await tester.enterText(start, '2.5');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(controller.selected!.start, const Duration(seconds: 2));
+      expect(_text(tester, start), '00:02.500');
+      await controller.flush();
+    },
+  );
+
+  testWidgets('text times count from the start of the cut', (tester) async {
+    await show(tester, fields: true, width: 320);
+    controller.setFraming(
+      start: const Duration(milliseconds: 1500),
+      end: _duration,
+      crop: null,
+    );
+    await tester.pumpAndSettle();
+    final start = _field('Text start');
+    final end = _field('Text end');
+    expect(_text(tester, start), '00:00.500');
+    expect(_text(tester, end), '00:04.500');
+
+    await tester.enterText(start, '-0.5');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.start, const Duration(seconds: 1));
+    expect(_text(tester, start), '-00:00.500');
+
+    await tester.enterText(end, '3');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.end, const Duration(milliseconds: 4500));
+
+    await tester.enterText(end, '9');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a time between -00:00.466 and 00:08.500.'),
+      findsOneWidget,
+    );
+
+    // The layer picker names the same start.
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        theme: Themes.dark,
+        home: Scaffold(
+          body: LayerPicker(controller: controller, onSelect: (_) {}),
+        ),
+      ),
+    );
+    expect(find.text('#1 · Hello · -00:00.500'), findsOneWidget);
+    await controller.flush();
+  });
+
+  testWidgets('dragging the second replay occurrence edits every occurrence', (
     tester,
   ) async {
     await show(tester);
+    // Saved on the recording clock, so the text appears in both plays.
     final original = controller.selected!;
     addTiming(1, 7, kind: TimeKind.replay);
     await tester.pump();
@@ -816,17 +1137,107 @@ void main() {
     await drag.up();
     await tester.pump();
     expect(controller.gestureActive, isFalse);
-    expect(controller.selected!.id, original.id);
-    expect(controller.selected!.outputTime, isTrue);
-    expect(controller.selected!.start, const Duration(seconds: 8));
-    expect(controller.selected!.end, const Duration(seconds: 10));
-    final first = controller.layers.firstWhere(
-      (l) => l.isText && l.id != original.id,
+    final layer = controller.selected!;
+    expect(controller.layers.where((l) => l.isText), [layer]);
+    expect(layer.id, original.id);
+    expect(layer.outputTime, isFalse);
+    expect(layer.start, original.start);
+    expect(layer.end, const Duration(seconds: 4));
+    expect(controller.selectedSpanIndex, 1);
+    expect(controller.timelineSpan(layer).start, const Duration(seconds: 8));
+    expect(controller.timelineSpan(layer).end, const Duration(seconds: 10));
+    expect(
+      [for (final span in controller.timeMap.timelineSpans(layer)) span.end],
+      [const Duration(seconds: 4), const Duration(seconds: 10)],
     );
-    expect(first.start, original.start);
-    expect(first.end, original.end);
     controller.undo();
     expect(controller.layers.where((l) => l.isText), [original]);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'selecting one play of a repeated layer selects all of them for delete and duplicate',
+    (tester) async {
+      await show(tester);
+      final original = controller.selected!;
+      addTiming(1, 7, kind: TimeKind.replay);
+      controller.select(null);
+      await tester.pump();
+      final bars = find.bySemanticsLabel('Move text interval · Hello');
+      expect(bars, findsNWidgets(2));
+      await tester.tap(bars.last);
+      await tester.pump();
+      expect(controller.selected, original);
+      expect(controller.selectedSpanIndex, 1);
+      // Bars are painted under their handles. The outline is the first
+      // bordered box of the painted bar.
+      Color outline(int pass) {
+        final bar = find.byKey(ValueKey(('layer-bar', original.id, pass)));
+        return tester
+            .widgetList<DecoratedBox>(
+              find.descendant(of: bar, matching: find.byType(DecoratedBox)),
+            )
+            .map((box) => (box.decoration as BoxDecoration).border)
+            .whereType<Border>()
+            .first
+            .top
+            .color;
+      }
+
+      final selected = Themes.dark.textColorPrimary;
+      expect(outline(0), selected);
+      expect(outline(1), selected);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: Themes.dark,
+          home: Scaffold(body: LayerActions(controller: controller)),
+        ),
+      );
+      expect(find.byTooltip('Duplicate layer in all 2 plays'), findsOneWidget);
+      await tester.tap(find.byTooltip('Delete layer from all 2 plays'));
+      await tester.pump();
+      expect(controller.layers.where((l) => l.isText), isEmpty);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('a time edit copy that has no room in the cut says so', (
+    tester,
+  ) async {
+    await show(tester);
+    controller.setFraming(
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 6),
+      crop: null,
+    );
+    addTiming(4, 6, kind: TimeKind.slowMotion);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: Themes.dark,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => LayerActions(controller: controller),
+          ),
+        ),
+      ),
+    );
+    const message =
+        'No room left in the trimmed video, so the copy is outside it';
+    await tester.tap(find.byTooltip('Duplicate layer'));
+    await tester.pump();
+    expect(controller.selected!.start, const Duration(seconds: 2));
+    expect(find.text(message), findsNothing);
+    await tester.tap(find.byTooltip('Duplicate layer'));
+    await tester.pump();
+    expect(controller.selected!.start, Duration.zero);
+    expect(controller.timeMap.includes(controller.selected!), isFalse);
+    expect(find.text(message), findsOneWidget);
     await controller.flush();
   });
 
@@ -998,9 +1409,10 @@ void main() {
     final pop = controller.selected!;
     controller.select(text.id);
     await tester.pump();
+    // Waveforms are drawn under the bar, which takes the click.
     final wave = find.byKey(ValueKey(('sound-waveform', pop.id)));
     expect(wave, findsOneWidget);
-    await tester.tap(wave);
+    await tester.tapAt(tester.getCenter(wave));
     await tester.pump();
     expect(controller.selected, pop);
     expect(seeks.single, pop.start);
@@ -1010,7 +1422,7 @@ void main() {
     await tester.pump();
     final bellWave = find.byKey(ValueKey(('sound-waveform', bell.id)));
     expect(tester.getCenter(bellWave).dy, isNot(tester.getCenter(wave).dy));
-    await tester.tap(bellWave);
+    await tester.tapAt(tester.getCenter(bellWave));
     await tester.pump();
     expect(controller.selected, bell);
     expect(seeks.last, bell.start);
@@ -1196,6 +1608,41 @@ void main() {
     await controller.flush();
   });
 
+  testWidgets('arrow keys nudge a result-time bar by frames of the edit', (
+    tester,
+  ) async {
+    await show(tester);
+    // A dragged trim start lands between two frames of the recording.
+    const cut = Duration(microseconds: 1012300);
+    controller.setFraming(start: cut, end: _duration, crop: null);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.slowMotion),
+      start: const Duration(seconds: 7),
+      end: const Duration(seconds: 8),
+    );
+    controller.add(
+      text: 'Result',
+      start: const Duration(seconds: 3),
+      end: const Duration(seconds: 4),
+      outputTime: true,
+    );
+    await tester.pumpAndSettle();
+    Focus.of(tester.element(find.bySemanticsLabel('Text start · Result')))
+        .requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    // The edited clip counts its frames from the cut start.
+    expect(controller.selected!.start, cut + const Duration(seconds: 2));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      controller.selected!.start,
+      cut + const Duration(microseconds: 2033333),
+    );
+    await controller.flush();
+  });
+
   testWidgets('disabled layers stay visible and cannot be dragged', (
     tester,
   ) async {
@@ -1257,7 +1704,537 @@ void main() {
     expect(seeks.last, const Duration(microseconds: 4966667));
     await controller.flush();
   });
+
+  Finder labeled(String prefix) => find.byWidgetPredicate(
+    (w) => w is Semantics && (w.properties.label?.startsWith(prefix) ?? false),
+  );
+
+  Finder leftmost(WidgetTester tester, Finder finder) {
+    var best = 0;
+    for (var i = 1; i < finder.evaluate().length; i++) {
+      if (tester.getRect(finder.at(i)).left <
+          tester.getRect(finder.at(best)).left) {
+        best = i;
+      }
+    }
+    return finder.at(best);
+  }
+
+  bool reachable(WidgetTester tester, Finder handle) {
+    final target = tester.renderObject(handle);
+    final rect = tester.getRect(handle);
+    for (var dx = rect.left + .5; dx < rect.right; dx += 1) {
+      final result = HitTestResult();
+      tester.binding.hitTestInView(
+        result,
+        Offset(dx, rect.center.dy),
+        tester.view.viewId,
+      );
+      if (result.path.any((entry) => entry.target == target)) return true;
+    }
+    return false;
+  }
+
+  testWidgets('arrow keys leave a bar alone once another layer is selected', (
+    tester,
+  ) async {
+    await show(tester, height: 240);
+    final hello = controller.selected!;
+    sound();
+    final pop = controller.selected!;
+    await tester.pumpAndSettle();
+    // Clicking the bar gives its handle the arrow keys.
+    await tester.tapAt(at(tester, 4));
+    await tester.pump();
+    expect(controller.selected, hello);
+    await tester.tap(find.bySemanticsLabel('Select layer · Pop'));
+    await tester.pump();
+    expect(controller.selected, pop);
+    seeks.clear();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(controller.selected, pop);
+    expect(controller.layers, unorderedEquals([hello, pop]));
+    expect(seeks, isEmpty);
+    await controller.flush();
+  });
+
+  testWidgets('a stray arrow press never splits a replayed caption', (
+    tester,
+  ) async {
+    await show(tester, height: 240);
+    final hello = controller.selected!;
+    controller.addSound(
+      id: 'pop',
+      label: 'Pop',
+      start: const Duration(seconds: 7),
+      end: const Duration(seconds: 8),
+      duration: const Duration(seconds: 5),
+    );
+    final pop = controller.selected!;
+    addTiming(1, 7, kind: TimeKind.replay);
+    await tester.pumpAndSettle();
+    expect(controller.timeMap.timelineSpans(hello), hasLength(2));
+    await tester.tapAt(at(tester, 4));
+    await tester.pump();
+    expect(controller.selected, hello);
+    await tester.tap(find.bySemanticsLabel('Select layer · Pop'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(controller.selected, pop);
+    expect(controller.layers.where((l) => l.isText), [hello]);
+    await controller.flush();
+  });
+
+  testWidgets('a click on the empty track takes the arrow keys from the bar', (
+    tester,
+  ) async {
+    await show(tester);
+    final hello = controller.selected!;
+    controller.select(null);
+    await tester.pump();
+    await tester.tapAt(at(tester, 4));
+    await tester.pump();
+    expect(controller.selected, hello);
+    seeks.clear();
+    await tester.tapAt(at(tester, 9));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(controller.selected, hello);
+    expect(seeks, [const Duration(seconds: 9)]);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'the first arrow press on an unselected bar selects it and the next moves it',
+    (tester) async {
+      await show(tester);
+      final hello = controller.selected!;
+      controller.select(null);
+      await tester.pump();
+      // Keyboard focus can reach a bar without selecting its layer.
+      Focus.of(tester.element(find.bySemanticsLabel('Text start · Hello')))
+          .requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(controller.selected, hello);
+      expect(seeks, [hello.start]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(controller.selected!.start, const Duration(microseconds: 2033333));
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'nudging a later replay pass keeps the arrow keys on that layer',
+    (tester) async {
+      await show(tester, height: 240);
+      final hello = controller.selected!;
+      controller.add(
+        text: 'CLUTCH',
+        start: const Duration(seconds: 8),
+        end: const Duration(seconds: 9),
+      );
+      final clutch = controller.selected!;
+      addTiming(1, 7, kind: TimeKind.replay);
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsLabel('Move text interval · Hello'),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.bySemanticsLabel('Move text interval · CLUTCH'));
+      await tester.pump();
+      // The second play of Hello runs from 8 to 12 seconds.
+      await tester.tapAt(at(tester, 10));
+      await tester.pump();
+      expect(controller.selected!.id, hello.id);
+      expect(controller.selectedSpanIndex, 1);
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(controller.selected!.id, hello.id);
+      }
+      expect(
+        controller.timelineSpan(controller.selected!).start,
+        const Duration(microseconds: 8100000),
+      );
+      expect(controller.layers.firstWhere((l) => l.id == clutch.id), clutch);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('a focused edge pans the zoomed view and keeps the arrow keys', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      zoom: (start: Duration.zero, end: const Duration(seconds: 4)),
+    );
+    final hello = controller.selected!;
+    controller.update(
+      hello.copyWith(
+        start: const Duration(seconds: 1),
+        end: const Duration(seconds: 4),
+      ),
+    );
+    await tester.pump();
+    final click = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('Text end · Hello')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await click.up();
+    await tester.pump();
+    for (final end in [4033333, 4066667]) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(controller.selected!.end, Duration(microseconds: end));
+      expect(view!.value.span, const Duration(seconds: 4));
+      expect(view!.value.containsTime(controller.selected!.end), isTrue);
+    }
+    await controller.flush();
+  });
+
+  testWidgets(
+    'a focused edge keeps the arrow keys outside a fixed zoomed view',
+    (tester) async {
+      const window = (start: Duration.zero, end: Duration(seconds: 4));
+      await show(tester, zoom: window, fixedView: true);
+      final hello = controller.selected!;
+      controller.update(
+        hello.copyWith(
+          start: const Duration(seconds: 1),
+          end: const Duration(seconds: 4),
+        ),
+      );
+      await tester.pump();
+      final end = find.bySemanticsLabel('Text end · Hello');
+      final click = await tester.startGesture(
+        tester.getCenter(end),
+        kind: PointerDeviceKind.mouse,
+      );
+      await click.up();
+      await tester.pump();
+      for (final (key, time) in [
+        (LogicalKeyboardKey.arrowRight, 4033333),
+        (LogicalKeyboardKey.arrowRight, 4066667),
+        (LogicalKeyboardKey.arrowLeft, 4033333),
+      ]) {
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+        expect(controller.selected!.end, Duration(microseconds: time));
+        expect(end.hitTestable(), findsNothing);
+      }
+      expect(view!.value, window);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'dragging an edge to the end of a zoomed view pans it at the same scale',
+    (tester) async {
+      await show(
+        tester,
+        zoom: (start: Duration.zero, end: const Duration(seconds: 4)),
+      );
+      final hello = controller.selected!;
+      controller.update(
+        hello.copyWith(
+          start: const Duration(seconds: 1),
+          end: const Duration(seconds: 3),
+        ),
+      );
+      final before = controller.selected!;
+      await tester.pump();
+      final drag = await tester.startGesture(
+        at(tester, 3),
+        kind: PointerDeviceKind.mouse,
+      );
+      // Hold the edge just inside the right end of the track.
+      await drag.moveTo(at(tester, 3.95));
+      await tester.pump();
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final window = view!.value;
+      expect(window.span, const Duration(seconds: 4));
+      expect(window.start, greaterThan(const Duration(milliseconds: 500)));
+      // The edge stays under the pointer while the footage scrolls by.
+      final underPointer = window.start + const Duration(milliseconds: 3950);
+      expect(
+        (controller.selected!.end - underPointer).abs(),
+        lessThan(const Duration(milliseconds: 20)),
+      );
+      await drag.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(view!.value, window);
+      controller.undo();
+      expect(controller.selected, before);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'the right edge of a time edit stays in a zoomed view and pans it',
+    (tester) async {
+      await show(
+        tester,
+        height: 240,
+        zoom: (start: Duration.zero, end: const Duration(seconds: 4)),
+      );
+      addTiming(1, 2, kind: TimeKind.slowMotion);
+      await tester.pumpAndSettle();
+      final slow = controller.selected!;
+      // Half speed: the edit plays from 1 to 3 seconds.
+      expect(controller.timelineSpan(slow).end, const Duration(seconds: 3));
+      const rounding = Duration(milliseconds: 1);
+      Duration end() => controller.timelineSpan(controller.selected!).end;
+      final drag = await tester.startGesture(
+        at(tester, 3, row: 'Slow Motion'),
+        kind: PointerDeviceKind.mouse,
+      );
+      // Far past the right end of the track.
+      await drag.moveTo(at(tester, 5, row: 'Slow Motion'));
+      await tester.pump();
+      expect(end(), lessThanOrEqualTo(view!.value.end + rounding));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final window = view!.value;
+      expect(window.span, const Duration(seconds: 4));
+      expect(window.start, greaterThan(Duration.zero));
+      expect(end(), greaterThan(const Duration(seconds: 4)));
+      expect(end(), lessThanOrEqualTo(window.end + rounding));
+      expect(
+        end(),
+        greaterThan(window.end - const Duration(milliseconds: 100)),
+      );
+      await drag.up();
+      await tester.pump();
+      controller.undo();
+      expect(controller.selected, slow);
+      await controller.flush();
+    },
+  );
+
+  testWidgets('touching replay passes keep both of their edges reachable', (
+    tester,
+  ) async {
+    await show(tester, height: 240);
+    addTiming(2, 3, kind: TimeKind.replay);
+    await tester.pumpAndSettle();
+    final hello = controller.layers.firstWhere((l) => l.isText);
+    final spans = controller.timeMap.timelineSpans(hello);
+    expect(spans, hasLength(2));
+    expect(spans.first.end, spans.last.start);
+    for (final label in ['Text end · Hello', 'Text start · Hello']) {
+      final handles = find.bySemanticsLabel(label);
+      expect(handles, findsNWidgets(2));
+      for (var i = 0; i < 2; i++) {
+        expect(reachable(tester, handles.at(i)), isTrue, reason: label);
+      }
+    }
+    await controller.flush();
+  });
+
+  testWidgets(
+    'dragging the first replay pass keeps it in the row under the pointer',
+    (tester) async {
+      await show(tester, height: 240);
+      final hello = controller.selected!;
+      addTiming(2, 3, kind: TimeKind.replay);
+      await tester.pumpAndSettle();
+      final body = leftmost(
+        tester,
+        find.bySemanticsLabel('Move text interval · Hello'),
+      );
+      final start = tester.getCenter(body);
+      final drag = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(20, 0));
+      await tester.pump();
+      expect(controller.selected!.id, hello.id);
+      final pointer = start + const Offset(20, 0);
+      // Dragging one play moves every play of the one layer, so all of its
+      // bars stay in the row under the pointer.
+      expect(controller.layers.where((l) => l.isText), hasLength(1));
+      final bodies = find.bySemanticsLabel('Move text interval · Hello');
+      final rows = [
+        for (var i = 0; i < bodies.evaluate().length; i++)
+          tester.getRect(bodies.at(i)),
+      ];
+      expect(rows, hasLength(2));
+      expect(
+        rows.every(
+          (rect) => rect.top <= pointer.dy && rect.bottom >= pointer.dy,
+        ),
+        isTrue,
+      );
+      expect(controller.selected!.start, greaterThan(hello.start));
+      await drag.up();
+      await tester.pump();
+      controller.undo();
+      expect(controller.layers.where((l) => l.isText), [hello]);
+      await controller.flush();
+    },
+  );
+
+  for (final kind in [TimeKind.pause, TimeKind.freezeFrame]) {
+    testWidgets('${kind.name} changes its length only at the right edge', (
+      tester,
+    ) async {
+      await show(tester);
+      const at3 = Duration(seconds: 3);
+      controller.addTime(
+        timing: TimeEdit.defaults(kind),
+        start: at3,
+        end: at3 + kind.duration,
+      );
+      final hold = controller.selected!.timing!.hold;
+      await tester.pumpAndSettle();
+      final before = controller.timelineSpan(controller.selected!);
+      expect(before.start, at3);
+      expect(before.end, at3 + hold);
+      expect(labeled('Time edit start'), findsNothing);
+      expect(labeled('Time edit end'), findsOneWidget);
+      // The left edge belongs to the move handle.
+      final move = labeled('Move time edit');
+      final row = tester.getCenter(move).dy;
+      final edge = Offset(at(tester, 3).dx - 3, row);
+      expect(tester.getRect(move).contains(edge), isTrue);
+      expect(
+        tester
+            .widget<MouseRegion>(
+              find
+                  .descendant(of: move, matching: find.byType(MouseRegion))
+                  .first,
+            )
+            .cursor,
+        SystemMouseCursors.move,
+      );
+      final drag = await tester.startGesture(
+        edge,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(Offset(at(tester, 2.5).dx - 3, row));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      final after = controller.timelineSpan(controller.selected!);
+      expect(after.start, const Duration(milliseconds: 2500));
+      expect(after.end - after.start, hold);
+      await controller.flush();
+    });
+  }
+
+  testWidgets('a click inside the selected Pause seeks to that point', (
+    tester,
+  ) async {
+    await show(tester, position: const Duration(seconds: 5));
+    controller.addTime(
+      timing: const TimeEdit(kind: TimeKind.pause, hold: Duration(seconds: 2)),
+      start: const Duration(seconds: 5),
+      end: const Duration(seconds: 5) + TimeKind.pause.duration,
+    );
+    final pause = controller.selected!;
+    await tester.pumpAndSettle();
+    expect(controller.timelineSpan(pause).end, const Duration(seconds: 7));
+    seeks.clear();
+    final click = await tester.startGesture(
+      at(tester, 5.5, row: 'Pause'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await click.up();
+    await tester.pump();
+    expect(controller.selected, pause);
+    expect(
+      (seeks.single - const Duration(milliseconds: 5500)).abs(),
+      lessThan(const Duration(milliseconds: 50)),
+    );
+    // The right edge still shows the last frame of the hold.
+    seeks.clear();
+    final edge = await tester.startGesture(
+      at(tester, 7, row: 'Pause'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await edge.up();
+    await tester.pump();
+    expect(seeks, [const Duration(microseconds: 6966667)]);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'bars and waveforms follow the ruler while handles reach past them',
+    (tester) async {
+      await show(tester, soundPeaks: (_) => const [.2, 1, .3, .2, .8]);
+      final hello = controller.selected!;
+      sound();
+      final pop = controller.selected!;
+      await tester.pumpAndSettle();
+      final from = at(tester, 2).dx;
+      final to = at(tester, 6).dx;
+      for (final rect in [
+        tester.getRect(find.byKey(ValueKey(('layer-bar', hello.id, 0)))),
+        tester.getRect(find.byKey(ValueKey(('layer-bar', pop.id, 0)))),
+        tester.getRect(find.byKey(ValueKey(('sound-waveform', pop.id)))),
+      ]) {
+        expect(rect.left, closeTo(from, .5));
+        expect(rect.right, closeTo(to, .5));
+      }
+      final start = tester.getRect(find.bySemanticsLabel('Text start · Hello'));
+      final end = tester.getRect(find.bySemanticsLabel('Text end · Hello'));
+      // Edges reach 12 px past the bar.
+      expect(start.left, closeTo(from - 12, .5));
+      expect(end.right, closeTo(to + 12, .5));
+      await controller.flush();
+    },
+  );
+
+  testWidgets('holding an arrow key on a group bar is one undo step', (
+    tester,
+  ) async {
+    await show(tester, height: 144);
+    final title = controller.selected!;
+    controller.addPreset('Intro', [
+      title.copyWith(text: 'First', end: const Duration(seconds: 3)),
+      title.copyWith(text: 'Second', start: const Duration(seconds: 4)),
+    ]);
+    await tester.pumpAndSettle();
+    final before = controller.layers;
+    final click = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('Move group · Intro')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await click.up();
+    await tester.pump();
+    expect(controller.layers, before);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(controller.groupStart, const Duration(microseconds: 2200000));
+    controller.undo();
+    expect(controller.layers, before);
+    await controller.flush();
+  });
 }
+
+Finder _field(String label) => find.byWidgetPredicate(
+  (widget) => widget is TextField && widget.decoration?.labelText == label,
+);
+
+String _text(WidgetTester tester, Finder field) =>
+    tester.widget<TextField>(field).controller!.text;
 
 class _Store extends CaptionStore {
   final writes = <List<Caption>>[];

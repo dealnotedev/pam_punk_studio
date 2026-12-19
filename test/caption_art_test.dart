@@ -71,6 +71,31 @@ void main() {
     },
   );
 
+  test('hidden text and stickers keep their state through a reload', () {
+    final visible = _layer.toJson();
+    expect(visible.containsKey('bypassed'), isFalse);
+    expect(Caption.fromJson(visible).bypassed, isFalse);
+    for (final layer in [
+      _layer.copyWith(bypassed: true),
+      const Caption(
+        id: 7,
+        text: 'GG',
+        stickerId: 'gg',
+        start: Duration(seconds: 2),
+        end: Duration(seconds: 3),
+        bypassed: true,
+      ),
+    ]) {
+      final restored = Caption.fromJson(jsonDecode(jsonEncode(layer)));
+      expect(restored, layer);
+      expect(restored.bypassed, isTrue);
+    }
+    expect(
+      () => Caption.fromJson(_layer.toJson()..['bypassed'] = 'yes'),
+      throwsFormatException,
+    );
+  });
+
   test(
     'invalid persisted timing, paint or geometry never reaches a renderer',
     () {
@@ -123,6 +148,32 @@ void main() {
       );
     },
   );
+
+  test('selecting a layer from outside shows it after its entrance motion', () {
+    final long = _layer.copyWith(end: const Duration(seconds: 6));
+    for (final entrance in CaptionMotion.values) {
+      final layer = long.copyWith(
+        entrance: entrance,
+        motionDuration: const Duration(milliseconds: 500),
+      );
+      for (final playhead in [Duration.zero, const Duration(seconds: 8)]) {
+        final seek = layer.selectionPosition(playhead);
+        expect(layer.visibleAt(seek), isTrue);
+        expect(layer.motionAt(seek).opacity, 1, reason: '$entrance');
+        expect(layer.motionAt(seek).scale, 1, reason: '$entrance');
+        expect(layer.motionAt(seek).dy, 0, reason: '$entrance');
+        expect(layer.motionAt(seek).dx, 0, reason: '$entrance');
+        expect(layer.motionAt(seek).angle, 0, reason: '$entrance');
+      }
+    }
+    final fade = long.copyWith(entrance: CaptionMotion.fade);
+    expect(fade.selectionPosition(Duration.zero), fade.restPosition);
+    expect(fade.restPosition, const Duration(milliseconds: 2300));
+    expect(_layer.restPosition, _layer.start);
+    // A playhead inside the layer stays where it is.
+    const inside = Duration(milliseconds: 2100);
+    expect(fade.selectionPosition(inside), inside);
+  });
 
   test(
     'wrapping is stable across output sizes and all lines fit the canvas',

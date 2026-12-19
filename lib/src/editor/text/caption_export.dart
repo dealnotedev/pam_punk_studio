@@ -23,9 +23,10 @@ List<VisualFrameAdjustment> visualFrameAdjustments({
   final grid = FrameGrid(start, end, plan.frameRate);
   final spans = <({Caption layer, FrameSpan frames})>[];
   for (final layer in layers) {
-    if (layer.isEffect
-        ? layer.bypassed || layer.intensity <= 0
-        : !layer.hasContent || layer.opacity <= 0) {
+    if (layer.bypassed ||
+        (layer.isEffect
+            ? layer.intensity <= 0
+            : !layer.hasContent || layer.opacity <= 0)) {
       continue;
     }
     final frames = grid.span(layer.start, layer.end);
@@ -69,7 +70,7 @@ List<VideoOverlay> captionOverlays({
 
   final result = <VideoOverlay>[];
   for (final layer in layers) {
-    if (layer.opacity <= 0 || !layer.hasContent) continue;
+    if (layer.bypassed || layer.opacity <= 0 || !layer.hasContent) continue;
     final span = grid.span(layer.start, layer.end);
     if (span == null) continue;
     final first = span.first;
@@ -199,7 +200,7 @@ Future<Uint8List> captionedFrame({
         target.height / canvasSize.height,
       );
       for (final layer in layers) {
-        if (!layer.isForeground) continue;
+        if (!layer.isForeground || layer.bypassed) continue;
         CaptionArt.paint(
           canvas,
           layer,

@@ -23,12 +23,37 @@
   "layerGroupRenameAction": "Rename",
   "layerGroupName": "Group name",
   "layerGroupEdit": "Edit group",
+  "layerGroupAdd": "Add to group",
+  "layerGroupAddTo": "Add to group · {name}",
+  "layerGroupSplitWarning": "{count, plural, =1{One layer shows in every play of a replay. Grouping makes it one layer per play, and each play then changes on its own.} other{{count} layers show in every play of a replay. Grouping makes each of them one layer per play, and each play then changes on its own.}}",
+  "@layerGroupSplitWarning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "layerGroupAddHint": "Adds the checked layers to {name}. Select an ungrouped layer to make a new group.",
+  "layerGroupLeave": "Remove from group · {name}",
   "layerGroupCheck": "Group layer · {name}",
   "layerSelect": "Select layer · {name}",
   "layerGroupMove": "Move group · {name}",
   "layerGroupCollapse": "Collapse group · {name}",
   "layerGroupExpand": "Expand group · {name}",
   "layerGroupSelect": "Select group · {name}",
+  "layerGroupDuplicate": "Duplicate group",
+  "layerGroupSavePreset": "Save as preset",
+  "layerDeleted": "Deleted {name}",
+  "@layerDeleted": {"placeholders": {"name": {"type": "String"}}},
+  "layerDeletedUndo": "Undo",
+  "layerHide": "Hide layer",
+  "layerMuted": "muted",
+  "layerHidden": "hidden",
+  "layerBypassed": "turned off",
+  "layerPlay": "play {index} of {count}",
+  "@layerPlay": {"placeholders": {"index": {"type": "int"}, "count": {"type": "int"}}},
+  "layerInterval": "{start} to {end}, {length} long",
+  "@layerInterval": {"placeholders": {"start": {"type": "String"}, "end": {"type": "String"}, "length": {"type": "String"}}},
   "editTrim": "Precise trim",
   "editLayerCount": "{count, plural, =0{No layers} =1{1 layer} other{{count} layers}}",
   "@editLayerCount": {"placeholders": {"count": {"type": "int"}}},
@@ -54,18 +79,18 @@
   "exportFailureDetails": "Technical details",
   "funShift": "Move preset earlier",
   "funShiftTitle": "Move preset earlier?",
-  "funShiftDetails": "Start at {start} to keep every layer inside the selection.",
+  "funShiftDetails": "Start at {start} so the whole preset fits.",
   "@funShiftDetails": {"placeholders": {"start": {"type": "String"}}},
   "funTrim": "Trim preset",
   "funTrimTitle": "Trim preset?",
-  "funTrimDetails": "This preset is longer than the selection. Review the changes before inserting it at {start}.",
+  "funTrimDetails": "This preset is longer than the free space here. Review the changes before inserting it at {start}.",
   "@funTrimDetails": {"placeholders": {"start": {"type": "String"}}},
   "funTrimmed": "Shorten",
   "funOmitted": "Leave out",
   "funInvalid": "This preset contains an invalid layer. No layers were added.",
   "funMissingLayer": "“{name}” needs the original media for “{layer}”. Import it again, then retry.",
   "@funMissingLayer": {"placeholders": {"name": {"type": "String"}, "layer": {"type": "String"}}},
-  "timeConflictRange": "A time edit already occupies {start} – {end}. Choose another interval.",
+  "timeConflictRange": "Another time edit already uses {start} to {end}. Choose a different spot.",
   "@timeConflictRange": {"placeholders": {"start": {"type": "String"}, "end": {"type": "String"}}},
   "libraryRemove": "Remove from library",
   "libraryRemoveTitle": "Remove from library?",
@@ -79,7 +104,7 @@
   "previewDecodeFailed": "Could not decode the recording’s audio. Check the source file and retry.",
   "previewWorkerFailed": "Audio playback stopped unexpectedly.",
   "groupRemoveTitle": "Remove group and layers?",
-  "groupRemoveInfo": "This removes {count} layers from the timeline.\nUse Ungroup to keep them.",
+  "groupRemoveInfo": "{count, plural, =1{This removes 1 layer from the timeline.} other{This removes {count} layers from the timeline.}}\nUse Ungroup to keep them.",
   "@groupRemoveInfo": {
     "placeholders": {
       "count": {
@@ -166,6 +191,80 @@
   "timelineZoomIn": "Zoom in (Ctrl+wheel)",
   "timelineZoomOut": "Zoom out (Ctrl+wheel)",
   "timelinePan": "Drag to move the visible range",
+  "timelineMargin": "Not in your video · Drag the handles to include it",
+  "timelineBandTooltip": "{label} · {hint}",
+  "@timelineBandTooltip": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "hint": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineBandSnap": "Trim handles snap to the edges of this edit.",
+  "timelineBandPause": "Pause {duration}",
+  "@timelineBandPause": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineBandFreeze": "Freeze & Skip {duration}",
+  "@timelineBandFreeze": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineBandRamp": "{from} → {to}",
+  "@timelineBandRamp": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineBandReverse": "Reverse",
+  "timelineBandReplay": "Replay {pass}/{count}",
+  "@timelineBandReplay": {
+    "placeholders": {
+      "pass": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineBandBoomerang": "Boomerang {pass}/{count}",
+  "@timelineBandBoomerang": {
+    "placeholders": {
+      "pass": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineBandStutter": "Stutter {pass}/{count}",
+  "@timelineBandStutter": {
+    "placeholders": {
+      "pass": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "timelineOutside": "Outside selection · Excluded from export",
   "timelinePartial": "Partly outside selection · Only the selected part will export",
   "timelineOutsideCount": "{count, plural, =1{1 layer outside selection} other{{count} layers outside selection}}",
@@ -178,6 +277,10 @@
   },
   "timelineNoOrder": "Only text and stickers have a stacking order",
   "timelineZoom": "Timeline zoom",
+  "timelineSnapPlayhead": "Snapped to the playhead",
+  "timelineSnapVideoStart": "Snapped to the video start",
+  "timelineSnapVideoEnd": "Snapped to the video end",
+  "timelineSnapLayer": "Snapped to {name}",
   "funTitle": "Fun Presets",
   "soundAndFun": "Sounds and presets",
   "soundAdd": "Add sound",
@@ -197,15 +300,15 @@
   "soundGain": "Volume",
   "soundFadeIn": "Fade in",
   "soundFadeOut": "Fade out",
-  "soundDuck": "Ducking",
+  "soundDuck": "Lower original audio",
   "soundDuckHint": "Reduce the original audio while this sound plays.",
   "soundMute": "Mute sound",
   "muteOriginalAudio": "Mute original audio in preview and export",
   "unmuteOriginalAudio": "Restore original audio in preview and export",
   "soundPreview": "Preview sound",
   "soundReset": "Reset mix",
-  "soundSourceStart": "Source in",
-  "soundSourceEnd": "Source out",
+  "soundSourceStart": "Start in sound",
+  "soundSourceEnd": "End in sound",
   "funAdd": "Add preset",
   "funNew": "Create preset",
   "funSave": "Save preset",
@@ -219,6 +322,7 @@
   "funPreview": "Preview group",
   "funStart": "Group start",
   "funEnd": "Group end",
+  "funMoveBlocked": "The group can’t start there. Choose another time.",
   "funStudio": "Studio",
   "funCustom": "Saved",
   "funEmpty": "Save a combination of layers here to reuse in other clips.",
@@ -245,10 +349,14 @@
   "effectLight": "Light",
   "effectFun": "Fun",
   "effectIntensity": "Intensity",
-  "effectBypass": "Bypass effect",
+  "effectBypass": "Turn off (keep settings)",
   "effectDuration": "Duration",
-  "effectFocusX": "Focus X",
-  "effectFocusY": "Focus Y",
+  "effectFocusX": "Zoom center · horizontal",
+  "effectFocusY": "Zoom center · vertical",
+  "effectFocusMarker": "Zoom center",
+  "effectFocusHint": "Drag it or click the video to move it. Arrow keys nudge it.",
+  "effectFocusUp": "Move up",
+  "effectFocusDown": "Move down",
   "effectPreview": "Preview effect",
   "effectReset": "Reset effect",
   "effectHint": "Hover to preview. Click to add at the playhead.",
@@ -304,6 +412,11 @@
   "captionUntitled": "Empty text",
   "captionDuplicate": "Duplicate layer",
   "captionRemove": "Delete layer",
+  "captionDuplicateRepeated": "Duplicate layer in all {count} plays",
+  "@captionDuplicateRepeated": {"placeholders": {"count": {"type": "int"}}},
+  "captionRemoveRepeated": "Delete layer from all {count} plays",
+  "@captionRemoveRepeated": {"placeholders": {"count": {"type": "int"}}},
+  "captionDuplicateOutside": "No room left in the trimmed video, so the copy is outside it",
   "captionMoveForward": "Bring forward",
   "captionMoveBackward": "Send backward",
   "captionUndo": "Undo (Ctrl+Z)",
@@ -596,7 +709,7 @@
   "setEndHere": "Set end here",
   "resetTrim": "Reset",
   "wholeClip": "Use the whole clip",
-  "segmentDuration": "Selection {duration}",
+  "segmentDuration": "Recording {duration}",
   "@segmentDuration": {
     "placeholders": {
       "duration": {
@@ -1037,12 +1150,22 @@
   "timelinePlayheadMarker": "Playhead marker",
   "timelineEndMarker": "Trim end marker",
   "timelineMarkerHint": "Use the left and right arrow keys to move by one frame.",
-  "timelineStartTime": "Start",
-  "timelinePlayheadTime": "Playhead",
-  "timelineEndTime": "End",
+  "timelinePlayheadVideo": "Playhead in video",
+  "timelinePlayheadRecording": "Playhead in recording",
+  "timelineVideoTime": "Video time",
+  "timelineStartInRecording": "Start in recording",
+  "timelineEndInRecording": "End in recording",
   "timelineInvalidTime": "Enter a time such as 01:23.456.",
   "timelineTimeOutOfRange": "Enter a time between {min} and {max}.",
   "@timelineTimeOutOfRange": {
+    "placeholders": {
+      "min": { "type": "String" },
+      "max": { "type": "String" }
+    }
+  },
+  "timelineInvalidLength": "Enter a length in seconds, such as 1.5.",
+  "timelineLengthOutOfRange": "Enter a length between {min} and {max}.",
+  "@timelineLengthOutOfRange": {
     "placeholders": {
       "min": { "type": "String" },
       "max": { "type": "String" }
@@ -1092,50 +1215,65 @@
   "errorWindowsExplorerUnavailable": "File Explorer is available on Windows only.",
   "timeTitle": "Speed & Time",
   "timeAdd": "Add time edit",
-  "timeOutput": "Output duration",
-  "timeSource": "Source",
-  "timeResult": "Result",
+  "timeAddedShorter": "Only {length} is free here, so this {kind} is shorter.",
+  "@timeAddedShorter": {"placeholders": {"length": {"type": "String"}, "kind": {"type": "String"}}},
+  "timeAddedShorterMoved": "Only {length} is free here, so this {kind} starts at {time} and is shorter.",
+  "@timeAddedShorterMoved": {"placeholders": {"length": {"type": "String"}, "kind": {"type": "String"}, "time": {"type": "String"}}},
+  "timeAddedMoved": "{kind} starts at {time}, where it fits.",
+  "@timeAddedMoved": {"placeholders": {"kind": {"type": "String"}, "time": {"type": "String"}}},
+  "timeOutput": "Video length",
+  "timeVideo": "Video",
+  "timeRecording": "Recording",
   "timeSpeed": "Speed",
   "timeStartSpeed": "Start speed",
   "timeEndSpeed": "End speed",
-  "timeRamp": "Speed over output time",
+  "timeRamp": "Speed over the video",
   "timeSwap": "Swap start and end speeds",
-  "timeHold": "Hold",
+  "timePauseLength": "Pause length",
+  "timeFreezeLength": "Freeze length",
+  "timeSummary": "{source} of gameplay becomes {video} in your video",
+  "@timeSummary": {"placeholders": {"source": {"type": "String"}, "video": {"type": "String"}}},
+  "timeFreezeSummary": "Skips {source} of gameplay and shows a still frame for {hold}",
+  "@timeFreezeSummary": {"placeholders": {"source": {"type": "String"}, "hold": {"type": "String"}}},
+  "timePauseSummary": "Adds {hold} to your video",
+  "@timePauseSummary": {"placeholders": {"hold": {"type": "String"}}},
+  "timeOffSummary": "Turned off. This part plays normally.",
   "timeRepeat": "Total plays",
-  "timeMute": "Mute source audio",
-  "timeBypass": "Bypass time edit",
+  "timeMute": "Mute original audio",
+  "timeBypass": "Turn off (keep settings)",
   "timePreview": "Preview edit",
   "timeReset": "Reset time edit",
   "timeHint": "Hover or focus a tile to preview. Time edits can’t overlap.",
   "timeStaticHint": "Time edits can’t overlap.",
-  "timeSlowHint": "Stretch the selected interval for slow motion.",
-  "timeFastHint": "Play the selected interval faster.",
+  "timeSlowHint": "Play this part slower.",
+  "timeFastHint": "Play this part faster.",
   "timeRampHint": "Shift smoothly between two playback speeds.",
-  "timeFreezeHint": "Hold the first frame in place of the selected interval.",
-  "timePauseHint": "Drag the right edge to adjust the pause. Video and audio resume from the same point.",
-  "timePauseAt": "Pause at (result)",
-  "timeResultStart": "Result start",
-  "timeResultEnd": "Result end",
-  "timeCopyResultStart": "Copy result start",
-  "timeCopyResultEnd": "Copy result end",
+  "timeFreezeHint": "Show a still frame and skip the action underneath it.",
+  "timePauseHint": "Stop the action for a moment, then continue from the same frame.",
+  "timePauseAt": "Pause at",
+  "timeResultStart": "Start",
+  "timeResultEnd": "End",
+  "timeCopyResultStart": "Copy start time",
+  "timeCopyResultEnd": "Copy end time",
   "timeCopied": "Copied {time}",
   "@timeCopied": {"placeholders": {"time": {"type": "String"}}},
   "timeCopyFailed": "Could not copy the timecode.",
   "timePauseAlign": "Align to previous end",
   "timePauseAligned": "Starts at the previous edit’s end.",
   "timePauseBetween": "Aligned with both neighboring edits.",
-  "timePauseFixed": "The clip boundary and the adjacent edit fix this position.",
-  "timeSourceStart": "Source start",
-  "timeSourceEnd": "Source end",
-  "timeHoldHint": "Drag the center to move the hold or the right edge to change its duration. Use the arrow keys to move by one frame.",
+  "timePauseFixed": "The neighboring edit and the start or end of the recording fix this position.",
+  "timeSourceStart": "Start in recording",
+  "timeSourceEnd": "End in recording",
+  "timeRecordingFrames": "Exact frames in the recording",
+  "timeHoldHint": "Drag the middle to move the still frame or the right edge to change how long it lasts. Use the arrow keys to move by one frame.",
   "timeReverseHint": "Play this part of the clip backwards.",
-  "timeReplayHint": "Play the interval several times in a row.",
+  "timeReplayHint": "Play this part several times in a row.",
   "timeBoomerangHint": "Play forward, backward, then forward again.",
   "timeStutterHint": "Repeat a short burst of frames.",
   "funTime": "Time",
-  "funTimeHint": "These presets change playback. Each card shows the source length and the edited length.",
-  "funOutputLength": "Edited length",
-  "funSourceLength": "Source length",
+  "funTimeHint": "These presets change playback. Each card shows how much gameplay it uses and how long it plays in your video.",
+  "funOutputLength": "Video length",
+  "funSourceLength": "Gameplay length",
   "timeTimingStart": "Time edit start",
   "timeTimingEnd": "Time edit end",
   "timeTimingMove": "Move time edit",

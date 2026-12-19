@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../library_failure.dart';
 import '../sounds/sound_source.dart';
 import '../text/caption.dart';
+import '../time/time_edit.dart';
 import '../time/time_map.dart';
 import 'fun_preset.dart';
 
@@ -59,11 +60,11 @@ final class FunLibrary {
       return;
     }
     final data = jsonDecode(contents);
-    if (data case {'version': int version} when version > 2) {
+    if (data case {'version': int version} when version > 3) {
       throw const NewerLibraryException();
     }
     if (data case {'version': int version, 'presets': List entries}
-        when version == 1 || version == 2) {
+        when version >= 1 && version <= 3) {
       final ids = <String>{};
       final loaded = <FunPreset>[];
       for (final entry in entries) {
@@ -123,7 +124,7 @@ final class FunLibrary {
     List<Caption> layers, {
     TimeMap? timeline,
   }) {
-    final selection = Caption.ordered(layers);
+    final selection = Caption.ordered(_asSeen(layers, timeline));
     return _serial(() async {
       if (!_ready) throw StateError('Fun preset library unavailable');
       if (selection.isEmpty) throw const FormatException('No layers selected');
@@ -171,6 +172,31 @@ final class FunLibrary {
     });
   }
 
+  /// An inserted preset is one group, and its footage members spread over
+  /// the whole reaction. A footage layer that is not grouped with a selected
+  /// time edit follows each play instead. Save it where it was seen, one
+  /// layer per play, so the preset plays the same way when it is inserted.
+  static List<Caption> _asSeen(List<Caption> layers, TimeMap? timeline) {
+    final groups = {
+      for (final layer in layers)
+        if (layer.isTime) layer.groupId,
+    };
+    if (timeline == null || timeline.plan == null || groups.isEmpty) {
+      return layers;
+    }
+    return [
+      for (final layer in layers)
+        if (layer.isTime ||
+            layer.outputTime ||
+            layer.groupId != null && groups.contains(layer.groupId) ||
+            timeline.project([layer]).isEmpty)
+          layer
+        else
+          for (final span in timeline.timelineSpans(layer))
+            span.copyWith(outputTime: true),
+    ];
+  }
+
   Future<void> delete(String id) => _serial(() async {
     if (!_ready) throw StateError('Fun preset library unavailable');
     final custom = _presets.where((p) => p.custom).toList();
@@ -180,10 +206,25 @@ final class FunLibrary {
     await _replace(custom);
   });
 
+  /// Older versions would display a time edit's label as a text layer.
+  /// Release 1.7.0 reads version 2 but knows neither Pause, nor layers timed
+  /// on the video next to a time edit, nor hidden text and stickers, so it
+  /// must refuse those recipes.
+  static int _version(List<FunPreset> custom) {
+    bool videoClock(FunPreset preset) =>
+        preset.hasTime &&
+        preset.layers.any(
+          (l) => l.outputTime || l.timing?.kind == TimeKind.pause,
+        );
+    bool hidden(FunPreset preset) =>
+        preset.layers.any((l) => l.isForeground && l.bypassed);
+    if (custom.any((p) => videoClock(p) || hidden(p))) return 3;
+    return custom.any((p) => p.hasTime) ? 2 : 1;
+  }
+
   Future<void> _replace(List<FunPreset> custom) async {
     final contents = jsonEncode({
-      // Older versions would display a time edit's label as a text layer.
-      'version': custom.any((p) => p.hasTime) ? 2 : 1,
+      'version': _version(custom),
       'presets': [
         for (final p in custom)
           {'id': p.id, 'name': p.name, 'layers': p.layers},

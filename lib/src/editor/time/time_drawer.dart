@@ -18,6 +18,19 @@ import 'time_edit.dart';
 import 'time_rate.dart';
 import 'time_tile.dart';
 
+/// Pause comes before Freeze & Skip: it keeps every frame of the action.
+const _library = [
+  TimeKind.slowMotion,
+  TimeKind.speedUp,
+  TimeKind.speedRamp,
+  TimeKind.pause,
+  TimeKind.freezeFrame,
+  TimeKind.reverse,
+  TimeKind.replay,
+  TimeKind.boomerang,
+  TimeKind.stutter,
+];
+
 class TimeDrawer extends StatefulWidget {
   const TimeDrawer({
     super.key,
@@ -179,8 +192,9 @@ class _TimeDrawerState extends State<TimeDrawer> {
                           ),
                         ),
                       LayerTileGrid(
+                        equalHeights: true,
                         children: [
-                          for (final kind in TimeKind.values)
+                          for (final kind in _library)
                             TimeTile(
                               key: ValueKey(kind),
                               kind: kind,
@@ -277,31 +291,23 @@ class _TimeSettings extends StatelessWidget {
     final theme = Theme.of(context);
     final input = layer.end - layer.start;
     final output = layer.bypassed ? input : _edit.outputDuration(input);
+    // Holds are silent, and a recording without audio has nothing to mute.
     final showMute =
-        _edit.kind != TimeKind.freezeFrame && _edit.kind != TimeKind.pause;
+        _edit.kind != TimeKind.freezeFrame &&
+        _edit.kind != TimeKind.pause &&
+        controller.source?.hasAudio != false;
     return Column(
       spacing: 8,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CaptionTimes(controller: controller, layer: layer, onSeek: onSeek),
-        if (_edit.kind != TimeKind.pause)
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 6,
-            children: [
-              Text(
-                '${l10n.timeSource} · ${timecode(input)}',
-                style: theme.textTheme.bodySmall,
-              ),
-              Text(
-                '${l10n.timeResult} · ${timecode(output)}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.accentColor,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+        Text(
+          _summary(context, input, output),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.accentColor,
+            fontWeight: FontWeight.w700,
           ),
+        ),
         const Divider(height: 4),
         Text(
           timeEditHint(context, _edit.kind),
@@ -378,6 +384,21 @@ class _TimeSettings extends StatelessWidget {
     );
   }
 
+  /// One plain line instead of separate recording and video lengths.
+  String _summary(BuildContext context, Duration input, Duration output) {
+    final l10n = context.l10n;
+    String seconds(Duration value) => formatSeconds(l10n, value);
+    if (layer.bypassed) return l10n.timeOffSummary;
+    return switch (_edit.kind) {
+      TimeKind.pause => l10n.timePauseSummary(seconds(_edit.hold)),
+      TimeKind.freezeFrame => l10n.timeFreezeSummary(
+        seconds(input),
+        seconds(_edit.hold),
+      ),
+      _ => l10n.timeSummary(seconds(input), seconds(output)),
+    };
+  }
+
   List<Widget> _controls(BuildContext context) {
     final l10n = context.l10n;
     final edit = _edit;
@@ -414,16 +435,20 @@ class _TimeSettings extends StatelessWidget {
           Duration(seconds: 1),
           Duration(seconds: 2),
         ];
+        final label = edit.kind == TimeKind.pause
+            ? l10n.timePauseLength
+            : l10n.timeFreezeLength;
         return [
           TimecodeField(
-            label: l10n.timeHold,
+            label: label,
+            seconds: true,
             value: edit.hold,
             bounds: (min: TimeEdit.minHold, max: TimeEdit.maxHold),
             enabled: controller.ready,
             onChanged: (value) => _update(edit.copyWith(hold: value)),
           ),
           TimeChoices(
-            label: l10n.timeHold,
+            label: label,
             choices: [for (final hold in holds) formatSeconds(l10n, hold)],
             selected: holds.indexOf(edit.hold),
             onSelected: (i) => _update(edit.copyWith(hold: holds[i])),

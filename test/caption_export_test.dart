@@ -394,6 +394,50 @@ void main() {
   );
 
   test(
+    'hidden text and stickers stay out of exports and copied frames',
+    () async {
+      final hidden = _layer.copyWith(id: 2, bypassed: true);
+      expect(_overlays([hidden]), isEmpty);
+      expect(_overlays([_layer, hidden]), hasLength(1));
+      expect(
+        visualFrameAdjustments(
+          layers: [hidden],
+          start: _start,
+          end: _end,
+          plan: _plan,
+        ),
+        isEmpty,
+      );
+      final recorder = PictureRecorder();
+      Canvas(recorder).drawColor(const Color(0xff000000), BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(640, 360);
+      final png = (await image.toByteData(format: ImageByteFormat.png))!.buffer
+          .asUint8List();
+      image.dispose();
+      picture.dispose();
+      final bytes = await captionedFrame(
+        frame: png,
+        layers: [
+          hidden.copyWith(
+            color: const Color(0xffff0000),
+            background: const Color(0xffff0000),
+          ),
+        ],
+        position: const Duration(seconds: 2),
+        canvasSize: const Size(360, 640),
+        crop: VideoCrop.vertical,
+      );
+      final codec = await instantiateImageCodec(bytes);
+      final output = (await codec.getNextFrame()).image;
+      final rgba = await output.toByteData();
+      expect(rgba!.getUint32(4 * (176 * 198 + 99)), 0x000000ff);
+      output.dispose();
+      codec.dispose();
+    },
+  );
+
+  test(
     'cancelling during rasterization removes temporary layer files',
     () async {
       final dir = await Directory.systemTemp.createTemp('cancel-text-');

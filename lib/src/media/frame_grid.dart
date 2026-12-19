@@ -4,9 +4,17 @@ import 'dart:math' as math;
 /// when the interval would otherwise fall entirely between samples.
 typedef FrameSpan = ({int first, int end, Duration? representative});
 
+/// The first output frame at or after [time]. Invert the microsecond
+/// rounding of frame times so a moment authored on a fractional-rate frame
+/// lands on that exact frame. Time edit passes, layers and effects all use
+/// this rule, so they switch on the same output frame.
+int outputFrame(Duration time, double fps) =>
+    ((time.inMicroseconds - .5) / (Duration.microsecondsPerSecond / fps))
+        .ceil();
+
 /// Map a trim on the source clock onto the constant-rate output grid.
 final class FrameGrid {
-  FrameGrid(this.start, this.end, double fps)
+  FrameGrid(this.start, this.end, this.fps)
     : _period = Duration.microsecondsPerSecond / fps,
       count = math.max(
         end > start ? 1 : 0,
@@ -15,16 +23,16 @@ final class FrameGrid {
       );
 
   final Duration start, end;
+  final double fps;
   final double _period;
   final int count;
 
   Duration time(int frame) =>
       start + Duration(microseconds: (frame * _period).round());
 
-  /// First frame at or after the timestamp. Invert time()'s rounding so
-  /// a layer authored on a fractional-rate frame lands on that exact frame.
+  /// First frame at or after the timestamp.
   int boundary(Duration value) =>
-      (((value - start).inMicroseconds - .5) / _period).ceil().clamp(0, count);
+      outputFrame(value - start, fps).clamp(0, count);
 
   /// Sample an otherwise invisible interval at its in-trim midpoint. Place
   /// the result on the nearest available frame, including at the tail.

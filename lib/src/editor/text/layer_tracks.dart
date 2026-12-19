@@ -44,14 +44,36 @@ class _TrackRow {
   Duration get duration => end - layer.start;
   Key get key => ValueKey((isGroup, isGroup ? layer.groupId! : layer.id));
 
+  // A muted or bypassed layer keeps its type color and stays editable.
+  // Only a locked timeline uses the disabled color.
   Color color(ThemeData theme, bool enabled) {
     if (!enabled) return theme.textColorDisabled;
     if (isGroup) return theme.textColorSecondary;
-    if (layer.bypassed || layer.muted) return theme.textColorDisabled;
     if (layer.isTime) return theme.colorScheme.secondary;
-    if (layer.isEffect) return theme.positiveColor;
-    return theme.accentColor;
+    if (layer.isEffect) return theme.layerEffectColor;
+    if (layer.isSound) return theme.layerSoundColor;
+    if (layer.isSticker) return theme.layerStickerColor;
+    return theme.layerTextColor;
   }
+
+  /// The glyph and words for a layer that is switched off.
+  ({PunkGlyph glyph, String label})? off(BuildContext context) {
+    if (isGroup) return null;
+    final l10n = context.l10n;
+    if (layer.muted) {
+      return (glyph: PunkGlyph.volumeOff, label: l10n.layerMuted);
+    }
+    if (!layer.bypassed) return null;
+    return (
+      glyph: PunkGlyph.bypass,
+      label: layer.isForeground ? l10n.layerHidden : l10n.layerBypassed,
+    );
+  }
+}
+
+/// Opens the right-click menu of a focused row from the keyboard.
+class _MenuIntent extends Intent {
+  const _MenuIntent();
 }
 
 /// Scroll names and bars in a single viewport. The playhead sits outside it
@@ -60,26 +82,40 @@ class _LayerTracks extends StatefulWidget {
   const _LayerTracks({
     required this.timeline,
     required this.onSelect,
+    required this.onSelectGroup,
     required this.track,
     required this.readout,
+    this.snap,
   });
 
   final CaptionTimeline timeline;
   final ValueChanged<Caption> onSelect;
+  final ValueChanged<Caption> onSelectGroup;
   final Widget Function(_TrackRow, double Function(Duration), double) track;
   final ({Offset point, Duration start, Duration end})? readout;
+
+  /// Where a dragged edge snapped, and what it snapped to.
+  final _SnapTarget? snap;
 
   @override
   State<_LayerTracks> createState() => _LayerTracksState();
 }
 
 class _LayerTracksState extends State<_LayerTracks> {
+  /// Collapsed groups survive leaving and reopening the layer editor.
+  static final _folded = Expando<({Object? video, Set<int> groups})>(
+    'collapsed groups',
+  );
   static const _height = CaptionTimeline.rowHeight;
   static const _labelWidth = CaptionTimeline.labelWidth;
   final _scroll = ScrollController();
   CaptionTimeline get _timeline => widget.timeline;
   CaptionController get _controller => _timeline.controller;
-  final _collapsed = <int>{};
+  late final _collapsed = <int>{
+    if (_folded[_controller] case (:final video, :final groups)
+        when identical(video, _controller.source))
+      ...groups,
+  };
   final _rows = <_TrackRow>[];
   Map<int, int> _stackOrder = const {};
   List<Caption>? _layers;
@@ -89,7 +125,7 @@ class _LayerTracksState extends State<_LayerTracks> {
   int? _selected;
   int _selectedSpan = 0;
   int? _selectedGroup;
-  int? _selectingHeader;
+  bool _groupSelected = false;
 
   @override
   void initState() {
@@ -123,20 +159,19 @@ class _LayerTracksState extends State<_LayerTracks> {
     _sync();
   }
 
-  void _selectGroup(Caption leader) {
-    if (_selected != leader.id) _selectingHeader = leader.id;
-    widget.onSelect(leader);
-  }
+  void _selectGroup(Caption leader) => widget.onSelectGroup(leader);
 
   void _sync() {
     final selected = _controller.selected;
     final id = selected?.id;
     final group = selected?.groupId;
-    final changed = id != _selected || group != _selectedGroup;
-    final header = _selectingHeader == id;
-    _selectingHeader = null;
+    // Selecting the group header keeps a collapsed group folded.
+    final header = _controller.groupSelected;
+    final changed =
+        id != _selected || group != _selectedGroup || header != _groupSelected;
     _selected = id;
     _selectedGroup = group;
+    _groupSelected = header;
     if (changed || _selectedSpan != _controller.selectedSpanIndex) {
       _selectedSpan = _controller.selectedSpanIndex;
       _list = null;
@@ -195,6 +230,7 @@ class _LayerTracksState extends State<_LayerTracks> {
 
   @override
   void dispose() {
+    _folded[_controller] = (video: _controller.source, groups: {..._collapsed});
     _scroll.dispose();
     super.dispose();
   }
@@ -208,7 +244,10 @@ class _LayerTracksState extends State<_LayerTracks> {
         const inset = ClipTimeline.trackInset;
         final width = math.max(
           1.0,
-          constraints.maxWidth - _labelWidth - 2 * inset,
+          constraints.maxWidth -
+              _labelWidth -
+              2 * inset -
+              CaptionTimeline.scrollGutter,
         );
         if (_width != width) {
           _width = width;
@@ -228,17 +267,35 @@ class _LayerTracksState extends State<_LayerTracks> {
                   child: ColoredBox(color: theme.textColorPrimary),
                 ),
               ),
+            if (widget.snap case final snap?
+                when window.containsTime(snap.time))
+              Positioned(
+                left: _labelWidth + x(snap.time) - .5,
+                width: 1,
+                top: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: ColoredBox(color: theme.textColorPrimary),
+                ),
+              ),
             if (widget.readout case final info?)
               _dragLabel(constraints.biggest, info.point, info.start, info.end),
+            if ((widget.readout, widget.snap) case (final info?, final snap?))
+              _snapLabel(constraints.biggest, info.point, snap.label),
           ],
         );
       },
     );
   }
 
+  /// The drag readout is this wide, centered above or below the pointer.
+  static const _readoutWidth = 240.0;
+
   Widget _dragLabel(Size size, Offset point, Duration start, Duration end) {
     final theme = Theme.of(context);
-    final width = math.min(200.0, size.width);
+    final clock = VideoClock.of(_controller);
+    final l10n = context.l10n;
+    final width = math.min(_readoutWidth, size.width);
     final height = math.min(26.0, size.height);
     final top = point.dy >= height + 12
         ? point.dy - height - 12
@@ -260,12 +317,65 @@ class _LayerTracksState extends State<_LayerTracks> {
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                '${timecode(start)} – ${timecode(end)}',
+                '${clock.format(start)} – ${clock.format(end)} · '
+                '${formatSeconds(l10n, end - start)}',
                 style: TextStyle(
                   color: theme.textColorPrimary,
                   fontFeatures: const [FontFeature.tabularFigures()],
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Names the snap target beside the time readout, on the same line, so
+  // it never covers the dragged bar.
+  Widget _snapLabel(Size size, Offset point, String label) {
+    final theme = Theme.of(context);
+    // The time readout is 26 px high, centered above or below the pointer.
+    final width = math.min(_readoutWidth, size.width);
+    final height = math.min(26.0, size.height);
+    final left = (point.dx - width / 2).clamp(0.0, size.width - width);
+    final top =
+        (point.dy >= height + 12 ? point.dy - height - 12 : point.dy + 12)
+            .clamp(0.0, size.height - height)
+            .toDouble();
+    final right = left + width + 4;
+    final after = size.width - right >= math.min(160.0, left - 4);
+    return Positioned(
+      left: after ? right : null,
+      right: after ? null : size.width - left + 4,
+      top: top,
+      height: height,
+      child: IgnorePointer(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: math.max(0.0, after ? size.width - right : left - 4),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              border: Border.all(color: theme.textColorPrimary),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.textColorPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
@@ -297,7 +407,15 @@ class _LayerTracksState extends State<_LayerTracks> {
               },
               itemBuilder: (context, index) {
                 final row = _rows[index];
-                return _row(row, widget.track(row, x, width));
+                final child = _row(row, widget.track(row, x, width));
+                final signal = _timeline.onPointerSignal;
+                return signal == null
+                    ? child
+                    : Listener(
+                        key: row.key,
+                        onPointerSignal: signal,
+                        child: child,
+                      );
               },
             ),
           ),
@@ -306,12 +424,24 @@ class _LayerTracksState extends State<_LayerTracks> {
 
   Widget _row(_TrackRow row, Widget track) {
     final theme = Theme.of(context);
-    final active = row.isGroup
-        ? row.layer.groupId == _selectedGroup
-        : row.layer.id == _selected;
+    final active =
+        row.isGroup == _groupSelected &&
+        (row.isGroup
+            ? row.layer.groupId == _selectedGroup
+            : row.layer.id == _selected);
     final select = _timeline.enabled
         ? () => (row.selectGroup ?? widget.onSelect)(row.source)
         : null;
+    final menu = _timeline.onContextMenu;
+    void openMenu(Offset globalPosition) {
+      if (select == null || menu == null) return;
+      select();
+      if (_controller.selected?.id == row.layer.id &&
+          _controller.groupSelected == row.isGroup) {
+        menu(globalPosition);
+      }
+    }
+
     return DecoratedBox(
       key: row.key,
       decoration: BoxDecoration(
@@ -335,17 +465,25 @@ class _LayerTracksState extends State<_LayerTracks> {
               behavior: HitTestBehavior.opaque,
               excludeFromSemantics: true,
               onTap: select,
+              onSecondaryTapUp: menu == null || select == null
+                  ? null
+                  : (event) => openMenu(event.globalPosition),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: SizedBox(
                   width: _labelWidth,
-                  child: _label(row, active, select),
+                  child: _label(row, active, select, openMenu),
                 ),
               ),
             ),
           ),
           // Keep the bar's raw pointer events out of the row tap recognizer.
-          Positioned(left: _labelWidth, right: 0, child: track),
+          // The scrollbar has its own strip and never covers an end handle.
+          Positioned(
+            left: _labelWidth,
+            right: CaptionTimeline.scrollGutter,
+            child: track,
+          ),
         ],
       ),
     );
@@ -360,40 +498,51 @@ class _LayerTracksState extends State<_LayerTracks> {
     return Row(
       children: [
         const Gap(3),
-        RippleIcon(
-          size: 16,
-          padding: 6,
-          iconWidget: PunkIcon(
-            folded ? PunkGlyph.chevronRight : PunkGlyph.chevronDown,
+        Semantics(
+          expanded: !folded,
+          child: RippleIcon(
             size: 16,
+            padding: 6,
+            iconWidget: PunkIcon(
+              folded ? PunkGlyph.chevronRight : PunkGlyph.chevronDown,
+              size: 16,
+            ),
+            tooltip: folded
+                ? l10n.layerGroupExpand(name)
+                : l10n.layerGroupCollapse(name),
+            onTap: () => setState(() {
+              if (folded) {
+                _collapsed.remove(id);
+              } else {
+                _collapsed.add(id);
+              }
+              _buildRows();
+            }),
           ),
-          tooltip: folded
-              ? l10n.layerGroupExpand(name)
-              : l10n.layerGroupCollapse(name),
-          onTap: () => setState(() {
-            if (folded) {
-              _collapsed.remove(id);
-            } else {
-              _collapsed.add(id);
-            }
-            _buildRows();
-          }),
         ),
         Expanded(child: title),
-        Text(
-          '${row.count}',
-          style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
+        // The group title announces the count in words.
+        ExcludeSemantics(
+          child: Text(
+            '${row.count}',
+            style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
+          ),
         ),
         const Gap(8),
       ],
     );
   }
 
-  Widget _label(_TrackRow row, bool active, VoidCallback? select) {
+  Widget _label(
+    _TrackRow row,
+    bool active,
+    VoidCallback? select,
+    ValueChanged<Offset> menu,
+  ) {
     final layer = row.layer;
     final theme = Theme.of(context);
-    final name = row.isGroup ? layer.groupName! : layerName(context, layer);
-    final title = _title(row, name, active, select);
+    final name = row.isGroup ? layer.groupName! : layerFullName(context, layer);
+    final title = _title(row, name, active, select, menu);
     if (row.isGroup) return _groupLabel(row, title);
     final selection = _timeline.selection;
     final outside =
@@ -408,7 +557,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     final groupLabel = context.l10n.layerGroupCheck(name);
     return Row(
       children: [
-        const Gap(7),
+        const Gap(4),
         if (layer.groupId == null && check != null)
           Tooltip(
             message: groupLabel,
@@ -421,7 +570,7 @@ class _LayerTracksState extends State<_LayerTracks> {
           )
         else if (layer.groupId != null)
           SizedBox(
-            width: 19,
+            width: 24,
             child: Center(
               child: Container(
                 width: 2,
@@ -430,8 +579,8 @@ class _LayerTracksState extends State<_LayerTracks> {
             ),
           )
         else
-          const Gap(19),
-        const Gap(4),
+          const Gap(24),
+        const Gap(2),
         Expanded(child: title),
         if (clipped)
           Tooltip(
@@ -458,11 +607,18 @@ class _LayerTracksState extends State<_LayerTracks> {
     );
   }
 
-  Widget _title(_TrackRow row, String name, bool active, VoidCallback? select) {
+  Widget _title(
+    _TrackRow row,
+    String name,
+    bool active,
+    VoidCallback? select,
+    ValueChanged<Offset> menu,
+  ) {
     final theme = Theme.of(context);
     final layer = row.layer;
     final order = row.isGroup ? null : _stackOrder[layer.id];
     final bold = row.isGroup || active;
+    final off = row.off(context);
     final iconColor = row.isGroup
         ? theme.colorScheme.secondary
         : row.color(theme, _timeline.enabled);
@@ -486,14 +642,26 @@ class _LayerTracksState extends State<_LayerTracks> {
               fontSize: 13,
               fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
               color: bold ? theme.textColorPrimary : theme.textColorSecondary,
-              decoration: !row.isGroup && (layer.muted || layer.bypassed)
-                  ? TextDecoration.lineThrough
-                  : null,
+              decoration: off != null ? TextDecoration.lineThrough : null,
             ),
           ),
         ),
+        if (off != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: PunkIcon(
+              off.glyph,
+              size: 14,
+              color: theme.textColorSecondary,
+            ),
+          ),
       ],
     );
+    final state = [
+      if (order != null) '#$order',
+      if (row.isGroup) context.l10n.editLayerCount(row.count),
+      ?off?.label,
+    ];
     // The row handles pointer taps. Keep one keyboard and screen reader target
     // for its title, separate from the checkbox, disclosure and edit controls.
     return Semantics(
@@ -504,14 +672,27 @@ class _LayerTracksState extends State<_LayerTracks> {
       label: row.isGroup
           ? context.l10n.layerGroupSelect(name)
           : context.l10n.layerSelect(name),
-      value: order == null ? null : '#$order',
+      value: state.isEmpty ? null : state.join(', '),
       onTap: select,
       child: FocusableActionDetector(
         enabled: select != null,
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.contextMenu): _MenuIntent(),
+          SingleActivator(LogicalKeyboardKey.f10, shift: true): _MenuIntent(),
+        },
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
             onInvoke: (_) {
               select?.call();
+              return null;
+            },
+          ),
+          _MenuIntent: CallbackAction<_MenuIntent>(
+            onInvoke: (_) {
+              final box = primaryFocus?.context?.findRenderObject();
+              if (box is RenderBox && box.hasSize) {
+                menu(box.localToGlobal(box.size.center(Offset.zero)));
+              }
               return null;
             },
           ),
