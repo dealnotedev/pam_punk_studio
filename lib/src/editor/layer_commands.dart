@@ -57,25 +57,29 @@ Future<void> deleteSelection(
   final messenger = ScaffoldMessenger.maybeOf(context);
   final before = controller.layers;
   controller.remove();
-  final after = controller.layers;
-  if (messenger == null || identical(before, after)) return;
+  if (messenger == null || identical(before, controller.layers)) return;
+  // A mute, a crop or a trim keeps the layer list but still moves the
+  // history. Compare history positions, so Undo never reverts a later edit.
+  final revision = controller.historyRevision;
+  bool current() =>
+      controller.historyRevision == revision && !controller.gestureActive;
   messenger.removeCurrentSnackBar();
   final notice = messenger.showSnackBar(
     SnackBar(
       content: Text(l10n.layerDeleted(name)),
+      persist: false,
       action: SnackBarAction(
         label: l10n.layerDeletedUndo,
-        // Never undo a later, unrelated change.
         onPressed: () {
-          if (identical(controller.layers, after)) controller.undo();
+          if (current()) controller.undo();
         },
       ),
     ),
   );
-  // Any later change to the layers makes the Undo action stale.
+  // Any later edit makes the Undo action stale.
   var open = true;
   void follow() {
-    if (!open || identical(controller.layers, after)) return;
+    if (!open || controller.historyRevision == revision) return;
     open = false;
     controller.removeListener(follow);
     notice.close();

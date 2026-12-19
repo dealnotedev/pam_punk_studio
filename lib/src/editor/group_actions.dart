@@ -225,7 +225,9 @@ class GroupActions extends StatelessWidget {
           value: _Action.duplicate,
           label: l10n.layerGroupDuplicate,
           icon: PunkGlyph.duplicate,
-          enabled: controller.canDuplicateGroup,
+          disabledReason: controller.canDuplicateGroup
+              ? null
+              : l10n.captionDuplicateNoRoom,
         ),
         if (onSavePreset != null)
           PunkMenuItem(

@@ -190,7 +190,12 @@ Future<void> main() async {
         timing: TimeEdit.defaults(kind),
       );
       final layers = [layer];
-      final map = TimeMap(layers: layers, start: layer.start, end: layer.end);
+      final map = TimeMap(
+        layers: layers,
+        start: layer.start,
+        end: layer.end,
+        sourceFrame: video.sourceFrame,
+      );
       final ready = Completer<void>();
       final ticks = <int>[];
       final watch = Stopwatch();

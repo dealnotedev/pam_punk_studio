@@ -310,6 +310,71 @@ void main() {
     },
   );
 
+  test('checkReadable applies the reader rules before a project is saved', () {
+    Duration ms(int value) => Duration(milliseconds: value);
+    final reverse = layer.copyWith(
+      timing: const TimeEdit(kind: TimeKind.reverse),
+    );
+    CaptionProject(
+      start: ms(500),
+      end: ms(4000),
+      layers: [
+        layer,
+        reverse.copyWith(id: 2, start: ms(2000), end: ms(3000)),
+      ],
+    ).checkReadable(video);
+    for (final (problem, project) in [
+      (
+        'negative start',
+        CaptionProject(layers: [layer.copyWith(start: -ms(1))]),
+      ),
+      (
+        'text too long',
+        CaptionProject(
+          layers: [layer.copyWith(text: 'x' * (Caption.maxLength + 1))],
+        ),
+      ),
+      (
+        'two names for one group',
+        CaptionProject(
+          layers: [
+            layer.copyWith(groupId: 1, groupName: 'Intro'),
+            layer.copyWith(id: 2, groupId: 1, groupName: 'Outro'),
+          ],
+        ),
+      ),
+      (
+        'overlapping time edits',
+        CaptionProject(
+          layers: [
+            reverse,
+            reverse.copyWith(id: 2, start: ms(1500)),
+          ],
+        ),
+      ),
+      (
+        'past the recording',
+        CaptionProject(layers: [layer.copyWith(end: ms(6000))]),
+      ),
+      (
+        'past the video',
+        CaptionProject(
+          layers: [layer.copyWith(end: ms(6000), outputTime: true)],
+        ),
+      ),
+      (
+        'too short a cut',
+        CaptionProject(start: ms(1000), end: ms(1050), layers: []),
+      ),
+    ]) {
+      expect(
+        () => project.checkReadable(video),
+        throwsFormatException,
+        reason: problem,
+      );
+    }
+  });
+
   test('overlapping time edits make the whole project unreadable', () async {
     final reverse = layer.copyWith(
       timing: const TimeEdit(kind: TimeKind.reverse),

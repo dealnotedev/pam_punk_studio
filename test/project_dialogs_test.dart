@@ -104,6 +104,49 @@ void main() {
     expect(controller.layers.single.text, _first.path);
   });
 
+  testWidgets('closing asks before it drops changes that could not be saved', (
+    tester,
+  ) async {
+    start();
+    store.writable = true;
+    await edit(_first);
+    await controller.flush();
+    // Nothing in the editor types this much, so it stands in for a bug.
+    // The reader would refuse it, so it is never saved.
+    controller.add(
+      start: Duration.zero,
+      end: const Duration(seconds: 1),
+      text: 'x' * 1000,
+    );
+    await controller.flush();
+    expect(controller.unreadableChanges, isTrue);
+    expect(controller.dirty, isFalse);
+    final context = await _editor(tester);
+    final cancel = MaterialLocalizations.of(context).cancelButtonLabel;
+    var exit = saveProjectsBeforeExit(context, controller);
+    await tester.pumpAndSettle();
+    expect(find.text('Your latest changes are not saved'), findsOneWidget);
+    await tester.tap(find.text(cancel));
+    await tester.pumpAndSettle();
+    expect(await exit, isFalse);
+    expect(controller.layers, hasLength(2));
+
+    exit = saveProjectsBeforeExit(context, controller);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave without them'));
+    await tester.pumpAndSettle();
+    expect(await exit, isTrue);
+    expect(store.saved.values.single.layers.single.text, _first.path);
+
+    // Undo goes back to a version that saves, so closing needs no question.
+    controller.undo();
+    expect(controller.unreadableChanges, isFalse);
+    exit = saveProjectsBeforeExit(context, controller);
+    await tester.pumpAndSettle();
+    expect(find.text('Your latest changes are not saved'), findsNothing);
+    expect(await exit, isTrue);
+  });
+
   testWidgets('retry saves pending edits from every recording to the catalog', (
     tester,
   ) async {

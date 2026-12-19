@@ -43,6 +43,7 @@ void main() {
     List<double>? Function(String)? soundPeaks,
     TimelineWindow? zoom,
     bool fixedView = false,
+    Duration duration = _duration,
   }) async {
     seeks.clear();
     store = _Store();
@@ -51,9 +52,9 @@ void main() {
     final zoomed = view = zoom == null ? null : ValueNotifier(zoom);
     if (zoomed != null) addTearDown(zoomed.dispose);
     await controller.open(
-      const VideoInfo(
+      VideoInfo(
         path: 'source.mp4',
-        duration: _duration,
+        duration: duration,
         averageFrameRate: 30,
         hasAudio: false,
       ),
@@ -2040,6 +2041,49 @@ void main() {
     }
     await controller.flush();
   });
+
+  // An older project keeps text on the recording clock, so it shows once
+  // per play. Fitting a long recording leaves each play a few pixels.
+  for (final kind in [TimeKind.replay, TimeKind.boomerang]) {
+    for (final length in [30, 60, 119]) {
+      testWidgets('touching ${kind.name} plays keep every edge reachable on '
+          'a fitted $length second recording', (tester) async {
+        await show(
+          tester,
+          width: 1210,
+          height: 240,
+          duration: Duration(seconds: length),
+        );
+        controller.add(
+          text: 'Beat',
+          start: const Duration(seconds: 22),
+          end: const Duration(seconds: 23),
+        );
+        addTiming(22, 23, kind: kind);
+        await tester.pumpAndSettle();
+        final beat = controller.layers.firstWhere((l) => l.text == 'Beat');
+        final plays = controller.timeMap.timelineSpans(beat).length;
+        expect(plays, kind == TimeKind.boomerang ? 3 : 2);
+        for (final label in ['Text start · Beat', 'Text end · Beat']) {
+          final handles = find.bySemanticsLabel(label);
+          expect(handles, findsNWidgets(plays));
+          for (var i = 0; i < plays; i++) {
+            final reason = '$label, play ${i + 1}';
+            // The middle play of a Boomerang touches a play on both sides
+            // and shares its few pixels with its own move target.
+            final middle = i > 0 && i < plays - 1;
+            expect(
+              tester.getRect(handles.at(i)).width,
+              middle ? greaterThan(1.0) : greaterThanOrEqualTo(4.0),
+              reason: reason,
+            );
+            expect(reachable(tester, handles.at(i)), isTrue, reason: reason);
+          }
+        }
+        await controller.flush();
+      });
+    }
+  }
 
   testWidgets(
     'dragging the first replay pass keeps it in the row under the pointer',

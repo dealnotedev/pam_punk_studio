@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
@@ -87,6 +88,83 @@ void main() {
   void bypass(CaptionController c, int id, bool value) {
     c.select(id);
     c.update(c.selected!.copyWith(bypassed: value));
+  }
+
+  // Adds, removes, turns off, moves and trims layers and edits at random.
+  // Every step must leave a project that the reader opens again.
+  Future<void> randomEdits(
+    CaptionController c,
+    Random random,
+    String name,
+  ) async {
+    Duration any(int max) => ms(random.nextInt(max));
+    const kinds = [
+      TimeKind.slowMotion,
+      TimeKind.speedUp,
+      TimeKind.pause,
+      TimeKind.reverse,
+      TimeKind.replay,
+      TimeKind.boomerang,
+      TimeKind.freezeFrame,
+    ];
+    List<Caption> edits() => c.layers.where((l) => l.isTime).toList();
+    for (var step = 0; step < 150; step++) {
+      switch (random.nextInt(8)) {
+        case 0 || 1:
+          final at = any(c.timelineDuration.inMilliseconds);
+          c.add(
+            start: at,
+            end: at + any(3000),
+            text: 'T$step',
+            outputTime: true,
+          );
+        case 2:
+          final at = any(c.timelineDuration.inMilliseconds);
+          c.addSound(
+            id: random.nextBool() ? 'boom' : SoundSource.censorId,
+            label: 'S$step',
+            start: at,
+            end: at + ms(1000),
+            duration: ms(1000),
+            outputTime: true,
+          );
+        case 3:
+          final kind = kinds[random.nextInt(kinds.length)];
+          final range = c.timeInsertionRange(
+            kind,
+            any(c.timelineDuration.inMilliseconds),
+          );
+          c.addTime(
+            timing: TimeEdit.defaults(kind),
+            start: range.start,
+            end: range.end,
+          );
+        case 4 when edits().isNotEmpty:
+          final edit = edits()[random.nextInt(edits().length)];
+          bypass(c, edit.id, !edit.bypassed);
+        case 5:
+          final start = any(3000);
+          c.setFraming(
+            start: start,
+            end: random.nextBool() ? ms(10000) : start + ms(1000) + any(6000),
+            crop: null,
+          );
+        case 6 when edits().isNotEmpty:
+          final edit = edits()[random.nextInt(edits().length)];
+          final by = ms(random.nextInt(2000) - 1000);
+          c.select(edit.id);
+          c.update(edit.copyWith(start: edit.start + by, end: edit.end + by));
+        case 7 when c.layers.isNotEmpty:
+          c.select(c.layers[random.nextInt(c.layers.length)].id);
+          c.remove();
+      }
+      expect(errors, isEmpty, reason: '$name, step $step');
+    }
+    final layers = c.layers;
+    await c.flush();
+    await reopen(c);
+    expect(c.loadState, ProjectLoadState.loaded, reason: name);
+    expect(c.layers, layers, reason: name);
   }
 
   group('bypass and trim', () {
@@ -187,6 +265,185 @@ void main() {
       expect(range(wait()), range(original));
       await c.flush();
       expect(errors, isEmpty);
+    });
+
+    group('a layer that starts before a hidden edit and ends inside it', () {
+      // Closing and opening the clip must give the same layers back.
+      Future<void> expectReopens(
+        CaptionController c,
+        Caption Function() layer,
+        ({Duration start, Duration end}) expected,
+      ) async {
+        expect(range(layer()), expected);
+        await c.flush();
+        await reopen(c);
+        expect(c.loadState, ProjectLoadState.loaded, reason: '$errors');
+        expect(range(layer()), expected);
+        expect(errors, isEmpty);
+      }
+
+      // A one-second Pause at 5 s and a caption from 1 s to half a second
+      // into its hold.
+      Future<(CaptionController, Caption)> pauseCaption() async {
+        final c = await open();
+        addAt(c, TimeKind.pause, ms(5000));
+        final pause = c.selected!;
+        c.add(start: ms(1000), end: ms(5500), text: 'Title', outputTime: true);
+        return (c, pause);
+      }
+
+      test('keeps its start when an earlier edit is added while the pause is '
+          'off', () async {
+        final (c, pause) = await pauseCaption();
+        bypass(c, pause.id, true);
+        addTime(c, TimeEdit.defaults(TimeKind.speedUp), ms(0), ms(4000));
+        bypass(c, pause.id, false);
+        // The recording at 1 s plays at 0.5 s, and the pause now starts at 3 s.
+        await expectReopens(c, () => text(c), (start: ms(500), end: ms(3500)));
+      });
+
+      test('keeps its start when the pause is trimmed away and back', () async {
+        final (c, _) = await pauseCaption();
+        c.setFraming(start: Duration.zero, end: ms(4500), crop: null);
+        addTime(c, TimeEdit.defaults(TimeKind.speedUp), ms(0), ms(4000));
+        c.setFraming(start: Duration.zero, end: ms(10000), crop: null);
+        await expectReopens(c, () => text(c), (start: ms(500), end: ms(3500)));
+      });
+
+      test('keeps its start when an earlier edit is removed while the pause '
+          'is off', () async {
+        final c = await open();
+        addTime(c, TimeEdit.defaults(TimeKind.slowMotion), ms(0), ms(2000));
+        final slow = c.selected!;
+        // The recording at 5 s plays at 7 s.
+        addAt(c, TimeKind.pause, ms(7000));
+        final pause = c.selected!;
+        expect(pause.start, ms(5000));
+        c.add(start: ms(1000), end: ms(7500), text: 'Title', outputTime: true);
+        bypass(c, pause.id, true);
+        c.select(slow.id);
+        c.remove();
+        bypass(c, pause.id, false);
+        await expectReopens(c, () => text(c), (start: ms(500), end: ms(5500)));
+      });
+
+      test('keeps its start when it ends inside a Slow Motion that is turned '
+          'off and on', () async {
+        final c = await open();
+        addTime(c, TimeEdit.defaults(TimeKind.slowMotion), ms(5000), ms(6000));
+        final slow = c.selected!;
+        c.add(start: ms(1000), end: ms(6000), text: 'Title', outputTime: true);
+        bypass(c, slow.id, true);
+        addTime(c, TimeEdit.defaults(TimeKind.speedUp), ms(0), ms(4000));
+        bypass(c, slow.id, false);
+        // Slow Motion now starts at 3 s and the caption still ends 1 s in.
+        await expectReopens(c, () => text(c), (start: ms(500), end: ms(4000)));
+      });
+
+      test('ends in the hold again after the pause moved while it was '
+          'off', () async {
+        final (c, pause) = await pauseCaption();
+        c.add(start: ms(8000), end: ms(9000), text: 'Other', outputTime: true);
+        final other = c.selected!;
+        bypass(c, pause.id, true);
+        c.select(pause.id);
+        c.update(
+          c.selected!.copyWith(
+            start: ms(2000),
+            end: ms(2000) + (pause.end - pause.start),
+          ),
+        );
+        // Something else changes in between.
+        c.select(other.id);
+        c.update(other.copyWith(text: 'Changed'));
+        bypass(c, pause.id, false);
+        await expectReopens(
+          c,
+          () => c.layers.singleWhere((l) => l.text == 'Title'),
+          (start: ms(1000), end: ms(2500)),
+        );
+      });
+
+      test('a sound keeps its length and the start of its footage', () async {
+        final c = await open();
+        addAt(c, TimeKind.pause, ms(5000));
+        final pause = c.selected!;
+        c.addSound(
+          id: 'boom',
+          label: 'Big boom',
+          start: ms(1500),
+          end: ms(5500),
+          duration: ms(4000),
+          outputTime: true,
+        );
+        bypass(c, pause.id, true);
+        addTime(c, TimeEdit.defaults(TimeKind.speedUp), ms(0), ms(4000));
+        bypass(c, pause.id, false);
+        await expectReopens(c, () => sound(c), (start: ms(750), end: ms(4750)));
+        expect(sound(c).validSound, isTrue);
+      });
+
+      test('a censor beep saved on the video clock keeps its start and its '
+          'end in the hold', () async {
+        // Earlier builds of this editor saved beeps on the video clock.
+        final pause = Caption(
+          id: 1,
+          text: 'Pause',
+          start: ms(5000),
+          end: ms(5000) + TimeKind.pause.duration,
+          timing: TimeEdit.defaults(TimeKind.pause),
+        );
+        await store.writeProject(
+          await store.identify(clip),
+          CaptionProject(
+            layers: [
+              pause,
+              Caption(
+                id: 2,
+                text: 'Beep',
+                start: ms(1500),
+                end: ms(5500),
+                outputTime: true,
+                soundId: SoundSource.censorId,
+                soundDuration: ms(4000),
+                duck: 1,
+              ),
+            ],
+          ),
+        );
+        final c = await open();
+        expect(c.loadState, ProjectLoadState.loaded);
+        bypass(c, pause.id, true);
+        addTime(c, TimeEdit.defaults(TimeKind.speedUp), ms(0), ms(4000));
+        bypass(c, pause.id, false);
+        await expectReopens(c, () => sound(c), (start: ms(750), end: ms(3500)));
+        expect(sound(c).outputTime, isTrue);
+        expect(sound(c).soundDuration, ms(2750));
+        expect(sound(c).validSound, isTrue);
+      });
+
+      test('stays on its frame when the hidden edit moves later', () async {
+        final (c, pause) = await pauseCaption();
+        bypass(c, pause.id, true);
+        addTime(c, TimeEdit.defaults(TimeKind.slowMotion), ms(2000), ms(4000));
+        bypass(c, pause.id, false);
+        // Slow Motion adds 2 s before the pause, which now starts at 7 s.
+        await expectReopens(c, () => text(c), (start: ms(1000), end: ms(7500)));
+      });
+    });
+
+    // Seeds 6, 26 and 34 once restored a caption to a negative start.
+    test('random edits always leave a project that opens again', () async {
+      for (var seed = 1; seed <= 40; seed++) {
+        final file = File.fromUri(folder.uri.resolve('random-$seed.mp4'));
+        await file.writeAsBytes([1, 2, 3]);
+        clip = VideoInfo(
+          path: file.path,
+          duration: const Duration(seconds: 10),
+          hasAudio: true,
+        );
+        await randomEdits(await open(), Random(seed), 'seed $seed');
+      }
     });
 
     test('a saved anchor keeps the end of a layer inside the hidden pass', () {
@@ -565,7 +822,45 @@ void main() {
       expect(errors, isEmpty);
     });
 
-    test('a censor beep at the end is cut at the new end', () async {
+    test('a censor beep saved on the video clock at the end is cut at the new '
+        'end', () async {
+      // Earlier builds of this editor saved beeps on the video clock.
+      final pause = Caption(
+        id: 1,
+        text: 'Pause',
+        start: ms(9500),
+        end: ms(9500) + TimeKind.pause.duration,
+        timing: TimeEdit(kind: TimeKind.pause, hold: ms(2000)),
+      );
+      await store.writeProject(
+        await store.identify(clip),
+        CaptionProject(
+          layers: [
+            pause,
+            Caption(
+              id: 2,
+              text: 'Beep',
+              start: ms(10000),
+              end: ms(12000),
+              outputTime: true,
+              soundId: SoundSource.censorId,
+              soundDuration: ms(2000),
+              duck: 1,
+            ),
+          ],
+        ),
+      );
+      final c = await open();
+      retime(c, pause.id, (t) => t.copyWith(hold: ms(500)));
+      final beep = sound(c);
+      expect(range(beep), (start: ms(10000), end: ms(10500)));
+      expect(beep.soundDuration, ms(500));
+      expect(beep.validSound, isTrue);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a censor beep placed on a hold masks the words after it', () async {
       final c = await open();
       addTime(c, TimeEdit(kind: TimeKind.pause, hold: ms(2000)), ms(9500));
       final pause = c.selected!;
@@ -577,10 +872,15 @@ void main() {
         duration: ms(2000),
         outputTime: true,
       );
-      retime(c, pause.id, (t) => t.copyWith(hold: ms(500)));
+      // The hold is silent. The beep goes on the footage that plays after
+      // it, up to the end of the recording.
       final beep = sound(c);
-      expect(range(beep), (start: ms(10000), end: ms(10500)));
-      expect(beep.soundDuration, ms(500));
+      expect(beep.outputTime, isFalse);
+      expect(range(beep), (start: pause.end, end: ms(10000)));
+      expect(c.timelineSpan(beep).end, ms(12000));
+      retime(c, pause.id, (t) => t.copyWith(hold: ms(500)));
+      expect(sound(c), beep);
+      expect(c.timelineSpan(beep).end, ms(10500));
       expect(beep.validSound, isTrue);
       await c.flush();
       expect(errors, isEmpty);

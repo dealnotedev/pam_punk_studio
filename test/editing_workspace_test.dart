@@ -311,6 +311,25 @@ void main() {
     },
   );
 
+  testWidgets('Ctrl+D adds nothing for a sound without room beside it', (
+    tester,
+  ) async {
+    controller.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: const Duration(seconds: 3),
+      end: const Duration(seconds: 10),
+      duration: const Duration(seconds: 7),
+      outputTime: true,
+    );
+    await showWorkspace(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(controller.layers, hasLength(1));
+  });
+
   testWidgets('the layer menu closes on a click in the timeline and keeps '
       'Delete to itself', (tester) async {
     for (final (text, start) in [('Intro', 0), ('Outro', 6)]) {

@@ -11,6 +11,8 @@ import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 
+import 'source_frame.dart';
+
 void main() {
   testWidgets('the last loaded strip stays visible while a pause is resized', (
     tester,
@@ -35,6 +37,7 @@ void main() {
       ],
       start: _TimelineFixture.start,
       end: const Duration(seconds: 8),
+      sourceFrame: testSourceFrame,
     );
     await timeline.mount(
       tester,
@@ -75,6 +78,7 @@ void main() {
           ],
           start: _TimelineFixture.start,
           end: const Duration(seconds: 6),
+          sourceFrame: testSourceFrame,
         ),
         onEdited: requests.add,
       );
@@ -469,6 +473,7 @@ void main() {
       ],
       start: _TimelineFixture.start,
       end: _TimelineFixture.end,
+      sourceFrame: testSourceFrame,
     );
     await timeline.mount(tester, width: 1200, timeMap: map);
     for (final label in [
@@ -515,6 +520,7 @@ void main() {
       ],
       start: _TimelineFixture.start,
       end: _TimelineFixture.end,
+      sourceFrame: testSourceFrame,
     );
     // The Slow Motion plays from 4 s to 10 s on the ruler. The view shows
     // 6-9 s.

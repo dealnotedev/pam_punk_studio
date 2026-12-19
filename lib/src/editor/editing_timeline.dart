@@ -352,7 +352,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
           value: _LayerMenu.duplicate,
           label: l10n.layerGroupDuplicate,
           icon: PunkGlyph.duplicate,
-          enabled: _controller.canDuplicateGroup,
+          disabledReason: _controller.canDuplicateGroup
+              ? null
+              : l10n.captionDuplicateNoRoom,
         ),
         if (widget.onSavePreset != null)
           PunkMenuItem(
@@ -383,7 +385,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
         value: _LayerMenu.duplicate,
         label: l10n.captionDuplicate,
         icon: PunkGlyph.duplicate,
-        enabled: _controller.canDuplicate,
+        disabledReason: _controller.canDuplicate
+            ? null
+            : l10n.captionDuplicateNoRoom,
       ),
       if (layer.isForeground) ...[
         PunkMenuItem(
@@ -625,22 +629,29 @@ class _EditingTimelineState extends State<EditingTimeline> {
 
   Widget _groupButtons(BuildContext context) {
     final l10n = context.l10n;
-    Widget action(PunkGlyph glyph, String label, VoidCallback? onTap) =>
-        RippleIcon(
-          iconWidget: PunkIcon(glyph, size: 18),
-          tooltip: label,
-          onTap: onTap,
-          size: 18,
-          padding: 7,
-          borderRadius: BorderRadius.circular(5),
-        );
+    Widget action(
+      PunkGlyph glyph,
+      String label,
+      VoidCallback? onTap, {
+      String? disabledReason,
+    }) => RippleIcon(
+      iconWidget: PunkIcon(glyph, size: 18),
+      tooltip: label,
+      disabledReason: disabledReason,
+      onTap: onTap,
+      size: 18,
+      padding: 7,
+      borderRadius: BorderRadius.circular(5),
+    );
+    final duplicable = _controller.canDuplicateGroup;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         action(
           PunkGlyph.duplicate,
           l10n.layerGroupDuplicate,
-          _controller.canDuplicateGroup ? _controller.duplicateGroup : null,
+          duplicable ? _controller.duplicateGroup : null,
+          disabledReason: duplicable ? null : l10n.captionDuplicateNoRoom,
         ),
         action(
           PunkGlyph.delete,

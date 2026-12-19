@@ -215,7 +215,12 @@ final class SourcePlayer implements EditorPlayback {
     _preview.show(
       video: video,
       ffmpeg: _ffmpeg!,
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: video.sourceFrame,
+      ),
       layers: _sourceLayers,
       sources: _sounds,
       sourceMuted: _sourceMuted,

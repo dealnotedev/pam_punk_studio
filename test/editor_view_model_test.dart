@@ -10,6 +10,8 @@ import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
+import 'source_frame.dart';
+
 void main() {
   test(
     'opening waits for saved edits before revealing or playing the clip',
@@ -31,7 +33,14 @@ void main() {
 
       const start = Duration(seconds: 2);
       const end = Duration(seconds: 7);
-      saved.complete(PreviewProject(start: start, end: end, layers: const []));
+      saved.complete(
+        PreviewProject(
+          start: start,
+          end: end,
+          layers: const [],
+          sourceFrame: testSourceFrame,
+        ),
+      );
       await opening;
       await pumpEventQueue();
       expect(ready.first.openingPath, isNull);
@@ -63,6 +72,61 @@ void main() {
       expect(await closing, isNull);
     },
   );
+
+  test('every way out of the open clip asks first', () async {
+    final playback = _FakePlayback();
+    final opened = <String?>[];
+    var asked = 0;
+    var leave = false;
+    final model = _editor(
+      playback,
+      openProject: (video) async {
+        opened.add(video?.path);
+        return null;
+      },
+      confirmLeave: () async {
+        asked++;
+        return leave;
+      },
+    );
+    // Nothing is open yet, so nothing is asked.
+    await model.loadClip('clip.mp4');
+    expect(asked, 0);
+    expect(opened, ['clip.mp4']);
+
+    // Cancelled, the clip stays open: opening another clip, going back to
+    // the gallery or moving the open clip to the Recycle Bin.
+    await model.loadClip('other.mp4');
+    expect(await model.returnToGallery(), isNull);
+    var recycled = false;
+    expect(
+      await model.recycleClip(
+        'clip.mp4',
+        () async => recycled = true,
+        replacementPath: 'other.mp4',
+      ),
+      isFalse,
+    );
+    expect(asked, 3);
+    expect(recycled, isFalse);
+    expect(opened, ['clip.mp4']);
+    expect(model.state.current.video?.path, 'clip.mp4');
+    expect(model.state.current.loading, isFalse);
+
+    // Another clip goes to the Recycle Bin without a question.
+    expect(await model.recycleClip('third.mp4', () async {}), isTrue);
+    expect(asked, 3);
+    expect(model.state.current.video?.path, 'clip.mp4');
+
+    leave = true;
+    await model.loadClip('other.mp4');
+    expect(asked, 4);
+    expect(model.state.current.video?.path, 'other.mp4');
+    expect(await model.returnToGallery(), isNull);
+    expect(asked, 5);
+    expect(model.state.current.video, isNull);
+    expect(opened, ['clip.mp4', 'other.mp4', null]);
+  });
 
   test(
     'restoring a saved range updates both endpoints and ignores stale clips',
@@ -609,6 +673,7 @@ void main() {
           timing: TimeEdit.defaults(TimeKind.reverse),
         ),
       ],
+      sourceFrame: testSourceFrame,
     );
     final frames = [
       for (var i = 0; i < 4; i++) Uint8List.fromList([i]),
@@ -1054,12 +1119,14 @@ EditorViewModel _editor(
   Future<VideoInfo> Function(String path)? probe,
   Future<PreviewProject?> Function(VideoInfo? video)? openProject,
   _ThumbnailReader? thumbnails,
+  Future<bool> Function()? confirmLeave,
 }) {
   final model = EditorViewModel(
     playback: playback,
     openProject: openProject,
     probe: probe ?? (path) async => _video(path, duration: duration),
     readThumbnail: thumbnails?.read ?? (_, _, _) async => null,
+    confirmLeave: confirmLeave,
   );
   addTearDown(() async {
     model.dispose();

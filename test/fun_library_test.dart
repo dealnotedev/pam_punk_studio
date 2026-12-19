@@ -15,6 +15,8 @@ import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_ui/pam_punk_ui.dart';
 
+import 'source_frame.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory folder;
@@ -186,6 +188,7 @@ void main() {
           layers: inserted,
           start: at,
           end: at + preset.duration,
+          sourceFrame: testSourceFrame,
         );
         expect(map.duration, preset.outputDuration, reason: preset.name);
         final projected = map.project(inserted);
@@ -287,6 +290,7 @@ void main() {
         layers: [pause(1, 1000, 3000), selected, title],
         start: ms(500),
         end: ms(10000),
+        sourceFrame: testSourceFrame,
       );
       await lib.save('Stop', [selected, title], timeline: project);
       final reopened = create();
@@ -302,7 +306,12 @@ void main() {
         end: ms(3000),
         timing: TimeEdit.defaults(TimeKind.slowMotion),
       );
-      final target = TimeMap(layers: [slow], start: ms(500), end: ms(6500));
+      final target = TimeMap(
+        layers: [slow],
+        start: ms(500),
+        end: ms(6500),
+        sourceFrame: testSourceFrame,
+      );
       final placed = saved.place(
         at: ms(6000),
         start: target.start,
@@ -319,6 +328,7 @@ void main() {
         layers: [slow, ...placed.layers],
         start: target.start,
         end: target.end,
+        sourceFrame: testSourceFrame,
       );
       expect(result.timelineSource(placed.layers.last.start), ms(6000));
       expect(result.timelineSource(placed.layers.last.end), ms(6000));
@@ -345,6 +355,7 @@ void main() {
         layers: [fast, replay],
         start: ms(0),
         end: ms(10000),
+        sourceFrame: testSourceFrame,
       );
       final preset = await lib.save('Twice', [
         replay,

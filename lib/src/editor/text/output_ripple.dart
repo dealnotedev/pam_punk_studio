@@ -3,8 +3,7 @@ part of 'caption_controller.dart';
 /// The same [TimeMap] drives preview and the ripple of independent layers.
 /// A pause takes space on this track without consuming source time.
 final class _EditTrack {
-  _EditTrack(List<Caption> edits, ProjectFraming framing)
-    : map = TimeMap(layers: edits, start: framing.start, end: framing.end) {
+  _EditTrack(List<Caption> edits, this.map) {
     for (final edit in edits) {
       if (edit.bypassed || !map.includes(edit)) {
         hidden.add(edit.id);
@@ -149,7 +148,9 @@ final class _OutputRipple {
         end ? source > from && source <= to : source >= from && source < to;
     Duration frame(Duration source) {
       final position = after.position(source);
-      return source < cut.start || source > cut.end ? clamp(position) : position;
+      return source < cut.start || source > cut.end
+          ? clamp(position)
+          : position;
     }
 
     if (span.timing!.kind == TimeKind.reverse) {
@@ -207,7 +208,9 @@ final class _OutputRipple {
         final resume =
             span.timing!.kind == TimeKind.pause && layer.start == span.end;
         // A layer that starts earlier keeps where it ends inside the pass.
+        // A sound always ends its own length after its first frame.
         final ends =
+            !sound &&
             layer.start < span.start &&
             layer.end > span.start &&
             layer.end <= span.end;
@@ -229,17 +232,28 @@ final class _OutputRipple {
         final room = active.end - active.start;
         Duration at(Duration offset) =>
             active.start + (offset < room ? offset : room);
-        from = at(anchor.offset);
-        if (sound) {
-          to = from + length;
-        } else if (anchor.endOffset case final end?) {
-          to = at(end);
+        if (anchor.offset.isNegative) {
+          // The layer starts on earlier footage, which kept its start. Only
+          // its end was inside the pass. Once the pass starts before that
+          // start, the layer no longer reaches into it.
+          if (anchor.endOffset case final end?
+              when !sound && active.start >= from) {
+            to = at(end);
+          }
+        } else {
+          from = at(anchor.offset);
+          if (sound) {
+            to = from + length;
+          } else if (anchor.endOffset case final end?) {
+            to = at(end);
+          }
         }
       }
       anchor = null;
     }
     // Footage that plays backwards maps the two edges in reverse order.
     if (to < from && before.backward(layer)) (from, to) = (to, from);
+    if (from.isNegative) from = Duration.zero;
     // A recording keeps its playback rate. A removed hold can also collapse
     // both visual endpoints to a single instant. Keep the layer editable.
     if (to <= from) to = from + length;

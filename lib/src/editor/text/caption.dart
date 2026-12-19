@@ -127,6 +127,12 @@ final class Caption {
   bool get isTime => timing != null;
   bool get isForeground => isText || isSticker;
 
+  /// Time edits and censor beeps belong to the footage they change or
+  /// mask, so they are always stored with [outputTime] false. Only a beep
+  /// saved on the video clock by an earlier build of this editor keeps that
+  /// clock. These are the layers that will later carry a clip reference.
+  bool get followsFootage => isTime || isCensor;
+
   /// Give built-in reactions one full cycle when the clip has room.
   static Duration insertionDuration({
     StickerSource? sticker,

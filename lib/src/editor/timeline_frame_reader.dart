@@ -24,7 +24,12 @@ Stream<Uint8List> readTimelineFrames(
   }
   final format = PreviewFormat(video, longEdge: 160, cacheBytes: 1 << 20);
   final clock = PlaybackClock(
-    TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+    TimeMap(
+      layers: const [],
+      start: Duration.zero,
+      end: video.duration,
+      sourceFrame: video.sourceFrame,
+    ),
     format.fps,
   );
   final decoder = FrameDecoder(

@@ -499,15 +499,20 @@ class LayerDrawerFrame extends StatelessWidget {
   }
 }
 
-Widget _action(PunkGlyph glyph, String label, VoidCallback? onTap) =>
-    RippleIcon(
-      iconWidget: PunkIcon(glyph, size: 18),
-      tooltip: label,
-      onTap: onTap,
-      size: 18,
-      padding: 7,
-      borderRadius: BorderRadius.circular(5),
-    );
+Widget _action(
+  PunkGlyph glyph,
+  String label,
+  VoidCallback? onTap, {
+  String? disabledReason,
+}) => RippleIcon(
+  iconWidget: PunkIcon(glyph, size: 18),
+  tooltip: label,
+  disabledReason: disabledReason,
+  onTap: onTap,
+  size: 18,
+  padding: 7,
+  borderRadius: BorderRadius.circular(5),
+);
 
 /// Library tiles grow to fill the available width and wrap at larger font sizes.
 class LayerTileGrid extends StatelessWidget {
@@ -585,6 +590,8 @@ class LayerActions extends StatelessWidget {
     final plays = layer == null || layer.isTime
         ? 1
         : controller.timeMap.timelineSpans(layer).length;
+    // A sound or an effect is never copied on top of itself.
+    final duplicable = controller.canDuplicate;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       mainAxisSize: MainAxisSize.min,
@@ -610,8 +617,9 @@ class LayerActions extends StatelessWidget {
           plays > 1
               ? l10n.captionDuplicateRepeated(plays)
               : l10n.captionDuplicate,
-          controller.canDuplicate
-              ? () => duplicateLayer(context, controller)
+          duplicable ? () => duplicateLayer(context, controller) : null,
+          disabledReason: layer != null && !duplicable
+              ? l10n.captionDuplicateNoRoom
               : null,
         ),
         _action(

@@ -14,14 +14,21 @@ import 'timeline_position.dart';
 import 'timeline_window.dart';
 
 /// The saved selection and its media, ready for the first preview frame.
+/// [sourceFrame] is the recording's VideoInfo.sourceFrame.
 final class PreviewProject {
   PreviewProject({
     required Duration start,
     required Duration end,
+    required Duration sourceFrame,
     required this.layers,
     this.sounds = const {},
     this.sourceMuted = false,
-  }) : selection = TimeMap(layers: layers, start: start, end: end);
+  }) : selection = TimeMap(
+         layers: layers,
+         start: start,
+         end: end,
+         sourceFrame: sourceFrame,
+       );
 
   final TimeMap selection;
   final List<Caption> layers;
@@ -130,6 +137,7 @@ final class EditorViewModel {
     this._openProject,
     this._readThumbnailBatch,
     this._isBlocked,
+    this._confirmLeave,
   }) {
     _positions = _playback.positions.listen(_stopAtOutPoint);
     _playerErrors = _playback.errors.listen((error) {
@@ -154,6 +162,11 @@ final class EditorViewModel {
   )?
   _readThumbnailBatch;
   final bool Function()? _isBlocked;
+
+  /// Asked before the open clip closes or another clip replaces it, for
+  /// example when its latest changes could not be saved. The clip stays
+  /// open when the answer is false.
+  final Future<bool> Function()? _confirmLeave;
   final _state = ObservableValue(current: const EditorState());
   late final StreamSubscription<Duration> _positions;
   late final StreamSubscription<String> _playerErrors;
@@ -192,7 +205,7 @@ final class EditorViewModel {
   bool get _canPreview => _canEdit && _previewError == null;
 
   Future<void> loadClip(String path) async {
-    if (_busy) return;
+    if (_busy || _asksToLeave && !await _mayLeave()) return;
     final resumeFrames = _cancelFrameLoad();
     _loading = true;
     _requestedSeek = null;
@@ -282,7 +295,7 @@ final class EditorViewModel {
   }
 
   Future<Object?> returnToGallery() async {
-    if (!_canEdit) return null;
+    if (!_canEdit || _asksToLeave && !await _mayLeave()) return null;
     _loading = true;
     _requestedSeek = null;
     final closing = _replaceClip(null);
@@ -309,7 +322,9 @@ final class EditorViewModel {
     Future<void> Function() recycle, {
     String? replacementPath,
   }) async {
-    if (_busy) return false;
+    if (_busy || _asksToLeave && !await _mayLeave(recycling: path)) {
+      return false;
+    }
     _loading = true;
     _publish();
     final video = _video;
@@ -320,9 +335,7 @@ final class EditorViewModel {
     try {
       final key = _sourceKey(path);
       final activeKey = video == null ? null : _sourceKey(video.path);
-      final selected =
-          video != null &&
-          (activeKey == key || await _sameResolvedSource(video.path, path));
+      final selected = video != null && await _isSource(video, path);
       if (selected) {
         _requestedSeek = null;
         resumeFrames = _cancelFrameLoad();
@@ -367,6 +380,29 @@ final class EditorViewModel {
       _finishLoading();
     }
   }
+
+  bool get _asksToLeave => _video != null && _confirmLeave != null;
+
+  /// Whether the open clip may close, which only the owner can tell. With
+  /// [recycling], only when the clip at that path is the open one. Another
+  /// operation that starts meanwhile, or a clip opened meanwhile, keeps the
+  /// clip open.
+  Future<bool> _mayLeave({String? recycling}) async {
+    final video = _video;
+    final confirm = _confirmLeave;
+    if (video == null || confirm == null) return true;
+    bool unchanged() => !_busy && identical(video, _video);
+    if (recycling != null) {
+      final open = await _isSource(video, recycling);
+      if (!unchanged()) return false;
+      if (!open) return true;
+    }
+    return await confirm() && unchanged();
+  }
+
+  static Future<bool> _isSource(VideoInfo video, String path) async =>
+      _sourceKey(video.path) == _sourceKey(path) ||
+      await _sameResolvedSource(video.path, path);
 
   static Future<bool> _sameResolvedSource(String first, String second) async {
     try {

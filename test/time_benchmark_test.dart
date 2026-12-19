@@ -12,6 +12,8 @@ import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:win32/win32.dart' as win;
 
+import 'source_frame.dart';
+
 // flutter test --no-pub --dart-define=PAM_BENCH_TIME=true -r expanded test/time_benchmark_test.dart
 // Add --dart-define=PAM_BENCH_TIKTOK=true to avoid Discord size retries.
 void main() {
@@ -110,6 +112,7 @@ Future<void> _benchmark() async {
             timing: edit,
           ),
       ],
+      sourceFrame: testSourceFrame,
     );
     final plan = tikTok
         ? VideoEngine.planTikTokExport(

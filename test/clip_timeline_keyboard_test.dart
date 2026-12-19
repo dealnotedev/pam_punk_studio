@@ -11,6 +11,8 @@ import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/editor/timeline_window.dart';
 
+import 'source_frame.dart';
+
 const _startLabel = 'Trim start marker';
 const _playheadLabel = 'Playhead marker';
 const _endLabel = 'Trim end marker';
@@ -276,6 +278,7 @@ void main() {
       ],
       start: second * 72,
       end: second * 90,
+      sourceFrame: testSourceFrame,
     );
 
     Future<void> mount(WidgetTester tester, {required bool layerEditor}) {
@@ -294,8 +297,9 @@ void main() {
         onPreviewStart: () {},
         onPreviewEnd: () {},
         onStep: (_, _) {},
-        stepPreview: (target, direction) => switch (target) {
-          TimelineTarget.end => map.timelineEnd - second * direction.abs(),
+        // A trim marker's preview is the recording time the press sets.
+        stepPreview: (target, direction, _) => switch (target) {
+          TimelineTarget.end => map.end - second * direction.abs(),
           _ => null,
         },
       );
@@ -343,6 +347,321 @@ void main() {
       expect(_marker(_playheadLabel), isSemantics(value: '01:17.000'));
       expect(_marker(_endLabel), isSemantics(value: '01:30.000'));
     });
+  });
+  testWidgets('a trim step into a repeat announces the end it sets', (
+    tester,
+  ) async {
+    // A 12 s recording at 30 fps with the only Replay at 10-11.2 s. Like
+    // the editor, every step goes through timelineKeyStep.
+    const second = Duration(seconds: 1);
+    final replay = [
+      Caption(
+        id: 1,
+        text: 'Replay',
+        start: second * 10,
+        end: const Duration(milliseconds: 11200),
+        timing: TimeEdit.defaults(TimeKind.replay),
+      ),
+    ];
+    Future<void> mount(Duration end) {
+      final map = TimeMap(
+        layers: replay,
+        start: Duration.zero,
+        end: end,
+        sourceFrame: testSourceFrame,
+      );
+      return tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: ClipTimeline(
+                  key: ValueKey(end),
+                  duration: second * 12 + (map.duration - end),
+                  timeMap: map.plan == null ? null : map,
+                  start: Duration.zero,
+                  end: map.timelineEnd,
+                  position: second,
+                  thumbnails: const [],
+                  enabled: true,
+                  frameRate: 30,
+                  onStart: (_) {},
+                  onEnd: (_) {},
+                  onSeek: (_) {},
+                  onPreviewStart: () {},
+                  onPreviewEnd: () {},
+                  onStep: (_, _) {},
+                  stepPreview: (target, direction, playhead) => timelineKeyStep(
+                    target,
+                    direction,
+                    ruler: map,
+                    layers: replay,
+                    duration: second * 12,
+                    minimumRange: second,
+                    playhead: playhead,
+                    frameRate: 30,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // No time edit is left in the cut.
+    await mount(second * 10);
+    expect(
+      _marker(_endLabel),
+      isSemantics(
+        value: '00:10.000',
+        increasedValue: '00:11.200',
+        decreasedValue: '00:09.966',
+      ),
+    );
+    // One frame of the Replay is in the cut and the ruler shows both plays.
+    await mount(const Duration(microseconds: 10033333));
+    expect(
+      _marker(_endLabel),
+      isSemantics(
+        value: '00:10.033',
+        increasedValue: '00:11.200',
+        decreasedValue: '00:10.000',
+      ),
+    );
+  });
+
+  testWidgets('the playhead step reads from where the playhead is now', (
+    tester,
+  ) async {
+    // The layer editor builds the filmstrip once and moves the playhead
+    // through TimelinePlayhead while the video plays. The cut has no time
+    // edit, so the playhead steps through the recording's own frames.
+    const second = Duration(seconds: 1);
+    final map = TimeMap(
+      layers: const [],
+      start: Duration.zero,
+      end: second * 12,
+      sourceFrame: testSourceFrame,
+    );
+    final asked = <Duration>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: TimelinePlayhead(
+                position: second * 5,
+                child: ClipTimeline(
+                  duration: second * 12,
+                  start: Duration.zero,
+                  end: second * 12,
+                  position: second * 2,
+                  thumbnails: const [],
+                  enabled: true,
+                  frameRate: 30,
+                  onStart: (_) {},
+                  onEnd: (_) {},
+                  onSeek: (_) {},
+                  onPreviewStart: () {},
+                  onPreviewEnd: () {},
+                  onStep: (_, _) {},
+                  stepPreview: (target, direction, playhead) {
+                    if (target == TimelineTarget.playhead) asked.add(playhead);
+                    return timelineKeyStep(
+                      target,
+                      direction,
+                      ruler: map,
+                      layers: const [],
+                      duration: second * 12,
+                      minimumRange: second,
+                      playhead: playhead,
+                      frameRate: 30,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(asked, isNotEmpty);
+    expect(asked, everyElement(second * 5));
+    expect(
+      _marker(_playheadLabel),
+      isSemantics(
+        value: '00:05.000',
+        hasIncreaseAction: true,
+        hasDecreaseAction: true,
+        increasedValue: '00:05.033',
+        decreasedValue: '00:04.966',
+      ),
+    );
+  });
+
+  testWidgets('an end after a Replay announces the recording time its step '
+      'sets', (tester) async {
+    // A cut from 4 to 6.2 s that ends with a Replay at 5-6.2 s. The ruler
+    // shows both plays, so the end sits at 7.4 s on it, past the recording
+    // time it keeps. The playhead waits at the end of the ruler.
+    const second = Duration(seconds: 1);
+    const end = Duration(milliseconds: 6200);
+    final replay = [
+      Caption(
+        id: 1,
+        text: 'Replay',
+        start: second * 5,
+        end: end,
+        timing: TimeEdit.defaults(TimeKind.replay),
+      ),
+    ];
+    final map = TimeMap(
+      layers: replay,
+      start: second * 4,
+      end: end,
+      sourceFrame: testSourceFrame,
+    );
+    expect(map.timelineEnd, const Duration(milliseconds: 7400));
+    final ruler = second * 12 + (map.timelineEnd - map.end);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: ClipTimeline(
+                duration: ruler,
+                timeMap: map,
+                start: map.start,
+                end: map.timelineEnd,
+                position: ruler,
+                thumbnails: const [],
+                enabled: true,
+                frameRate: 30,
+                onStart: (_) {},
+                onEnd: (_) {},
+                onSeek: (_) {},
+                onPreviewStart: () {},
+                onPreviewEnd: () {},
+                onStep: (_, _) {},
+                stepPreview: (target, direction, playhead) => timelineKeyStep(
+                  target,
+                  direction,
+                  ruler: map,
+                  layers: replay,
+                  duration: second * 12,
+                  minimumRange: second,
+                  playhead: playhead,
+                  frameRate: 30,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      _marker(_endLabel),
+      isSemantics(
+        value: '00:06.200',
+        hasIncreaseAction: true,
+        hasDecreaseAction: true,
+        increasedValue: '00:06.233',
+        decreasedValue: '00:05.000',
+      ),
+    );
+    expect(
+      _marker(_playheadLabel),
+      isSemantics(
+        value: '00:12.000',
+        hasIncreaseAction: false,
+        hasDecreaseAction: true,
+        decreasedValue: '00:11.966',
+      ),
+    );
+  });
+
+  testWidgets('a cut that starts on a Reverse reads its start', (tester) async {
+    // Reverse at 1-2.2 s and a cut from 1 to 6 s. The video starts with the
+    // Reverse's last frame, but the cut keeps the footage from 1 s.
+    const second = Duration(seconds: 1);
+    final reverse = [
+      Caption(
+        id: 1,
+        text: 'Reverse',
+        start: second,
+        end: const Duration(milliseconds: 2200),
+        timing: TimeEdit.defaults(TimeKind.reverse),
+      ),
+    ];
+    final map = TimeMap(
+      layers: reverse,
+      start: second,
+      end: second * 6,
+      sourceFrame: testSourceFrame,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: ClipTimeline(
+                duration: second * 12,
+                timeMap: map,
+                start: map.start,
+                end: map.timelineEnd,
+                position: second * 3,
+                thumbnails: const [],
+                enabled: true,
+                frameRate: 30,
+                onStart: (_) {},
+                onEnd: (_) {},
+                onSeek: (_) {},
+                onPreviewStart: () {},
+                onPreviewEnd: () {},
+                onStep: (_, _) {},
+                stepPreview: (target, direction, playhead) => timelineKeyStep(
+                  target,
+                  direction,
+                  ruler: map,
+                  layers: reverse,
+                  duration: second * 12,
+                  minimumRange: second,
+                  playhead: playhead,
+                  frameRate: 30,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      _marker(_startLabel),
+      isSemantics(
+        value: '00:01.000',
+        hasIncreaseAction: true,
+        hasDecreaseAction: true,
+        increasedValue: '00:02.200',
+        decreasedValue: '00:00.966',
+      ),
+    );
+    expect(
+      find.bySemanticsLabel('Timeline selection from 00:01.000 to 00:06.000'),
+      findsOneWidget,
+    );
   });
 }
 

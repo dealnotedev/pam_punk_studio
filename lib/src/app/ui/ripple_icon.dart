@@ -8,6 +8,7 @@ class RippleIcon extends StatelessWidget {
     this.padding = 8,
     this.onTap,
     this.tooltip,
+    this.disabledReason,
     this.background,
     this.borderRadius,
     this.hoverColor,
@@ -18,6 +19,11 @@ class RippleIcon extends StatelessWidget {
   final double padding;
   final VoidCallback? onTap;
   final String? tooltip;
+
+  /// Why the action is unavailable while [onTap] is null. The tooltip shows
+  /// it under [tooltip], and screen readers hear it as a hint, so the
+  /// button keeps its name.
+  final String? disabledReason;
   final Color? background;
   final BorderRadius? borderRadius;
   final Color? hoverColor;
@@ -49,6 +55,20 @@ class RippleIcon extends StatelessWidget {
       ),
     );
     final tooltip = this.tooltip;
+    final reason = onTap == null ? disabledReason : null;
+    if (reason != null) {
+      return Semantics(
+        button: true,
+        enabled: false,
+        label: tooltip,
+        hint: reason,
+        child: Tooltip(
+          message: tooltip == null ? reason : '$tooltip\n$reason',
+          excludeFromSemantics: true,
+          child: iconButton,
+        ),
+      );
+    }
     return Semantics(
       button: true,
       enabled: onTap != null,

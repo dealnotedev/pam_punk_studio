@@ -15,6 +15,8 @@ import 'package:pam_punk_studio/src/media/audio_mix.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/platform/windows/windows_pcm_output.dart';
 
+import 'source_frame.dart';
+
 Duration _frames(int count) =>
     Duration(microseconds: (count * 1000000 / 48000).round());
 const _start = Duration(seconds: 1);
@@ -99,6 +101,7 @@ LiveAudioMixer _mixer(TimeEdit edit, {int length = 16, AudioMix? mix}) {
     layers: [
       Caption(id: 1, text: 'Live', start: _start, end: end, timing: edit),
     ],
+    sourceFrame: testSourceFrame,
   );
   return LiveAudioMixer(map, mix ?? AudioMix(const []));
 }
@@ -132,7 +135,12 @@ void main() {
         end: _frames(3),
       ),
     ], sourceMuted: true);
-    final map = TimeMap(layers: const [], start: _start, end: _start * 2);
+    final map = TimeMap(
+      layers: const [],
+      start: _start,
+      end: _start * 2,
+      sourceFrame: testSourceFrame,
+    );
     for (final mixer in [
       LiveAudioMixer(map, mix),
       _mixer(TimeEdit.defaults(TimeKind.reverse), mix: mix),
@@ -160,7 +168,12 @@ void main() {
   });
 
   test('monitor mixes a pitch-corrected stream, ducking and cue on the output clock', () {
-    final map = TimeMap(layers: const [], start: _start, end: _start * 2);
+    final map = TimeMap(
+      layers: const [],
+      start: _start,
+      end: _start * 2,
+      sourceFrame: testSourceFrame,
+    );
     final mixer = LiveAudioMixer(
       map,
       AudioMix([
@@ -212,6 +225,7 @@ void main() {
           layers: const [],
           start: Duration.zero,
           end: video.duration,
+          sourceFrame: testSourceFrame,
         ),
         mix: AudioMix([
           SoundCue(
@@ -270,7 +284,12 @@ void main() {
       ..fillRange(96000, 384000, 800);
     audio.prepare(video: video, ffmpeg: 'unused');
     audio.configure(
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       mix: AudioMix([
         SoundCue(samples: samples, start: Duration.zero, end: video.duration),
       ]),
@@ -312,7 +331,12 @@ void main() {
     );
     audio.prepare(video: video, ffmpeg: 'unused');
     audio.configure(
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       mix: AudioMix([
         SoundCue(
           samples: Int16List(192000)..fillRange(0, 192000, 8000),
@@ -356,6 +380,7 @@ void main() {
           layers: const [],
           start: Duration.zero,
           end: video.duration,
+          sourceFrame: testSourceFrame,
         ),
         mix: AudioMix([
           SoundCue(
@@ -398,14 +423,24 @@ void main() {
     );
     audio.prepare(video: video, ffmpeg: 'missing');
     audio.configure(
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       mix: AudioMix(const []),
     );
     audio.prime(position: Duration.zero, rate: 2, volume: 0);
     audio.sync(position: Duration.zero, playing: true, rate: 2, volume: 0);
     audio.sync(position: Duration.zero, playing: false, rate: 2, volume: 100);
     audio.configure(
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       mix: AudioMix(const [], sourceMuted: true),
     );
     expect(audio.sourceMuted, isTrue);
@@ -530,6 +565,7 @@ void main() {
             end: _start + _frames(8),
           ),
         ],
+        sourceFrame: testSourceFrame,
       );
       final mixer = LiveAudioMixer(map, AudioMix(const []));
       final out = _render(mixer, 9, frame: 1);
@@ -571,7 +607,12 @@ void main() {
         );
         audio.prepare(video: video, ffmpeg: 'unused');
         audio.configure(
-          map: TimeMap(layers: const [], start: _start, end: video.duration),
+          map: TimeMap(
+            layers: const [],
+            start: _start,
+            end: video.duration,
+            sourceFrame: testSourceFrame,
+          ),
           mix: AudioMix([
             SoundCue(
               samples: Int16List.fromList([100, -100]),
@@ -638,6 +679,7 @@ void main() {
                 timing: const TimeEdit(kind: TimeKind.reverse),
               ),
           ],
+          sourceFrame: testSourceFrame,
         );
         final cue = Int16List(480000)..fillRange(0, 480000, 1000);
         void edit(double gain, {bool sourceMuted = false}) => audio.configure(
@@ -757,6 +799,7 @@ void main() {
           layers: const [],
           start: Duration.zero,
           end: video.duration,
+          sourceFrame: testSourceFrame,
         ),
         mix: AudioMix(const []),
       );
@@ -842,7 +885,12 @@ void main() {
     addTearDown(audio.dispose);
     audio.prepare(video: video, ffmpeg: ffmpeg);
     audio.configure(
-      map: TimeMap(layers: const [], start: _start, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: _start,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       mix: AudioMix(const []),
     );
     audio.prime(position: Duration.zero, rate: 1, volume: 100);

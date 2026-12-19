@@ -108,6 +108,7 @@ class ClipTimeline extends StatefulWidget {
     this.frameSize,
     this.frameRate,
     this.minimumRange = Duration.zero,
+    this.trimEdge,
     this.stepPreview,
     this.clockOrigin,
   });
@@ -137,9 +138,25 @@ class ClipTimeline extends StatefulWidget {
   final double? frameRate;
   final Duration minimumRange;
 
-  /// Where [onStep] would move a marker on the ruler, or null if it cannot
-  /// move. Screen readers announce it. Without it a step is one frame.
-  final Duration? Function(TimelineTarget target, int direction)? stepPreview;
+  /// The recording time where a trim handle dragged to a position on the
+  /// ruler sets the cut. The handle shows there while it moves, so it stays
+  /// put on release. [onStart] and [onEnd] then get the pointer's position,
+  /// which the owner maps the same way. Without it the handle snaps like
+  /// [TimeMap.trimPosition] and stays [minimumRange] from the other handle
+  /// on the ruler.
+  final Duration Function(TimelineTarget target, Duration position)? trimEdge;
+
+  /// Where [onStep] would move a marker, or null if it cannot move: the
+  /// recording time a trim marker gets, the playhead's position on the
+  /// ruler. [playhead] is where the playhead is now, which can be ahead of
+  /// [position] while the video plays. Screen readers announce the result.
+  /// Without it a step is one frame.
+  final Duration? Function(
+    TimelineTarget target,
+    int direction,
+    Duration playhead,
+  )?
+  stepPreview;
 
   /// Where 0:00 of the video clock sits on the ruler. A trim drag keeps the
   /// clock of the cut it started with, like the ruler, until release.
@@ -188,6 +205,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
     for (final target in TimelineTarget.values) target: FocusNode(),
   };
   Duration? _lastDragPosition;
+  // The recording time the owner sets for that position, see trimEdge.
+  Duration? _lastDragEdge;
   Timer? _previewTimer;
   // A trim handle held past the end of a zoomed view keeps scrolling it.
   Timer? _edgePan;
@@ -326,27 +345,41 @@ class _ClipTimelineState extends State<ClipTimeline> {
     } else {
       _stopEdgePan();
     }
-    final end = _target == TimelineTarget.end;
-    var position = clampTimelinePosition(
-      _trimWindow.timeAt(portion),
-      _trimBounds.min,
-      _trimBounds.max,
-    );
-    // Inside a hold or repeat the cut snaps to an edge. Show it there.
-    if (_trimMap case final map?) {
+    final pointed = _trimWindow.timeAt(portion);
+    Duration position;
+    Duration? edge;
+    if (widget.trimEdge case final trimEdge?) {
+      // The owner sets the cut in recording time, where it also keeps the
+      // shortest clip. Show the handle where the cut lands on this ruler.
+      edge = trimEdge(_target, pointed);
+      position = _trimMap?.timelinePosition(edge) ?? edge;
+    } else {
       position = clampTimelinePosition(
-        map.trimPosition(position, end: end),
+        pointed,
         _trimBounds.min,
         _trimBounds.max,
       );
+      // Inside a hold or repeat the cut snaps to an edge. Show it there,
+      // also when the shortest clip keeps it from the nearer one.
+      if (_trimMap case final map?) {
+        position = map.trimPositionWithin(
+          position,
+          end: _target == TimelineTarget.end,
+          min: _trimBounds.min,
+          max: _trimBounds.max,
+        );
+      }
     }
-    if (_lastDragPosition == position) return;
+    if (_lastDragPosition == position && _lastDragEdge == edge) return;
+    _lastDragEdge = edge;
     setState(() => _lastDragPosition = position);
 
+    // With [ClipTimeline.trimEdge] the owner maps the pointer itself.
+    final value = edge == null ? position : pointed;
     if (_target == TimelineTarget.start) {
-      widget.onStart(position);
+      widget.onStart(value);
     } else {
-      widget.onEnd(position);
+      widget.onEnd(value);
     }
     _previewTimer?.cancel();
     _previewTimer = Timer(_previewDelay, _previewHandle);
@@ -396,6 +429,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
     _pointer = null;
     _draggingHandle = false;
     _lastDragPosition = null;
+    _lastDragEdge = null;
     _trimMap = null;
     // Redraw on the ruler after the trim instead of the frozen one.
     if (dragged && !deferCancel && mounted) setState(() {});
@@ -437,7 +471,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
   // Trim steps can skip over a hold. Ask the owner once per configuration.
   Duration? _stepPreview(TimelineTarget target, int direction) {
     final preview = widget.stepPreview!;
-    if (target == TimelineTarget.playhead) return preview(target, direction);
+    if (target == TimelineTarget.playhead) {
+      return preview(target, direction, _position);
+    }
     if (!identical(_previewFor, widget)) {
       _previewFor = widget;
       _stepPreviews.clear();
@@ -445,7 +481,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
     return _stepPreviews.putIfAbsent((
       target,
       direction,
-    ), () => preview(target, direction));
+    ), () => preview(target, direction, _position));
   }
 
   Widget _focusMarker(TimelineTarget target, Widget child) {
@@ -456,21 +492,6 @@ class _ClipTimelineState extends State<ClipTimeline> {
       TimelineTarget.end => (l10n.timelineEndMarker, _end),
     };
     final bounds = _bounds(target);
-    Duration step(int direction) {
-      if (widget.stepPreview != null && !_draggingHandle) {
-        return _stepPreview(target, direction) ?? position;
-      }
-      return clampTimelinePosition(
-        stepTimelineFrame(position, widget.frameRate, direction),
-        bounds.min,
-        bounds.max,
-      );
-    }
-
-    final increased = step(1);
-    final decreased = step(-1);
-    final canIncrease = widget.enabled && increased > position;
-    final canDecrease = widget.enabled && decreased < position;
     // The trim markers read recording time, like Start and End in recording.
     // The playhead reads video time in the layer editor, like its readout,
     // and recording time in the simple trim view.
@@ -479,8 +500,35 @@ class _ClipTimelineState extends State<ClipTimeline> {
         TimelineViewport.countsVideo(context);
     final origin = TimelineViewport.originOf(context);
     final map = target == TimelineTarget.playhead ? widget.timeMap : _map;
+    // A trim marker reads the recording time its cut keeps, like a drag
+    // commits it. At a cut that starts on a Reverse that is the Reverse's
+    // start, not the frame the video shows first.
+    Duration recording(Duration time) => target == TimelineTarget.playhead
+        ? map?.timelineSource(time) ?? time
+        : map?.trimSource(time, end: target == TimelineTarget.end) ?? time;
     String read(Duration time) =>
-        timecode(video ? time - origin : map?.timelineSource(time) ?? time);
+        timecode(video ? time - origin : recording(time));
+    // A dragged trim marker reads the recording time its owner sets there.
+    final landing = _draggingHandle && target == _target ? _lastDragEdge : null;
+    final previewed = widget.stepPreview != null && !_draggingHandle;
+    // A trim step can change the ruler. Its preview is already the recording
+    // time the press sets, so it is never converted with this ruler.
+    final recorded = previewed && target != TimelineTarget.playhead;
+    final here = recorded ? recording(position) : position;
+    Duration step(int direction) {
+      if (previewed) return _stepPreview(target, direction) ?? here;
+      return clampTimelinePosition(
+        stepTimelineFrame(position, widget.frameRate, direction),
+        bounds.min,
+        bounds.max,
+      );
+    }
+
+    String readStep(Duration time) => recorded ? timecode(time) : read(time);
+    final increased = step(1);
+    final decreased = step(-1);
+    final canIncrease = widget.enabled && increased > here;
+    final canDecrease = widget.enabled && decreased < here;
     final order = target.index.toDouble();
     return FocusTraversalOrder(
       order: NumericFocusOrder(order),
@@ -520,13 +568,13 @@ class _ClipTimelineState extends State<ClipTimeline> {
             focusable: widget.enabled,
             focused: widget.enabled ? _focusedMarker == target : null,
             label: label,
-            value: read(position),
+            value: landing == null ? read(position) : timecode(landing),
             hint: widget.enabled ? l10n.timelineMarkerHint : null,
             onFocus: widget.enabled
                 ? Focus.of(context, createDependency: false).requestFocus
                 : null,
-            increasedValue: canIncrease ? read(increased) : null,
-            decreasedValue: canDecrease ? read(decreased) : null,
+            increasedValue: canIncrease ? readStep(increased) : null,
+            decreasedValue: canDecrease ? readStep(decreased) : null,
             onIncrease: canIncrease ? () => widget.onStep(target, 1) : null,
             onDecrease: canDecrease ? () => widget.onStep(target, -1) : null,
             child: child,
@@ -577,10 +625,10 @@ class _ClipTimelineState extends State<ClipTimeline> {
           enabled: widget.enabled,
           // The selection is the part of the recording in the cut.
           label: l10n.timelineSelectionLabel(
+            timecode(widget.timeMap?.trimSource(widget.start) ?? widget.start),
             timecode(
-              widget.timeMap?.timelineSource(widget.start) ?? widget.start,
+              widget.timeMap?.trimSource(widget.end, end: true) ?? widget.end,
             ),
-            timecode(widget.timeMap?.timelineSource(widget.end) ?? widget.end),
           ),
           child: MouseRegion(
             cursor: widget.enabled

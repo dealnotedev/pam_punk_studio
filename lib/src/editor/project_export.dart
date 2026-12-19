@@ -29,6 +29,7 @@ final class ProjectExport {
     layers: layers,
     start: frame.start,
     end: frame.end,
+    sourceFrame: video.sourceFrame,
   );
 
   static ProjectExport? capture(

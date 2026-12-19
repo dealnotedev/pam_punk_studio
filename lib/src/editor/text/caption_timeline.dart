@@ -182,6 +182,7 @@ class CaptionTimes extends StatelessWidget {
       ],
       start: controller.framing.start,
       end: controller.framing.end,
+      sourceFrame: controller.sourceFrame,
     );
     void move(Duration from) {
       final current = controller.selected;
@@ -437,6 +438,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   static const _minEdge = 12.0;
   static const _minBody = 16.0;
 
+  /// The least a handle keeps beside a touching pass at low zoom.
+  static const _minStrip = 5.0;
+
   // A dragged edge snaps to a target this close. Alt drags freely.
   static const _snapDistance = 8.0;
 
@@ -466,7 +470,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   // Each handle keeps its own node, so keyboard focus survives zooming,
   // panning and a replay pass that becomes a separate layer.
   final _focus = <_FocusKey, FocusNode>{};
-  ({int? id, int span, bool group})? _selection;
+  LayerSelection? _selection;
   List<Caption>? _layers;
   bool _nudging = false;
 
@@ -499,7 +503,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     super.dispose();
   }
 
-  ({int? id, int span, bool group}) _currentSelection() => (
+  LayerSelection _currentSelection() => (
     id: widget.controller.selected?.id,
     span: widget.controller.selectedSpanIndex,
     group: widget.controller.groupSelected,
@@ -1221,12 +1225,24 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       spanLeft = math.max(start - before, spanLeft - short / 2);
       spanRight = math.min(end + after, spanRight + short / 2);
     }
+    // A touching pass leaves no room outside this edge, and the middle must
+    // not take all of what is inside. Keep a strip for the edge handle. A
+    // pass between two touching passes shares its room in three.
+    final first = math.max(0.0, low);
+    final last = math.min(high, width + 2 * inset);
+    final strip = math.min(_minStrip, (last - first) / 3);
+    if (low > 0 && !hold && startVisible) {
+      spanLeft = math.max(spanLeft, first + strip);
+    }
+    if (high < width + 2 * inset && endVisible) {
+      spanRight = math.min(spanRight, last - strip);
+    }
     final startLeft = math.max(
-      math.max(0.0, low),
+      first,
       math.min(start - before, spanLeft - _minEdge),
     );
     final endRight = math.min(
-      math.min(high, width + 2 * inset),
+      last,
       math.max(end + after, spanRight + _minEdge),
     );
     // A focused handle stays mounted out of view to keep keyboard focus.

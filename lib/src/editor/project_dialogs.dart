@@ -53,6 +53,24 @@ Future<void> showProjectLoadError(
   if (current()) await controller.open(source);
 }
 
+/// Changes that would make the project unreadable are never saved. Leaving
+/// the clip drops them, so ask first. Cancelling keeps the clip open, where
+/// Undo brings back a version that saves.
+Future<bool> confirmLeavingUnreadableChanges(
+  BuildContext context,
+  CaptionController controller,
+) async {
+  if (!controller.unreadableChanges) return true;
+  final l10n = context.l10n;
+  return confirmPunkAction(
+    context,
+    title: l10n.projectChangesUnsaved,
+    message: l10n.projectChangesUnsavedPrompt,
+    action: l10n.projectLeaveWithoutChanges,
+    destructive: true,
+  );
+}
+
 /// Keep the player and the window usable when closing is cancelled.
 Future<bool> saveProjectsBeforeExit(
   BuildContext context,
@@ -60,6 +78,10 @@ Future<bool> saveProjectsBeforeExit(
 ) async {
   final l10n = context.l10n;
   await controller.flush();
+  if (!context.mounted ||
+      !await confirmLeavingUnreadableChanges(context, controller)) {
+    return false;
+  }
   while (controller.dirty) {
     if (!context.mounted) return false;
     // Resolve temporary failures first so cancelling a retry never loses

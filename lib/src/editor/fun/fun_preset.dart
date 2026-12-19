@@ -108,6 +108,8 @@ final class FunPreset {
                 layers: layers,
                 start: Duration.zero,
                 end: available,
+                // Only the length of the recipe's own edits is read here.
+                sourceFrame: timeline?.sourceFrame ?? Duration.zero,
               ).duration -
               available
         : end;

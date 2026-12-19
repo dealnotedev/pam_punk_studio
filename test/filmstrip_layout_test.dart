@@ -4,6 +4,8 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 
+import 'source_frame.dart';
+
 Duration ms(int value) => Duration(milliseconds: value);
 
 TimeMap _map(TimeKind kind, {int hold = 1000}) => TimeMap(
@@ -18,6 +20,7 @@ TimeMap _map(TimeKind kind, {int hold = 1000}) => TimeMap(
   ],
   start: ms(1000),
   end: ms(4000),
+  sourceFrame: testSourceFrame,
 );
 
 void main() {
@@ -113,6 +116,7 @@ void main() {
       ],
       start: ms(1000),
       end: ms(9000),
+      sourceFrame: testSourceFrame,
     );
     final strip = FilmstripLayout(
       map,

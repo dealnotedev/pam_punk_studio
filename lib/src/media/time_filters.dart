@@ -62,6 +62,14 @@ final class TimeFilters {
       i = limit - 1;
       final n = end(plan.passes[i]) - frame(pass.start);
       if (n <= 0) continue;
+      // Pass edges are computed once over the whole output plan, never per
+      // group, so export switches plays on the same frames as the preview
+      // clock. The plays of one repeat can differ by a frame: three 803 ms
+      // plays at 30 fps take 25, 24 and 23 frames, 72 in all.
+      final spans = [
+        for (var j = slot; j < limit; j++)
+          end(plan.passes[j]) - frame(plan.passes[j].start),
+      ];
       final onDisk = large && (pass.reverse || plays > 1);
       if (onDisk) scratchBytes += length * pixels * 3 ~/ 2;
       final filters = [
@@ -73,7 +81,9 @@ final class TimeFilters {
         if (sourceFps != null && sourceFps != fps) 'settb=expr=1/($rate)',
         'setpts=N',
       ];
-      if (!pass.freeze && (pass.ramp || n != length * plays)) {
+      // Retime when any play differs from the source length, even if the
+      // total matches.
+      if (!pass.freeze && (pass.ramp || spans.any((s) => s != length))) {
         // Place each sample at the first output frame that reaches it.
         // Duplicate timestamps discard intervening samples at high speeds.
         final a = pass.initial;
@@ -82,11 +92,10 @@ final class TimeFilters {
         if (plays > 1) {
           // pamloop streams equal-length copies from one scratch file.
           // Integrate the progress of each copy on its own output span.
-          // Three 817 ms passes at 30 fps need 25, 24 and 25 frames.
+          // Three 817 ms passes at 30 fps need 25, 25 and 24 frames.
           position = [
-            for (var j = slot; j < limit; j++)
-              'clip(N-${(j - slot) * length},0,$length)*'
-                  '${end(plan.passes[j]) - frame(plan.passes[j].start)}/$length',
+            for (final (k, span) in spans.indexed)
+              'clip(N-${k * length},0,$length)*$span/$length',
           ].join('+');
         } else if (pass.ramp) {
           position =

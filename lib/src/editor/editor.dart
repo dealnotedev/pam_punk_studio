@@ -316,6 +316,7 @@ class _ClipEditorState extends State<ClipEditor> {
         cancellation: cancellation,
       ),
       isBlocked: () => _exporting || _exiting,
+      confirmLeave: _leaveClip,
     );
     _editorUpdates = _viewModel.state.changes.listen((_) {
       if (!mounted) return;
@@ -692,9 +693,20 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _load(String path) async {
     if (_busy) return;
-    _returnToSource(seek: false);
     _dragging = false;
     await _viewModel.loadClip(path);
+  }
+
+  /// Every way out of the open clip, to another clip, the gallery or the
+  /// Recycle Bin, first asks about changes that could not be saved. Then
+  /// the preview leaves the edited clip.
+  Future<bool> _leaveClip() async {
+    if (!await confirmLeavingUnreadableChanges(context, _captions) ||
+        !mounted) {
+      return false;
+    }
+    _returnToSource(seek: false);
+    return true;
   }
 
   Future<PreviewProject?> _openProject(VideoInfo? video) async {
@@ -722,6 +734,7 @@ class _ClipEditorState extends State<ClipEditor> {
       sourceMuted: _captions.sourceMuted,
       start: frame.start,
       end: frame.end,
+      sourceFrame: _captions.sourceFrame,
     );
     return project;
   }
@@ -751,7 +764,6 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _returnToGallery() async {
     if (!_canEdit) return;
-    _returnToSource(seek: false);
     _dragging = false;
     final error = await _viewModel.returnToGallery();
     if (mounted && error != null) {
@@ -1184,6 +1196,7 @@ class _ClipEditorState extends State<ClipEditor> {
       layers: _captions.layers,
       start: state.start,
       end: state.end,
+      sourceFrame: _captions.sourceFrame,
     );
   }
 
@@ -1247,9 +1260,11 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _seekLayer(Duration position, {bool preservePlayback = false}) {
     final clock = _selectionMap();
-    if (clock.plan == null ||
-        position < clock.start ||
-        position > clock.timelineEnd) {
+    final recording = _viewModel.state.current.video?.duration ?? clock.end;
+    // The end of the cut starts the recording after it, so a playhead put
+    // there rests exactly on it. Without one, the edited clip shows its last
+    // frame there.
+    if (!clock.showsEdit(position, duration: recording)) {
       final source = clock.timelineSource(position);
       if (preservePlayback) {
         _returnToSource(seek: false);
@@ -1330,7 +1345,7 @@ class _ClipEditorState extends State<ClipEditor> {
   // A trim drag records the new cut on release, so the layer bars stay on
   // the same ruler as the filmstrip until then.
   void _trimStart(Duration position) {
-    final source = (_trimClock ?? _selectionMap()).trimSource(position);
+    final source = _trimEdge(TimelineTarget.start, position);
     _returnToSource(seek: false);
     _viewModel.setStart(source);
     if (_trimClock == null) _recordFraming();
@@ -1338,14 +1353,32 @@ class _ClipEditorState extends State<ClipEditor> {
   }
 
   void _trimEnd(Duration position) {
-    final source = (_trimClock ?? _selectionMap()).trimSource(
-      position,
-      end: true,
-    );
+    final source = _trimEdge(TimelineTarget.end, position);
     _returnToSource(seek: false);
     _viewModel.setEnd(source);
     if (_trimClock == null) _recordFraming();
     _showTrimBoundary();
+  }
+
+  /// The recording time where a trim handle at [position] on the ruler sets
+  /// [target]. A dragged handle shows there before the release. The
+  /// shortest clip can stop it inside a hold or repeat. It goes to the side
+  /// of that edit the clip allows instead.
+  Duration _trimEdge(TimelineTarget target, Duration position) {
+    final ruler = _trimClock ?? _selectionMap();
+    final state = _viewModel.state.current;
+    final video = state.video;
+    if (video == null) {
+      return ruler.trimSource(position, end: target == TimelineTarget.end);
+    }
+    return trimEdgeAt(
+      target,
+      position,
+      ruler: ruler,
+      layers: _captions.layers,
+      duration: video.duration,
+      minimumRange: state.minimumClip,
+    );
   }
 
   // Precise trim fields name a moment in the recording. Apply it as typed,
@@ -1364,50 +1397,24 @@ class _ClipEditorState extends State<ClipEditor> {
     _showTrimBoundary();
   }
 
-  /// Every keyboard step changes the edited clip, even across a hold.
-  Duration? _trimStep(VideoInfo video, TimelineTarget target, int direction) {
-    final state = _viewModel.state.current;
-    return stepTrimEdge(
-      _captions.layers,
-      start: state.start,
-      end: state.end,
-      endEdge: target == TimelineTarget.end,
-      direction: direction,
-      frameRate: video.averageFrameRate,
-      bounds: timelineBounds(
-        target,
-        duration: video.duration,
-        start: state.start,
-        end: state.end,
-        minimumRange: state.minimumClip,
-      ),
-    );
-  }
-
-  /// Where a keyboard step moves a marker on the edited ruler.
-  Duration? _stepPreview(
+  /// Where a keyboard step moves a marker, as onStep moves it: a trim edge
+  /// to a recording time, the playhead one frame from [playhead] on the
+  /// ruler. Every trim step changes the edited clip, even across a hold.
+  Duration? _keyStep(
     VideoInfo video,
     TimelineTarget target,
     int direction,
-  ) {
-    final map = _selectionMap();
-    if (target == TimelineTarget.playhead) {
-      return map.stepFrame(
-        _timelinePosition,
-        video.averageFrameRate,
-        direction,
-      );
-    }
-    final next = _trimStep(video, target, direction);
-    if (next == null) return null;
-    if (target == TimelineTarget.start) return next;
-    final state = _viewModel.state.current;
-    return TimeMap(
-      layers: _captions.layers,
-      start: state.start,
-      end: next,
-    ).timelineEnd;
-  }
+    Duration playhead,
+  ) => timelineKeyStep(
+    target,
+    direction,
+    ruler: _selectionMap(),
+    layers: _captions.layers,
+    duration: video.duration,
+    minimumRange: _viewModel.state.current.minimumClip,
+    playhead: playhead,
+    frameRate: video.averageFrameRate,
+  );
 
   void _resetTrim() {
     _returnToSource(seek: false);
@@ -1537,7 +1544,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _audio.audition(null);
     final map = _selectionMap();
     final range = map.insertionRange(_insertionPosition(map), sound.duration);
-    _captions.addSound(
+    final added = _captions.addSound(
       id: sound.id,
       label: sound.label,
       start: range.start,
@@ -1545,6 +1552,13 @@ class _ClipEditorState extends State<ClipEditor> {
       duration: sound.duration,
       outputTime: true,
     );
+    // A censor beep covers footage. On a still frame that ends the video,
+    // none plays after the playhead. Late in a backward play that ends it,
+    // the recording can start too soon before the playhead for the beep.
+    if (!added && sound.id == SoundSource.censorId) {
+      _notify(context.l10n.censorNoFootage);
+      return;
+    }
     _seekLayer(range.start);
     _showTool(EditorTool.sounds, inspect: true);
   }
@@ -1701,6 +1715,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!mounted || _exiting) return;
     _notify(switch (error) {
       CaptionReadFailure() => projectProblem(context, _captions.loadState),
+      UnreadableEditFailure() => context.l10n.projectChangeNotSaved,
       ProjectConflictException() => context.l10n.projectSaveConflict,
       _ => context.l10n.captionSaveFailed,
     });
@@ -3237,6 +3252,9 @@ class _ClipEditorState extends State<ClipEditor> {
       minimumRange: map.duration < state.minimumClip
           ? map.duration
           : state.minimumClip,
+      // The handle shows where the cut lands, in recording time like the
+      // commit, so the shortest clip is measured the same way.
+      trimEdge: _trimEdge,
       start: frozen?.timelinePosition(state.start) ?? state.start,
       end: frozen?.timelinePosition(state.end) ?? map.timelineEnd,
       clockOrigin: map.start,
@@ -3283,23 +3301,24 @@ class _ClipEditorState extends State<ClipEditor> {
         }
       },
       onSeek: (position) => _seekLayer(position, preservePlayback: true),
-      stepPreview: map.plan == null
-          ? null
-          : (target, direction) => _stepPreview(video, target, direction),
+      stepPreview: (target, direction, playhead) =>
+          _keyStep(video, target, direction, playhead),
       onStep: (target, direction) {
-        final current = _selectionMap();
-        if (target == TimelineTarget.playhead && current.plan != null) {
+        final next = _keyStep(
+          video,
+          target,
+          direction,
+          _displayPosition(_timelinePosition, duration),
+        );
+        if (target == TimelineTarget.playhead && _selectionMap().plan != null) {
           // The edited clip counts frames from the cut start.
-          final next = current.stepFrame(
-            _timelinePosition,
-            video.averageFrameRate,
-            direction,
-          );
-          _seekLayer(_displayPosition(next, duration));
+          if (next != null) _seekLayer(_displayPosition(next, duration));
           return;
         }
-        if (current.plan != null) {
-          final next = _trimStep(video, target, direction);
+        if (target == TimelineTarget.playhead) {
+          _returnToSource(seek: false);
+          _viewModel.stepTimelinePosition(target, direction);
+        } else {
           if (next == null) return;
           _returnToSource(seek: false);
           if (target == TimelineTarget.start) {
@@ -3307,12 +3326,7 @@ class _ClipEditorState extends State<ClipEditor> {
           } else {
             _viewModel.setEnd(next);
           }
-          _recordFraming(coalesceKey: ('trim', target));
-          _showTrimBoundary();
-          return;
         }
-        _returnToSource(seek: false);
-        _viewModel.stepTimelinePosition(target, direction);
         // Holding an arrow key on a trim handle is one undo step.
         _recordFraming(coalesceKey: ('trim', target));
         _showTrimBoundary();

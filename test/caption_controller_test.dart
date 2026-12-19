@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
@@ -11,11 +12,13 @@ import 'package:pam_punk_studio/src/editor/fun/fun_preset.dart';
 import 'package:pam_punk_studio/src/editor/project_export.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_pack.dart';
 import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_track.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -450,6 +453,8 @@ void main() {
       outputTime: true,
     );
     final beep = c.selected!;
+    // The beep masks the recording's own audio, so it stays on the footage.
+    expect(beep.outputTime, isFalse);
     expect(
       c.addTime(
         timing: TimeEdit.defaults(TimeKind.slowMotion),
@@ -461,22 +466,2206 @@ void main() {
     Caption find(Caption layer) =>
         c.layers.singleWhere((l) => l.id == layer.id);
     final movedWord = find(word);
-    final movedBeep = find(beep);
     expect(movedWord.start, const Duration(milliseconds: 4200));
     expect(movedWord.end, const Duration(milliseconds: 6200));
-    expect((movedBeep.start, movedBeep.end), (movedWord.start, movedWord.end));
-    expect(movedBeep.validSound, isTrue);
-    expect(movedBeep.soundDuration, seconds(2));
+    expect(find(beep), beep);
+    final bar = c.timelineSpan(beep);
+    expect((bar.start, bar.end), (movedWord.start, movedWord.end));
+    expect(bar.validSound, isTrue);
+    expect(bar.soundDuration, seconds(2));
     c.undo();
     expect(find(beep), beep);
     c.redo();
-    expect(find(beep), movedBeep);
+    expect(find(beep), beep);
     final layers = c.layers;
     await c.open(null);
     await c.open(first);
     expect(c.loadState, ProjectLoadState.loaded);
     expect(c.layers, layers);
     expect(errors, isEmpty);
+  });
+
+  group('a censor beep follows the footage', () {
+    Duration ms(int value) => Duration(milliseconds: value);
+    final censor = SoundSource(
+      id: SoundSource.censorId,
+      label: 'Censor beep',
+      category: 'Comedy',
+      samples: Int16List(96000),
+    );
+    ({Duration start, Duration end}) range(Caption layer) =>
+        (start: layer.start, end: layer.end);
+    Caption find(CaptionController c, Caption layer) =>
+        c.layers.singleWhere((l) => l.id == layer.id);
+
+    // Like the editor: a one-second beep at the playhead on the video
+    // clock, then its right edge dragged on the timeline to [end].
+    Caption placeBeep(CaptionController c, Duration start, Duration end) {
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: start,
+        end: start + ms(1000),
+        duration: ms(1000),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      // The bar under the playhead, which can be a later play.
+      final spans = c.timeMap.timelineSpans(beep);
+      c.select(beep.id, spanIndex: spans.indexWhere((s) => s.visibleAt(start)));
+      final bar = c.timelineSpan(beep);
+      final next = bar.trimTo(bar.start, end);
+      c.update(c.timeMap.plan == null ? next : next.copyWith(outputTime: true));
+      return c.selected!;
+    }
+
+    // The word under the beep is said from 2.25 to 2.75 s of the recording.
+    const word = Caption(
+      id: 0,
+      text: 'Word',
+      start: Duration(milliseconds: 2250),
+      end: Duration(milliseconds: 2750),
+    );
+
+    List<({Duration start, Duration end})> beeps(CaptionController c) => [
+      for (final layer in c.timeMap.project(c.layers))
+        if (layer.isCensor) range(layer),
+    ];
+
+    // Every time the video plays the word, the beep plays and the original
+    // audio is silent.
+    void expectMasked(
+      CaptionController c, {
+      Caption spoken = word,
+      String? as,
+    }) {
+      final said = c.timeMap.project([spoken]).map(range).toList();
+      expect(said, isNotEmpty, reason: as);
+      expect(beeps(c), said, reason: as);
+      final played = c.timeMap.project(c.layers);
+      for (final layer in played.where((l) => l.isCensor)) {
+        expect(layer.validSound, isTrue, reason: as);
+      }
+      final mix = soundTrack(played, {censor.id: censor});
+      for (final part in said) {
+        final middle = (part.start + part.end) ~/ 2;
+        expect(mix.background(middle.inMicroseconds * .048), 0, reason: as);
+      }
+    }
+
+    test('placed in the editor, it covers the word in every play of a time '
+        'edit added later', () async {
+      final c = controller();
+      await c.open(first);
+      final beep = placeBeep(c, ms(2250), ms(2750));
+      expect(beep.outputTime, isFalse);
+      expect(range(beep), range(word));
+      expect(beep.soundDuration, ms(500));
+      for (final (timing, start, end) in [
+        (TimeEdit.defaults(TimeKind.replay), 2000, 3000),
+        (TimeEdit.defaults(TimeKind.stutter), 2200, 2800),
+        (TimeEdit.defaults(TimeKind.boomerang), 2000, 3000),
+        (TimeEdit.defaults(TimeKind.reverse), 2000, 4000),
+        (TimeEdit.defaults(TimeKind.slowMotion), 2000, 3000),
+        (TimeEdit.defaults(TimeKind.pause), 2500, 2500),
+      ]) {
+        expect(
+          c.addTime(
+            timing: timing,
+            start: ms(start),
+            end:
+                ms(end) +
+                (start == end ? TimeKind.pause.duration : Duration.zero),
+          ),
+          isTrue,
+        );
+        expect(find(c, beep), beep, reason: timing.kind.name);
+        expectMasked(c, as: timing.kind.name);
+        c.undo();
+      }
+      // Two plays of the word, and a beep on each.
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      expect(beeps(c), [
+        (start: ms(2250), end: ms(2750)),
+        (start: ms(3250), end: ms(3750)),
+      ]);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('Instant Replay over the beep repeats it', () async {
+      final c = controller();
+      await c.open(first);
+      placeBeep(c, ms(2250), ms(2750));
+      final preset = FunPreset.builtIns(const {})
+          .singleWhere((p) => p.id == 'instant-replay');
+      final clock = c.timeMap;
+      final placement = preset.place(
+        timeline: clock,
+        at: clock.timeInsertionSource(ms(2000), frame: c.framePeriod),
+        start: clock.start,
+        end: clock.end,
+      );
+      expect(c.addPreset(preset.name, placement.layers), isTrue);
+      expectMasked(c);
+      expect(beeps(c), hasLength(2));
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a beep placed on a later play covers every play, also after adding '
+        'one', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(2000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      final replay = c.selected!;
+      // The second play shows the word from 4.25 to 4.75 s.
+      final beep = placeBeep(c, ms(4250), ms(4750));
+      expect(beep.outputTime, isFalse);
+      expect(range(beep), range(word));
+      expectMasked(c);
+      c.select(replay.id);
+      c.update(replay.copyWith(timing: replay.timing!.copyWith(repeats: 3)));
+      expectMasked(c);
+      expect(beeps(c), hasLength(3));
+      // Extending the Replay over more footage keeps the beep on the word.
+      c.update(c.selected!.copyWith(start: ms(1500)));
+      expectMasked(c);
+      expect(find(c, beep), beep);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a beep from before this change stays on the recording when it is '
+        'edited', () async {
+      final c = controller();
+      await c.open(first);
+      // Projects from earlier versions keep beeps on the recording.
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(2250),
+        end: ms(2850),
+        duration: ms(600),
+      );
+      final beep = c.selected!;
+      expect(beep.outputTime, isFalse);
+      // A single play elsewhere puts the timeline on the video clock.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.speedUp),
+          start: ms(6000),
+          end: ms(8000),
+        ),
+        isTrue,
+      );
+      c.select(beep.id);
+      final bar = c.timelineSpan(beep);
+      c.update(bar.trimTo(bar.start, ms(2750)).copyWith(outputTime: true));
+      final edited = find(c, beep);
+      expect(edited.outputTime, isFalse);
+      expect(range(edited), range(word));
+      expect(edited.soundDuration, ms(500));
+      expect(edited.validSound, isTrue);
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      expectMasked(c);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test(
+      'dragging the right edge on a backward play moves that edge',
+      () async {
+        final c = controller();
+        await c.open(first);
+        final beep = placeBeep(c, ms(2250), ms(2750));
+        expect(
+          c.addTime(
+            timing: TimeEdit.defaults(TimeKind.boomerang),
+            start: ms(2000),
+            end: ms(3000),
+          ),
+          isTrue,
+        );
+        c.select(beep.id, spanIndex: 1);
+        final backward = c.timelineSpan(beep);
+        expect(range(backward), (start: ms(3250), end: ms(3750)));
+        c.update(
+          backward.trimTo(backward.start, ms(3550)).copyWith(outputTime: true),
+        );
+        final edited = find(c, beep);
+        expect(edited.outputTime, isFalse);
+        // The backward play shows the end of the word first.
+        expect(range(edited), (start: ms(2450), end: ms(2750)));
+        expect(edited.validSound, isTrue);
+        expect(beeps(c)[1], (start: ms(3250), end: ms(3550)));
+        expectMasked(c, spoken: edited);
+        await c.flush();
+        expect(errors, isEmpty);
+      },
+    );
+
+    test('placed on a backward play, it covers the word there', () async {
+      final c = controller();
+      await c.open(first);
+      // Like the editor, a beep over the word where the video shows it.
+      Caption beepAt(Duration start, Duration end) {
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: start,
+          end: end,
+          duration: ms(1000),
+          outputTime: true,
+        );
+        return c.selected!;
+      }
+
+      // A Reverse over 2-4 s plays the word from 3.25 to 3.75 s.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: ms(2000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      expect(c.timeMap.project([word]).map(range), [
+        (start: ms(3250), end: ms(3750)),
+      ]);
+      var beep = beepAt(ms(3250), ms(3750));
+      expect(beep.outputTime, isFalse);
+      expect(range(beep), range(word));
+      expectMasked(c, as: 'reverse');
+      c.undo();
+      // The editor's one-second beep needs more than the 0.75 s of the
+      // Reverse left from the word. Ending on the word, it would also play
+      // on the footage before the Reverse, ahead of the playhead, so it
+      // starts after the Reverse instead.
+      beep = beepAt(ms(3250), ms(4250));
+      expect(range(beep), (start: ms(4000), end: ms(5000)));
+      expect(beeps(c), [(start: ms(4000), end: ms(5000))]);
+      c.undo();
+      c.undo();
+      expect(c.layers, isEmpty);
+
+      // A Boomerang over 2-3 s plays it backward from 3.25 to 3.75 s.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.boomerang),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      beep = beepAt(ms(3250), ms(3750));
+      expect(range(beep), range(word));
+      expect(beeps(c), [
+        (start: ms(2250), end: ms(2750)),
+        (start: ms(3250), end: ms(3750)),
+        (start: ms(4250), end: ms(4750)),
+      ]);
+      expectMasked(c, as: 'boomerang');
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('its bar inside a Reverse follows an edge or a drag', () async {
+      final c = controller();
+      await c.open(first);
+      final beep = placeBeep(c, ms(2250), ms(2750));
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: ms(2000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      c.select(beep.id);
+      final bar = c.timelineSpan(beep);
+      expect(range(bar), (start: ms(3250), end: ms(3750)));
+      // The bar is one play, so each change maps through the Reverse.
+      for (final (step, edited, footage) in [
+        ('left edge', bar.trimTo(ms(3350), bar.end), (2250, 2650)),
+        ('right edge', bar.trimTo(bar.start, ms(3650)), (2350, 2750)),
+        ('move', bar.copyWith(start: ms(3350), end: ms(3850)), (2150, 2650)),
+      ]) {
+        c.update(edited.copyWith(outputTime: true));
+        final now = find(c, beep);
+        expect(now.outputTime, isFalse, reason: step);
+        expect(range(now), (
+          start: ms(footage.$1),
+          end: ms(footage.$2),
+        ), reason: step);
+        expect(now.validSound, isTrue, reason: step);
+        expect(beeps(c), [range(edited)], reason: step);
+        expectMasked(c, spoken: now, as: step);
+        c.undo();
+        expect(find(c, beep), beep, reason: step);
+      }
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('dragged onto a reversed word, it covers the word', () async {
+      final c = controller();
+      await c.open(first);
+      final beep = placeBeep(c, ms(1000), ms(1500));
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: ms(2000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      c.select(beep.id);
+      final bar = c.timelineSpan(beep);
+      // From before the Reverse onto the word it plays at 3.25-3.75 s.
+      c.update(
+        bar.copyWith(start: ms(3250), end: ms(3750)).copyWith(outputTime: true),
+      );
+      expect(range(find(c, beep)), range(word));
+      expectMasked(c);
+      // And on past the Reverse, where the video shows the recording again.
+      c.select(beep.id);
+      final reversed = c.timelineSpan(beep);
+      c.update(
+        reversed
+            .copyWith(start: ms(5000), end: ms(5500))
+            .copyWith(outputTime: true),
+      );
+      expect(range(find(c, beep)), (start: ms(5000), end: ms(5500)));
+      expect(beeps(c), [(start: ms(5000), end: ms(5500))]);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('its right edge can reach into Slow Motion after it', () async {
+      final c = controller();
+      await c.open(first);
+      final beep = placeBeep(c, ms(1000), ms(1500));
+      // Slow Motion turns 2-3 s of the recording into 2-4 s of the video.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      c.select(beep.id);
+      final bar = c.timelineSpan(beep);
+      c.update(bar.trimTo(bar.start, ms(3000)).copyWith(outputTime: true));
+      final now = find(c, beep);
+      expect(range(now), (start: ms(1000), end: ms(2500)));
+      expect(beeps(c), [(start: ms(1000), end: ms(3000))]);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('an edge dragged outward keeps what it covers in its other '
+        'plays', () async {
+      // Drag an edge of bar [span] of [layer] like the timeline does.
+      void drag(
+        CaptionController c,
+        Caption layer,
+        int span, {
+        Duration? start,
+        Duration? end,
+      }) {
+        c.select(layer.id, spanIndex: span);
+        final bar = c.timelineSpan(find(c, layer));
+        c.update(
+          bar
+              .trimTo(start ?? bar.start, end ?? bar.end)
+              .copyWith(outputTime: true),
+        );
+      }
+
+      List<({Duration start, Duration end})> bars(
+        CaptionController c,
+        Caption layer,
+      ) => [
+        for (final bar in c.timeMap.timelineSpans(find(c, layer))) range(bar),
+      ];
+
+      // The editor's one-second beep at 2.7 s, just before a Reverse over
+      // 3-5 s, plays at 2.7-3 s and again backward at 4.3-5 s.
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: ms(3000),
+          end: ms(5000),
+        ),
+        isTrue,
+      );
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(2700),
+        end: ms(3700),
+        duration: ms(1000),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      expect(range(beep), (start: ms(2700), end: ms(3700)));
+      final both = [
+        (start: ms(2700), end: ms(3000)),
+        (start: ms(4300), end: ms(5000)),
+      ];
+      expect(bars(c, beep), both);
+      const frame = Duration(microseconds: 33333);
+      // An edge pushed past the end of its play has no footage to add there.
+      drag(c, beep, 0, end: ms(3000) + frame);
+      expect(find(c, beep), beep, reason: 'first bar, right edge');
+      drag(c, beep, 1, end: ms(5200));
+      expect(find(c, beep), beep, reason: 'backward bar, right edge');
+      expect(bars(c, beep), both);
+      // Inside its play an outward edge still adds footage: the left edge of
+      // the backward bar reaches later footage.
+      drag(c, beep, 1, start: ms(4200));
+      expect(range(find(c, beep)), (start: ms(2700), end: ms(3800)));
+      expect(bars(c, beep), [
+        (start: ms(2700), end: ms(3000)),
+        (start: ms(4200), end: ms(5000)),
+      ]);
+      expectMasked(c, spoken: find(c, beep));
+
+      // A beep and an older text on footage that a Replay over 3-4 s plays
+      // twice.
+      final replayed = controller();
+      await replayed.open(second);
+      replayed.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(2800),
+        end: ms(3200),
+        duration: ms(400),
+      );
+      final early = replayed.selected!;
+      replayed.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(3800),
+        end: ms(4300),
+        duration: ms(500),
+      );
+      final late = replayed.selected!;
+      replayed.add(start: ms(3800), end: ms(4300), text: 'Older');
+      final older = replayed.selected!;
+      expect(
+        replayed.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(3000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      expect(bars(replayed, early), [
+        (start: ms(2800), end: ms(3200)),
+        (start: ms(4000), end: ms(4200)),
+      ]);
+      for (final layer in [late, older]) {
+        expect(bars(replayed, layer), [
+          (start: ms(3800), end: ms(4000)),
+          (start: ms(4800), end: ms(5300)),
+        ]);
+      }
+      final before = replayed.layers;
+      drag(replayed, late, 0, end: ms(4100));
+      drag(replayed, older, 0, end: ms(4100));
+      drag(replayed, early, 1, start: ms(3900));
+      expect(replayed.layers, before);
+      // The left edge of the second play still reaches earlier footage.
+      drag(replayed, late, 1, start: ms(4700));
+      expect(range(find(replayed, late)), (start: ms(3700), end: ms(4300)));
+      await c.flush();
+      await replayed.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('the keyboard moves its bar one frame at a time, also off the end '
+        'of an edit or a hold', () async {
+      for (final (name, timing, end, bar) in [
+        ('Slow Motion', TimeEdit.defaults(TimeKind.slowMotion), 3000, 4000),
+        ('Freeze & Skip', TimeEdit.defaults(TimeKind.freezeFrame), 2500, 3000),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        expect(
+          c.addTime(timing: timing, start: ms(2000), end: ms(end)),
+          isTrue,
+          reason: name,
+        );
+        // The beep starts on the first frame after the edit.
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: ms(end),
+          end: ms(end + 500),
+          duration: ms(500),
+        );
+        final beep = c.selected!;
+        var shown = c.timelineSpan(beep);
+        expect(shown.start, ms(bar), reason: name);
+        for (final direction in [-1, -1, -1, -1, 1, 1, 1, 1]) {
+          final to = stepTimelineFrame(shown.start, c.frameRate, direction);
+          c.select(beep.id);
+          c.update(
+            shown.copyWith(
+              start: to,
+              end: to + (shown.end - shown.start),
+              outputTime: true,
+            ),
+          );
+          c.select(beep.id);
+          final next = c.timelineSpan(find(c, beep));
+          final moved = next.start - shown.start;
+          expect(moved.inMicroseconds.sign, direction, reason: name);
+          expect(
+            (next.start - to).abs(),
+            lessThanOrEqualTo(const Duration(microseconds: 1)),
+            reason: name,
+          );
+          final now = find(c, beep);
+          expect(now.end - now.start, ms(500), reason: name);
+          expect(now.validSound, isTrue, reason: name);
+          shown = next;
+        }
+        // Back on the first frame after the edit.
+        expect(range(find(c, beep)), range(beep), reason: name);
+        await c.flush();
+      }
+
+      // A Pause holds one frame, so no footage starts on its hold after its
+      // first frame. Toward the end the beep skips the hold, and toward the
+      // start it comes back to where the hold begins.
+      final c = controller();
+      await c.open(await video('pause.mp4'));
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.pause),
+          start: ms(3000),
+          end: ms(3000) + TimeKind.pause.duration,
+        ),
+        isTrue,
+      );
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(2900),
+        end: ms(3400),
+        duration: ms(500),
+      );
+      final beep = c.selected!;
+      Duration press(int direction) {
+        c.select(beep.id);
+        final shown = c.timelineSpan(find(c, beep));
+        final to = stepTimelineFrame(shown.start, c.frameRate, direction);
+        c.update(
+          shown.copyWith(
+            start: to,
+            end: to + (shown.end - shown.start),
+            outputTime: true,
+          ),
+        );
+        c.select(beep.id);
+        return c.timelineSpan(find(c, beep)).start;
+      }
+
+      expect(
+        [
+          for (final direction in [1, 1, 1, 1, -1, -1, -1, -1])
+            press(direction),
+        ],
+        [
+          for (final us in [
+            2933333,
+            2966667,
+            3000000,
+            4000001,
+            3000000,
+            2966667,
+            2933333,
+            2900000,
+          ])
+            Duration(microseconds: us),
+        ],
+      );
+      expect(range(find(c, beep)), range(beep));
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('placed on a hold or the end of an edit that a Reverse follows, it '
+        'covers what plays next', () async {
+      const pause = TimeEdit(kind: TimeKind.pause);
+      for (final (name, edits, at, footage, plays) in [
+        (
+          'Freeze & Skip',
+          [
+            (TimeEdit.defaults(TimeKind.freezeFrame), ms(2000), ms(2500)),
+            (reverse, ms(2500), ms(4500)),
+          ],
+          ms(2500),
+          (start: ms(3500), end: ms(4500)),
+          ms(3000),
+        ),
+        (
+          'Pause',
+          [
+            (pause, ms(2500), ms(2500) + TimeKind.pause.duration),
+            (reverse, ms(2500) + TimeKind.pause.duration, ms(4500)),
+          ],
+          ms(3000),
+          (start: ms(3500), end: ms(4500)),
+          ms(3500) + TimeKind.pause.duration,
+        ),
+        (
+          'Slow Motion',
+          [
+            (TimeEdit.defaults(TimeKind.slowMotion), ms(2000), ms(3000)),
+            (reverse, ms(3000), ms(5000)),
+          ],
+          ms(3980),
+          (start: ms(4000), end: ms(5000)),
+          ms(4000),
+        ),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        for (final (timing, start, end) in edits) {
+          expect(
+            c.addTime(timing: timing, start: start, end: end),
+            isTrue,
+            reason: name,
+          );
+        }
+        // The editor's one-second beep at the playhead.
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: at,
+          end: at + ms(1000),
+          duration: ms(1000),
+          outputTime: true,
+        );
+        final beep = c.selected!;
+        expect(range(beep), footage, reason: name);
+        // The Reverse plays the end of that footage first, right where
+        // playback resumes.
+        final heard = beeps(c).single;
+        expect(heard.start, plays, reason: name);
+        expect(
+          (heard.end - heard.start - ms(1000)).abs(),
+          lessThanOrEqualTo(const Duration(microseconds: 1)),
+          reason: name,
+        );
+        await c.flush();
+      }
+      expect(errors, isEmpty);
+    });
+
+    test('a beep longer than the rest of a backward play never starts before '
+        'the playhead', () async {
+      const pause = TimeEdit(kind: TimeKind.pause);
+      final slow = TimeEdit.defaults(TimeKind.slowMotion);
+      final freeze = TimeEdit.defaults(TimeKind.freezeFrame);
+      final boomerang = TimeEdit.defaults(TimeKind.boomerang);
+      const us = Duration(microseconds: 1);
+      for (final (name, edits, at, footage, plays) in [
+        // Slow Motion turns 2-2.5 s into 2-3 s of the video, and a half
+        // second Reverse plays at 3-3.5 s. At the end of the Slow Motion the
+        // beep starts as the Reverse starts, with all of its footage.
+        (
+          'end of an edit',
+          [(slow, ms(2000), ms(2500)), (reverse, ms(2500), ms(3000))],
+          ms(2980),
+          (start: ms(2500), end: ms(3500)),
+          ms(3000),
+        ),
+        // Inside the Reverse only 0.3 s of it is left. The beep starts with
+        // the footage after it.
+        (
+          'inside a Reverse',
+          [(slow, ms(2000), ms(2500)), (reverse, ms(2500), ms(3000))],
+          ms(3200),
+          (start: ms(3000), end: ms(4000)),
+          ms(3500),
+        ),
+        // On the first frame of a Reverse, after a Freeze & Skip.
+        (
+          'first frame of a Reverse',
+          [(freeze, ms(1500), ms(2500)), (reverse, ms(2500), ms(3000))],
+          ms(2500),
+          (start: ms(2500), end: ms(3500)),
+          ms(2500),
+        ),
+        // On a Pause hold, the beep starts as playback resumes with the
+        // Reverse.
+        (
+          'Pause',
+          [
+            (pause, ms(2500), ms(2500) + us),
+            (reverse, ms(2500) + us, ms(3000)),
+          ],
+          ms(3000),
+          (start: ms(2500) + us, end: ms(3500) + us),
+          ms(3500) + us,
+        ),
+        // A Boomerang over 2-3 s plays backward at 3-4 s and forward again
+        // at 4-5 s. That last play also shows the footage of the backward
+        // play, around the playhead, so the beep starts after the Boomerang.
+        (
+          'Boomerang',
+          [(boomerang, ms(2000), ms(3000))],
+          ms(3500),
+          (start: ms(3000), end: ms(4000)),
+          ms(5000),
+        ),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        for (final (timing, start, end) in edits) {
+          expect(
+            c.addTime(timing: timing, start: start, end: end),
+            isTrue,
+            reason: name,
+          );
+        }
+        // The editor's one-second beep at the playhead.
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: at,
+          end: at + ms(1000),
+          duration: ms(1000),
+          outputTime: true,
+        );
+        final beep = c.selected!;
+        expect(range(beep), footage, reason: name);
+        expect(beep.validSound, isTrue, reason: name);
+        // Where it plays around the playhead, it starts there or later and
+        // plays its whole second in one go.
+        final heard = beeps(c).firstWhere((b) => b.end > at);
+        expect(heard.start, plays, reason: name);
+        expect(
+          (heard.end - heard.start - ms(1000)).abs(),
+          lessThanOrEqualTo(const Duration(microseconds: 2)),
+          reason: name,
+        );
+        await c.flush();
+      }
+
+      // A preset inserted there puts its beep on the same footage. Its
+      // title moves on with it, so the beep starts under its title.
+      final c = controller();
+      await c.open(await video('preset.mp4'));
+      expect(c.addTime(timing: slow, start: ms(2000), end: ms(2500)), isTrue);
+      expect(
+        c.addTime(timing: reverse, start: ms(2500), end: ms(3000)),
+        isTrue,
+      );
+      expect(
+        c.addPreset('Bleep', [
+          Caption(id: 2, text: 'BLEEP', start: ms(3200), end: ms(3700)),
+          Caption(
+            id: 1,
+            text: censor.label,
+            start: ms(3200),
+            end: ms(4200),
+            soundId: censor.id,
+            soundDuration: ms(1000),
+            duck: 1,
+          ),
+        ], outputTime: true),
+        isTrue,
+      );
+      final beep = c.layers.singleWhere((l) => l.isCensor);
+      expect(range(beep), (start: ms(3000), end: ms(4000)));
+      final title = c.layers.singleWhere((l) => l.text == 'BLEEP');
+      expect(range(title), (start: ms(3500), end: ms(4000)));
+      expect(c.timeMap.timelineSpans(beep).single.start, title.start);
+      await c.flush();
+
+      // A Reverse over 2-2.3 s, and the video ends at 2.5 s. A preset at
+      // 2.15 s, cut to end with the video, would run past that end if it
+      // moved on with its beep. It stays inside the video instead, and its
+      // beep starts after the Reverse.
+      final d = controller();
+      await d.open(await video('preset-end.mp4'));
+      expect(
+        d.addTime(timing: reverse, start: ms(2000), end: ms(2300)),
+        isTrue,
+      );
+      d.setFraming(start: Duration.zero, end: ms(2500), crop: null);
+      expect(d.timeMap.timelineEnd, ms(2500));
+      expect(
+        d.addPreset('Bleep', [
+          Caption(id: 2, text: 'BLEEP', start: ms(2150), end: ms(2500)),
+          Caption(
+            id: 1,
+            text: censor.label,
+            start: ms(2150),
+            end: ms(2500),
+            soundId: censor.id,
+            soundDuration: ms(350),
+            duck: 1,
+          ),
+        ], outputTime: true),
+        isTrue,
+      );
+      expect(range(d.layers.singleWhere((l) => l.text == 'BLEEP')), (
+        start: ms(2150),
+        end: ms(2500),
+      ));
+      expect(range(d.layers.singleWhere((l) => l.isCensor)), (
+        start: ms(2300),
+        end: ms(2650),
+      ));
+      await d.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('at the end of the video a beep still plays from the playhead, and '
+        'after a still frame that ends it nothing is added', () async {
+      final boomerang = TimeEdit.defaults(TimeKind.boomerang);
+      final freeze = TimeEdit.defaults(TimeKind.freezeFrame);
+      const rounding = Duration(microseconds: 10);
+      // Like the editor: a beep of [length] at the playhead [at].
+      bool beepAt(CaptionController c, Duration at, Duration length) =>
+          c.addSound(
+            id: censor.id,
+            label: censor.label,
+            start: at,
+            end: at + length,
+            duration: length,
+            outputTime: true,
+          );
+      Caption title(Duration at, Duration length) =>
+          Caption(id: 2, text: 'BLEEP', start: at, end: at + length);
+      Caption bleep(Duration at, Duration length) => Caption(
+        id: 1,
+        text: censor.label,
+        start: at,
+        end: at + length,
+        soundId: censor.id,
+        soundDuration: length,
+        duck: 1,
+      );
+
+      for (final (name, cut, at, footage) in [
+        // A Boomerang over 9.35-10 s ends the recording, so the video is
+        // 11.3 s long. After playback the editor adds the beep over the last
+        // second, from 10.3 s in the backward play. Nothing plays after the
+        // Boomerang, so the beep ends on the frame shown at 10.3 s.
+        ('Boomerang', ms(10000), ms(10300), (start: ms(8700), end: ms(9700))),
+        // The same at 10.1 s.
+        ('early', ms(10000), ms(10100), (start: ms(8900), end: ms(9900))),
+        // A Boomerang over 3-3.9 s ends the cut, so the video is 5.7 s long.
+        ('cut', ms(3900), ms(4300), (start: ms(2500), end: ms(3500))),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        final edit = name == 'cut'
+            ? (start: ms(3000), end: ms(3900))
+            : (start: ms(9350), end: ms(10000));
+        expect(
+          c.addTime(timing: boomerang, start: edit.start, end: edit.end),
+          isTrue,
+        );
+        c.setFraming(start: Duration.zero, end: cut, crop: null);
+        expect(beepAt(c, at, ms(1000)), isTrue, reason: name);
+        final beep = c.selected!;
+        expect(range(beep), footage, reason: name);
+        // In the play under the playhead it starts there.
+        expect(
+          c.timeMap
+              .timelineSpans(beep)
+              .where((bar) => (bar.start - at).abs() <= rounding)
+              .length,
+          1,
+          reason: name,
+        );
+        c.undo();
+        // A preset puts its beep there too, under its title.
+        expect(
+          c.addPreset('Bleep', [
+            title(at, ms(500)),
+            bleep(at, ms(500)),
+          ], outputTime: true),
+          isTrue,
+          reason: name,
+        );
+        final members = c.selectedGroup;
+        expect(members, hasLength(2), reason: name);
+        final placed = members.singleWhere((l) => l.isCensor);
+        final shown = members.singleWhere((l) => !l.isCensor);
+        expect(shown.start, at, reason: name);
+        expect(
+          c.timeMap
+              .timelineSpans(placed)
+              .any((bar) => (bar.start - at).abs() <= rounding),
+          isTrue,
+          reason: name,
+        );
+        await c.flush();
+      }
+
+      // A Freeze & Skip over 9.5-10 s ends the recording, or a cut at 9.8 s,
+      // so nothing plays after its hold. A beep there has nothing to cover.
+      for (final cut in [ms(10000), ms(9800)]) {
+        final c = controller();
+        await c.open(await video('freeze-${cut.inMilliseconds}.mp4'));
+        expect(
+          c.addTime(timing: freeze, start: ms(9500), end: ms(10000)),
+          isTrue,
+        );
+        c.setFraming(start: Duration.zero, end: cut, crop: null);
+        final before = c.layers;
+        expect(beepAt(c, ms(9700), ms(300)), isFalse);
+        expect(beepAt(c, ms(9600), ms(300)), isFalse);
+        expect(
+          c.addPreset('Bleep', [
+            title(ms(9600), ms(300)),
+            bleep(ms(9600), ms(300)),
+          ], outputTime: true),
+          isFalse,
+        );
+        expect(c.layers, same(before));
+        // Before the hold a beep still fits.
+        expect(beepAt(c, ms(9000), ms(300)), isTrue);
+        await c.flush();
+      }
+
+      // A Boomerang over 0-1 s of a recording cut there plays backward at
+      // 1-2 s, then forward again. Late in the backward play a beep ending on
+      // the frame at the playhead would start before the recording does, so
+      // it would be shorter and nothing is added. The same with a Boomerang
+      // over 0.5-1.5 s, cut there, at 2.4 s.
+      for (final (name, edit, at, preset) in [
+        ('1.9 s', (start: 0, end: 1000), ms(1900), true),
+        (
+          'a frame before the end',
+          (start: 0, end: 1000),
+          const Duration(microseconds: 1966667),
+          true,
+        ),
+        ('2.4 s', (start: 500, end: 1500), ms(2400), false),
+      ]) {
+        final c = controller();
+        await c.open(await video('start-$name.mp4'));
+        expect(
+          c.addTime(
+            timing: boomerang,
+            start: ms(edit.start),
+            end: ms(edit.end),
+          ),
+          isTrue,
+          reason: name,
+        );
+        c.setFraming(start: Duration.zero, end: ms(edit.end), crop: null);
+        final before = c.layers;
+        expect(beepAt(c, at, ms(1000)), isFalse, reason: name);
+        if (preset) {
+          expect(
+            c.addPreset('Bleep', [
+              title(at, ms(500)),
+              bleep(at, ms(500)),
+            ], outputTime: true),
+            isFalse,
+            reason: name,
+          );
+        }
+        expect(c.layers, same(before), reason: name);
+        await c.flush();
+      }
+      expect(errors, isEmpty);
+    });
+
+    test('its right edge reaches the end of a video that a Reverse '
+        'ends', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(timing: reverse, start: ms(8000), end: ms(10000)),
+        isTrue,
+      );
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(9500),
+        end: ms(10000),
+        duration: ms(500),
+      );
+      final beep = c.selected!;
+      c.select(beep.id);
+      final bar = c.timelineSpan(beep);
+      expect(range(bar), (start: ms(8000), end: ms(8500)));
+      expect(c.timeMap.timelineEnd, ms(10000));
+      c.update(bar.trimTo(bar.start, ms(10000)).copyWith(outputTime: true));
+      expect(range(find(c, beep)), (start: ms(8000), end: ms(10000)));
+      expect(beeps(c), [(start: ms(8000), end: ms(10000))]);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('an edge dragged into a whole Reverse keeps all or none of '
+        'it', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(timing: reverse, start: ms(3000), end: ms(5000)),
+        isTrue,
+      );
+      // One bar from 2.7 s on the video, through the Reverse, to 5.3 s.
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(2700),
+        end: ms(5300),
+        duration: ms(2600),
+      );
+      final beep = c.selected!;
+      c.select(beep.id);
+      final bar = c.timelineSpan(beep);
+      expect(range(bar), range(beep));
+      for (final (edited, footage) in [
+        (bar.trimTo(ms(3100), bar.end), (start: ms(3000), end: ms(5300))),
+        (bar.trimTo(ms(3999), bar.end), (start: ms(3000), end: ms(5300))),
+        (bar.trimTo(ms(4100), bar.end), (start: ms(5000), end: ms(5300))),
+        (bar.trimTo(bar.start, ms(3500)), (start: ms(2700), end: ms(3000))),
+      ]) {
+        c.select(beep.id);
+        c.update(edited.copyWith(outputTime: true));
+        final now = find(c, beep);
+        final reason = 'to ${edited.start}-${edited.end}';
+        expect(range(now), footage, reason: reason);
+        expect(beeps(c), [range(now)], reason: reason);
+        c.undo();
+      }
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('nudging a group keeps its beep under its title at the end of an '
+        'edit', () async {
+      final c = controller();
+      await c.open(first);
+      // Slow Motion turns 2-3 s of the recording into 2-4 s of the video.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(4100),
+        end: ms(4600),
+        duration: ms(500),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      c.add(start: ms(4100), end: ms(4600), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      var footage = find(c, beep).start;
+      for (var press = 0; press < 8; press++) {
+        final start = c.timelineGroupStart!;
+        expect(
+          c.moveGroup(
+            stepTimelineFrame(start, c.frameRate, -1),
+            timeline: true,
+          ),
+          isTrue,
+        );
+        final now = find(c, beep);
+        expect(now.start, lessThan(footage), reason: 'press $press');
+        expect(now.end - now.start, ms(500));
+        final bar = c.timeMap.timelineSpans(now).first;
+        expect(
+          (bar.start - find(c, title).start).abs(),
+          lessThanOrEqualTo(const Duration(microseconds: 10)),
+          reason: 'press $press',
+        );
+        footage = now.start;
+      }
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('the arrow keys move a group across repeats and holds with its beep '
+        'under its title', () async {
+      const us = Duration(microseconds: 1);
+      final instant = FunPreset.builtIns(const {})
+          .singleWhere((p) => p.id == 'instant-replay');
+      for (final (name, timing, length) in [
+        // Shorter than the beep, so it skips the end of the Reverse.
+        ('short Reverse', reverse, 300),
+        ('Reverse', reverse, 1000),
+        ('Boomerang', TimeEdit.defaults(TimeKind.boomerang), 600),
+        ('Replay', const TimeEdit(kind: TimeKind.replay), 900),
+        ('Stutter', TimeEdit.defaults(TimeKind.stutter), 120),
+        ('Instant Replay', null, 0),
+        ('Pause', const TimeEdit(kind: TimeKind.pause), 0),
+        ('Freeze & Skip', TimeEdit.defaults(TimeKind.freezeFrame), 500),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        if (timing == null) {
+          final clock = c.timeMap;
+          final placement = instant.place(
+            timeline: clock,
+            at: ms(3000),
+            start: clock.start,
+            end: clock.end,
+          );
+          expect(c.addPreset(instant.name, placement.layers), isTrue);
+        } else {
+          expect(
+            c.addTime(
+              timing: timing,
+              start: ms(3000),
+              end: ms(3000) + (length == 0 ? us : ms(length)),
+            ),
+            isTrue,
+            reason: name,
+          );
+        }
+        // The edits end here on the video, where the recording plays on.
+        final last = c.layers
+            .where((l) => l.isTime)
+            .map((l) => l.end)
+            .reduce((a, b) => a > b ? a : b);
+        final edits = c.timeMap.timelineEnd - (c.duration - last);
+        Caption beepAt(Duration start, Duration length) {
+          c.addSound(
+            id: censor.id,
+            label: censor.label,
+            start: start,
+            end: start + length,
+            duration: length,
+            outputTime: true,
+          );
+          return c.selected!;
+        }
+
+        final beep = beepAt(ms(2000), ms(500));
+        c.add(start: ms(2000), end: ms(2500), text: 'BLEEP', outputTime: true);
+        final title = c.selected!;
+        // Two more beeps, alone in their group, keep their spacing on the
+        // recording.
+        final early = beepAt(ms(1500), ms(300));
+        final late = beepAt(ms(1900), ms(400));
+        // The members of each group, with where a play of each beep starts
+        // from the start of the title.
+        for (final grouped in <Map<Caption, Duration> Function()>[
+          () => {beep: Duration.zero, title: Duration.zero},
+          () => {early: Duration.zero, late: Duration.zero},
+          // One beep 250 ms into the title and one 400 ms before it.
+          () {
+            final at = find(c, title).start;
+            return {
+              title: Duration.zero,
+              beepAt(at + ms(250), ms(500)): ms(250),
+              beepAt(at - ms(400), ms(300)): -ms(400),
+            };
+          },
+        ]) {
+          final offsets = grouped();
+          final group = offsets.keys.toList();
+          final ids = {for (final layer in group) layer.id};
+          expect(c.groupLayers(ids, 'Bleep'), isTrue, reason: name);
+          c.selectGroup(ids.first);
+          final titled = ids.contains(title.id);
+          final spacing = find(c, late).start - find(c, early).start;
+          Duration position() =>
+              titled ? find(c, title).start : c.timelineGroupStart!;
+          var presses = 0;
+          for (final direction in [1, -1]) {
+            bool more() => direction > 0
+                ? position() < edits + ms(300)
+                : position() > ms(2000);
+            while (more()) {
+              final reason =
+                  '$name, ${titled ? 'title' : 'beeps'}, press ${++presses} '
+                  'toward $direction';
+              expect(presses, lessThan(400), reason: reason);
+              final before = position();
+              expect(
+                c.moveGroup(
+                  stepTimelineFrame(
+                    c.timelineGroupStart!,
+                    c.frameRate,
+                    direction,
+                  ),
+                  timeline: true,
+                  stopAtEdits: true,
+                ),
+                isTrue,
+                reason: reason,
+              );
+              final moved = position() - before;
+              expect(moved.inMicroseconds.sign, direction, reason: reason);
+              for (final layer in group.where((l) => l.isCensor)) {
+                final now = find(c, layer);
+                expect(
+                  now.end - now.start,
+                  layer.end - layer.start,
+                  reason: reason,
+                );
+                expect(now.validSound, isTrue, reason: reason);
+              }
+              if (!titled) {
+                expect(
+                  find(c, late).start - find(c, early).start,
+                  spacing,
+                  reason: reason,
+                );
+                continue;
+              }
+              // One of the plays of each beep keeps its place under the
+              // title.
+              for (final MapEntry(key: layer, value: offset)
+                  in offsets.entries) {
+                if (!layer.isCensor) continue;
+                expect(
+                  c.timeMap
+                      .timelineSpans(find(c, layer))
+                      .map(
+                        (bar) =>
+                            (bar.start - find(c, title).start - offset).abs(),
+                      )
+                      .reduce((a, b) => a < b ? a : b),
+                  lessThanOrEqualTo(const Duration(microseconds: 10)),
+                  reason: '$reason, beep at $offset',
+                );
+              }
+            }
+          }
+          c.ungroup();
+        }
+        await c.flush();
+      }
+      expect(errors, isEmpty);
+    });
+
+    test('a title keeps two beeps in their places across two Reverses, by key '
+        'and by drag', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(timing: reverse, start: ms(3000), end: ms(3900)),
+        isTrue,
+      );
+      expect(
+        c.addTime(timing: reverse, start: ms(3900), end: ms(4500)),
+        isTrue,
+      );
+      Caption beepAt(Duration start, Duration length) {
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: start,
+          end: start + length,
+          duration: length,
+          outputTime: true,
+        );
+        return c.selected!;
+      }
+
+      // A beep under the title and a shorter one 400 ms before it.
+      final under = beepAt(ms(2000), ms(500));
+      c.add(start: ms(2000), end: ms(2500), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      final before = beepAt(ms(1600), ms(300));
+      expect(c.groupLayers({under.id, title.id, before.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      void expectInPlace(String reason) {
+        for (final (beep, offset) in [(under, ms(0)), (before, -ms(400))]) {
+          final now = find(c, beep);
+          expect(now.end - now.start, beep.end - beep.start, reason: reason);
+          expect(
+            c.timeMap
+                .timelineSpans(now)
+                .map((bar) => (bar.start - find(c, title).start - offset).abs())
+                .reduce((a, b) => a < b ? a : b),
+            lessThanOrEqualTo(const Duration(microseconds: 10)),
+            reason: '$reason, beep at $offset',
+          );
+        }
+      }
+
+      expect(c.moveGroup(ms(2900), timeline: true), isTrue);
+      expect(find(c, title).start, ms(3300));
+      expectInPlace('moved');
+      for (final direction in [1, -1]) {
+        for (var press = 1; press <= 40; press++) {
+          final reason = 'press $press toward $direction';
+          final at = find(c, title).start;
+          expect(
+            c.moveGroup(
+              stepTimelineFrame(c.timelineGroupStart!, c.frameRate, direction),
+              timeline: true,
+              stopAtEdits: true,
+            ),
+            isTrue,
+            reason: reason,
+          );
+          expect(
+            (find(c, title).start - at).inMicroseconds.sign,
+            direction,
+            reason: reason,
+          );
+          expectInPlace(reason);
+        }
+      }
+      // A drag moves the group to where the pointer is, step by step.
+      c.beginGesture();
+      var dragged = 0;
+      for (var step = 0; step <= 60; step++) {
+        final start = ms(2600) + ms(20) * step;
+        if (!c.moveGroup(start, timeline: true)) continue;
+        dragged++;
+        expectInPlace('drag to $start');
+      }
+      c.endGesture();
+      expect(dragged, greaterThan(40));
+      expect(find(c, title).start, greaterThan(ms(3500)));
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('beeps alone in a group step through a Reverse one frame at a time '
+        'and keep their spacing', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(timing: reverse, start: ms(3000), end: ms(4000)),
+        isTrue,
+      );
+      Caption beepAt(Duration start, Duration length) {
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: start,
+          end: start + length,
+          duration: length,
+          outputTime: true,
+        );
+        return c.selected!;
+      }
+
+      final early = beepAt(ms(2500), ms(300));
+      final late = beepAt(ms(2900), ms(400));
+      expect(c.groupLayers({early.id, late.id}, 'Bleep'), isTrue);
+      c.selectGroup(early.id);
+      final starts = <int>[];
+      while (c.timelineGroupStart! < ms(4050)) {
+        expect(
+          c.moveGroup(
+            stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+            timeline: true,
+            stopAtEdits: true,
+          ),
+          isTrue,
+        );
+        expect(find(c, late).start - find(c, early).start, ms(400));
+        starts.add((c.timelineGroupStart!.inMicroseconds / 1000).round());
+      }
+      // Inside the Reverse the later beep shows first. Both beeps play there
+      // backward until the group starts 200 ms into it. The next frame would
+      // put the earlier beep before the Reverse, so the group goes on to
+      // where the Reverse ends.
+      expect(starts.sublist(starts.indexOf(3000)), [
+        3000,
+        3033,
+        3067,
+        3100,
+        3133,
+        3167,
+        3200,
+        4000,
+        4033,
+        4067,
+      ]);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a group moves on past a run of short Reverses until every beep '
+        'starts in its place', () async {
+      final c = controller();
+      await c.open(first);
+      // Five Reverses of 350 ms from 3 s. Late in one, a 300 ms beep cannot
+      // start, so it starts with the next one.
+      for (var i = 0; i < 5; i++) {
+        expect(
+          c.addTime(
+            timing: reverse,
+            start: ms(3000 + 350 * i),
+            end: ms(3350 + 350 * i),
+          ),
+          isTrue,
+        );
+      }
+      Caption beepAt(Duration start) {
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: start,
+          end: start + ms(300),
+          duration: ms(300),
+          outputTime: true,
+        );
+        return c.selected!;
+      }
+
+      // A beep under the title and one 200 ms into it.
+      final under = beepAt(ms(2000));
+      c.add(start: ms(2000), end: ms(2500), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      final inside = beepAt(ms(2200));
+      expect(c.groupLayers({under.id, title.id, inside.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      // Moved to 2.95 s, the later beep lands late in the first Reverse, and
+      // so on: whenever one beep moves on, the other cannot start. They
+      // first both start after the last Reverse.
+      expect(c.moveGroup(ms(2950), timeline: true), isTrue);
+      expect(find(c, title).start, ms(4750));
+      expect(range(find(c, under)), (start: ms(4750), end: ms(5050)));
+      expect(range(find(c, inside)), (start: ms(4950), end: ms(5250)));
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a moved group keeps an older layer of every Replay play in step '
+        'when its beep plays backward', () async {
+      final c = controller();
+      await c.open(first);
+      // An older title on the recording, which a Replay over 3-4 s then
+      // shows twice.
+      c.add(start: ms(3200), end: ms(3400), text: 'Older');
+      final older = c.selected!;
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(3000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      expect(
+        c.addTime(timing: reverse, start: ms(1000), end: ms(2000)),
+        isTrue,
+      );
+      // A beep and its title on the Reverse, which plays its footage
+      // backward.
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(1500),
+        end: ms(1800),
+        duration: ms(300),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      expect(range(beep), (start: ms(1200), end: ms(1500)));
+      c.add(start: ms(1500), end: ms(1800), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({older.id, beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      List<Duration> plays(Caption layer) => [
+        for (final bar in c.timeMap.timelineSpans(find(c, layer))) bar.start,
+      ];
+      expect(plays(older), [ms(3200), ms(4200)]);
+      expect(
+        c.moveGroup(
+          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          timeline: true,
+        ),
+        isTrue,
+      );
+      // Everything moves one frame later, the older title in both plays.
+      const step = Duration(microseconds: 33333);
+      expect(find(c, title).start, ms(1500) + step);
+      expect(plays(beep), [ms(1500) + step]);
+      for (final (i, bar) in plays(older).indexed) {
+        expect(
+          (bar - ms(3200 + 1000 * i) - step).abs(),
+          lessThanOrEqualTo(const Duration(microseconds: 1)),
+          reason: 'play $i',
+        );
+      }
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a group dragged onto a backward play puts its beep under the '
+        'title', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: ms(2000),
+          end: ms(4000),
+        ),
+        isTrue,
+      );
+      final beep = placeBeep(c, ms(5000), ms(5500));
+      c.add(start: ms(5000), end: ms(5500), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      // The title moves over the reversed word.
+      expect(c.moveGroup(ms(3250), timeline: true), isTrue);
+      expect(range(find(c, title)), (start: ms(3250), end: ms(3750)));
+      final moved = find(c, beep);
+      expect(moved.outputTime, isFalse);
+      expect(range(moved), range(word));
+      expect(beeps(c), [(start: ms(3250), end: ms(3750))]);
+      expectMasked(c);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test(
+      'Group, Ungroup and Add to group never change what it covers',
+      () async {
+        final c = controller();
+        await c.open(first);
+        final beep = placeBeep(c, ms(2250), ms(2750));
+        expect(
+          c.addTime(
+            timing: const TimeEdit(kind: TimeKind.replay),
+            start: ms(2000),
+            end: ms(3000),
+          ),
+          isTrue,
+        );
+        final replay = c.selected!;
+        c.add(start: ms(3000), end: ms(4000), text: 'AGAIN', outputTime: true);
+        final title = c.selected!;
+        final covered = beeps(c);
+        expect(covered, hasLength(2));
+        void same(String step) {
+          expect(c.layers.where((l) => l.isCensor), hasLength(1), reason: step);
+          final now = find(c, beep);
+          expect(
+            (now.start, now.end, now.outputTime),
+            (beep.start, beep.end, false),
+            reason: step,
+          );
+          expect(beeps(c), covered, reason: step);
+          expectMasked(c, as: step);
+        }
+
+        expect(c.groupingSplits({replay.id, beep.id}), 0);
+        expect(c.groupLayers({replay.id, beep.id}, 'Bleep'), isTrue);
+        same('group');
+        c.ungroup();
+        same('ungroup');
+        expect(c.groupLayers({replay.id, title.id}, 'Again'), isTrue);
+        final group = find(c, replay).groupId!;
+        expect(c.groupingSplits({beep.id}, group: group), 0);
+        expect(c.addToGroup({beep.id}, group), isTrue);
+        expect(find(c, beep).groupId, group);
+        same('add to group');
+        expect(c.removeFromGroup(beep.id), isTrue);
+        same('remove from group');
+        await c.flush();
+        expect(errors, isEmpty);
+      },
+    );
+
+    test('moving a group with a Replay after adding Slow Motion keeps the '
+        'beep on every play', () async {
+      final c = controller();
+      await c.open(first);
+      final beep = placeBeep(c, ms(2250), ms(2750));
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      final replay = c.selected!;
+      expect(c.groupLayers({replay.id, beep.id}, 'Bleep'), isTrue);
+      // Slow Motion before the group adds one second to the video.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: Duration.zero,
+          end: ms(1000),
+        ),
+        isTrue,
+      );
+      expectMasked(c);
+      c.selectGroup(replay.id);
+      expect(c.timelineGroupStart, ms(3000));
+      expect(c.moveGroup(ms(5000), timeline: true), isTrue);
+      // The reaction moved to 4-5 s of the recording, which plays twice from
+      // 5 s on the video, and the beep with it.
+      final moved = find(c, beep);
+      expect(moved.outputTime, isFalse);
+      expect(range(moved), (start: ms(4250), end: ms(4750)));
+      expect(beeps(c), [
+        (start: ms(5250), end: ms(5750)),
+        (start: ms(6250), end: ms(6750)),
+      ]);
+      expectMasked(c, spoken: moved);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('moving a group without time edits keeps the beep on the '
+        'recording', () async {
+      final c = controller();
+      await c.open(first);
+      // Slow Motion over the first second adds one second to the video.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: Duration.zero,
+          end: ms(1000),
+        ),
+        isTrue,
+      );
+      // The recording at 4 s plays at 5 s.
+      final beep = placeBeep(c, ms(5000), ms(5500));
+      expect(range(beep), (start: ms(4000), end: ms(4500)));
+      c.add(start: ms(5000), end: ms(6000), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      expect(c.timelineGroupStart, ms(5000));
+      expect(c.moveGroup(ms(7000), timeline: true), isTrue);
+      final moved = find(c, beep);
+      expect(moved.outputTime, isFalse);
+      // The video at 7 s shows the recording at 6 s.
+      expect(range(moved), (start: ms(6000), end: ms(6500)));
+      expect(range(find(c, title)), (start: ms(7000), end: ms(8000)));
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(6000),
+          end: ms(7000),
+        ),
+        isTrue,
+      );
+      expectMasked(c, spoken: moved);
+      expect(beeps(c), hasLength(2));
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a group stops where its beep would run out of footage', () async {
+      final c = controller();
+      await c.open(first);
+      // Slow Motion over the last second makes the video 11 s long.
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: ms(9000),
+          end: ms(10000),
+        ),
+        isTrue,
+      );
+      final beep = placeBeep(c, ms(4000), ms(5000));
+      c.add(start: ms(4000), end: ms(5000), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      final before = c.layers;
+      // At 10 s the video shows the recording at 9.5 s, and the beep needs
+      // one second of it.
+      expect(c.moveGroup(ms(10000), timeline: true), isFalse);
+      expect(c.layers, before);
+      expect(c.moveGroup(ms(9000), timeline: true), isTrue);
+      expect(range(find(c, beep)), (start: ms(9000), end: ms(10000)));
+      expect(find(c, beep).outputTime, isFalse);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a beep within a millisecond of its title starts exactly under it '
+        'once the group moves', () async {
+      final c = controller();
+      await c.open(first);
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(2000) + const Duration(microseconds: 500),
+        end: ms(2500) + const Duration(microseconds: 500),
+        duration: ms(500),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      c.add(start: ms(2000), end: ms(2500), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      expect(
+        c.moveGroup(
+          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          timeline: true,
+        ),
+        isTrue,
+      );
+      final moved = find(c, title);
+      expect(moved.start, greaterThan(ms(2000)));
+      expect(c.timeMap.timelineSpans(find(c, beep)).single.start, moved.start);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a duplicated group puts the copied beep under the copied '
+        'title', () async {
+      const slack = Duration(microseconds: 10);
+      // The copied beep plays from where its bar lands, not on the footage
+      // the length of the group later.
+      bool under(CaptionController c, Caption beep, Duration at) => c.timeMap
+          .timelineSpans(beep)
+          .any((bar) => (bar.start - at).abs() <= slack);
+      for (final (name, timing, start, end) in [
+        ('Pause', const TimeEdit(kind: TimeKind.pause), 2000, 2000),
+        ('Slow Motion', TimeEdit.defaults(TimeKind.slowMotion), 2000, 2300),
+        ('Stutter', TimeEdit.defaults(TimeKind.stutter), 2000, 2300),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        // The editor's beep under a title at 1.53 s, before the edit.
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: ms(1530),
+          end: ms(2030),
+          duration: ms(500),
+          outputTime: true,
+        );
+        final beep = c.selected!;
+        c.add(start: ms(1530), end: ms(2030), text: 'BLEEP', outputTime: true);
+        final title = c.selected!;
+        expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+        expect(
+          c.addTime(
+            timing: timing,
+            start: ms(start),
+            end: start == end
+                ? ms(start) + const Duration(microseconds: 1)
+                : ms(end),
+          ),
+          isTrue,
+          reason: name,
+        );
+        c.selectGroup(title.id);
+        final original = c.selectedGroup;
+        final groupEnd = c.timelineGroupEnd!;
+        expect(c.duplicateGroup(), isTrue, reason: name);
+        for (final layer in original) {
+          expect(find(c, layer), layer, reason: name);
+        }
+        final copy = c.selectedGroup;
+        final copiedTitle = copy.singleWhere((l) => !l.isCensor);
+        final copiedBeep = copy.singleWhere((l) => l.isCensor);
+        expect(copiedTitle.start, greaterThanOrEqualTo(groupEnd), reason: name);
+        expect(copiedBeep.outputTime, isFalse, reason: name);
+        expect(copiedBeep.end - copiedBeep.start, ms(500), reason: name);
+        expect(under(c, copiedBeep, copiedTitle.start), isTrue, reason: name);
+        await c.flush();
+      }
+
+      // A Replay over 3-3.3 s plays its footage at 3-3.3 s and again at
+      // 3.3-3.6 s. The copy of a title with a beep 250 ms into it lands at
+      // 3.316667 s, where the copied beep also shows 50 ms before the
+      // title, in the first play. Moved, it keeps the place it was copied
+      // to, 250 ms into the title.
+      final c = controller();
+      await c.open(await video('Replay.mp4'));
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(3000),
+          end: ms(3300),
+        ),
+        isTrue,
+      );
+      const at = Duration(microseconds: 2266667);
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: at + ms(250),
+        end: at + ms(750),
+        duration: ms(500),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      c.add(start: at, end: at + ms(500), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      expect(c.duplicateGroup(), isTrue);
+      Caption copied(bool censored) =>
+          c.selectedGroup.singleWhere((l) => l.isCensor == censored);
+      expect(copied(false).start, const Duration(microseconds: 3316667));
+      expect(under(c, copied(true), copied(false).start - ms(50)), isTrue);
+      expect(under(c, copied(true), copied(false).start + ms(250)), isTrue);
+      expect(
+        c.moveGroup(
+          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          timeline: true,
+        ),
+        isTrue,
+      );
+      expect(under(c, copied(true), copied(false).start + ms(250)), isTrue);
+      // Back where it was copied to, it keeps that place also when another
+      // group moves first.
+      final copy = c.selected!.groupId;
+      c.undo();
+      c.selectGroup(c.layers.firstWhere((l) => l.groupId == copy).id);
+      expect(copied(false).start, const Duration(microseconds: 3316667));
+      expect(under(c, copied(true), copied(false).start - ms(50)), isTrue);
+      c.selectGroup(title.id);
+      expect(
+        c.moveGroup(
+          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, -1),
+          timeline: true,
+        ),
+        isTrue,
+      );
+      c.selectGroup(c.layers.firstWhere((l) => l.groupId == copy).id);
+      expect(
+        c.moveGroup(
+          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          timeline: true,
+        ),
+        isTrue,
+      );
+      expect(under(c, copied(true), copied(false).start + ms(250)), isTrue);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('copied beeps under a copied title never play on top of each '
+        'other', () async {
+      List<({Duration start, Duration end})> played(CaptionController c) =>
+          beeps(c)..sort((a, b) => a.start.compareTo(b.start));
+      bool stacked(List<({Duration start, Duration end})> parts) => [
+        for (var i = 1; i < parts.length; i++)
+          parts[i].start < parts[i - 1].end,
+      ].any((overlap) => overlap);
+      Caption beepAt(CaptionController c, int start, int length) {
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: ms(start),
+          end: ms(start + length),
+          duration: ms(length),
+          outputTime: true,
+        );
+        return c.selected!;
+      }
+
+      // Speed Up over 4-4.5 s of the recording plays it at 4-4.25 s of the
+      // video. Beeps at 3.8 and 4.05 s cover 3.8-4.1 s and 4.1-4.4 s of the
+      // recording, so the first plays at 3.8-4.05 s and the second right
+      // after it. Copied under a title 0.5 s later, outside the Speed Up,
+      // both would play 0.3 s, and the first copy would still play when
+      // the second starts.
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.speedUp),
+          start: ms(4000),
+          end: ms(4500),
+        ),
+        isTrue,
+      );
+      final one = beepAt(c, 3800, 300);
+      final two = beepAt(c, 4050, 300);
+      c.add(start: ms(3800), end: ms(4300), text: 'BLEEP', outputTime: true);
+      final title = c.selected!;
+      expect(c.groupLayers({one.id, two.id, title.id}, 'Bleep'), isTrue);
+      c.selectGroup(title.id);
+      expect(stacked(played(c)), isFalse);
+      final before = c.layers;
+      expect(c.canDuplicateGroup, isFalse);
+      expect(c.duplicateGroup(), isFalse);
+      expect(c.layers, same(before));
+
+      // Beeps that already play together in the group copy as they are.
+      final d = controller();
+      await d.open(second);
+      final low = beepAt(d, 2000, 300);
+      final high = beepAt(d, 2200, 300);
+      d.add(start: ms(2000), end: ms(2500), text: 'BLEEP', outputTime: true);
+      final label = d.selected!;
+      expect(d.groupLayers({low.id, high.id, label.id}, 'Bleep'), isTrue);
+      d.selectGroup(label.id);
+      expect(d.canDuplicateGroup, isTrue);
+      expect(d.duplicateGroup(), isTrue);
+      expect(played(d), [
+        (start: ms(2000), end: ms(2300)),
+        (start: ms(2200), end: ms(2500)),
+        (start: ms(2500), end: ms(2800)),
+        (start: ms(2700), end: ms(3000)),
+      ]);
+
+      // Beeps that play together for 50 ms never get copies that play
+      // together much longer. Slow Motion over 4-4.5 s of the recording
+      // would stretch copies placed under a title right after the group.
+      final e = c;
+      while (e.canUndo) {
+        e.undo();
+      }
+      expect(e.layers, isEmpty);
+      expect(
+        e.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: ms(4000),
+          end: ms(4500),
+        ),
+        isTrue,
+      );
+      final lower = beepAt(e, 3440, 300);
+      final upper = beepAt(e, 3690, 300);
+      e.add(start: ms(3440), end: ms(3940), text: 'BLEEP', outputTime: true);
+      final caption = e.selected!;
+      expect(e.groupLayers({lower.id, upper.id, caption.id}, 'Bleep'), isTrue);
+      e.selectGroup(caption.id);
+      Duration together(List<Caption> pair) {
+        final [a, b] = [
+          for (final layer in pair) e.timeMap.project([layer]).single,
+        ];
+        final start = a.start > b.start ? a.start : b.start;
+        final end = a.end < b.end ? a.end : b.end;
+        return start < end ? end - start : Duration.zero;
+      }
+
+      final originals = e.layers.where((l) => l.isCensor).toList();
+      final overlap = together(originals);
+      expect(overlap, ms(50));
+      final allowed = e.canDuplicateGroup;
+      expect(e.duplicateGroup(), allowed);
+      if (allowed) {
+        final copies = e.layers
+            .where((l) => l.isCensor && !originals.contains(l))
+            .toList();
+        expect(copies, hasLength(2));
+        expect(together(copies), lessThanOrEqualTo(overlap + e.framePeriod));
+      }
+      await c.flush();
+      await d.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a preset saved with a beep next to a Replay plays it once per '
+        'word', () async {
+      final library = FunLibrary(directory: folder);
+      await library.open({});
+      final c = controller();
+      await c.open(first);
+      placeBeep(c, ms(2250), ms(2750));
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      final seen = played(c);
+      final preset = await library.save('Bleep', c.layers, timeline: c.timeMap);
+      final saved = preset.layers.where((l) => l.isCensor).toList();
+      expect(saved, hasLength(1));
+      expect(saved.single.outputTime, isFalse);
+      while (c.canUndo) {
+        c.undo();
+      }
+      expect(c.layers, isEmpty);
+      final clock = c.timeMap;
+      final placement = preset.place(
+        timeline: clock,
+        at: clock.timeInsertionSource(ms(2000), frame: c.framePeriod),
+        start: clock.start,
+        end: clock.end,
+      );
+      expect(c.addPreset(preset.name, placement.layers), isTrue);
+      expect(c.layers.where((l) => l.isCensor), hasLength(1));
+      expect(played(c), seen);
+      expectMasked(c);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a preset without time edits puts its beep on the footage', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: const TimeEdit(kind: TimeKind.replay),
+          start: ms(2000),
+          end: ms(3000),
+        ),
+        isTrue,
+      );
+      // A recipe of a title and a beep, inserted on the second play.
+      final recipe = FunPreset(
+        id: 'custom-bleep',
+        name: 'Bleep',
+        layers: [
+          const Caption(
+            id: 1,
+            text: 'OOPS',
+            start: Duration.zero,
+            end: Duration(milliseconds: 500),
+          ),
+          Caption(
+            id: 2,
+            text: censor.label,
+            start: Duration.zero,
+            end: ms(500),
+            soundId: censor.id,
+            soundDuration: ms(500),
+            duck: 1,
+          ),
+        ],
+      );
+      final clock = c.timeMap;
+      final placement = recipe.place(
+        at: ms(3250),
+        start: clock.start,
+        end: clock.timelineEnd,
+      );
+      expect(
+        c.addPreset(recipe.name, placement.layers, outputTime: true),
+        isTrue,
+      );
+      final beep = c.layers.singleWhere((l) => l.isCensor);
+      expect(beep.outputTime, isFalse);
+      expect(range(beep), range(word));
+      expect(c.layers.singleWhere((l) => l.isText).outputTime, isTrue);
+      expectMasked(c);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a beep saved on the video clock by an earlier build is copied onto '
+        'its footage', () async {
+      await store.writeProject(
+        await store.identify(first),
+        CaptionProject(
+          layers: [
+            Caption(
+              id: 1,
+              text: censor.label,
+              start: ms(2250),
+              end: ms(2750),
+              outputTime: true,
+              soundId: censor.id,
+              soundDuration: ms(500),
+              duck: 1,
+            ),
+          ],
+        ),
+      );
+      final c = controller();
+      await c.open(first);
+      expect(c.loadState, ProjectLoadState.loaded);
+      final beep = c.layers.single;
+      c.select(beep.id);
+      final copy = c.duplicate()!;
+      expect(copy.outputTime, isFalse);
+      expect(range(copy), (start: ms(2750), end: ms(3250)));
+      expect(find(c, beep), beep);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a beep saved on the video clock by an earlier build is copied onto '
+        'its footage with its group', () async {
+      await store.writeProject(
+        await store.identify(first),
+        CaptionProject(
+          layers: [
+            Caption(
+              id: 1,
+              text: censor.label,
+              start: ms(2250),
+              end: ms(2750),
+              outputTime: true,
+              soundId: censor.id,
+              soundDuration: ms(500),
+              duck: 1,
+              groupId: 1,
+              groupName: 'Bleep',
+            ),
+            Caption(
+              id: 2,
+              text: 'BLEEP',
+              start: ms(2000),
+              end: ms(3000),
+              outputTime: true,
+              groupId: 1,
+              groupName: 'Bleep',
+            ),
+          ],
+        ),
+      );
+      final c = controller();
+      await c.open(first);
+      expect(c.loadState, ProjectLoadState.loaded);
+      final layers = c.layers;
+      c.selectGroup(1);
+      expect(c.canDuplicateGroup, isTrue);
+      expect(c.duplicateGroup(), isTrue);
+      final copies = c.layers.where((l) => !layers.contains(l)).toList();
+      expect(copies, hasLength(2));
+      final copy = copies.singleWhere((l) => l.isCensor);
+      expect(copy.outputTime, isFalse);
+      expect(range(copy), (start: ms(3250), end: ms(3750)));
+      expect(copy.validSound, isTrue);
+      expect(range(copies.singleWhere((l) => l.isText)), (
+        start: ms(3000),
+        end: ms(4000),
+      ));
+      await c.flush();
+      expect(errors, isEmpty);
+    });
   });
 
   test(
@@ -1047,6 +3236,11 @@ void main() {
       expect(Caption.validTimeTrack(c.layers), isTrue);
       c.undo();
       expect(c.layers, before);
+      expect(c.groupSelected, isTrue, reason: 'Undo selects the original');
+      expect(c.selected!.id, replay.id);
+      c.redo();
+      expect(c.groupSelected, isTrue, reason: 'Redo selects the copy');
+      expect(c.selectedGroup, copy);
       await c.flush();
     },
   );
@@ -1423,7 +3617,8 @@ void main() {
     );
     final shake = trimmed.duplicate()!;
     expect((shake.start, shake.end), (seconds(3), seconds(5)));
-    // An effect as long as the cut has no free place beside it.
+    // An effect as long as the cut has no free place beside it. A copy on
+    // top of it would make it twice as strong, so there is no copy.
     trimmed.add(
       start: seconds(2),
       end: seconds(7),
@@ -1431,9 +3626,265 @@ void main() {
       outputTime: true,
     );
     final mono = trimmed.selected!;
-    expect(trimmed.duplicate(), mono.copyWith(id: trimmed.selected!.id));
+    final count = trimmed.layers.length;
+    expect(trimmed.canDuplicate, isFalse);
+    expect(trimmed.duplicate(), isNull);
+    expect(trimmed.layers, hasLength(count));
+    expect(trimmed.selected, mono);
     await c.flush();
     await trimmed.flush();
+  });
+
+  test('a sound or an effect without room beside it has no copy', () async {
+    final c = controller();
+    await c.open(first);
+    // An imported sound, placed at the playhead like the editor does.
+    c.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(2),
+      end: seconds(8),
+      duration: seconds(6),
+      outputTime: true,
+    );
+    final bass = c.selected!;
+    c.add(
+      start: seconds(2),
+      end: seconds(8),
+      effect: EffectKind.shake,
+      outputTime: true,
+    );
+    final shake = c.selected!;
+    for (final layer in [bass, shake]) {
+      c.select(layer.id);
+      expect(c.canDuplicate, isFalse, reason: layer.text);
+      expect(c.duplicate(), isNull, reason: layer.text);
+      expect(c.layers, unorderedEquals([bass, shake]));
+      expect(c.selected, layer);
+    }
+    await c.flush();
+
+    // The footage the trim leaves out is no place for a copy either.
+    final recording = await video('long.mp4');
+    final trimmed = controller();
+    await trimmed.open(
+      VideoInfo(
+        path: recording.path,
+        duration: const Duration(seconds: 30),
+        hasAudio: true,
+      ),
+    );
+    trimmed.setFraming(start: Duration.zero, end: seconds(10), crop: null);
+    trimmed.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(2),
+      end: seconds(8),
+      duration: seconds(6),
+      outputTime: true,
+    );
+    expect(trimmed.canDuplicate, isFalse);
+    expect(trimmed.duplicate(), isNull);
+    expect(trimmed.layers, hasLength(1));
+    await trimmed.flush();
+  });
+
+  test('a second copy never plays on top of the first', () async {
+    final c = controller();
+    await c.open(first);
+    c.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(2),
+      end: seconds(3),
+      duration: seconds(1),
+      outputTime: true,
+    );
+    final bass = c.selected!;
+    final after = c.duplicate()!;
+    expect((after.start, after.end), (seconds(3), seconds(4)));
+    // Copying the original again puts the copy on its other side.
+    c.select(bass.id);
+    final before = c.duplicate()!;
+    expect((before.start, before.end), (seconds(1), seconds(2)));
+    // Both sides now play the same sound, so there is no third copy.
+    c.select(bass.id);
+    expect(c.canDuplicate, isFalse);
+    expect(c.duplicate(), isNull);
+    expect(c.layers, hasLength(3));
+    // Another sound or effect may share the moment.
+    c.addSound(
+      id: 'pop',
+      label: 'Pop',
+      start: seconds(5),
+      end: seconds(6),
+      duration: seconds(1),
+      outputTime: true,
+    );
+    c.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(6),
+      end: seconds(7),
+      duration: seconds(1),
+      outputTime: true,
+    );
+    final late = c.selected!;
+    c.select(c.layers.singleWhere((l) => l.soundId == 'pop').id);
+    expect(c.duplicate()!.start, seconds(6));
+    c.select(late.id);
+    expect(c.duplicate()!.start, seconds(7));
+
+    // The same holds for a group: its second copy goes before it.
+    final group = controller();
+    await group.open(first);
+    group.add(start: seconds(4), end: seconds(5), text: 'GG', outputTime: true);
+    final title = group.selected!;
+    group.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(4),
+      end: seconds(5),
+      duration: seconds(1),
+      outputTime: true,
+    );
+    expect(group.groupLayers({title.id, group.selected!.id}, 'Hit'), isTrue);
+    for (final at in [seconds(5), seconds(3)]) {
+      group.selectGroup(title.id);
+      expect(group.duplicateGroup(), isTrue);
+      expect(group.timelineGroupStart, at);
+    }
+    group.selectGroup(title.id);
+    expect(group.canDuplicateGroup, isFalse);
+    final heard = [
+      for (final layer in group.timeMap.project(group.layers))
+        if (layer.isSound) (layer.start, layer.end),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    expect(heard, [
+      (seconds(3), seconds(4)),
+      (seconds(4), seconds(5)),
+      (seconds(5), seconds(6)),
+    ]);
+    await c.flush();
+    await group.flush();
+  });
+
+  test('a duplicated recording sound never plays over the original', () async {
+    final c = controller();
+    await c.open(first);
+    // A 1.7.0 project stores sounds on the recording clock. Under Speed Up
+    // the next second of footage starts before the sound has finished.
+    c.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(2),
+      end: seconds(3),
+      duration: seconds(1),
+    );
+    final bass = c.selected!;
+    expect(
+      c.addTime(
+        timing: TimeEdit.defaults(TimeKind.speedUp),
+        start: seconds(2),
+        end: seconds(4),
+      ),
+      isTrue,
+    );
+    c.select(bass.id);
+    final copy = c.duplicate()!;
+    expect((copy.start, copy.end), (seconds(1), seconds(2)));
+    final heard = [
+      for (final layer in c.timeMap.project(c.layers))
+        if (layer.isSound) (layer.start, layer.end),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    expect(heard.first.$2, lessThanOrEqualTo(heard.last.$1));
+    await c.flush();
+  });
+
+  test('the history revision moves with every edit, also when the layers '
+      'stay the same', () async {
+    final c = controller();
+    await c.open(first);
+    c.add(start: seconds(1), end: seconds(2), text: 'GG', outputTime: true);
+    final text = c.selected!;
+    var revision = c.historyRevision;
+    void expectMoved(bool moved, String reason) {
+      expect(c.historyRevision != revision, moved, reason: reason);
+      revision = c.historyRevision;
+    }
+
+    c.select(null);
+    expectMoved(false, 'selection');
+    final layers = c.layers;
+    c.setSourceMuted(true);
+    expect(c.layers, same(layers));
+    expectMoved(true, 'mute');
+    c.setFraming(
+      start: Duration.zero,
+      end: seconds(10),
+      crop: VideoCrop.square,
+    );
+    expect(c.layers, same(layers));
+    expectMoved(true, 'crop');
+    c.undo();
+    expectMoved(true, 'undo');
+    c.redo();
+    expectMoved(true, 'redo');
+    for (final end in [9000, 8900]) {
+      c.setFraming(
+        start: Duration.zero,
+        end: Duration(milliseconds: end),
+        crop: VideoCrop.square,
+        coalesceKey: #end,
+      );
+      expectMoved(true, 'trim step ending at $end ms');
+    }
+    c.select(text.id);
+    revision = c.historyRevision;
+    c.beginGesture();
+    c.update(text.copyWith(start: const Duration(milliseconds: 1500)));
+    expectMoved(false, 'during a gesture');
+    c.cancelGesture();
+    expectMoved(true, 'a cancelled gesture puts the layer back');
+    c.beginGesture();
+    c.cancelGesture();
+    expectMoved(false, 'a cancelled gesture without a change');
+    await c.open(null);
+    expectMoved(true, 'closing the clip');
+    await c.flush();
+  });
+
+  test('Undo and Redo bring back the group selection', () async {
+    final c = controller();
+    await c.open(first);
+    c.add(start: seconds(1), end: seconds(2), text: 'First');
+    final one = c.selected!;
+    c.add(start: seconds(2), end: seconds(3), text: 'Second');
+    expect(c.groupLayers({one.id, c.selected!.id}, 'Combo'), isTrue);
+    c.selectGroup(one.id);
+    c.ungroup();
+    expect(c.groupSelected, isFalse);
+    c.undo();
+    expect(c.groupSelected, isTrue, reason: 'Undo of Ungroup');
+    expect(c.selected!.id, one.id);
+    c.redo();
+    expect(c.groupSelected, isFalse);
+    c.undo();
+    // Renaming keeps the group selected, and so does undoing it.
+    expect(c.renameGroup('Duo'), isTrue);
+    expect(c.groupSelected, isTrue);
+    c.undo();
+    expect(c.groupSelected, isTrue, reason: 'Undo of Rename group');
+    // A header click is not an edit. Undoing an earlier member edit brings
+    // back the member selection made for that edit.
+    c.select(one.id);
+    c.update(c.selected!.copyWith(text: 'Edited'));
+    c.selectGroup(one.id);
+    expect(c.groupSelected, isTrue);
+    c.undo();
+    expect(c.selected!.text, 'First');
+    expect(c.groupSelected, isFalse, reason: 'Undo of a member edit');
+    await c.flush();
   });
 
   test('preset insertion and moves either fit all time edits or leave the group unchanged', () async {
@@ -1500,6 +3951,39 @@ void main() {
         throwsFormatException,
       );
     }
+  });
+
+  test('an edit that the reader would refuse is never saved', () async {
+    final c = controller();
+    await c.open(first);
+    c.add(start: seconds(1), end: seconds(2), text: 'Kept');
+    final readable = c.layers;
+    // Nothing in the editor types this much, so it stands in for a bug.
+    c.add(
+      start: seconds(3),
+      end: seconds(4),
+      text: 'x' * (Caption.maxLength + 1),
+    );
+    expect(c.layers, hasLength(2));
+    expect(errors.single, isA<UnreadableEditFailure>());
+    // Leaving the clip asks first. Only the readable version is pending.
+    expect(c.unreadableChanges, isTrue);
+    c.add(start: seconds(5), end: seconds(6), text: 'Later');
+    expect(errors, hasLength(2));
+    expect(errors, everyElement(isA<UnreadableEditFailure>()));
+    expect(c.unreadableChanges, isTrue);
+    // The last readable version waits in memory, then on disk.
+    await c.open(null);
+    expect(c.unreadableChanges, isFalse);
+    await c.open(first);
+    expect(c.loadState, ProjectLoadState.loaded);
+    expect(c.layers, readable);
+    await c.flush();
+    await c.open(null);
+    await c.open(first);
+    expect(c.loadState, ProjectLoadState.loaded);
+    expect(c.layers, readable);
+    expect(errors, hasLength(2));
   });
 
   test('a stretched beep survives reopening and preset placement', () async {
@@ -1740,6 +4224,98 @@ void main() {
       await c.flush();
     },
   );
+
+  test('a typed end inside Instant Replay keeps its title and zoom', () async {
+    final c = controller();
+    await c.open(first);
+    final preset = FunPreset.builtIns(const {})
+        .singleWhere((p) => p.id == 'instant-replay');
+    final clock = c.timeMap;
+    final placement = preset.place(
+      timeline: clock,
+      at: clock.timeEditSource(seconds(4)),
+      start: c.framing.start,
+      end: c.framing.end,
+    );
+    expect(c.addPreset(preset.name, placement.layers), isTrue);
+    // End in recording, typed in Precise trim: half of each play is left.
+    c.setFraming(
+      start: Duration.zero,
+      end: const Duration(milliseconds: 4500),
+      crop: null,
+    );
+    final shown = c.timeMap.project(c.layers);
+    // Both stay on what is left of the second play.
+    const second = (Duration(milliseconds: 4500), Duration(seconds: 5));
+    expect([for (final l in shown) (l.start, l.end)], [second, second]);
+    expect(shown.where((l) => l.isText), hasLength(1));
+    expect(shown.where((l) => l.isEffect), hasLength(1));
+    // Nothing of the preset counts as outside the cut.
+    expect(c.layers.every(c.timeMap.includes), isTrue);
+    await c.flush();
+    expect(errors, isEmpty);
+  });
+
+  test('a legacy sound on the first frame of a final Reverse still '
+      'plays', () async {
+    final c = controller();
+    await c.open(first);
+    // An older project's sound on the recording clock, 9-9.5 s of 10 s.
+    c.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: seconds(9),
+      end: const Duration(milliseconds: 9500),
+      duration: const Duration(milliseconds: 500),
+    );
+    final bass = c.selected!;
+    expect(bass.outputTime, isFalse);
+    // Reverse added with the playhead on the sound's first frame.
+    final range = c.timeInsertionRange(TimeKind.reverse, seconds(9));
+    expect(range, (start: seconds(9), end: seconds(10)));
+    expect(
+      c.addTime(timing: reverse, start: range.start, end: range.end),
+      isTrue,
+    );
+    // It plays on the last frame of the Reverse, where the frame shows.
+    final cue = c.timeMap.project(c.layers).singleWhere((l) => l.isSound);
+    expect(cue.start, greaterThanOrEqualTo(seconds(10) - c.sourceFrame));
+    expect(cue.start, lessThan(seconds(10)));
+    expect(c.timeMap.includes(bass), isTrue);
+    await c.flush();
+    expect(errors, isEmpty);
+  });
+
+  test('grouping other layers keeps a legacy cue in a Reverse on the '
+      'recording', () async {
+    final c = controller();
+    await c.open(first);
+    c.addSound(
+      id: 'pop',
+      label: 'Pop',
+      start: seconds(5),
+      end: const Duration(milliseconds: 5400),
+      duration: const Duration(milliseconds: 400),
+    );
+    final pop = c.selected!;
+    c.addTime(
+      timing: reverse,
+      start: const Duration(milliseconds: 4500),
+      end: const Duration(milliseconds: 5700),
+    );
+    c.add(start: seconds(1), end: seconds(2), text: 'One');
+    final one = c.selected!;
+    c.add(start: seconds(1), end: seconds(2), text: 'Two');
+    final two = c.selected!;
+    final plays = played(c);
+    // The maps before and after the change place the cue the same way, so
+    // the sound does not move onto the video clock.
+    expect(c.groupLayers({one.id, two.id}, 'Pair'), isTrue);
+    expect(c.layers.singleWhere((l) => l.id == pop.id), pop);
+    expect(played(c), plays);
+    await c.flush();
+    expect(errors, isEmpty);
+  });
 
   test(
     'layers join and leave a group in one undo step and keep playing',
@@ -3007,35 +5583,201 @@ void main() {
       await c.flush();
     });
 
-    test('Duplicate group never stacks a sound when there is no room', () async {
-      final c = controller();
-      await c.open(first);
-      c.add(start: seconds(1), end: seconds(9), text: 'Long', outputTime: true);
-      final text = c.selected!;
-      c.addSound(
-        id: 'bass',
-        label: 'Bass',
-        start: seconds(1),
-        end: seconds(2),
-        duration: seconds(1),
-        outputTime: true,
+    test(
+      'Duplicate group never stacks a sound when there is no room',
+      () async {
+        final c = controller();
+        await c.open(first);
+        c.add(
+          start: seconds(1),
+          end: seconds(9),
+          text: 'Long',
+          outputTime: true,
+        );
+        final text = c.selected!;
+        c.addSound(
+          id: 'bass',
+          label: 'Bass',
+          start: seconds(1),
+          end: seconds(2),
+          duration: seconds(1),
+          outputTime: true,
+        );
+        final bass = c.selected!;
+        expect(c.groupLayers({text.id, bass.id}, 'Long'), isTrue);
+        c.selectGroup(text.id);
+        expect(c.canDuplicateGroup, isFalse);
+        expect(c.duplicateGroup(), isFalse);
+        // Text and stickers alone still share the moment, moved aside.
+        c.select(bass.id);
+        c.remove();
+        c.add(
+          start: seconds(1),
+          end: seconds(9),
+          text: 'Two',
+          outputTime: true,
+        );
+        final two = c.selected!;
+        final long = c.layers.singleWhere((l) => l.text == 'Long');
+        expect(c.groupLayers({long.id, two.id}, 'Texts'), isTrue);
+        c.selectGroup(two.id);
+        expect(c.duplicateGroup(), isTrue);
+        expect(c.selectedGroup.first.start, seconds(1));
+        await c.flush();
+      },
+    );
+
+    // A project saved with [layers], with group 1 selected.
+    Future<CaptionController> grouped(String name, List<Caption> layers) async {
+      final clip = await video(name);
+      await store.writeProject(
+        await store.identify(clip),
+        CaptionProject(layers: layers),
       );
-      final bass = c.selected!;
-      expect(c.groupLayers({text.id, bass.id}, 'Long'), isTrue);
-      c.selectGroup(text.id);
-      expect(c.canDuplicateGroup, isFalse);
-      expect(c.duplicateGroup(), isFalse);
-      // Text and stickers alone still share the moment, moved aside.
-      c.select(bass.id);
-      c.remove();
-      c.add(start: seconds(1), end: seconds(9), text: 'Two', outputTime: true);
-      final two = c.selected!;
-      final long = c.layers.singleWhere((l) => l.text == 'Long');
-      expect(c.groupLayers({long.id, two.id}, 'Texts'), isTrue);
-      c.selectGroup(two.id);
+      final c = controller();
+      await c.open(clip);
+      expect(c.loadState, ProjectLoadState.loaded);
+      c.selectGroup(1);
+      return c;
+    }
+
+    Caption member(Caption layer) =>
+        layer.copyWith(groupId: 1, groupName: 'Group');
+    Caption edit(int id, TimeEdit timing, int start, int end) => Caption(
+      id: id,
+      text: timing.kind.label,
+      start: ms(start),
+      end: ms(end),
+      timing: timing,
+    );
+    Caption sound(
+      int id,
+      String soundId,
+      int start,
+      int end, {
+      bool outputTime = false,
+    }) => Caption(
+      id: id,
+      text: soundId,
+      start: ms(start),
+      end: ms(end),
+      outputTime: outputTime,
+      soundId: soundId,
+      soundDuration: soundId == SoundSource.censorId
+          ? ms(end - start)
+          : seconds(3),
+      duck: SoundSource.defaultDuck(soundId),
+    );
+
+    test('Duplicate group with a time edit never stacks a sound on another '
+        'layer of it', () async {
+      // The slot after the group would play the copied bass over the
+      // ungrouped one at 2.6-3 s of the recording.
+      final c = await grouped('stack.mp4', [
+        member(edit(1, const TimeEdit(kind: TimeKind.replay), 2000, 2500)),
+        member(sound(2, 'bass', 2000, 3000, outputTime: true)),
+        sound(3, 'bass', 2600, 3000),
+      ]);
+      final before = c.layers.map((l) => l.id).toSet();
+      expect(c.canDuplicateGroup, isTrue);
       expect(c.duplicateGroup(), isTrue);
-      expect(c.selectedGroup.first.start, seconds(1));
+      final copies = c.layers.where((l) => !before.contains(l.id)).toList();
+      expect(copies, hasLength(2));
+      // So the copy goes before the group.
+      expect(copies.singleWhere((l) => l.isTime).end, ms(2000));
+      final basses = c.timeMap
+          .project(c.layers)
+          .where((l) => l.soundId == 'bass')
+          .toList();
+      expect(basses, hasLength(3));
+      for (final (i, a) in basses.indexed) {
+        for (final b in basses.skip(i + 1)) {
+          expect(a.start < b.end && b.start < a.end, isFalse);
+        }
+      }
       await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('Duplicate group with a time edit puts a beep saved on the video '
+        'clock onto its footage', () async {
+      final c = await grouped('legacy.mp4', [
+        member(edit(1, const TimeEdit(kind: TimeKind.replay), 3000, 4000)),
+        member(sound(2, SoundSource.censorId, 4250, 4750, outputTime: true)),
+        member(
+          Caption(
+            id: 3,
+            text: 'AGAIN',
+            start: ms(4000),
+            end: ms(5000),
+            outputTime: true,
+          ),
+        ),
+      ]);
+      final before = c.layers.map((l) => l.id).toSet();
+      expect(c.duplicateGroup(), isTrue);
+      final copies = c.layers.where((l) => !before.contains(l.id)).toList();
+      expect(copies, hasLength(3));
+      final replay = copies.singleWhere((l) => l.isTime);
+      expect((replay.start, replay.end), (ms(4000), ms(5000)));
+      // The beep covers the footage that the copy shows where the copied
+      // beep lands, on the recording clock and with its whole length.
+      final beep = copies.singleWhere((l) => l.isCensor);
+      expect(beep.outputTime, isFalse);
+      expect((beep.start, beep.end), (ms(4250), ms(4750)));
+      expect(beep.validSound, isTrue);
+      // It covers that footage in both plays of the copy.
+      final heard = c.timeMap.project([beep]);
+      expect(heard.map((l) => (l.start, l.end)), [
+        (ms(5250), ms(5750)),
+        (ms(6250), ms(6750)),
+      ]);
+      await c.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('Duplicate group never shortens a beep saved on the video '
+        'clock', () async {
+      for (final (name, layers) in [
+        // Untimed: after the group the beep would run past the end of the
+        // recording, and before it the copied pop would play over the
+        // other one.
+        (
+          'untimed.mp4',
+          [
+            member(
+              sound(1, SoundSource.censorId, 8500, 9500, outputTime: true),
+            ),
+            member(sound(2, 'pop', 8500, 9000)),
+            sound(3, 'pop', 7500, 8000),
+          ],
+        ),
+        // Timed: Slow Motion blocks the slot after the group, and before it
+        // the beep would start before the video.
+        (
+          'timed.mp4',
+          [
+            member(edit(1, const TimeEdit(kind: TimeKind.replay), 1000, 1500)),
+            member(sound(2, SoundSource.censorId, 600, 1100, outputTime: true)),
+            edit(3, TimeEdit.defaults(TimeKind.slowMotion), 1500, 3000),
+          ],
+        ),
+        (
+          'longer.mp4',
+          [
+            member(edit(1, const TimeEdit(kind: TimeKind.replay), 1500, 2000)),
+            member(sound(2, SoundSource.censorId, 700, 1700, outputTime: true)),
+            edit(3, TimeEdit.defaults(TimeKind.slowMotion), 2000, 4000),
+          ],
+        ),
+      ]) {
+        final c = await grouped(name, layers);
+        final before = c.layers;
+        expect(c.canDuplicateGroup, isFalse, reason: name);
+        expect(c.duplicateGroup(), isFalse, reason: name);
+        expect(c.layers, before, reason: name);
+      }
+      expect(errors, isEmpty);
     });
 
     test('a duplicated timed group keeps its title as far from the time '
@@ -3060,9 +5802,199 @@ void main() {
       final edit = copy.singleWhere((l) => l.isTime);
       final title = copy.singleWhere((l) => l.isText);
       final start = c.timelineSpan(edit).start;
-      expect(start, seconds(7));
+      // The copy starts where the group ends on the video.
+      expect(start, ms(7500));
       expect(title.start - start, seconds(1));
       expect(title.end - title.start, ms(1500));
+      await c.flush();
+    });
+
+    // Mirrors adding a time edit at the playhead in the editor.
+    void addAt(CaptionController c, TimeKind kind, Duration playhead) {
+      final range = c.timeInsertionRange(kind, playhead);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(kind),
+          start: range.start,
+          end: range.end,
+        ),
+        isTrue,
+      );
+    }
+
+    // No sound or effect of the selected copy plays on top of its original.
+    void expectApart(CaptionController c, List<Caption> originals) {
+      List<(Duration, Duration)> plays(Caption layer) => [
+        for (final part in c.timeMap.project([layer])) (part.start, part.end),
+      ];
+      final copy = c.selectedGroup;
+      for (final original in originals) {
+        if (!original.isSound && !original.isEffect) continue;
+        final now = c.layers.singleWhere((l) => l.id == original.id);
+        final twin = copy.singleWhere((l) => l.text == original.text);
+        for (final a in plays(now)) {
+          for (final b in plays(twin)) {
+            expect(
+              a.$1 < b.$2 && b.$1 < a.$2,
+              isFalse,
+              reason: '${original.text} plays at $a and its copy at $b',
+            );
+          }
+        }
+      }
+    }
+
+    test(
+      'Duplicate group places a Pause group after all that it plays',
+      () async {
+        final c = controller();
+        await c.open(first);
+        addAt(c, TimeKind.pause, seconds(2));
+        final pause = c.selected!;
+        // An imported sound, an effect and a title last longer than the hold.
+        c.addSound(
+          id: 'bass',
+          label: 'Bass',
+          start: seconds(2),
+          end: ms(5200),
+          duration: ms(3200),
+          outputTime: true,
+        );
+        final bass = c.selected!;
+        c.add(
+          start: seconds(2),
+          end: seconds(4),
+          effect: EffectKind.shake,
+          outputTime: true,
+        );
+        final shake = c.selected!;
+        c.add(
+          start: seconds(2),
+          end: seconds(5),
+          text: 'BRUH',
+          outputTime: true,
+        );
+        final title = c.selected!;
+        expect(
+          c.groupLayers({pause.id, bass.id, shake.id, title.id}, 'Timed'),
+          isTrue,
+        );
+        c.selectGroup(pause.id);
+        final before = c.layers;
+        expect(c.canDuplicateGroup, isTrue);
+        expect(c.duplicateGroup(), isTrue);
+        // The copied pause is not inserted inside the original group, so the
+        // original keeps its timing.
+        for (final layer in before) {
+          final now = c.layers.singleWhere((l) => l.id == layer.id);
+          expect((now.start, now.end), (layer.start, layer.end));
+        }
+        final edit = c.selectedGroup.singleWhere((l) => l.isTime);
+        expect(c.timelineSpan(edit).start, greaterThanOrEqualTo(ms(5200)));
+        expectApart(c, before);
+        await c.flush();
+      },
+    );
+
+    test(
+      'Duplicate group before a Pause group keeps its sound clear',
+      () async {
+        final c = controller();
+        await c.open(first);
+        // A Slow Motion leaves no room for a copy after the group.
+        expect(
+          c.addTime(
+            timing: TimeEdit.defaults(TimeKind.slowMotion),
+            start: seconds(7),
+            end: ms(7500),
+          ),
+          isTrue,
+        );
+        addAt(c, TimeKind.pause, seconds(5));
+        final pause = c.selected!;
+        c.addSound(
+          id: 'bass',
+          label: 'Bass',
+          start: seconds(5),
+          end: ms(8200),
+          duration: ms(3200),
+          outputTime: true,
+        );
+        final bass = c.selected!;
+        expect(c.groupLayers({pause.id, bass.id}, 'Timed'), isTrue);
+        c.selectGroup(pause.id);
+        expect(c.duplicateGroup(), isTrue);
+        final edit = c.selectedGroup.singleWhere((l) => l.isTime);
+        expect(edit.end, lessThanOrEqualTo(pause.start));
+        // The copy pushes the whole group later by its hold, without
+        // stretching it over the copy.
+        final hold = TimeEdit.defaults(TimeKind.pause).hold;
+        final sound = c.layers.singleWhere((l) => l.id == bass.id);
+        expect((sound.start, sound.end), (bass.start + hold, bass.end + hold));
+        final edited = c.layers.singleWhere((l) => l.id == pause.id);
+        expect((edited.start, edited.end), (pause.start, pause.end));
+        expectApart(c, [bass]);
+        await c.flush();
+      },
+    );
+
+    test('Duplicate group keeps a long effect clear of a Replay', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.replay),
+          start: seconds(2),
+          end: ms(2900),
+        ),
+        isTrue,
+      );
+      final replay = c.selected!;
+      c.add(
+        start: seconds(2),
+        end: seconds(6),
+        effect: EffectKind.blackAndWhite,
+        outputTime: true,
+      );
+      final mono = c.selected!;
+      expect(c.groupLayers({replay.id, mono.id}, 'Replay'), isTrue);
+      c.selectGroup(replay.id);
+      expect(c.duplicateGroup(), isTrue);
+      final effect = c.layers.singleWhere((l) => l.id == mono.id);
+      expect((effect.start, effect.end), (mono.start, mono.end));
+      expectApart(c, [mono]);
+      // Without room on either side, there is no copy.
+      c.undo();
+      c.setFraming(start: Duration.zero, end: seconds(5), crop: null);
+      c.selectGroup(replay.id);
+      expect(c.canDuplicateGroup, isFalse);
+      expect(c.duplicateGroup(), isFalse);
+      await c.flush();
+    });
+
+    test('Duplicate group keeps the copy inside the trimmed video', () async {
+      final c = controller();
+      await c.open(first);
+      c.setFraming(start: seconds(2), end: seconds(7), crop: null);
+      c.add(
+        start: seconds(5),
+        end: seconds(7),
+        text: 'Outro',
+        outputTime: true,
+      );
+      final text = c.selected!;
+      c.add(
+        start: seconds(5),
+        end: seconds(7),
+        effect: EffectKind.shake,
+        outputTime: true,
+      );
+      expect(c.groupLayers({text.id, c.selected!.id}, 'Outro'), isTrue);
+      c.selectGroup(text.id);
+      expect(c.duplicateGroup(), isTrue);
+      expect(c.selectedGroup.map((l) => (l.start, l.end)).toSet(), {
+        (seconds(3), seconds(5)),
+      });
       await c.flush();
     });
   });

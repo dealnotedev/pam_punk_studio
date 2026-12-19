@@ -51,6 +51,13 @@ final class VideoInfo {
   /// captures addressable even when the output has a lower frame rate.
   double get samplingFrameRate => (averageFrameRate ?? 30.0).clamp(1.0, 240.0);
 
+  /// One frame of [samplingFrameRate], rounded up to whole microseconds.
+  /// Every time map of this recording steps source frames with it. It never
+  /// depends on the export frame rate.
+  Duration get sourceFrame => Duration(
+    microseconds: (Duration.microsecondsPerSecond / samplingFrameRate).ceil(),
+  );
+
   /// The FFprobe codec name, such as `av1` or `h264`.
   final String? videoCodec;
 

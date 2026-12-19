@@ -29,7 +29,12 @@ final class CaptionProject {
     late final timelineDuration =
         video.duration -
         span +
-        TimeMap(layers: layers, start: start, end: last).duration;
+        TimeMap(
+          layers: layers,
+          start: start,
+          end: last,
+          sourceFrame: video.sourceFrame,
+        ).duration;
     return !start.isNegative &&
         last <= video.duration &&
         last > start &&
@@ -44,9 +49,26 @@ final class CaptionProject {
         );
   }
 
+  /// Throws a [FormatException] unless the reader would open this project
+  /// for [video]. The layers go through the store's own row codec and the
+  /// reader's rules, so an edit never saves a project that cannot be opened.
+  void checkReadable(VideoInfo video) {
+    final read = CaptionProject._fromRows(_settings(0), [
+      for (final (position, layer) in layers.indexed)
+        encodeLayer(projectId, position, layer),
+    ]);
+    if (!read.fits(video)) {
+      throw const FormatException('Project does not fit this recording');
+    }
+  }
+
   _Row _header(ClipFileKey key, int updated) => {
-    'project_id': projectId,
+    ..._settings(updated),
     ..._sourceFields(key),
+  };
+
+  _Row _settings(int updated) => {
+    'project_id': projectId,
     'start_us': start.inMicroseconds,
     'end_us': end?.inMicroseconds,
     'crop_ratio': crop?.aspectRatioLabel,

@@ -176,6 +176,8 @@ final class FunLibrary {
   /// the whole reaction. A footage layer that is not grouped with a selected
   /// time edit follows each play instead. Save it where it was seen, one
   /// layer per play, so the preset plays the same way when it is inserted.
+  /// A censor beep covers its footage in every play, grouped or not, so it
+  /// stays one layer on the footage.
   static List<Caption> _asSeen(List<Caption> layers, TimeMap? timeline) {
     final groups = {
       for (final layer in layers)
@@ -186,7 +188,7 @@ final class FunLibrary {
     }
     return [
       for (final layer in layers)
-        if (layer.isTime ||
+        if (layer.followsFootage ||
             layer.outputTime ||
             layer.groupId != null && groups.contains(layer.groupId) ||
             timeline.project([layer]).isEmpty)

@@ -1547,6 +1547,10 @@ void main() {
       controller.undo();
       await tester.pumpAndSettle();
       expect(replayMembers(), members);
+      // Undo selects the original group again, not one of its members.
+      expect(controller.groupSelected, isTrue);
+      expect(find.byTooltip('Duplicate group').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Delete layer').hitTestable(), findsNothing);
       await tester.tap(find.text('Instant Replay').first);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Remove group'));
@@ -1661,6 +1665,167 @@ void main() {
       await controller.flush();
     },
   );
+
+  for (final (change, apply) in <(String, Future<void> Function(WidgetTester))>[
+    (
+      'muting the recording',
+      (tester) => tester.tap(
+        find.byTooltip('Mute original audio in preview and export'),
+      ),
+    ),
+    (
+      'a crop',
+      (_) async => controller.setFraming(
+        start: Duration.zero,
+        end: controller.duration,
+        crop: VideoCrop.square,
+      ),
+    ),
+    (
+      'a trim',
+      (_) async => controller.setFraming(
+        start: Duration.zero,
+        end: const Duration(seconds: 8),
+        crop: null,
+      ),
+    ),
+  ]) {
+    testWidgets('Undo in the deletion message expires after $change', (
+      tester,
+    ) async {
+      await show(tester, width: 1240);
+      controller.add(
+        text: 'Delete me',
+        start: const Duration(seconds: 1),
+        end: const Duration(seconds: 4),
+        outputTime: true,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete layer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Deleted Delete me'), findsOneWidget);
+      final layers = controller.layers;
+      await apply(tester);
+      await tester.pumpAndSettle();
+      final state = (controller.sourceMuted, controller.framing);
+      // The edit keeps the layer list, but Undo would revert it instead of
+      // the deletion.
+      expect(controller.layers, same(layers));
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('Deleted Delete me'), findsNothing);
+      expect((controller.sourceMuted, controller.framing), state);
+      await controller.flush();
+    });
+  }
+
+  testWidgets('the deletion message closes by itself', (tester) async {
+    await show(tester, width: 1240);
+    controller.add(
+      text: 'Delete me',
+      start: const Duration(seconds: 1),
+      end: const Duration(seconds: 4),
+      outputTime: true,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete layer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deleted Delete me'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Deleted Delete me'), findsNothing);
+    await controller.flush();
+  });
+
+  testWidgets('a sound without room beside it offers no Duplicate', (
+    tester,
+  ) async {
+    const reason = 'No room for a copy next to it in the video';
+    await show(tester, width: 1240, duration: const Duration(seconds: 10));
+    controller.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 8),
+      duration: const Duration(seconds: 6),
+      outputTime: true,
+    );
+    await tester.pumpAndSettle();
+    // The button keeps its name, and the tooltip adds the reason.
+    expect(find.byTooltip('Duplicate layer'), findsNothing);
+    final button = _tooltip('Duplicate layer\n$reason');
+    expect(button.hitTestable(), findsOneWidget);
+    expect(
+      tester.getSemantics(button),
+      isSemantics(
+        label: 'Duplicate layer',
+        hint: reason,
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: false,
+      ),
+    );
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(controller.layers, hasLength(1));
+    await tester.tap(
+      find.bySemanticsLabel('Move sound interval · Bass'),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    final item = find.widgetWithText(MenuItemButton, 'Duplicate layer');
+    expect(tester.widget<MenuItemButton>(item).onPressed, isNull);
+    final tips = find.ancestor(of: item, matching: find.byType(Tooltip));
+    expect(tester.widgetList<Tooltip>(tips).map((tip) => tip.message), [
+      reason,
+    ]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(controller.layers, hasLength(1));
+    await controller.flush();
+  });
+
+  testWidgets('a group without room keeps the name of Duplicate group', (
+    tester,
+  ) async {
+    const reason = 'No room for a copy next to it in the video';
+    await show(tester, width: 1240, duration: const Duration(seconds: 10));
+    controller.add(
+      text: 'GG',
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 8),
+      outputTime: true,
+    );
+    final title = controller.selected!;
+    controller.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 8),
+      duration: const Duration(seconds: 6),
+      outputTime: true,
+    );
+    expect(
+      controller.groupLayers({title.id, controller.selected!.id}, 'Big'),
+      isTrue,
+    );
+    controller.selectGroup(title.id);
+    await tester.pumpAndSettle();
+    expect(controller.canDuplicateGroup, isFalse);
+    final button = _tooltip('Duplicate group\n$reason');
+    expect(button.hitTestable(), findsOneWidget);
+    expect(
+      tester.getSemantics(button),
+      isSemantics(
+        label: 'Duplicate group',
+        hint: reason,
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: false,
+      ),
+    );
+    await controller.flush();
+  });
 
   testWidgets('right-clicking a bar or a row opens its actions', (
     tester,
@@ -1785,3 +1950,9 @@ void main() {
     await controller.flush();
   });
 }
+
+/// A tooltip that screen readers do not hear, because its button already
+/// names the action and the reason.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+);

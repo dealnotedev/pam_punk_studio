@@ -4,6 +4,8 @@ import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 
+import 'source_frame.dart';
+
 Duration ms(int value) => Duration(milliseconds: value);
 
 PlaybackClock clock(TimeEdit edit, {double fps = 30}) {
@@ -15,7 +17,12 @@ PlaybackClock clock(TimeEdit edit, {double fps = 30}) {
     timing: edit,
   );
   return PlaybackClock(
-    TimeMap(layers: [layer], start: layer.start, end: layer.end),
+    TimeMap(
+      layers: [layer],
+      start: layer.start,
+      end: layer.end,
+      sourceFrame: testSourceFrame,
+    ),
     fps,
   );
 }
@@ -92,6 +99,7 @@ void main() {
           timing: TimeEdit.defaults(TimeKind.pause),
         ),
       ],
+      sourceFrame: testSourceFrame,
     );
     final clock = PlaybackClock(map, 30);
     expect(clock.sample(29).index, 59);
@@ -109,7 +117,12 @@ void main() {
       timing: edit,
     );
     final c = PlaybackClock(
-      TimeMap(layers: [layer], start: ms(1000), end: ms(2000)),
+      TimeMap(
+        layers: [layer],
+        start: ms(1000),
+        end: ms(2000),
+        sourceFrame: testSourceFrame,
+      ),
       60,
     );
     expect(c.sample(11).index, 71);

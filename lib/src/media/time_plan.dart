@@ -49,6 +49,17 @@ final class TimePass {
     return from + offset;
   }
 
+  /// The source time at [position] as a point between frames. A backward
+  /// pass shows the frame just below it, which [sourceAt] returns.
+  Duration edgeAt(Duration position) {
+    final t = ((position - start).inMicroseconds / output.inMicroseconds).clamp(
+      0.0,
+      1.0,
+    );
+    final offset = input * sourceFraction(t);
+    return reverse ? to - offset : from + offset;
+  }
+
   Duration outputAt(Duration source) {
     if (from == to) return start;
     final s = ((source - from).inMicroseconds / input.inMicroseconds).clamp(

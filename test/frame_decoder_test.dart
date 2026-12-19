@@ -23,6 +23,8 @@ import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
+import 'source_frame.dart';
+
 // Use the full FFmpeg only to author the fixture. Read it through the same
 // native library, isolate and cache used by the Windows editor.
 const _generator = String.fromEnvironment(
@@ -206,6 +208,7 @@ void _cases() {
             start: frame.start,
             end: frame.end,
             layers: project.layers,
+            sourceFrame: testSourceFrame,
           );
         },
         readThumbnail: (_, _, _) async => null,
@@ -237,7 +240,12 @@ void _cases() {
       );
       await playback.openVideo(
         source,
-        project: PreviewProject(start: start, end: end, layers: const [slow]),
+        project: PreviewProject(
+          start: start,
+          end: end,
+          layers: const [slow],
+          sourceFrame: testSourceFrame,
+        ),
       );
       expect(playback.isPlaying, isTrue);
       expect(playback.sourcePosition, start);
@@ -253,6 +261,7 @@ void _cases() {
           start: start,
           end: end,
           layers: [slow.copyWith(bypassed: true)],
+          sourceFrame: testSourceFrame,
         ),
       );
       expect(playback.isPlaying, isTrue);
@@ -329,7 +338,12 @@ void _cases() {
       final sourceEvents = p.positions.listen(trimmed.add);
       addTearDown(sourceEvents.cancel);
       p.showEdit(
-        TimeMap(layers: layers, start: start, end: end),
+        TimeMap(
+          layers: layers,
+          start: start,
+          end: end,
+          sourceFrame: testSourceFrame,
+        ),
         position: Duration.zero,
       );
       await p.pause();
@@ -374,6 +388,7 @@ void _cases() {
         layers: layers,
         start: const Duration(seconds: 1),
         end: const Duration(seconds: 4),
+        sourceFrame: testSourceFrame,
       );
       p.updateLayers(layers, const {});
       const cursor = Duration(milliseconds: 1315);
@@ -477,6 +492,7 @@ void _cases() {
         layers: layers,
         start: Duration.zero,
         end: source.duration,
+        sourceFrame: testSourceFrame,
       );
       final edge = stepTimelineFrame(
         map.timelineSpans(last).single.end,
@@ -653,7 +669,12 @@ void _cases() {
         preview.show(
           video: source,
           ffmpeg: _ffmpeg,
-          map: TimeMap(layers: layers, start: start, end: end),
+          map: TimeMap(
+            layers: layers,
+            start: start,
+            end: end,
+            sourceFrame: testSourceFrame,
+          ),
           layers: layers,
           sources: const {},
           position: Duration.zero,
@@ -731,7 +752,12 @@ void _cases() {
       () => preview.show(
         video: source,
         ffmpeg: _ffmpeg,
-        map: TimeMap(layers: layers, start: start, end: end),
+        map: TimeMap(
+          layers: layers,
+          start: start,
+          end: end,
+          sourceFrame: testSourceFrame,
+        ),
         layers: layers,
         sources: const {},
         position: Duration.zero,
@@ -801,7 +827,12 @@ void _cases() {
     void show(VideoInfo video) => preview.show(
       video: video,
       ffmpeg: _ffmpeg,
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       layers: const [],
       sources: const {},
       position: Duration.zero,
@@ -859,7 +890,12 @@ void _cases() {
       preview.show(
         video: source,
         ffmpeg: _ffmpeg,
-        map: TimeMap(layers: layers, start: start, end: end),
+        map: TimeMap(
+          layers: layers,
+          start: start,
+          end: end,
+          sourceFrame: testSourceFrame,
+        ),
         layers: layers,
         sources: const {},
         position: Duration.zero,
@@ -1073,6 +1109,7 @@ void _cases() {
         layers: layers,
         start: const Duration(milliseconds: 500),
         end: const Duration(milliseconds: 3500),
+        sourceFrame: testSourceFrame,
       );
       playback.updateLayers(layers, const {}, selection: clock);
       const output = Duration(milliseconds: 1600);
@@ -1107,7 +1144,12 @@ void _cases() {
     void show(VideoInfo video) => preview.show(
       video: video,
       ffmpeg: _ffmpeg,
-      map: TimeMap(layers: const [], start: Duration.zero, end: video.duration),
+      map: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: video.duration,
+        sourceFrame: testSourceFrame,
+      ),
       layers: const [],
       sources: const {},
       position: Duration.zero,

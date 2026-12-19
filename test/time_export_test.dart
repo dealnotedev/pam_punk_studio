@@ -17,6 +17,8 @@ import 'package:pam_punk_studio/src/media/audio_mix.dart';
 import 'package:pam_punk_studio/src/media/time_filters.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
+import 'source_frame.dart';
+
 // The bundled encoder only needs its own runtime. An independent, full
 // FFmpeg installation generates the source and decodes the exported MP4.
 const _encoder = String.fromEnvironment(
@@ -111,7 +113,12 @@ void _cases() {
         if (!fullTrim) ..._range(54, 66),
       ];
       final start = _ms(600), end = _ms(2200);
-      final map = TimeMap(layers: edits, start: start, end: end);
+      final map = TimeMap(
+        layers: edits,
+        start: start,
+        end: end,
+        sourceFrame: testSourceFrame,
+      );
       expect(map.duration, _ms(expected.length * 1000 ~/ 30));
       final clock = PlaybackClock(map, 30);
       expect(
@@ -321,7 +328,12 @@ void _cases() {
           outputTime: true,
         ),
       ];
-      final map = TimeMap(layers: layers, start: _ms(600), end: _ms(2200));
+      final map = TimeMap(
+        layers: layers,
+        start: _ms(600),
+        end: _ms(2200),
+        sourceFrame: testSourceFrame,
+      );
       final projected = map.project(layers);
       final output = '${work.path}/layers-in-pause.mp4';
       final plan = ExportPlan.forClip(
@@ -385,6 +397,7 @@ void _cases() {
       layers: [pause, slow],
       start: Duration.zero,
       end: _ms(3000),
+      sourceFrame: testSourceFrame,
     );
     final tone = SoundSource(
       id: 'tone',
@@ -447,7 +460,12 @@ void _cases() {
     int endMs = 1000,
     bool checkDisk = false,
   }) async {
-    final map = TimeMap(layers: edits, start: Duration.zero, end: _ms(endMs));
+    final map = TimeMap(
+      layers: edits,
+      start: Duration.zero,
+      end: _ms(endMs),
+      sourceFrame: testSourceFrame,
+    );
     final output = '${input.path}-$endMs-export.mp4';
     final plan = ExportPlan.forClip(
       duration: map.duration,
@@ -679,6 +697,7 @@ void _cases() {
           layers: [_edit(TimeEdit(kind: kind, repeats: 3), from: 0, to: 817)],
           start: Duration.zero,
           end: _ms(817),
+          sourceFrame: testSourceFrame,
         );
         // 24.51 frames per pass. Output frame 49 (1.633 s) still belongs
         // to the second pass, like layers on the same frame. Boundaries are
@@ -697,6 +716,26 @@ void _cases() {
         }
       },
     );
+
+    test(
+      '${kind.label} of 803 ms shows the preview frames in memory and on disk',
+      () async {
+        final map = TimeMap(
+          layers: [_edit(TimeEdit(kind: kind, repeats: 3), from: 0, to: 803)],
+          start: Duration.zero,
+          end: _ms(803),
+          sourceFrame: testSourceFrame,
+        );
+        // 24.09 frames per pass. The plays take 25, 24 and 23 frames, 72 in
+        // all, like three plays of the 24 source frames.
+        final clock = PlaybackClock(map, 30);
+        final expected = [for (var i = 0; i < 72; i++) clock.sample(i).index];
+        for (final pixels in [320 * 180, 3840 * 2160]) {
+          final graph = TimeFilters(map.plan!).video('30', 30, pixels: pixels);
+          await _verifyGraph(work, graph, expected);
+        }
+      },
+    );
   }
 
   test(
@@ -707,7 +746,12 @@ void _cases() {
         _edit(const TimeEdit(kind: TimeKind.boomerang), from: 800, to: 1600),
         _edit(const TimeEdit(kind: TimeKind.replay), from: 1600, to: 2400),
       ];
-      final map = TimeMap(layers: edits, start: Duration.zero, end: _ms(3000));
+      final map = TimeMap(
+        layers: edits,
+        start: Duration.zero,
+        end: _ms(3000),
+        sourceFrame: testSourceFrame,
+      );
       // Exercise the UHD routing decision with a small grayscale fixture.
       final graph = TimeFilters(map.plan!).video('30', 30, pixels: 3840 * 2160);
       expect('pamloop='.allMatches(graph), hasLength(3));
