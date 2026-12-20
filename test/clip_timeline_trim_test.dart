@@ -42,22 +42,9 @@ class _Trim {
       _pending ??
       (start: controller.framing.start, end: controller.framing.end);
 
-  /// Where a handle at [position] sets the cut, as the editor's trimEdge.
-  Duration _edge(TimelineTarget target, Duration position) => trimEdgeAt(
-    target,
-    position,
-    ruler: _clock ?? controller.timeMap,
-    layers: controller.layers,
-    duration: controller.duration,
-    minimumRange: minimumRange,
-  );
-
   void _trim({Duration? start, Duration? end}) {
     if (_clock == null) return;
-    _pending = (
-      start: start == null ? _cut.start : _edge(TimelineTarget.start, start),
-      end: end == null ? _cut.end : _edge(TimelineTarget.end, end),
-    );
+    _pending = (start: start ?? _cut.start, end: end ?? _cut.end);
     _moves.value++;
   }
 
@@ -100,16 +87,14 @@ class _Trim {
                     onInspectGroup: () {},
                     onSeek: (_) {},
                     filmstrip: ClipTimeline(
-                      duration:
-                          controller.duration + (map.timelineEnd - map.end),
-                      timeMap: map.plan == null ? null : map,
+                      duration: map.timelineDuration(controller.duration),
+                      timeMap: map,
                       position: const Duration(seconds: 40),
                       start: frozen?.timelinePosition(cut.start) ?? cut.start,
                       end: frozen?.timelinePosition(cut.end) ?? map.timelineEnd,
                       enabled: true,
                       thumbnails: const [],
                       minimumRange: minimumRange,
-                      trimEdge: _edge,
                       onTrimBegin: () {
                         _clock = map;
                         controller.beginGesture();

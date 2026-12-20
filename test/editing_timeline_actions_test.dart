@@ -1506,9 +1506,7 @@ void main() {
     final clock = controller.timeMap;
     final plan = preset.place(
       timeline: clock,
-      at: clock.timeEditSource(const Duration(seconds: 2)),
-      start: controller.framing.start,
-      end: controller.framing.end,
+      position: const Duration(seconds: 2),
     );
     expect(controller.addPreset(preset.name, plan.layers), isTrue);
     controller.select(null);

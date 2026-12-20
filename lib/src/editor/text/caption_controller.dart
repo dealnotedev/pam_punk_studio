@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../../catalog/clip_file_key.dart';
 import '../../export/encoding_plan.dart';
+import '../../media/frame_grid.dart';
 import '../../media/time_plan.dart';
 import '../../media/video_engine.dart';
 import '../effects/effect_kind.dart';
@@ -28,20 +29,76 @@ typedef LayerSelection = ({int? id, int span, bool group});
 
 const LayerSelection _noSelection = (id: null, span: 0, group: false);
 
-/// Undo and Redo bring back the selection along with the layers.
-typedef _Snapshot = ({
-  List<Caption> layers,
-  LayerSelection selection,
-  ProjectFraming framing,
-  bool sourceMuted,
-});
+/// Successive values ripple from the first value of the edit. Keep only
+/// the inputs to that calculation, never a chain of history entries.
+typedef _RippleBase = ({List<Caption> layers, TimeMap map});
+typedef _TimeTrial = ({int id, _RippleBase origin});
 
-_Snapshot _empty(Duration duration) => (
-  layers: const [],
-  selection: _noSelection,
-  framing: (start: Duration.zero, end: duration, crop: null),
-  sourceMuted: false,
-);
+/// Cancel, Undo and Redo restore both the project and the information
+/// needed to continue editing the same occurrence of a layer.
+final class _Snapshot {
+  _Snapshot({
+    required this.layers,
+    required this.map,
+    this.selection = _noSelection,
+    this.crop,
+    this.sourceMuted = false,
+    this.trial,
+    this.beepOffsets = const {},
+  });
+
+  factory _Snapshot.empty(VideoInfo? video) => _Snapshot(
+    layers: const [],
+    map: TimeMap(
+      layers: const [],
+      start: Duration.zero,
+      end: video?.duration ?? Duration.zero,
+      sourceFrame: video?.sourceFrame ?? framePeriod(previewFrameRate(null)),
+    ),
+  );
+
+  final List<Caption> layers;
+  final TimeMap map;
+  final LayerSelection selection;
+  final VideoCrop? crop;
+  final bool sourceMuted;
+  final _TimeTrial? trial;
+  final Map<(int, int), Duration> beepOffsets;
+
+  late final index = layers.indexWhere((l) => l.id == selection.id);
+  Caption? get selected => index < 0 ? null : layers[index];
+
+  // Preserve the requested play across a temporary trim. All consumers,
+  // including keyboard focus, use the first bar while that play is gone.
+  late final LayerSelection visibleSelection = _visibleSelection();
+
+  LayerSelection _visibleSelection() {
+    final layer = selected;
+    if (layer == null) return _noSelection;
+    if (selection.span == 0 ||
+        selection.span < map.timelineSpans(layer).length) {
+      return selection;
+    }
+    return (id: layer.id, span: 0, group: selection.group);
+  }
+
+  ProjectFraming get framing => (start: map.start, end: map.end, crop: crop);
+  _RippleBase get timeline => (layers: layers, map: map);
+
+  _Snapshot select(LayerSelection value) => _Snapshot(
+    layers: layers,
+    map: map,
+    selection: value,
+    crop: crop,
+    sourceMuted: sourceMuted,
+    trial: trial,
+    beepOffsets: beepOffsets,
+  );
+}
+
+/// Only these operations need special handling for independent layers
+/// or the selection. A pause roll and a time trial are mutually exclusive.
+enum _LayerChange { ordinary, adjustTime, rollPause, moveGroup, duplicateGroup }
 
 enum ProjectLoadState {
   closed,
@@ -95,21 +152,14 @@ final class CaptionController extends ChangeNotifier {
   bool _disposed = false;
   int _generation = 0;
   VideoInfo? _video;
-  _Snapshot _current = _empty(Duration.zero);
+  _Snapshot _current = _Snapshot.empty(null);
   String? _projectId;
   _Snapshot? _gesture;
-  // Trying values on one time edit must be lossless. Each change ripples
-  // from the state before the first one while nothing else has changed.
-  _Snapshot? _trial;
-  int? _trialEdit;
-  List<Caption>? _trialResult;
-  Object? _coalesce;
-  DateTime? _lastEdit;
+  ({Object key, DateTime at})? _coalesce;
   int _nextId = 1;
   int _nextGroupId = 1;
   int _revision = 0;
   Set<int> _checked = const {};
-  List<Caption>? _checkedLayers;
   ProjectLoadState _loadState = ProjectLoadState.closed;
   ClipFileKey? _sourceKey;
 
@@ -137,47 +187,10 @@ final class CaptionController extends ChangeNotifier {
   ProjectFraming get framing => _current.framing;
   bool get sourceMuted => _current.sourceMuted;
   Duration get duration => _video?.duration ?? Duration.zero;
-  TimeMap? _map;
-  List<Caption>? _mappedLayers;
-  List<Caption> _mappedEdits = const [];
+  TimeMap get timeMap => _current.map;
+  Duration get sourceFrame => timeMap.sourceFrame;
+  Duration get timelineDuration => timeMap.timelineDuration(duration);
 
-  /// Keep the playback clock stable while editing an overlay.
-  TimeMap get timeMap {
-    final cached = _map;
-    final changed = !identical(_mappedLayers, layers);
-    final edits = changed
-        ? layers.where((l) => l.isTime).toList()
-        : _mappedEdits;
-    _mappedLayers = layers;
-    if (cached != null &&
-        cached.start == framing.start &&
-        cached.end == framing.end &&
-        cached.sourceFrame == sourceFrame &&
-        (!changed || listEquals(edits, _mappedEdits))) {
-      return cached;
-    }
-    _mappedEdits = edits;
-    return _map = _mapWith(edits);
-  }
-
-  /// One source frame of the open recording. Without one, the 30 fps
-  /// default of [framePeriod].
-  Duration get sourceFrame => _video?.sourceFrame ?? framePeriod;
-
-  /// Every map of these layers, including what-if maps of a change, is
-  /// built here, so they all place cues on the same source frames.
-  TimeMap _mapWith(List<Caption> layers, [ProjectFraming? framing]) {
-    final cut = framing ?? this.framing;
-    return TimeMap(
-      layers: layers,
-      start: cut.start,
-      end: cut.end,
-      sourceFrame: sourceFrame,
-    );
-  }
-
-  Duration get timelineDuration =>
-      duration - (framing.end - framing.start) + timeMap.duration;
   double? get frameRate => _video?.averageFrameRate;
   List<Caption> get layers => _current.layers;
   Set<String> get historySoundIds => {
@@ -209,38 +222,38 @@ final class CaptionController extends ChangeNotifier {
     }
   }
 
-  int get selectedSpanIndex => _current.selection.span;
+  LayerSelection get selection => _current.visibleSelection;
+  int get _index => _current.index;
+  Caption? get selected => _current.selected;
+
   Caption timelineSpan(Caption layer) {
     final spans = timeMap.timelineSpans(layer);
-    if (_current.selection.id != layer.id) return spans.first;
-    return spans.elementAtOrNull(selectedSpanIndex) ?? spans.first;
-  }
-
-  int get _index => layers.indexWhere((l) => l.id == _current.selection.id);
-  Caption? get selected {
-    final i = _index;
-    return i < 0 ? null : layers[i];
+    return layer.id == selection.id
+        ? spans.elementAtOrNull(selection.span) ?? spans.first
+        : spans.first;
   }
 
   /// The whole group is selected through its header row or bar, not one
   /// of its members. Delete and Duplicate then act on every member.
-  bool get groupSelected =>
-      _current.selection.group && selected?.groupId != null;
+  bool get groupSelected => selection.group;
 
   /// Ungrouped layers ticked for grouping or a new preset. This is view
   /// state outside the history. Layers that leave or join a group drop out.
-  Set<int> get checked {
-    if (_checked.isNotEmpty && !identical(_checkedLayers, layers)) {
-      _checkedLayers = layers;
+  Set<int> get checked => _checked;
+
+  // Membership changes can be undone before the UI reads the new layers.
+  // Remove ineligible checks as part of installing the snapshot.
+  void _install(_Snapshot next) {
+    if (_checked.isNotEmpty && !identical(layers, next.layers)) {
       final remaining = {
-        for (final layer in layers)
+        for (final layer in next.layers)
           if (layer.groupId == null && _checked.contains(layer.id)) layer.id,
       };
       if (remaining.length != _checked.length) {
         _checked = Set.unmodifiable(remaining);
       }
     }
-    return _checked;
+    _current = next;
   }
 
   void toggleChecked(int id) {
@@ -253,7 +266,6 @@ final class CaptionController extends ChangeNotifier {
     _checked = Set.unmodifiable(
       current.contains(id) ? ({...current}..remove(id)) : {...current, id},
     );
-    _checkedLayers = layers;
     notifyListeners();
   }
 
@@ -263,30 +275,52 @@ final class CaptionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<Caption> get selectedGroup {
+  Iterable<Caption> get _groupMembers {
     final id = selected?.groupId;
     if (id == null) return const [];
-    return layers.where((layer) => layer.groupId == id).toList()..sort((a, b) {
+    return layers.where((layer) => layer.groupId == id);
+  }
+
+  List<Caption> get selectedGroup => _groupMembers.toList()
+    ..sort((a, b) {
       final order = a.start.compareTo(b.start);
       return order == 0 ? a.id.compareTo(b.id) : order;
     });
+
+  /// A group of recording layers can move in recording time. A mixed group
+  /// only has a common range on the timeline.
+  ({Duration start, Duration end})? get groupBounds =>
+      _groupBounds(_groupMembers, timeline: false);
+
+  /// Every play of every member, even when just one member is selected.
+  ({Duration start, Duration end})? get timelineGroupBounds =>
+      _groupBounds(_groupMembers, timeline: true);
+
+  /// The selected bar. The Fun inspector previews the whole group even
+  /// when it is open through a member.
+  ({Duration start, Duration end})? selectionBounds({bool? group}) {
+    final layer = selected;
+    if (layer == null) return null;
+    if ((group ?? groupSelected) && layer.groupId != null) {
+      return timelineGroupBounds;
+    }
+    final bar = timelineSpan(layer);
+    return (start: bar.start, end: bar.end);
   }
 
-  Duration? get groupStart => _groupBounds()?.start;
-  Duration? get groupEnd => _groupBounds()?.end;
-  Duration? get timelineGroupStart => _groupBounds(timeline: true)?.start;
-  Duration? get timelineGroupEnd => _groupBounds(timeline: true)?.end;
-
-  ({Duration start, Duration end})? _groupBounds({bool timeline = false}) {
-    final group = selectedGroup;
-    if (group.isEmpty) return null;
-    final spans = timeline || group.any((l) => l.outputTime)
-        ? group.expand(timeMap.timelineSpans).toList()
-        : group;
-    return (
-      start: spans.map((l) => l.start).reduce((a, b) => a < b ? a : b),
-      end: spans.map((l) => l.end).reduce((a, b) => a > b ? a : b),
-    );
+  ({Duration start, Duration end})? _groupBounds(
+    Iterable<Caption> members, {
+    required bool timeline,
+  }) {
+    final spans = timeline || members.any((l) => l.outputTime)
+        ? members.expand(timeMap.timelineSpans)
+        : members;
+    Duration? start, end;
+    for (final span in spans) {
+      if (start == null || span.start < start) start = span.start;
+      if (end == null || span.end > end) end = span.end;
+    }
+    return start == null ? null : (start: start, end: end!);
   }
 
   bool get canMoveForward => _canMove(1);
@@ -317,27 +351,20 @@ final class CaptionController extends ChangeNotifier {
     Duration end, {
     int? exceptId,
     int? exceptGroup,
-  }) => layers
-      .where(
-        (other) =>
-            other.isTime &&
-            other.id != exceptId &&
-            (exceptGroup == null || other.groupId != exceptGroup) &&
-            start < other.end &&
-            end > other.start,
-      )
-      .firstOrNull;
+  }) {
+    final next = timeMap
+        .neighbors(start, exceptId: exceptId, exceptGroup: exceptGroup)
+        .after;
+    return next != null && next.start < end ? next : null;
+  }
 
   /// Edges and drags stop at neighboring edits without jumping across one.
   ({Duration min, Duration max}) timeBounds(Caption layer) {
-    var min = Duration.zero;
-    var max = duration;
-    for (final other in layers) {
-      if (!other.isTime || other.id == layer.id) continue;
-      if (other.end <= layer.start && other.end > min) min = other.end;
-      if (other.start >= layer.end && other.start < max) max = other.start;
-    }
-    return (min: min, max: max);
+    final gap = timeMap.neighbors(layer.start, exceptId: layer.id);
+    return (
+      min: gap.before?.end ?? Duration.zero,
+      max: gap.after?.start ?? duration,
+    );
   }
 
   /// Only two active, touching slow motions can trade footage across a
@@ -392,7 +419,12 @@ final class CaptionController extends ChangeNotifier {
       ..[index - 1] = roll.left.copyWith(end: start)
       ..[index] = moved
       ..[index + 1] = roll.right.copyWith(start: end);
-    _change(next, pause.id, coalesceKey: coalesceKey, keepOutputTimes: true);
+    _change(
+      next,
+      pause.id,
+      coalesceKey: coalesceKey,
+      change: _LayerChange.rollPause,
+    );
   }
 
   bool _canMove(int direction) {
@@ -417,7 +449,7 @@ final class CaptionController extends ChangeNotifier {
     _sourceKey = null;
     _video = video;
     _projectId = null;
-    _current = _empty(duration);
+    _current = _Snapshot.empty(video);
     _loadState = video == null
         ? ProjectLoadState.closed
         : ProjectLoadState.loading;
@@ -426,7 +458,6 @@ final class CaptionController extends ChangeNotifier {
     _revision++;
     _coalesce = null;
     _checked = const {};
-    _beepOffsets = const {};
     _unreadable = false;
     notifyListeners();
     await saved;
@@ -448,10 +479,15 @@ final class CaptionController extends ChangeNotifier {
       _loadState = project == null
           ? ProjectLoadState.newProject
           : ProjectLoadState.loaded;
-      _current = (
+      _current = _Snapshot(
         layers: restored,
-        selection: _noSelection,
-        framing: (start: start, end: end, crop: crop),
+        map: TimeMap(
+          layers: restored,
+          start: start,
+          end: end,
+          sourceFrame: video.sourceFrame,
+        ),
+        crop: crop,
         sourceMuted: project?.sourceMuted ?? false,
       );
     } catch (error) {
@@ -499,7 +535,7 @@ final class CaptionController extends ChangeNotifier {
   void _select(int? id, {int? spanIndex, required bool group}) {
     final same = _current.selection.id == id && groupSelected == group;
     if (!ready ||
-        same && (spanIndex == null || spanIndex == selectedSpanIndex) ||
+        same && (spanIndex == null || spanIndex == selection.span) ||
         id != null && !layers.any((l) => l.id == id)) {
       return;
     }
@@ -515,12 +551,7 @@ final class CaptionController extends ChangeNotifier {
     }
     endGesture();
     _coalesce = null;
-    _current = (
-      layers: layers,
-      selection: (id: id, span: index, group: group),
-      framing: framing,
-      sourceMuted: sourceMuted,
-    );
+    _current = _current.select((id: id, span: index, group: group));
     notifyListeners();
   }
 
@@ -543,8 +574,7 @@ final class CaptionController extends ChangeNotifier {
         start.isNegative ||
         end > duration ||
         end <= start ||
-        (end - start < const Duration(milliseconds: 100) &&
-            end - start < duration)) {
+        end - start < minimumCut(duration)) {
       return;
     }
     _updateRecording(next, sourceMuted: sourceMuted, coalesceKey: coalesceKey);
@@ -555,19 +585,19 @@ final class CaptionController extends ChangeNotifier {
     required bool sourceMuted,
     Object? coalesceKey,
   }) {
-    final before = _current;
-    _current = (
-      layers: _ripple(layers, frame),
-      selection: before.selection,
-      framing: frame,
-      sourceMuted: sourceMuted,
+    final map = timeMap.withCut(frame.start, frame.end);
+    _publish(
+      _Snapshot(
+        layers: _ripple(layers, map),
+        map: map,
+        selection: _current.selection,
+        crop: frame.crop,
+        sourceMuted: sourceMuted,
+        trial: frame == framing ? _current.trial : null,
+        beepOffsets: _current.beepOffsets,
+      ),
+      coalesceKey,
     );
-    if (_gesture == null) {
-      _commit(before, merge: _coalesces(coalesceKey));
-    } else {
-      _coalesce = null;
-    }
-    notifyListeners();
   }
 
   void add({
@@ -614,7 +644,7 @@ final class CaptionController extends ChangeNotifier {
       final footage = clock.footageInsertionRange(
         at,
         duration,
-        frame: framePeriod,
+        frame: sourceFrame,
       );
       if (footage == null) return (start: at, added: false);
       final added = addSound(
@@ -705,7 +735,7 @@ final class CaptionController extends ChangeNotifier {
     final range = (map ?? timeMap).footageAt(
       start,
       end - start,
-      frame: framePeriod,
+      frame: sourceFrame,
       direction: direction,
     );
     final from = clampTimelinePosition(range.start, Duration.zero, duration);
@@ -752,14 +782,6 @@ final class CaptionController extends ChangeNotifier {
     return kept;
   }
 
-  /// One preview frame. A playhead parked on the last frame of an edit or
-  /// of the cut counts as being at its end.
-  Duration get framePeriod => Duration(
-    microseconds:
-        (Duration.microsecondsPerSecond / (_video?.samplingFrameRate ?? 30))
-            .ceil(),
-  );
-
   /// Use the exact result cursor, even if the decoder is displaying an
   /// earlier frame. Shorten the edit to fit the free footage ahead. At the
   /// end of the cut, fit the edit into the free footage before the end.
@@ -770,24 +792,24 @@ final class CaptionController extends ChangeNotifier {
     final map = timeMap;
     final last = stepTimelineFrame(map.end, frameRate, -1);
     Duration at;
-    if (map.timelineEnd - position <= framePeriod) {
+    if (map.timelineEnd - position <= sourceFrame) {
       at = kind == TimeKind.pause ? last : map.end - kind.duration;
-      for (final layer in layers) {
-        if (layer.isTime && layer.start < map.end && layer.end > at) {
+      for (final layer in map.edits) {
+        if (layer.start < map.end && layer.end > at) {
           at = layer.end;
         }
       }
       if (at >= map.end) at = last;
     } else {
-      at = map.timeInsertionSource(position, frame: framePeriod);
+      at = map.timeInsertionSource(position, frame: sourceFrame);
     }
     final start = at < map.start ? map.start : at;
     var end = start + kind.duration;
     if (end > map.end) end = map.end;
-    for (final layer in layers) {
-      if (layer.isTime && layer.start > start && layer.start < end) {
-        end = layer.start;
-      }
+    final gap = map.neighbors(start);
+    if (gap.after case final next?
+        when next.start > start && next.start < end) {
+      end = next.start;
     }
     // A sliver of a few frames looks as if nothing was added. With less room
     // ahead than that, end the edit at the boundary and let it reach back
@@ -798,12 +820,8 @@ final class CaptionController extends ChangeNotifier {
         end - start >= kind.duration) {
       return (start: start, end: end);
     }
-    var floor = map.start;
-    for (final layer in layers) {
-      if (layer.isTime && layer.end <= start && layer.end > floor) {
-        floor = layer.end;
-      }
-    }
+    final previous = gap.before?.end ?? Duration.zero;
+    final floor = previous > map.start ? previous : map.start;
     final earlier = end - kind.duration;
     return (start: earlier > floor ? earlier : floor, end: end);
   }
@@ -877,7 +895,7 @@ final class CaptionController extends ChangeNotifier {
     // A censor beep goes onto the footage the finished video shows there,
     // including the preset's own time edits.
     if (added.any((l) => l.outputTime && l.followsFootage)) {
-      final map = _mapWith(next);
+      final map = timeMap.withLayers(next);
       var footage = <Caption>[];
       for (final layer in added) {
         // Like an invalid member, a beep with no footage that plays there
@@ -1106,7 +1124,7 @@ final class CaptionController extends ChangeNotifier {
   List<Caption> _keepPlayback(List<Caption> next) {
     final before = timeMap;
     if (before.plan == null) return next;
-    final after = _mapWith(next);
+    final after = timeMap.withLayers(next);
     final previous = {for (final layer in layers) layer.id: layer};
     bool moves(Caption old, Caption layer) =>
         _playsElsewhere(before, after, old, layer);
@@ -1179,7 +1197,7 @@ final class CaptionController extends ChangeNotifier {
         else
           layer,
     ];
-    final after = _mapWith(next);
+    final after = timeMap.withLayers(next);
     var count = 0;
     for (final (i, layer) in next.indexed) {
       final old = layers[i];
@@ -1231,9 +1249,9 @@ final class CaptionController extends ChangeNotifier {
 
   bool _groupFits(List<Caption> next, int group) {
     final members = next.where((l) => l.groupId == group);
-    late final map = _mapWith(next);
+    late final map = timeMap.withLayers(next);
     late final limit = members.any((l) => l.isTime)
-        ? duration + (map.timelineEnd - map.end)
+        ? map.timelineDuration(duration)
         : timelineDuration;
     return members.every(
       (l) => !l.start.isNegative && l.end <= (l.outputTime ? limit : duration),
@@ -1247,26 +1265,18 @@ final class CaptionController extends ChangeNotifier {
   ) {
     Duration? min, max;
     Caption? before, after;
-    for (final member in layers) {
-      if (!member.isTime || member.groupId != group) continue;
-      if (min == null || -member.start > min) {
-        min = -member.start;
-        before = null;
+    for (final member in timeMap.edits) {
+      if (member.groupId != group) continue;
+      final gap = timeMap.neighbors(member.start, exceptGroup: group);
+      final low = (gap.before?.end ?? Duration.zero) - member.start;
+      final high = (gap.after?.start ?? duration) - member.end;
+      if (min == null || low > min) {
+        min = low;
+        before = gap.before;
       }
-      if (max == null || duration - member.end < max) {
-        max = duration - member.end;
-        after = null;
-      }
-      for (final other in layers) {
-        if (!other.isTime || other.groupId == group) continue;
-        if (other.end <= member.start && other.end - member.start > min!) {
-          min = other.end - member.start;
-          before = other;
-        }
-        if (other.start >= member.end && other.start - member.end < max!) {
-          max = other.start - member.end;
-          after = other;
-        }
+      if (max == null || high < max) {
+        max = high;
+        after = gap.after;
       }
     }
     return (
@@ -1291,7 +1301,7 @@ final class CaptionController extends ChangeNotifier {
     if (group == null) return false;
     final members = selectedGroup;
     final onResult = timeline || members.any((l) => l.outputTime);
-    final bounds = _groupBounds(timeline: onResult)!;
+    final bounds = _groupBounds(members, timeline: onResult)!;
     final limit = onResult ? timelineDuration : duration;
     final latest = limit - (bounds.end - bounds.start);
     final target = clampTimelinePosition(start, Duration.zero, latest);
@@ -1302,15 +1312,11 @@ final class CaptionController extends ChangeNotifier {
     // through its pause would otherwise keep mapping back to the same frame.
     var sourceDelta = delta;
     if (hasTime) {
-      final others = _mapWith(
-        layers.where((layer) => layer.groupId != group).toList(),
-      );
       // On the video, the group's first time edit moves as far as the
       // members on the video clock, so the reaction keeps its distance to
       // its titles, also across a speed change or a Pause outside the group.
-      final edit = members
-          .where((l) => l.isTime)
-          .reduce((a, b) => a.start <= b.start ? a : b);
+      final edit = members.firstWhere((l) => l.isTime);
+      late final others = timeMap.without(edit, wholeGroup: true);
       final anchor = onResult
           ? others.timelinePosition(edit.start)
           : bounds.start;
@@ -1393,7 +1399,7 @@ final class CaptionController extends ChangeNotifier {
           beeps,
           titles,
           delta,
-          map: hasTime ? _mapWith(edits) : null,
+          map: hasTime ? timeMap.withLayers(edits) : null,
         );
         if (settled == null || hasTime && settled.delta != delta) {
           return false;
@@ -1444,10 +1450,9 @@ final class CaptionController extends ChangeNotifier {
       Caption.ordered(next),
       _current.selection.id,
       coalesceKey: coalesceKey,
-      movingGroup: group,
+      change: _LayerChange.moveGroup,
+      beepOffsets: offsets,
     );
-    // Other groups keep the places of their beeps.
-    if (offsets != null) _beepOffsets = {..._beepOffsets, ...offsets};
     return true;
   }
 
@@ -1466,8 +1471,8 @@ final class CaptionController extends ChangeNotifier {
   /// offset of its bar from the group's first other bar, keyed by group and
   /// beep. A beep shows once per play of its footage, so its bars alone
   /// cannot tell which play follows the title. This keeps the same play
-  /// press after press and through a drag. View state outside the history.
-  Map<(int, int), Duration> _beepOffsets = const {};
+  /// press after press and through a drag.
+  Map<(int, int), Duration> get _beepOffsets => _current.beepOffsets;
 
   /// The offset of the bar of censor beep [beep] that moves with the other
   /// members of [group], from [reference], the first of their bars at
@@ -1603,12 +1608,9 @@ final class CaptionController extends ChangeNotifier {
         return shifted;
       }
       if (!later) return null;
-      final play = timeMap.timeEdits
-          .expand((edit) => edit.passes)
-          .where((pass) => pass.start <= target && target < pass.end)
-          .firstOrNull;
-      if (play == null) return null;
-      target = play.end;
+      final end = timeMap.editPassEnd(target);
+      if (end == null) return null;
+      target = end;
     }
     return null;
   }
@@ -1685,13 +1687,11 @@ final class CaptionController extends ChangeNotifier {
         // A later play of a repeat shows footage that already played. A
         // beep moving toward the end goes on past that play, so that its
         // first play moves on too.
-        final play = clock.timeEdits
-            .expand((edit) => edit.passes)
-            .where((pass) => pass.start <= at && at < pass.end)
-            .firstOrNull;
-        if (later && starts.first < at - _landingSlack && play != null) {
-          at = play.end;
-          continue;
+        if (later && starts.first < at - _landingSlack) {
+          if (clock.editPassEnd(at) case final end?) {
+            at = end;
+            continue;
+          }
         }
         return (beep: moved, landed: starts.first);
       }
@@ -1794,7 +1794,7 @@ final class CaptionController extends ChangeNotifier {
       }
     }
 
-    for (final other in layers.where((l) => l.isTime)) {
+    for (final other in timeMap.edits) {
       if (other.end <= from || other.start >= to) continue;
       consider(other.start);
       if (other.end > cursor) cursor = other.end;
@@ -1930,7 +1930,7 @@ final class CaptionController extends ChangeNotifier {
       final copy = _timedGroupCopy(members);
       return copy == null ? null : (layers: copy, offsets: const {});
     }
-    final visible = _groupBounds(timeline: true)!;
+    final visible = _groupBounds(members, timeline: true)!;
     final length = visible.end - visible.start;
     final inside = members.every(_inCut);
     for (final by in [length, -length]) {
@@ -2022,7 +2022,7 @@ final class CaptionController extends ChangeNotifier {
         final before = _together(members[i], members[j]);
         final after = _together(copies[i], copies[j]);
         if (after > before &&
-            (before == Duration.zero || after - before > framePeriod)) {
+            (before == Duration.zero || after - before > sourceFrame)) {
           return true;
         }
       }
@@ -2080,7 +2080,7 @@ final class CaptionController extends ChangeNotifier {
   /// copied member inside the cut too, on the video the copy makes.
   List<Caption>? _timedGroupCopy(List<Caption> members) {
     final map = timeMap;
-    final visible = _groupBounds(timeline: true)!;
+    final visible = _groupBounds(members, timeline: true)!;
     final edits = members.where((l) => l.isTime);
     final first = edits.reduce((a, b) => a.start <= b.start ? a : b);
     final last = edits.map((l) => l.end).reduce((a, b) => a > b ? a : b);
@@ -2113,7 +2113,7 @@ final class CaptionController extends ChangeNotifier {
       }
       // Members on the video clock keep their distance to the copied time
       // section, wherever the copy lands on the video.
-      final clock = _mapWith(next);
+      final clock = timeMap.withLayers(next);
       final shift = clock.timelinePosition(first.start + by) - at;
       final moved = _footageCopies(
         _groupMoved(members, (l) => l.outputTime ? shift : by),
@@ -2130,7 +2130,7 @@ final class CaptionController extends ChangeNotifier {
       // New time edits ripple the video clock members. Those of the group
       // must move together, or the group would stretch over the copy.
       final settled = {
-        for (final layer in _ripple(next, framing, from: _current))
+        for (final layer in _ripple(next, clock, from: _current.timeline))
           layer.id: layer,
       };
       final pushed = clock.timelinePosition(first.start) - at;
@@ -2155,12 +2155,12 @@ final class CaptionController extends ChangeNotifier {
     _nextGroupId++;
     _nextId += copy.length;
     final leader = copy.reduce((a, b) => a.start <= b.start ? a : b);
-    _change(Caption.ordered([...layers, ...copy]), leader.id, wholeGroup: true);
-    // The copied beeps keep the places under their titles that they were
-    // copied to when the copy moves.
-    if (group.offsets.isNotEmpty) {
-      _beepOffsets = {..._beepOffsets, ...group.offsets};
-    }
+    _change(
+      Caption.ordered([...layers, ...copy]),
+      leader.id,
+      change: _LayerChange.duplicateGroup,
+      beepOffsets: group.offsets,
+    );
     return true;
   }
 
@@ -2194,15 +2194,11 @@ final class CaptionController extends ChangeNotifier {
 
   void update(Caption layer, {Object? coalesceKey, int? spanIndex}) {
     final current = selected;
+    if (!ready || current == null || layer.id != current.id) return;
     // A layer that does not move keeps what it remembers, see
     // [Caption.unmoved].
-    layer = current == null
-        ? layer.withPauseAnchor()
-        : layer.withPauseAnchor().unmoved(current);
-    if (!ready ||
-        current == null ||
-        layer.id != current.id ||
-        layer == current ||
+    layer = layer.withPauseAnchor().unmoved(current);
+    if (layer == current ||
         layer.isTime != current.isTime ||
         layer.isEffect != current.isEffect ||
         layer.isSound != current.isSound ||
@@ -2236,16 +2232,11 @@ final class CaptionController extends ChangeNotifier {
               .firstOrNull ??
           current;
       if (_keepsRecordingClock(base)) {
-        final mapped = _recordingEdit(
-          base,
-          layer,
-          spanIndex ?? selectedSpanIndex,
-        );
+        final mapped = _recordingEdit(base, layer, spanIndex ?? selection.span);
         if (mapped == null || mapped == current) return;
         layer = mapped;
       }
     }
-    final origin = layer.isTime ? _timeTrial(layer.id) : null;
     final next = [...layers]..[_index] = layer;
     _change(
       layer.isTime && layer.start != current.start
@@ -2253,21 +2244,18 @@ final class CaptionController extends ChangeNotifier {
           : next,
       layer.id,
       coalesceKey: coalesceKey,
-      resetSpan: layer.outputTime,
-      rippleFrom: origin,
+      change: layer.isTime ? _LayerChange.adjustTime : _LayerChange.ordinary,
     );
   }
 
   /// Hold, repeat and speed choices, switches and fields have no gesture.
   /// Going back to an earlier value restores the layers it rippled away.
-  _Snapshot _timeTrial(int id) {
-    if (_trialEdit != id ||
-        !identical(_trialResult, layers) ||
-        _trial?.framing != framing) {
-      _trial = _gesture ?? _current;
-      _trialEdit = id;
-    }
-    return _trial!;
+  _TimeTrial _timeTrial(int id) {
+    final base = _gesture ?? _current;
+    final trial = base.trial;
+    return trial != null && trial.id == id
+        ? trial
+        : (id: id, origin: base.timeline);
   }
 
   /// A member of a Fun preset with a time edit follows the timing of the
@@ -2293,7 +2281,7 @@ final class CaptionController extends ChangeNotifier {
     final span = spans.elementAtOrNull(index) ?? spans.first;
     final length = layer.end - layer.start;
     // A sound effect plays its own length from its first frame.
-    final cue = layer.isSound && !layer.isCensor;
+    final cue = layer.isCue;
     final moved =
         edited.start != span.start &&
         edited.end - edited.start == span.end - span.start;
@@ -2489,113 +2477,106 @@ final class CaptionController extends ChangeNotifier {
 
   List<Caption> _ripple(
     List<Caption> next,
-    ProjectFraming frame, {
-    int? movingGroup,
-    _Snapshot? from,
-    bool keepOutputTimes = false,
+    TimeMap map, {
+    _LayerChange change = _LayerChange.ordinary,
+    _RippleBase? from,
   }) {
-    if (!next.any((l) => l.outputTime)) return next;
-    final newEdits = next.where((l) => l.isTime).toList();
-    if (frame.start == framing.start &&
-        frame.end == framing.end &&
-        listEquals(layers.where((l) => l.isTime).toList(), newEdits)) {
-      return next;
+    if (identical(map, timeMap) || !next.any((l) => l.outputTime)) {
+      return identical(next, layers) ? layers : List.unmodifiable(next);
     }
-    // Recalculate from the pointer-down snapshot on every drag. An earlier
-    // clamp at a short duration must not permanently shorten a layer.
-    final origin = from ?? _gesture;
+    // Recalculate every drag from pointer-down, so clamping in an
+    // intermediate frame cannot permanently shorten a layer.
+    final movingGroup = change == _LayerChange.moveGroup
+        ? selected?.groupId
+        : null;
+    final origin = from ?? _gesture?.timeline;
     final original = origin?.layers;
     final previous = {
-      for (final l in original ?? layers)
-        if (l.outputTime) l.id: l,
+      for (final layer in original ?? layers)
+        if (layer.outputTime) layer.id: layer,
     };
-    // Rolling a pause chooses a different frame beneath independent
-    // layers. Only the end of a shorter result can cut those layers.
-    if (keepOutputTimes) {
-      final map = _mapWith(newEdits, frame);
-      final limit = duration + (map.timelineEnd - map.end);
-      return [
-        for (final layer in next)
-          if (previous[layer.id] case final original?)
-            _fitOutput(original, limit)
-          else
-            layer,
-      ];
-    }
-    final oldEdits = (original ?? layers).where((l) => l.isTime).toList();
     final ripple = _OutputRipple(
-      before: _EditTrack(
-        oldEdits,
-        _mapWith(oldEdits, origin?.framing ?? framing),
-      ),
-      after: _EditTrack(newEdits, _mapWith(newEdits, frame)),
+      before: origin?.map ?? timeMap,
+      after: map,
       duration: duration,
     );
     return List.unmodifiable([
       for (final layer in next)
-        if (layer.outputTime &&
-            (movingGroup == null || layer.groupId != movingGroup) &&
-            previous.containsKey(layer.id))
-          ripple.move(original == null ? layer : previous[layer.id]!)
+        if (previous[layer.id] case final old?
+            when layer.outputTime &&
+                (movingGroup == null || layer.groupId != movingGroup))
+          // Rolling a pause changes the footage under independent layers.
+          // Only the end of a shorter result can cut them.
+          change == _LayerChange.rollPause
+              ? _fitOutput(old, ripple.limit)
+              : ripple.move(original == null ? layer : old)
         else
           layer,
     ]);
   }
 
-  /// Selects layer [id] afterwards. With [wholeGroup] its group is selected
-  /// as a whole. Otherwise a selected group stays selected while [id] is
-  /// still one of its members.
+  /// Select [id] after applying the edit. A group selection stays with
+  /// its members, and duplicating the group selects the whole copy.
   void _change(
     List<Caption> next,
     int? id, {
     Object? coalesceKey,
-    bool resetSpan = false,
-    bool wholeGroup = false,
-    int? movingGroup,
-    _Snapshot? rippleFrom,
-    bool keepOutputTimes = false,
+    _LayerChange change = _LayerChange.ordinary,
+    Map<(int, int), Duration>? beepOffsets,
   }) {
     if (!ready) return;
     final before = _current;
     final held = groupSelected ? selected?.groupId : null;
-    final changed = List<Caption>.unmodifiable(
-      _ripple(
-        next,
-        framing,
-        movingGroup: movingGroup,
-        from: rippleFrom,
-        keepOutputTimes: keepOutputTimes,
-      ),
-    );
-    final group = changed.where((l) => l.id == id).firstOrNull?.groupId;
-    _current = (
-      layers: changed,
-      selection: (
-        id: id,
-        span: resetSpan || id != before.selection.id
-            ? 0
-            : before.selection.span,
-        group: group != null && (wholeGroup || group == held),
-      ),
-      framing: framing,
-      sourceMuted: sourceMuted,
-    );
+    final map = timeMap.withLayers(next);
+    final trial = change == _LayerChange.adjustTime ? _timeTrial(id!) : null;
+    final changed = _ripple(next, map, change: change, from: trial?.origin);
+    final target = changed.where((l) => l.id == id).firstOrNull;
+    final group = target?.groupId;
     // No change moves a censor beep onto the video clock or adds one there.
     // Only a beep that an earlier build saved there keeps that clock.
     assert(() {
       final previous = {for (final layer in before.layers) layer.id: layer};
-      return layers.every(
+      return changed.every(
         (l) =>
             !l.outputTime ||
             !l.followsFootage ||
             (previous[l.id]?.outputTime ?? false),
       );
     }(), 'A censor beep must stay on the recording clock');
-    if (rippleFrom != null) _trialResult = layers;
+    _publish(
+      _Snapshot(
+        layers: changed,
+        map: map,
+        selection: (
+          id: id,
+          span: target?.outputTime == true || id != before.selection.id
+              ? 0
+              : before.selection.span,
+          group:
+              group != null &&
+              (change == _LayerChange.duplicateGroup || group == held),
+        ),
+        crop: before.crop,
+        sourceMuted: sourceMuted,
+        trial: trial,
+        beepOffsets: beepOffsets == null || beepOffsets.isEmpty
+            ? before.beepOffsets
+            : {...before.beepOffsets, ...beepOffsets},
+      ),
+      coalesceKey,
+    );
+  }
+
+  /// Publish a whole edit once. During a gesture only its last state
+  /// enters history and the write queue, on release.
+  void _publish(_Snapshot next, Object? coalesceKey) {
+    final before = _current;
+    _install(next);
     if (_gesture == null) {
       _commit(
         before,
-        merge: _coalesces(coalesceKey) && before.selection.id == id,
+        merge:
+            _coalesces(coalesceKey) && before.selection.id == next.selection.id,
       );
     }
     notifyListeners();
@@ -2603,15 +2584,12 @@ final class CaptionController extends ChangeNotifier {
 
   /// Quick repeats of one keyboard step share an undo entry.
   bool _coalesces(Object? key) {
+    final previous = _coalesce;
     final now = DateTime.now();
-    final merge =
-        key != null &&
-        key == _coalesce &&
-        _lastEdit != null &&
-        now.difference(_lastEdit!) < const Duration(milliseconds: 700);
-    _lastEdit = now;
-    _coalesce = key;
-    return merge;
+    _coalesce = key == null ? null : (key: key, at: now);
+    return previous != null &&
+        previous.key == key &&
+        now.difference(previous.at) < const Duration(milliseconds: 700);
   }
 
   void _commit(_Snapshot before, {bool merge = false}) {
@@ -2646,7 +2624,7 @@ final class CaptionController extends ChangeNotifier {
     if (before == null) return;
     _gesture = null;
     if (_current != before) _revision++;
-    _current = before;
+    _install(before);
     notifyListeners();
   }
 
@@ -2659,7 +2637,7 @@ final class CaptionController extends ChangeNotifier {
     _coalesce = null;
     _revision++;
     to.add(_current);
-    _current = from.removeLast();
+    _install(from.removeLast());
     _scheduleWrite();
     notifyListeners();
   }

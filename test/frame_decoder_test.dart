@@ -203,12 +203,9 @@ void _cases() {
         probe: engine.probe,
         openProject: (video) async {
           await project.open(video);
-          final frame = project.framing;
           return PreviewProject(
-            start: frame.start,
-            end: frame.end,
+            selection: project.timeMap,
             layers: project.layers,
-            sourceFrame: testSourceFrame,
           );
         },
         readThumbnail: (_, _, _) async => null,
@@ -238,15 +235,16 @@ void _cases() {
         end: end,
         timing: TimeEdit(kind: TimeKind.slowMotion, speed: .5),
       );
-      await playback.openVideo(
-        source,
-        project: PreviewProject(
+      PreviewProject project(List<Caption> layers) => PreviewProject(
+        selection: TimeMap(
           start: start,
           end: end,
-          layers: const [slow],
-          sourceFrame: testSourceFrame,
+          layers: layers,
+          sourceFrame: source.sourceFrame,
         ),
+        layers: layers,
       );
+      await playback.openVideo(source, project: project(const [slow]));
       expect(playback.isPlaying, isTrue);
       expect(playback.sourcePosition, start);
       expect(playback.editMap?.duration, const Duration(seconds: 6));
@@ -257,12 +255,7 @@ void _cases() {
 
       await playback.openVideo(
         source,
-        project: PreviewProject(
-          start: start,
-          end: end,
-          layers: [slow.copyWith(bypassed: true)],
-          sourceFrame: testSourceFrame,
-        ),
+        project: project([slow.copyWith(bypassed: true)]),
       );
       expect(playback.isPlaying, isTrue);
       expect(playback.edited, isFalse);

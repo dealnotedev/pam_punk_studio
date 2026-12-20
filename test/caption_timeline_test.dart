@@ -17,6 +17,7 @@ import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
 import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit_monitor.dart';
+import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/editor/timeline_window.dart';
 import 'package:pam_punk_studio/src/media/frame_grid.dart';
@@ -452,11 +453,11 @@ void main() {
     await drag.moveBy(const Offset(100, 0));
     await tester.pump();
     // The group stops flush against the pause and says why while dragging.
-    expect(controller.groupStart, const Duration(seconds: 3));
+    expect(controller.groupBounds?.start, const Duration(seconds: 3));
     expect(find.textContaining('00:04.000 to 00:05.000'), findsOneWidget);
     await drag.up();
     await tester.pumpAndSettle();
-    expect(controller.groupStart, const Duration(seconds: 3));
+    expect(controller.groupBounds?.start, const Duration(seconds: 3));
     expect(find.textContaining('00:04.000 to 00:05.000'), findsOneWidget);
     await controller.flush();
   });
@@ -518,7 +519,7 @@ void main() {
     await tester.pumpAndSettle();
     // The group stops flush against the pause and names it on the video
     // clock.
-    expect(controller.groupStart, const Duration(seconds: 3));
+    expect(controller.groupBounds?.start, const Duration(seconds: 3));
     expect(find.textContaining('00:03.000 to 00:04.000'), findsOneWidget);
     await controller.flush();
   });
@@ -610,8 +611,10 @@ void main() {
       await drag.up();
       await tester.pump();
       expect(find.byTooltip('Expand group · Greeting'), findsOneWidget);
-      expect(controller.groupStart, const Duration(seconds: 4));
-      expect(controller.groupEnd, const Duration(seconds: 8));
+      expect(controller.groupBounds, const (
+        start: Duration(seconds: 4),
+        end: Duration(seconds: 8),
+      ));
       expect(controller.selectedGroup.last.start, const Duration(seconds: 6));
       expect(controller.layers, contains(title));
       controller.undo();
@@ -672,7 +675,7 @@ void main() {
       );
       await drag.moveBy(const Offset(50, 0));
       await tester.pump();
-      expect(controller.groupStart, const Duration(seconds: 3));
+      expect(controller.groupBounds?.start, const Duration(seconds: 3));
       controller.undo();
       await tester.pump();
       expect(controller.layers, before);
@@ -681,7 +684,7 @@ void main() {
       expect(controller.layers, before);
       expect(controller.canRedo, isTrue);
       controller.redo();
-      expect(controller.groupStart, const Duration(seconds: 3));
+      expect(controller.groupBounds?.start, const Duration(seconds: 3));
       await controller.flush();
     },
   );
@@ -771,7 +774,7 @@ void main() {
       );
       controller.select(replay.id);
       final monitor = TimeEditMonitor();
-      final previews = <Caption>[];
+      final previews = <TimeSection>[];
       var refreshes = 0;
       void changed() => monitor.update(
         controller,
@@ -805,7 +808,12 @@ void main() {
       );
       final map = controller.timeMap;
       expect(previews.single.start, map.start);
+      expect(previews.single.end, const Duration(milliseconds: 4500));
       expect(previews.single.end, lessThanOrEqualTo(map.timelineEnd));
+      previews.clear();
+      controller.update(controller.selected!.copyWith(bypassed: true));
+      expect(previews, isEmpty);
+      expect(refreshes, 2);
       await controller.flush();
     },
   );
@@ -1123,6 +1131,31 @@ void main() {
     await controller.flush();
   });
 
+  testWidgets('a slow end in the margin announces the step that it takes', (
+    tester,
+  ) async {
+    await show(tester);
+    addTiming(2, 8, kind: TimeKind.slowMotion);
+    controller.setFraming(
+      start: Duration.zero,
+      end: const Duration(seconds: 6),
+      crop: null,
+    );
+    await tester.pumpAndSettle();
+    final edge = find.bySemanticsLabel('Time edit end · Slow Motion');
+    await tester.tap(edge);
+    await tester.pumpAndSettle();
+    // Four seconds in the cut double. The last two seconds play normally.
+    expect(tester.getSemantics(edge).value, '00:12.000');
+    final announced = tester.getSemantics(edge).decreasedValue;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.end, const Duration(microseconds: 7966667));
+    expect(tester.getSemantics(edge).value, '00:11.966');
+    expect(announced, tester.getSemantics(edge).value);
+    await controller.flush();
+  });
+
   testWidgets('slow motion resizes at normal speed outside the cut', (
     tester,
   ) async {
@@ -1347,7 +1380,7 @@ void main() {
     expect(layer.outputTime, isFalse);
     expect(layer.start, original.start);
     expect(layer.end, const Duration(seconds: 4));
-    expect(controller.selectedSpanIndex, 1);
+    expect(controller.selection.span, 1);
     expect(controller.timelineSpan(layer).start, const Duration(seconds: 8));
     expect(controller.timelineSpan(layer).end, const Duration(seconds: 10));
     expect(
@@ -1372,7 +1405,7 @@ void main() {
       await tester.tap(bars.last);
       await tester.pump();
       expect(controller.selected, original);
-      expect(controller.selectedSpanIndex, 1);
+      expect(controller.selection.span, 1);
       // Bars are painted under their handles. The outline is the first
       // bordered box of the painted bar.
       Color outline(int pass) {
@@ -2061,7 +2094,7 @@ void main() {
       await tester.tapAt(at(tester, 10));
       await tester.pump();
       expect(controller.selected!.id, hello.id);
-      expect(controller.selectedSpanIndex, 1);
+      expect(controller.selection.span, 1);
       for (var i = 0; i < 3; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
@@ -2474,7 +2507,10 @@ void main() {
     }
     await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
-    expect(controller.groupStart, const Duration(microseconds: 2200000));
+    expect(
+      controller.groupBounds?.start,
+      const Duration(microseconds: 2200000),
+    );
     controller.undo();
     expect(controller.layers, before);
     await controller.flush();

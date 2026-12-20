@@ -1,5 +1,12 @@
 enum TimelineTarget { start, playhead, end }
 
+/// The shortest cut is measured on the recording, regardless of playback
+/// speed. A shorter recording can only be used in full.
+Duration minimumCut(Duration recording) {
+  const minimum = Duration(milliseconds: 100);
+  return recording < minimum ? recording : minimum;
+}
+
 ({Duration min, Duration max}) timelineBounds(
   TimelineTarget target, {
   required Duration duration,

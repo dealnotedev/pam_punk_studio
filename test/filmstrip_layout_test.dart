@@ -83,6 +83,7 @@ void main() {
   });
 
   test('every pass of a time edit gets a band and a freeze marks its skip', () {
+    final resume = ms(7000) + const Duration(microseconds: 1);
     final map = TimeMap(
       layers: [
         Caption(
@@ -113,6 +114,15 @@ void main() {
           end: ms(7000) + TimeKind.pause.duration,
           timing: TimeEdit.defaults(TimeKind.pause),
         ),
+        // The resumed microsecond before Slow Motion is ordinary footage,
+        // never a second play of the pause.
+        Caption(
+          id: 5,
+          text: 'Slow',
+          start: resume,
+          end: resume + ms(1000),
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+        ),
       ],
       start: ms(1000),
       end: ms(9000),
@@ -135,6 +145,7 @@ void main() {
         (TimeKind.replay, 2, 2, ms(6000), ms(7000)),
         (TimeKind.freezeFrame, 1, 1, ms(8000), ms(9000)),
         (TimeKind.pause, 1, 1, ms(9500), ms(10500)),
+        (TimeKind.slowMotion, 1, 1, resume + ms(3500), resume + ms(5500)),
       ],
     );
     // The pause resumes the same frame. Only the freeze skips footage.

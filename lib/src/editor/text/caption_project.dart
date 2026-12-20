@@ -26,19 +26,16 @@ final class CaptionProject {
     final last = end ?? video.duration;
     final span = last - start;
     final size = video.frameSize;
-    late final timelineDuration =
-        video.duration -
-        span +
-        TimeMap(
-          layers: layers,
-          start: start,
-          end: last,
-          sourceFrame: video.sourceFrame,
-        ).duration;
+    late final timelineDuration = TimeMap(
+      layers: layers,
+      start: start,
+      end: last,
+      sourceFrame: video.sourceFrame,
+    ).timelineDuration(video.duration);
     return !start.isNegative &&
         last <= video.duration &&
         last > start &&
-        (span >= const Duration(milliseconds: 100) || span == video.duration) &&
+        span >= minimumCut(video.duration) &&
         (size == null || crop?.sourceSize(size).width != 0) &&
         layers.every(
           (layer) =>

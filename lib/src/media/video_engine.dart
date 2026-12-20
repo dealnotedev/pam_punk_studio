@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
 import 'export_workspace.dart';
+import 'frame_grid.dart';
 import 'timeline_thumbnails.dart';
 import 'time_filters.dart';
 import 'time_plan.dart';
@@ -49,14 +50,12 @@ final class VideoInfo {
 
   /// Source grid shared by time edits and the live decoder. Keep high-rate
   /// captures addressable even when the output has a lower frame rate.
-  double get samplingFrameRate => (averageFrameRate ?? 30.0).clamp(1.0, 240.0);
+  double get samplingFrameRate => previewFrameRate(averageFrameRate);
 
   /// One frame of [samplingFrameRate], rounded up to whole microseconds.
   /// Every time map of this recording steps source frames with it. It never
   /// depends on the export frame rate.
-  Duration get sourceFrame => Duration(
-    microseconds: (Duration.microsecondsPerSecond / samplingFrameRate).ceil(),
-  );
+  Duration get sourceFrame => framePeriod(samplingFrameRate);
 
   /// The FFprobe codec name, such as `av1` or `h264`.
   final String? videoCodec;

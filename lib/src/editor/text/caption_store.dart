@@ -9,6 +9,7 @@ import '../../catalog/clip_rating_store.dart';
 import '../../export/encoding_plan.dart';
 import '../../media/video_engine.dart';
 import '../time/time_map.dart';
+import '../timeline_position.dart';
 import 'caption.dart';
 import 'layer_record.dart';
 

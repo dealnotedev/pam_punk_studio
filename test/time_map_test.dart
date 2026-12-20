@@ -925,9 +925,13 @@ void main() {
       'trombone': sound('trombone', 2150),
     }).firstWhere((p) => p.id == 'directed-by');
     final placed = preset.place(
-      at: _ms(1000),
-      start: Duration.zero,
-      end: _ms(10000),
+      position: _ms(1000),
+      timeline: TimeMap(
+        layers: const [],
+        start: Duration.zero,
+        end: _ms(10000),
+        sourceFrame: testSourceFrame,
+      ),
     );
     var id = 1;
     final grouped = [
@@ -1014,7 +1018,15 @@ void main() {
       return [
         for (final layer
             in preset
-                .place(at: _ms(4000), start: Duration.zero, end: _ms(12000))
+                .place(
+                  position: _ms(4000),
+                  timeline: TimeMap(
+                    layers: const [],
+                    start: Duration.zero,
+                    end: _ms(12000),
+                    sourceFrame: testSourceFrame,
+                  ),
+                )
                 .layers)
           layer.copyWith(id: next++, groupId: 7, groupName: preset.name),
       ];
@@ -1077,6 +1089,26 @@ void main() {
     expect(trimmed['HAPPENED?!'], [(1100, 1650)]);
     // Each pop is on the first frame of its play, which the cut removed.
     expect(trimmed['pop'], isEmpty);
+  });
+
+  test('trimming a grouped ramp keeps its title and only the cues whose '
+      'first frame survives', () {
+    const ramp = TimeEdit(kind: TimeKind.speedRamp, speed: .5, endSpeed: 1.5);
+    // The ramp lasts four seconds. At 1 s and 3 s of playback it has
+    // consumed 625 ms and 2625 ms of footage respectively.
+    final map = TimeMap(
+      layers: [_layer(1000, 5000, edit: ramp, group: 7)],
+      start: _ms(1625),
+      end: _ms(3625),
+      sourceFrame: testSourceFrame,
+    );
+    final title = _layer(2000, 4000, group: 7);
+    final cue = _layer(2000, 2300, group: 7, sound: true);
+    final early = _layer(1900, 2200, group: 7, sound: true);
+    expect(map.includes(early), isFalse);
+    expect(map.includes(cue), isTrue);
+    expect(_spans(map.project([title, cue, early])), [(0, 2000), (0, 300)]);
+    expect(_spans(map.timelineSpans(title)), [(1625, 3625)]);
   });
 
   test('trimming into a grouped Freeze Frame keeps members on the hold', () {
@@ -1506,7 +1538,6 @@ void main() {
         end: end,
         sourceFrame: testSourceFrame,
       ),
-      layers: layers,
       duration: twelve,
       minimumRange: const Duration(seconds: 1),
       playhead: Duration.zero,
@@ -1617,7 +1648,15 @@ void main() {
     // of inside it, on the ruler and in the cut.
     expect(map.trimPosition(_ms(8300)), _ms(8400));
     expect(
-      map.trimPositionWithin(_ms(8300), min: Duration.zero, max: _ms(8300)),
+      map.timelinePosition(
+        trimEdgeAt(
+          TimelineTarget.start,
+          _ms(8300),
+          ruler: map,
+          duration: _ms(7200),
+          minimumRange: _ms(100),
+        ),
+      ),
       _ms(6000),
     );
     expect(
@@ -1637,11 +1676,14 @@ void main() {
       sourceFrame: testSourceFrame,
     );
     expect(
-      early.trimPositionWithin(
-        _ms(6050),
-        end: true,
-        min: _ms(6100),
-        max: _ms(13200),
+      early.timelinePosition(
+        trimEdgeAt(
+          TimelineTarget.end,
+          _ms(6050),
+          ruler: early,
+          duration: _ms(12000),
+          minimumRange: _ms(100),
+        ),
       ),
       _ms(8400),
     );
@@ -1663,7 +1705,15 @@ void main() {
       _ms(4000),
     );
     expect(
-      map.trimPositionWithin(_ms(5000), min: Duration.zero, max: _ms(4000)),
+      map.timelinePosition(
+        trimEdgeAt(
+          TimelineTarget.start,
+          _ms(5000),
+          ruler: map,
+          duration: _ms(7200),
+          minimumRange: _ms(3200),
+        ),
+      ),
       _ms(4000),
     );
   });
@@ -1673,19 +1723,14 @@ void main() {
     // handle shows where trimEdgeAt sets the cut, and so does the release.
     const minimum = Duration(milliseconds: 100);
     const duration = Duration(seconds: 12);
-    Duration edge(
-      TimelineTarget target,
-      Duration position,
-      TimeMap ruler,
-      List<Caption> layers,
-    ) => trimEdgeAt(
-      target,
-      position,
-      ruler: ruler,
-      layers: layers,
-      duration: duration,
-      minimumRange: minimum,
-    );
+    Duration edge(TimelineTarget target, Duration position, TimeMap ruler) =>
+        trimEdgeAt(
+          target,
+          position,
+          ruler: ruler,
+          duration: duration,
+          minimumRange: minimum,
+        );
     // A Replay at 2.0-2.08 s and a Reverse at 2.08-2.15 s in a cut of
     // 1.99-2.2 s. The end stops 100 ms of recording after the start, which
     // is inside the Reverse, so the cut keeps the whole Reverse.
@@ -1699,7 +1744,7 @@ void main() {
       end: _ms(2200),
       sourceFrame: testSourceFrame,
     );
-    expect(edge(TimelineTarget.end, Duration.zero, cut, repeats), _ms(2150));
+    expect(edge(TimelineTarget.end, Duration.zero, cut), _ms(2150));
     // Every kind of time edit across the limit of either edge.
     for (final kind in TimeKind.values) {
       final whole = switch (kind) {
@@ -1739,7 +1784,7 @@ void main() {
               ruler.timelinePosition(_ms(to)),
               duration + (ruler.timelineEnd - ruler.end),
             ]) {
-              final landed = edge(target, position, ruler, layers);
+              final landed = edge(target, position, ruler);
               final why = '$reason, $target at $position';
               // At least the shortest clip, never inside a hold or repeat.
               expect(
@@ -1786,19 +1831,14 @@ void main() {
     // outside the cut of 1-4 s still plays whole once the handle takes it
     // in: the handle goes to its nearer edge, and an end keeps a whole
     // hold, like a press of an arrow key skips the whole edit.
-    Duration edge(
-      TimelineTarget target,
-      Duration position,
-      TimeMap ruler,
-      List<Caption> layers,
-    ) => trimEdgeAt(
-      target,
-      position,
-      ruler: ruler,
-      layers: layers,
-      duration: const Duration(seconds: 10),
-      minimumRange: _ms(100),
-    );
+    Duration edge(TimelineTarget target, Duration position, TimeMap ruler) =>
+        trimEdgeAt(
+          target,
+          position,
+          ruler: ruler,
+          duration: const Duration(seconds: 10),
+          minimumRange: _ms(100),
+        );
     for (final kind in TimeKind.values) {
       if (kind == TimeKind.pause) continue;
       final whole = switch (kind) {
@@ -1825,7 +1865,6 @@ void main() {
             target,
             isEnd ? ruler.timelineEnd + source - ruler.end : source,
             ruler,
-            [edit],
           );
           final reason = '${kind.label}, $target at $source';
           expect(
@@ -1857,7 +1896,6 @@ void main() {
         end: _ms(11200),
         sourceFrame: testSourceFrame,
       ),
-      layers: replay,
       duration: _ms(12000),
       minimumRange: _ms(100),
       playhead: Duration.zero,
@@ -1886,7 +1924,6 @@ void main() {
             end: second * 9,
             sourceFrame: testSourceFrame,
           ),
-          layers: layers,
           duration: second * 12,
           minimumRange: second,
           playhead: playhead,
@@ -1936,7 +1973,6 @@ void main() {
       TimelineTarget.playhead,
       direction,
       ruler: ruler,
-      layers: reverse,
       duration: _ms(12000),
       minimumRange: _ms(100),
       playhead: playhead,
@@ -2006,7 +2042,6 @@ void main() {
                 TimelineTarget.playhead,
                 direction,
                 ruler: ruler,
-                layers: edits,
                 duration: const Duration(seconds: 12),
                 minimumRange: _ms(100),
                 playhead: playhead,
@@ -2048,7 +2083,6 @@ void main() {
                 TimelineTarget.playhead,
                 direction,
                 ruler: ruler,
-                layers: edits,
                 duration: const Duration(seconds: 12),
                 minimumRange: _ms(100),
                 playhead: playhead,
@@ -2095,7 +2129,6 @@ void main() {
             TimelineTarget.playhead,
             direction,
             ruler: map,
-            layers: layers,
             duration: _ms(8000),
             minimumRange: _ms(100),
             playhead: playhead,
@@ -2163,7 +2196,6 @@ void main() {
         TimelineTarget.playhead,
         direction,
         ruler: map,
-        layers: layers,
         duration: recording,
         minimumRange: _ms(100),
         playhead: playhead,

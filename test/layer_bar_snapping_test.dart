@@ -211,6 +211,45 @@ void main() {
     await controller.flush();
   });
 
+  testWidgets(
+    'a cancelled drag releases its guide and the next drag uses the new playhead',
+    (tester) async {
+      await show(tester, position: const Duration(seconds: 4));
+      final edge = at(tester, 6);
+      final first = await tester.startGesture(
+        edge,
+        kind: PointerDeviceKind.mouse,
+      );
+      await first.moveTo(at(tester, 4.1));
+      await tester.pump();
+      expect(find.text('Snapped to the playhead'), findsOneWidget);
+      await first.cancel();
+      await tester.pump();
+      expect(controller.gestureActive, isFalse);
+      expect(controller.selected!.end, const Duration(seconds: 6));
+      expect(find.text('Snapped to the playhead'), findsNothing);
+
+      playhead.value = const Duration(seconds: 5);
+      await tester.pump();
+      final second = await tester.startGesture(
+        edge,
+        kind: PointerDeviceKind.mouse,
+      );
+      await second.moveTo(at(tester, 4.1));
+      await tester.pump();
+      expect(controller.selected!.end, const Duration(milliseconds: 4100));
+      expect(find.text('Snapped to the playhead'), findsNothing);
+      await second.moveTo(at(tester, 5.1));
+      await tester.pump();
+      expect(find.text('Snapped to the playhead'), findsOneWidget);
+      await second.up();
+      expect(controller.selected!.end, const Duration(seconds: 5));
+      controller.undo();
+      expect(controller.selected!.end, const Duration(seconds: 6));
+      await controller.flush();
+    },
+  );
+
   testWidgets('an edge never snaps to the playhead it left on itself', (
     tester,
   ) async {

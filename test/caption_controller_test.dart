@@ -95,6 +95,57 @@ void main() {
   Duration seconds(int value) => Duration(seconds: value);
   const reverse = TimeEdit(kind: TimeKind.reverse);
 
+  test(
+    'cancelling another drag preserves a title inside a shortened hold',
+    () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(timing: reverse, start: seconds(6), end: seconds(8)),
+        isTrue,
+      );
+      final other = c.selected!;
+      expect(
+        c.addTime(
+          timing: TimeEdit(kind: TimeKind.pause, hold: seconds(3)),
+          start: seconds(1),
+          end: seconds(1) + TimeKind.pause.duration,
+        ),
+        isTrue,
+      );
+      final pause = c.selected!;
+      c.add(
+        start: seconds(3),
+        end: const Duration(milliseconds: 3500),
+        text: 'Reveal',
+        outputTime: true,
+      );
+      final title = c.selected!;
+      c.select(pause.id);
+      c.update(
+        pause.copyWith(timing: pause.timing!.copyWith(hold: seconds(1))),
+      );
+      final shortened = c.layers;
+      expect(shortened.last, isNot(title));
+
+      c.select(other.id);
+      c.beginGesture();
+      c.update(other.copyWith(start: seconds(5)));
+      c.cancelGesture();
+      expect(c.layers, shortened);
+
+      c.select(pause.id);
+      c.update(pause);
+      expect(c.layers.last, title);
+      c.undo();
+      expect(c.layers, shortened);
+      c.redo();
+      expect(c.layers.last, title);
+      await c.flush();
+      expect(errors, isEmpty);
+    },
+  );
+
   /// What the preview and export show and play, whatever the layer IDs.
   List<(String, Duration, Duration)> played(CaptionController c) => [
     for (final layer in c.timeMap.project(c.layers))
@@ -380,14 +431,14 @@ void main() {
         clock.timeAt(
           clock.indexAt(bar.end - map.start - const Duration(microseconds: 1)),
         );
-    expect(bar.end - parked, lessThanOrEqualTo(c.framePeriod));
+    expect(bar.end - parked, lessThanOrEqualTo(c.sourceFrame));
     final next = c.timeInsertionRange(TimeKind.speedUp, parked);
     expect(next.start, slow.end);
     expect(c.timeConflict(next.start, next.end), isNull);
     // Two frames before the end the playhead is still inside the edit.
     final inside = c.timeInsertionRange(
       TimeKind.speedUp,
-      bar.end - c.framePeriod * 2,
+      bar.end - c.sourceFrame * 2,
     );
     expect(c.timeConflict(inside.start, inside.end), c.selected);
     await c.flush();
@@ -607,12 +658,7 @@ void main() {
       final preset = FunPreset.builtIns(const {})
           .singleWhere((p) => p.id == 'instant-replay');
       final clock = c.timeMap;
-      final placement = preset.place(
-        timeline: clock,
-        at: clock.timeInsertionSource(ms(2000), frame: c.framePeriod),
-        start: clock.start,
-        end: clock.end,
-      );
+      final placement = preset.place(timeline: clock, position: ms(2000));
       expect(c.addPreset(preset.name, placement.layers), isTrue);
       expectMasked(c);
       expect(beeps(c), hasLength(2));
@@ -1601,7 +1647,7 @@ void main() {
       c.selectGroup(title.id);
       var footage = find(c, beep).start;
       for (var press = 0; press < 8; press++) {
-        final start = c.timelineGroupStart!;
+        final start = c.timelineGroupBounds!.start;
         expect(
           c.moveGroup(
             stepTimelineFrame(start, c.frameRate, -1),
@@ -1644,12 +1690,7 @@ void main() {
         await c.open(await video('$name.mp4'));
         if (timing == null) {
           final clock = c.timeMap;
-          final placement = instant.place(
-            timeline: clock,
-            at: ms(3000),
-            start: clock.start,
-            end: clock.end,
-          );
+          final placement = instant.place(timeline: clock, position: ms(3000));
           expect(c.addPreset(instant.name, placement.layers), isTrue);
         } else {
           expect(
@@ -1710,7 +1751,7 @@ void main() {
           final titled = ids.contains(title.id);
           final spacing = find(c, late).start - find(c, early).start;
           Duration position() =>
-              titled ? find(c, title).start : c.timelineGroupStart!;
+              titled ? find(c, title).start : c.timelineGroupBounds!.start;
           var presses = 0;
           for (final direction in [1, -1]) {
             bool more() => direction > 0
@@ -1725,7 +1766,7 @@ void main() {
               expect(
                 c.moveGroup(
                   stepTimelineFrame(
-                    c.timelineGroupStart!,
+                    c.timelineGroupBounds!.start,
                     c.frameRate,
                     direction,
                   ),
@@ -1835,7 +1876,11 @@ void main() {
           final at = find(c, title).start;
           expect(
             c.moveGroup(
-              stepTimelineFrame(c.timelineGroupStart!, c.frameRate, direction),
+              stepTimelineFrame(
+                c.timelineGroupBounds!.start,
+                c.frameRate,
+                direction,
+              ),
               timeline: true,
               stopAtEdits: true,
             ),
@@ -1891,17 +1936,19 @@ void main() {
       expect(c.groupLayers({early.id, late.id}, 'Bleep'), isTrue);
       c.selectGroup(early.id);
       final starts = <int>[];
-      while (c.timelineGroupStart! < ms(4050)) {
+      while (c.timelineGroupBounds!.start < ms(4050)) {
         expect(
           c.moveGroup(
-            stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+            stepTimelineFrame(c.timelineGroupBounds!.start, c.frameRate, 1),
             timeline: true,
             stopAtEdits: true,
           ),
           isTrue,
         );
         expect(find(c, late).start - find(c, early).start, ms(400));
-        starts.add((c.timelineGroupStart!.inMicroseconds / 1000).round());
+        starts.add(
+          (c.timelineGroupBounds!.start.inMicroseconds / 1000).round(),
+        );
       }
       // Inside the Reverse the later beep shows first. Both beeps play there
       // backward until the group starts 200 ms into it. The next frame would
@@ -2011,7 +2058,7 @@ void main() {
       expect(plays(older), [ms(3200), ms(4200)]);
       expect(
         c.moveGroup(
-          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          stepTimelineFrame(c.timelineGroupBounds!.start, c.frameRate, 1),
           timeline: true,
         ),
         isTrue,
@@ -2135,7 +2182,7 @@ void main() {
       );
       expectMasked(c);
       c.selectGroup(replay.id);
-      expect(c.timelineGroupStart, ms(3000));
+      expect(c.timelineGroupBounds?.start, ms(3000));
       expect(c.moveGroup(ms(5000), timeline: true), isTrue);
       // The reaction moved to 4-5 s of the recording, which plays twice from
       // 5 s on the video, and the beep with it.
@@ -2171,7 +2218,7 @@ void main() {
       final title = c.selected!;
       expect(c.groupLayers({beep.id, title.id}, 'Bleep'), isTrue);
       c.selectGroup(title.id);
-      expect(c.timelineGroupStart, ms(5000));
+      expect(c.timelineGroupBounds?.start, ms(5000));
       expect(c.moveGroup(ms(7000), timeline: true), isTrue);
       final moved = find(c, beep);
       expect(moved.outputTime, isFalse);
@@ -2240,7 +2287,7 @@ void main() {
       c.selectGroup(title.id);
       expect(
         c.moveGroup(
-          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          stepTimelineFrame(c.timelineGroupBounds!.start, c.frameRate, 1),
           timeline: true,
         ),
         isTrue,
@@ -2293,7 +2340,7 @@ void main() {
         );
         c.selectGroup(title.id);
         final original = c.selectedGroup;
-        final groupEnd = c.timelineGroupEnd!;
+        final groupEnd = c.timelineGroupBounds!.end;
         expect(c.duplicateGroup(), isTrue, reason: name);
         for (final layer in original) {
           expect(find(c, layer), layer, reason: name);
@@ -2345,7 +2392,7 @@ void main() {
       expect(under(c, copied(true), copied(false).start + ms(250)), isTrue);
       expect(
         c.moveGroup(
-          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          stepTimelineFrame(c.timelineGroupBounds!.start, c.frameRate, 1),
           timeline: true,
         ),
         isTrue,
@@ -2361,7 +2408,7 @@ void main() {
       c.selectGroup(title.id);
       expect(
         c.moveGroup(
-          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, -1),
+          stepTimelineFrame(c.timelineGroupBounds!.start, c.frameRate, -1),
           timeline: true,
         ),
         isTrue,
@@ -2369,7 +2416,7 @@ void main() {
       c.selectGroup(c.layers.firstWhere((l) => l.groupId == copy).id);
       expect(
         c.moveGroup(
-          stepTimelineFrame(c.timelineGroupStart!, c.frameRate, 1),
+          stepTimelineFrame(c.timelineGroupBounds!.start, c.frameRate, 1),
           timeline: true,
         ),
         isTrue,
@@ -2486,7 +2533,7 @@ void main() {
             .where((l) => l.isCensor && !originals.contains(l))
             .toList();
         expect(copies, hasLength(2));
-        expect(together(copies), lessThanOrEqualTo(overlap + e.framePeriod));
+        expect(together(copies), lessThanOrEqualTo(overlap + e.sourceFrame));
       }
       await c.flush();
       await d.flush();
@@ -2518,12 +2565,7 @@ void main() {
       }
       expect(c.layers, isEmpty);
       final clock = c.timeMap;
-      final placement = preset.place(
-        timeline: clock,
-        at: clock.timeInsertionSource(ms(2000), frame: c.framePeriod),
-        start: clock.start,
-        end: clock.end,
-      );
+      final placement = preset.place(timeline: clock, position: ms(2000));
       expect(c.addPreset(preset.name, placement.layers), isTrue);
       expect(c.layers.where((l) => l.isCensor), hasLength(1));
       expect(played(c), seen);
@@ -2566,11 +2608,7 @@ void main() {
         ],
       );
       final clock = c.timeMap;
-      final placement = recipe.place(
-        at: ms(3250),
-        start: clock.start,
-        end: clock.timelineEnd,
-      );
+      final placement = recipe.place(timeline: clock, position: ms(3250));
       expect(
         c.addPreset(recipe.name, placement.layers, outputTime: true),
         isTrue,
@@ -3173,13 +3211,7 @@ void main() {
         await library.open({});
         final preset = library.presets.singleWhere((p) => p.id == saved.id);
         final clock = c.timeMap;
-        final placement = preset.place(
-          at: at,
-          start: clock.start,
-          end: clock.timelineEnd,
-          timeline: clock,
-          timeEdits: c.layers,
-        );
+        final placement = preset.place(timeline: clock, position: at);
         expect(
           c.addPreset(preset.name, placement.layers, outputTime: true),
           isTrue,
@@ -3333,7 +3365,7 @@ void main() {
       );
       expect(e.groupLayers({early.id, late.id, under.id}, 'Words'), isTrue);
       e.selectGroup(early.id);
-      final start = e.timelineGroupStart!;
+      final start = e.timelineGroupBounds!.start;
       const step = Duration(microseconds: 33333);
       expect(
         e.moveGroup(start + step, timeline: true, stopAtEdits: true),
@@ -3664,6 +3696,32 @@ void main() {
     },
   );
 
+  test('trim keeps the selected play and visible bar in sync', () async {
+    final c = controller();
+    await c.open(first);
+    c.add(start: seconds(3), end: seconds(4), text: 'Replay');
+    final title = c.selected!;
+    expect(
+      c.addTime(
+        timing: TimeEdit.defaults(TimeKind.replay),
+        start: seconds(2),
+        end: seconds(5),
+      ),
+      isTrue,
+    );
+    c.select(title.id, spanIndex: 1);
+    expect(c.timelineSpan(title).start, seconds(6));
+    c.setFraming(start: seconds(5), end: seconds(10), crop: null);
+    expect(c.timelineSpan(title).start, seconds(3));
+    expect(c.selection.span, 0);
+    c.undo();
+    expect(c.selection.span, 1);
+    expect(c.timelineSpan(title).start, seconds(6));
+    c.redo();
+    expect(c.selection.span, 0);
+    await c.flush();
+  });
+
   test(
     'moving one play of a repeated caption moves every play as one layer',
     () async {
@@ -3680,7 +3738,7 @@ void main() {
       final replay = c.selected!;
       c.select(title.id, spanIndex: 1);
       c.select(title.id);
-      expect(c.selectedSpanIndex, 1);
+      expect(c.selection.span, 1);
       List<int> plays() => [
         for (final span in c.timeMap.timelineSpans(c.selected!))
           span.start.inSeconds,
@@ -3695,7 +3753,7 @@ void main() {
       expect(c.selected!.outputTime, isFalse);
       expect(c.selected!.start, seconds(4));
       expect(c.selected!.end, seconds(5));
-      expect(c.selectedSpanIndex, 1);
+      expect(c.selection.span, 1);
       expect(plays(), [4, 7, 10]);
       expect(c.timelineSpan(c.selected!).start, seconds(7));
 
@@ -3943,6 +4001,34 @@ void main() {
     expect(await bars(earlier: true), alone);
   });
 
+  test(
+    'a group covers all plays even when a single replay pass is selected',
+    () async {
+      final c = controller();
+      await c.open(first);
+      c.add(text: 'First', start: seconds(1), end: seconds(2));
+      c.add(text: 'Again', start: seconds(3), end: seconds(4));
+      final last = c.selected!;
+      expect(c.groupLayers({c.layers.first.id, last.id}, 'Together'), isTrue);
+      c.addTime(
+        timing: const TimeEdit(kind: TimeKind.replay),
+        start: seconds(2),
+        end: seconds(5),
+      );
+      c.select(last.id, spanIndex: 1);
+      expect(c.selectionBounds(), (start: seconds(6), end: seconds(7)));
+      expect(c.groupBounds, (start: seconds(1), end: seconds(4)));
+      expect(c.timelineGroupBounds, (start: seconds(1), end: seconds(7)));
+      expect(c.selectionBounds(group: true), (
+        start: seconds(1),
+        end: seconds(7),
+      ));
+      c.selectGroup(last.id);
+      expect(c.selectionBounds(), (start: seconds(1), end: seconds(7)));
+      await c.flush();
+    },
+  );
+
   test('a visual preset moves as a group inside the expanded result', () async {
     final c = controller();
     await c.open(first);
@@ -3958,14 +4044,12 @@ void main() {
       ], outputTime: true),
       isTrue,
     );
-    expect(c.timelineGroupStart, seconds(10));
-    expect(c.timelineGroupEnd, seconds(13));
+    expect(c.timelineGroupBounds, (start: seconds(10), end: seconds(13)));
     expect(c.selectedGroup.every((layer) => layer.outputTime), isTrue);
     expect(c.moveGroup(seconds(11), timeline: true), isTrue);
-    expect(c.timelineGroupStart, seconds(11));
-    expect(c.timelineGroupEnd, seconds(14));
+    expect(c.timelineGroupBounds, (start: seconds(11), end: seconds(14)));
     c.undo();
-    expect(c.timelineGroupStart, seconds(10));
+    expect(c.timelineGroupBounds?.start, seconds(10));
     await c.flush();
   });
 
@@ -4147,6 +4231,21 @@ void main() {
     },
   );
 
+  test('undo before the next paint does not recheck grouped layers', () async {
+    final c = controller();
+    await c.open(first);
+    insert(c);
+    final firstId = c.selected!.id;
+    insert(c);
+    final secondId = c.selected!.id;
+    c.toggleChecked(firstId);
+    expect(c.groupLayers({firstId, secondId}, 'Pair'), isTrue);
+    c.undo();
+    expect(c.layers.every((l) => l.groupId == null), isTrue);
+    expect(c.checked, isEmpty);
+    await c.flush();
+  });
+
   test('checked layers drop out when they are grouped or removed', () async {
     final c = controller();
     await c.open(first);
@@ -4185,8 +4284,7 @@ void main() {
     expect(c.groupLayers({pause.id, c.selected!.id}, 'Moment'), isTrue);
     expect(c.selectedGroup, hasLength(2));
     expect(c.moveGroup(seconds(5), timeline: true), isTrue);
-    expect(c.timelineGroupStart, seconds(5));
-    expect(c.timelineGroupEnd, seconds(9));
+    expect(c.timelineGroupBounds, (start: seconds(5), end: seconds(9)));
     expect(c.layers.last.start, seconds(6));
     expect(c.renameGroup('Hold'), isTrue);
     expect(c.selectedGroup.map((l) => l.groupName), ['Hold', 'Hold']);
@@ -4233,18 +4331,18 @@ void main() {
         expect(appearances('BRUH'), plays);
 
         // A one-frame nudge moves every appearance together.
-        final start = c.timelineGroupStart!;
+        final start = c.timelineGroupBounds!.start;
         expect(c.moveGroup(start + ms * 200, timeline: true), isTrue);
         expect(c.selectedGroup, hasLength(2));
         expect(c.layers.map((l) => l.id).toSet(), ids);
         expect(c.selectedGroup.every((l) => !l.outputTime), isTrue);
-        expect(c.timelineGroupStart, start + ms * 200);
+        expect(c.timelineGroupBounds?.start, start + ms * 200);
         expect(appearances('BRUH'), plays);
 
         // Moved after the repeat, the reaction plays once.
         final after = c.timeMap.timelineSpans(repeat).single.end;
         expect(c.moveGroup(after + seconds(1), timeline: true), isTrue);
-        expect(c.timelineGroupStart, after + seconds(1));
+        expect(c.timelineGroupBounds?.start, after + seconds(1));
         expect(appearances('BRUH'), 1);
         expect(c.layers.map((l) => l.id).toSet(), ids);
 
@@ -4308,7 +4406,7 @@ void main() {
       expect(reverse().end, slow.start);
     }
     expect(blocked, [slow, slow, slow]);
-    expect(c.timelineGroupStart, seconds(4));
+    expect(c.timelineGroupBounds?.start, seconds(4));
     expect(
       c.moveGroup(Duration.zero, timeline: true, stopAtEdits: true),
       isTrue,
@@ -4654,7 +4752,7 @@ void main() {
     for (final at in [seconds(5), seconds(3)]) {
       group.selectGroup(title.id);
       expect(group.duplicateGroup(), isTrue);
-      expect(group.timelineGroupStart, at);
+      expect(group.timelineGroupBounds?.start, at);
     }
     group.selectGroup(title.id);
     expect(group.canDuplicateGroup, isFalse);
@@ -5075,12 +5173,7 @@ void main() {
       final c = controller();
       await c.open(await video('preset-$index.mp4'));
       final clock = c.timeMap;
-      final placement = preset.place(
-        timeline: clock,
-        at: clock.timeEditSource(seconds(2)),
-        start: c.framing.start,
-        end: c.framing.end,
-      );
+      final placement = preset.place(timeline: clock, position: seconds(2));
       expect(c.addPreset(preset.name, placement.layers), isTrue);
       final plays = played(c);
       expect(plays, isNotEmpty);
@@ -5103,12 +5196,7 @@ void main() {
       final preset = FunPreset.builtIns(const {})
           .singleWhere((p) => p.id == 'to-be-continued');
       final clock = c.timeMap;
-      final placement = preset.place(
-        timeline: clock,
-        at: clock.timeEditSource(seconds(2)),
-        start: c.framing.start,
-        end: c.framing.end,
-      );
+      final placement = preset.place(timeline: clock, position: seconds(2));
       expect(c.addPreset(preset.name, placement.layers), isTrue);
       final title = c.layers.singleWhere((l) => l.isText);
       final bar = c.timeMap.timelineSpans(title).single;
@@ -5133,12 +5221,7 @@ void main() {
     final preset = FunPreset.builtIns(const {})
         .singleWhere((p) => p.id == 'instant-replay');
     final clock = c.timeMap;
-    final placement = preset.place(
-      timeline: clock,
-      at: clock.timeEditSource(seconds(4)),
-      start: c.framing.start,
-      end: c.framing.end,
-    );
+    final placement = preset.place(timeline: clock, position: seconds(4));
     expect(c.addPreset(preset.name, placement.layers), isTrue);
     // End in recording, typed in Precise trim: half of each play is left.
     c.setFraming(
@@ -5228,12 +5311,7 @@ void main() {
       final preset = FunPreset.builtIns(const {})
           .singleWhere((p) => p.id == 'instant-replay');
       final clock = c.timeMap;
-      final placement = preset.place(
-        timeline: clock,
-        at: clock.timeEditSource(seconds(2)),
-        start: c.framing.start,
-        end: c.framing.end,
-      );
+      final placement = preset.place(timeline: clock, position: seconds(2));
       expect(c.addPreset(preset.name, placement.layers), isTrue);
       final leader = c.selected!;
       final group = leader.groupId!;
@@ -5328,12 +5406,7 @@ void main() {
         );
       } else {
         final clock = c.timeMap;
-        final placement = replay.place(
-          timeline: clock,
-          at: clock.timeEditSource(ms(2500)),
-          start: clock.start,
-          end: clock.end,
-        );
+        final placement = replay.place(timeline: clock, position: ms(2500));
         expect(c.addPreset(replay.name, placement.layers), isTrue);
       }
       final seen = played(c);
@@ -5351,12 +5424,7 @@ void main() {
       }
       expect(c.layers, isEmpty);
       final clock = c.timeMap;
-      final placement = preset.place(
-        timeline: clock,
-        at: clock.timeEditSource(ms(2500)),
-        start: clock.start,
-        end: clock.end,
-      );
+      final placement = preset.place(timeline: clock, position: ms(2500));
       expect(c.addPreset(preset.name, placement.layers), isTrue);
       expect(played(c), seen, reason: preset.name);
       await c.flush();
@@ -5469,17 +5537,15 @@ void main() {
       expect(c.selected!.groupId, group);
       c.undo();
       expect(c.layers, saved);
-      expect(c.groupStart, const Duration(seconds: 1));
-      expect(c.groupEnd, const Duration(seconds: 7));
+      expect(c.groupBounds, (start: seconds(1), end: seconds(7)));
       c.moveGroup(const Duration(seconds: 9));
-      expect(c.groupStart, const Duration(seconds: 4));
-      expect(c.groupEnd, c.duration);
+      expect(c.groupBounds, (start: seconds(4), end: c.duration));
       final movedSound = c.layers.singleWhere((l) => l.isSound);
       expect(movedSound.start, const Duration(seconds: 5));
       expect(movedSound.soundOffset, sound.soundOffset);
       expect(c.layers, contains(original));
       c.moveGroup(const Duration(seconds: -1));
-      expect(c.groupStart, Duration.zero);
+      expect(c.groupBounds?.start, Duration.zero);
       c.undo();
       c.undo();
       expect(c.layers, saved);
@@ -5488,7 +5554,7 @@ void main() {
         c.layers.every((l) => l.groupId == null && l.groupName == null),
         isTrue,
       );
-      expect(c.groupStart, isNull);
+      expect(c.groupBounds, isNull);
       c.undo();
       c.removeGroup();
       expect(c.layers, [original]);
@@ -6073,7 +6139,7 @@ void main() {
         );
       }
       c.undo();
-      expect(c.groupStart, seconds(2));
+      expect(c.groupBounds?.start, seconds(2));
       c.undo();
       c.undo();
       expect(c.layers, isEmpty);

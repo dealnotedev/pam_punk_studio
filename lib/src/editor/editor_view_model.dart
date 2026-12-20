@@ -14,21 +14,13 @@ import 'timeline_position.dart';
 import 'timeline_window.dart';
 
 /// The saved selection and its media, ready for the first preview frame.
-/// [sourceFrame] is the recording's VideoInfo.sourceFrame.
 final class PreviewProject {
-  PreviewProject({
-    required Duration start,
-    required Duration end,
-    required Duration sourceFrame,
+  const PreviewProject({
+    required this.selection,
     required this.layers,
     this.sounds = const {},
     this.sourceMuted = false,
-  }) : selection = TimeMap(
-         layers: layers,
-         start: start,
-         end: end,
-         sourceFrame: sourceFrame,
-       );
+  });
 
   final TimeMap selection;
   final List<Caption> layers;
@@ -120,11 +112,8 @@ final class EditorState {
     return [?cover];
   }
 
-  Duration get minimumClip {
-    const minimum = Duration(milliseconds: 100);
-    final duration = video?.duration ?? const Duration(milliseconds: 1);
-    return duration < minimum ? duration : minimum;
-  }
+  Duration get minimumClip =>
+      minimumCut(video?.duration ?? const Duration(milliseconds: 1));
 }
 
 enum _SeekPlayback { pause, preserve, play }

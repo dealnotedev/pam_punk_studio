@@ -1568,6 +1568,31 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('trimming both sides of Boomerang keeps the exact edges of a '
+        'title on the backward play', () async {
+      final c = await open();
+      addTime(c, TimeEdit.defaults(TimeKind.boomerang), ms(4000), ms(5000));
+      c.add(
+        start: const Duration(microseconds: 5180001),
+        end: const Duration(microseconds: 5630002),
+        text: 'Back',
+        outputTime: true,
+      );
+      final before = text(c);
+      c.setFraming(start: ms(4100), end: ms(4950), crop: null);
+      // The return trip starts 50 ms earlier and skips its first 50 ms.
+      final after = (
+        start: const Duration(microseconds: 5080001),
+        end: const Duration(microseconds: 5530002),
+      );
+      expect(range(text(c)), after);
+      c.undo();
+      expect(text(c), before);
+      c.redo();
+      await reopen(c);
+      expect(range(text(c)), after);
+    });
+
     test('widening a Replay keeps a caption on the second play', () async {
       final c = await open();
       addTime(c, const TimeEdit(kind: TimeKind.replay), ms(4000), ms(5000));

@@ -53,9 +53,13 @@ void main() {
       );
       const start = Duration(seconds: 3);
       final shifted = recipe.place(
-        at: const Duration(seconds: 9),
-        start: start,
-        end: const Duration(seconds: 10),
+        position: const Duration(seconds: 9),
+        timeline: TimeMap(
+          layers: const [],
+          start: start,
+          end: const Duration(seconds: 10),
+          sourceFrame: testSourceFrame,
+        ),
       );
       expect(shifted.at, const Duration(seconds: 6));
       expect(shifted.shifted, isTrue);
@@ -64,9 +68,13 @@ void main() {
       expect(shifted.shortened, isEmpty);
       expect(shifted.omitted, isEmpty);
       final shortened = recipe.place(
-        at: const Duration(seconds: 4),
-        start: start,
-        end: const Duration(seconds: 5),
+        position: const Duration(seconds: 4),
+        timeline: TimeMap(
+          layers: const [],
+          start: start,
+          end: const Duration(seconds: 5),
+          sourceFrame: testSourceFrame,
+        ),
       );
       expect(shortened.at, start);
       expect(shortened.layers.single.end, const Duration(seconds: 5));
@@ -90,10 +98,13 @@ void main() {
     );
     final replay = edit(10, TimeKind.replay, 5000, 5900);
     PresetPlacement place(int at, List<Caption> edits) => preset.place(
-      at: ms(at),
-      start: Duration.zero,
-      end: ms(10000),
-      timeEdits: edits,
+      position: ms(at),
+      timeline: TimeMap(
+        layers: edits,
+        start: Duration.zero,
+        end: ms(10000),
+        sourceFrame: testSourceFrame,
+      ),
     );
     Caption timed(PresetPlacement placement) =>
         placement.layers.singleWhere((l) => l.isTime);
@@ -118,6 +129,20 @@ void main() {
     final inside = place(5300, [replay]);
     expect(timed(inside).start, ms(5300));
     expect(inside.shifted, isFalse);
+
+    // The disabled edit still reserves the footage after the hold.
+    final pause = edit(12, TimeKind.pause, 2000, 2001).withPauseAnchor();
+    final disabled = replay.copyWith(start: ms(2800), bypassed: true);
+    final clock = TimeMap(
+      layers: [disabled, pause],
+      start: ms(500),
+      end: ms(10000),
+      sourceFrame: testSourceFrame,
+    );
+    final resumed = preset.place(timeline: clock, position: ms(2500));
+    expect(resumed.at, const Duration(microseconds: 3000001));
+    expect(timed(resumed).start, const Duration(microseconds: 2000001));
+    expect(timed(resumed).end, ms(2800));
   });
 
   test('each built-in combines real media with editable layers', () async {
@@ -155,9 +180,13 @@ void main() {
     for (final preset in library.presets) {
       final layers = preset.layers;
       final placement = preset.place(
-        at: Duration.zero,
-        start: Duration.zero,
-        end: preset.duration,
+        position: Duration.zero,
+        timeline: TimeMap(
+          layers: const [],
+          start: Duration.zero,
+          end: preset.duration,
+          sourceFrame: testSourceFrame,
+        ),
       );
       expect(placement.layers, layers, reason: preset.name);
       expect(placement.shifted, isFalse);
@@ -312,12 +341,7 @@ void main() {
         end: ms(6500),
         sourceFrame: testSourceFrame,
       );
-      final placed = saved.place(
-        at: ms(6000),
-        start: target.start,
-        end: target.end,
-        timeline: target,
-      );
+      final placed = saved.place(timeline: target, position: ms(8000));
       expect(placed.shifted, isFalse);
       expect(placed.omitted, isEmpty);
       expect(placed.shortened, isEmpty);
@@ -365,7 +389,15 @@ void main() {
       ], timeline: project);
       expect(preset.duration, ms(3500));
       expect(preset.outputDuration, ms(5500));
-      final placement = preset.place(at: ms(0), start: ms(0), end: ms(2000));
+      final placement = preset.place(
+        position: ms(0),
+        timeline: TimeMap(
+          layers: const [],
+          start: ms(0),
+          end: ms(2000),
+          sourceFrame: testSourceFrame,
+        ),
+      );
       expect(placement.shortened, [preset.layers[2]]);
       expect(placement.omitted, [preset.layers[3]]);
       expect(placement.layers[1].start, ms(2500));

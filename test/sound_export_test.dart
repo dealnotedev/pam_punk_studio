@@ -235,7 +235,7 @@ void main() {
                         to: end,
                         start: Duration.zero,
                         end: end,
-                        reverse: true,
+                        mode: PassMode.reverse,
                       ),
                     ])
                   : null,

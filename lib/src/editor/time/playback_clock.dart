@@ -1,31 +1,26 @@
-import 'dart:math' as math;
-
 import '../../media/frame_grid.dart';
 import 'time_map.dart';
 
 /// Evaluate the same half-open, rounded frame intervals as the export
 /// filters. This keeps both end frames of a boomerang at fractional rates.
 final class PlaybackClock {
-  PlaybackClock(this.map, this.fps);
+  PlaybackClock(this.map, double fps)
+    : _grid = FrameGrid(Duration.zero, map.duration, fps),
+      _offset = roundedFrame(map.start, fps);
 
   final TimeMap map;
-  final double fps;
+  final FrameGrid _grid;
+  final int _offset;
+  double get fps => _grid.fps;
 
-  int _grid(Duration t) => (t.inMicroseconds * fps / 1000000).round();
+  int indexAt(Duration position) => _grid.indexAt(position);
 
-  // timeAt rounds to the closest microsecond. Allow that rounding error at
-  // any frame rate without mapping the last microsecond of a pass past it.
-  int indexAt(Duration position) =>
-      frameShown(position, fps).clamp(0, math.max(0, _grid(map.duration) - 1));
-
-  Duration timeAt(int index) => frameTime(index, fps);
+  Duration timeAt(int index) => _grid.time(index);
 
   ({int index, bool reverse}) sample(int output) {
-    final offset = _grid(map.start);
-    final plan = map.plan;
-    if (plan == null) return (index: offset + output, reverse: false);
-    final frame = plan.sample(output, fps);
-    return (index: offset + frame.index, reverse: frame.reverse);
+    final frame = map.plan?.sample(output, _grid);
+    if (frame == null) return (index: _offset + output, reverse: false);
+    return (index: _offset + frame.index, reverse: frame.reverse);
   }
 
   /// Keep moving as a control changes. Preserve the original moment for

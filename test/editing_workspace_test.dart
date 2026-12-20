@@ -1032,7 +1032,7 @@ void main() {
     }) async {
       expect(controller.gestureActive, isFalse);
       expect(controller.selected?.groupId, group);
-      final start = controller.timelineGroupStart!;
+      final start = controller.timelineGroupBounds!.start;
       expect(start, lessThan(before));
       controller.setSourceMuted(true);
       await autosave(tester);
@@ -1043,7 +1043,7 @@ void main() {
       expect(find.text('Remove group and layers?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(controller.timelineGroupStart, start);
+      expect(controller.timelineGroupBounds?.start, start);
     }
 
     testWidgets('after duplicating two titles that start together', (
@@ -1056,7 +1056,7 @@ void main() {
       await ctrl(tester, LogicalKeyboardKey.keyD);
       expect(controller.layers, hasLength(4));
       final copy = controller.selected!.groupId!;
-      final before = controller.timelineGroupStart!;
+      final before = controller.timelineGroupBounds!.start;
       await dragCopy(tester);
       await expectReleased(tester, group: copy, before: before);
     });
@@ -1091,7 +1091,7 @@ void main() {
       await tester.pumpAndSettle();
       await ctrl(tester, LogicalKeyboardKey.keyD);
       final copy = controller.selected!.groupId!;
-      final before = controller.timelineGroupStart!;
+      final before = controller.timelineGroupBounds!.start;
       await dragCopy(tester);
       // The focused group bar keeps the arrow keys after the drag.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
@@ -1121,7 +1121,7 @@ void main() {
       // The Fun panel's group menu picks the first layer in the list.
       controller.selectGroup(controller.layers.first.id);
       await showWorkspace(tester);
-      final before = controller.timelineGroupStart!;
+      final before = controller.timelineGroupBounds!.start;
       await dragCopy(tester);
       await expectReleased(
         tester,
@@ -1170,7 +1170,7 @@ void main() {
       await ctrl(tester, LogicalKeyboardKey.keyD);
       final copy = controller.selected!.groupId!;
       expect(copy, isNot(controller.layers.first.groupId));
-      final before = controller.timelineGroupStart!;
+      final before = controller.timelineGroupBounds!.start;
       await dragCopy(tester);
       await expectReleased(tester, group: copy, before: before);
     });
@@ -1191,7 +1191,7 @@ void main() {
       await ctrl(tester, LogicalKeyboardKey.keyY);
       expect(controller.layers, hasLength(4));
       final copy = controller.selected!.groupId!;
-      final before = controller.timelineGroupStart!;
+      final before = controller.timelineGroupBounds!.start;
       await dragCopy(tester);
       await expectReleased(tester, group: copy, before: before);
     });

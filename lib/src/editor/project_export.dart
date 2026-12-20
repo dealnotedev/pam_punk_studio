@@ -15,6 +15,7 @@ final class ProjectExport {
     this.key,
     this.frame,
     this.layers, {
+    required this.clock,
     required this.sourceMuted,
     required this.withoutLayers,
   });
@@ -25,12 +26,7 @@ final class ProjectExport {
   final List<Caption> layers;
   final bool sourceMuted;
   final bool withoutLayers;
-  late final clock = TimeMap(
-    layers: layers,
-    start: frame.start,
-    end: frame.end,
-    sourceFrame: video.sourceFrame,
-  );
+  final TimeMap clock;
 
   static ProjectExport? capture(
     CaptionController controller,
@@ -48,6 +44,7 @@ final class ProjectExport {
         key,
         frame,
         const [],
+        clock: controller.timeMap.withCut(frame.start, frame.end),
         sourceMuted: false,
         withoutLayers: true,
       );
@@ -58,6 +55,7 @@ final class ProjectExport {
       key,
       frame,
       controller.layers,
+      clock: controller.timeMap,
       sourceMuted: controller.sourceMuted,
       withoutLayers: false,
     );

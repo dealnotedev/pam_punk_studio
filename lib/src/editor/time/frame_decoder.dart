@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart' as win;
 
+import '../../media/frame_grid.dart';
 import '../../media/video_engine.dart';
 import '../preview_resolution.dart';
 
@@ -38,8 +39,8 @@ final class PreviewFormat {
       width == other.width &&
       height == other.height &&
       capacity == other.capacity;
-  int index(Duration t) => (t.inMicroseconds * fps / 1000000).round();
-  int micros(int frame) => (frame * 1000000 / fps).round();
+  int index(Duration t) => roundedFrame(t, fps);
+  int micros(int frame) => frameTime(frame, fps).inMicroseconds;
 }
 
 typedef _Open = Pointer<Void> Function(Pointer<Utf8>, Int32, Int32, Int32);
@@ -279,7 +280,7 @@ final class _FrameCache {
       if (_cache.containsKey(_cursor)) _holdUntil[_cursor] = 0x7fffffffffffffff;
       return;
     }
-    final next = (pts * format.fps / 1000000).round();
+    final next = format.index(Duration(microseconds: pts));
     // A soundtrack can start before the first picture. Only a fresh read
     // from the beginning proves that the leading interval has no image.
     if (_atStart) {

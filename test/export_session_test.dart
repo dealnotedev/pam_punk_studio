@@ -874,7 +874,7 @@ void main() {
                 to: const Duration(seconds: 3),
                 start: Duration(seconds: i * 3),
                 end: Duration(seconds: (i + 1) * 3),
-                reverse: i.isOdd,
+                mode: i.isOdd ? PassMode.reverse : PassMode.forward,
               ),
           ]),
           plan: _gpuPlan,

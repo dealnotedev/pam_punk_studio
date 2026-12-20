@@ -1,24 +1,83 @@
+import 'package:flutter/foundation.dart' show listEquals;
+
 import '../../media/frame_grid.dart';
 import '../../media/time_plan.dart';
 import '../text/caption.dart';
 import '../timeline_position.dart';
-import 'playback_clock.dart';
 import 'time_edit.dart';
 
 Duration _min(Duration a, Duration b) => a < b ? a : b;
 Duration _max(Duration a, Duration b) => a > b ? a : b;
 
-/// One time edit on the output clock. [edit] keeps its complete source range
-/// when the cut trims [from] and [to].
-typedef _Section = ({
+/// A pause plays a hold without consuming footage. Every other edit
+/// replaces its source range with one or more passes of equal length.
+List<TimePass> _editPasses(
+  TimeEdit edit,
   Duration from,
   Duration to,
-  Duration first,
-  Duration last,
-  Duration? pause,
-  int? group,
-  Caption edit,
-});
+  Duration start,
+) {
+  final kind = edit.kind;
+  final pause = kind == TimeKind.pause;
+  final count = edit.passCount;
+  final length = pause
+      ? edit.hold
+      : _max(
+          const Duration(microseconds: 1),
+          edit.outputDuration(to - from) ~/ count,
+        );
+  final speed = kind.isSpeedChange ? edit.speed : 1.0;
+  return List.unmodifiable([
+    for (var i = 0; i < count; i++)
+      TimePass(
+        from: from,
+        to: pause ? from : to,
+        start: start + length * i,
+        end: start + length * (i + 1),
+        mode: switch (kind) {
+          TimeKind.pause || TimeKind.freezeFrame => PassMode.freeze,
+          TimeKind.reverse => PassMode.reverse,
+          TimeKind.boomerang when i == 1 => PassMode.reverse,
+          _ => PassMode.forward,
+        },
+        mute: edit.muteAudio,
+        initial: speed,
+        finalRate: kind == TimeKind.speedRamp ? edit.endSpeed : speed,
+      ),
+  ]);
+}
+
+/// One active edit. The complete [layer] stays on the recording. [source]
+/// is the part inside the cut, and [start]–[end] is its bar on the ruler.
+/// Only [passes] use the player's zero-based clock.
+final class TimeSection {
+  TimeSection._(this.layer, Duration origin, Duration to, this.passes)
+    : source = (start: origin + passes.first.from, end: to),
+      start = origin + passes.first.start,
+      end = origin + passes.last.end;
+
+  final Caption layer;
+  TimeEdit get timing => layer.timing!;
+  final ({Duration start, Duration end}) source;
+  final Duration start, end;
+  final List<TimePass> passes;
+
+  // Only a clipped performance needs the passes from before the trim.
+  late final _whole = _editPasses(
+    timing,
+    Duration.zero,
+    layer.end - layer.start,
+    Duration.zero,
+  );
+
+  Duration get _first => passes.first.start;
+  bool get _pause => timing.kind == TimeKind.pause;
+
+  // A pause plays only its hold. Trimming and insertion also account for
+  // the single recording timestamp reserved before the next edit can start.
+  Duration get _resume =>
+      _pause ? passes.last.end + (source.end - source.start) : passes.last.end;
+}
 
 /// The player and encoder start at zero. The editor also shows the untrimmed
 /// margins and places the first output sample at the trim's start.
@@ -28,111 +87,121 @@ final class TimeMap {
     required this.start,
     required this.end,
     required this.sourceFrame,
-  }) {
-    final edits = Caption.timeTrack(
-      layers.where((l) => !l.bypassed && l.intersectsTrim(start, end)),
-    );
-    if (edits.isEmpty || end <= start) {
-      plan = null;
-      return;
-    }
+  }) : edits = List.unmodifiable(Caption.timeTrack(layers)) {
+    final active = <TimeSection>[];
     final passes = <TimePass>[];
-    var cursor = Duration.zero;
-    var output = Duration.zero;
-    void append(
-      Duration from,
-      Duration to,
-      Duration length, {
-      bool reverse = false,
-      bool freeze = false,
-      bool mute = false,
-      double initial = 1,
-      double finalRate = 1,
-      bool uninterrupted = false,
-    }) {
-      if (length <= Duration.zero) return;
-      final next = output + length;
+    void playUntil(Duration to) {
+      final from = passes.lastOrNull?.to ?? Duration.zero;
+      if (to <= from) return;
+      final at = passes.lastOrNull?.end ?? Duration.zero;
       passes.add(
         TimePass(
           from: from,
           to: to,
-          start: output,
-          end: next,
-          reverse: reverse,
-          freeze: freeze,
-          mute: mute,
-          initial: initial,
-          finalRate: finalRate,
-          uninterrupted: uninterrupted,
+          start: at,
+          end: at + (to - from),
+          mode: PassMode.uninterrupted,
         ),
       );
-      output = next;
     }
 
     for (final layer in edits) {
-      final edit = layer.timing!;
-      final from = _max(layer.start, start) - start;
-      final to = _min(layer.end, end) - start;
-      if ((_sections.isNotEmpty && from < _sections.last.to) ||
-          to <= from ||
-          !edit.isValid) {
-        throw const FormatException('Invalid time track');
-      }
-      append(cursor, from, from - cursor, uninterrupted: true);
-      final length = _max(
-        const Duration(microseconds: 1),
-        edit.outputDuration(to - from),
-      );
-      _sections.add((
-        from: from,
-        to: to,
-        first: output,
-        last: output + length,
-        pause: edit.kind == TimeKind.pause ? edit.hold : null,
-        group: layer.groupId,
-        edit: layer,
-      ));
-      if (edit.kind == TimeKind.pause) {
-        // The hold consumes no source time. Leave the cursor here so the
-        // following uninterrupted pass plays every frame and audio sample.
-        append(from, from, edit.hold, freeze: true, mute: true);
-        cursor = from;
+      if (layer.bypassed || end <= start || !layer.intersectsTrim(start, end)) {
         continue;
       }
-      final count = switch (edit.kind) {
-        TimeKind.boomerang => 3,
-        TimeKind.replay || TimeKind.stutter => edit.repeats,
-        _ => 1,
-      };
-      final freeze = edit.kind == TimeKind.freezeFrame;
-      final ramp = edit.kind == TimeKind.speedRamp;
-      final speed =
-          ramp ||
-              edit.kind == TimeKind.speedUp ||
-              edit.kind == TimeKind.slowMotion
-          ? edit.speed
-          : 1.0;
-      for (var pass = 0; pass < count; pass++) {
-        append(
-          from,
-          to,
-          length ~/ count,
-          reverse:
-              edit.kind == TimeKind.reverse ||
-              (edit.kind == TimeKind.boomerang && pass == 1),
-          freeze: freeze,
-          mute: freeze || edit.muteAudio,
-          initial: speed,
-          finalRate: ramp ? edit.endSpeed : speed,
-        );
+      final from = _max(layer.start, start);
+      final to = _min(layer.end, end);
+      if ((active.isNotEmpty && from < active.last.source.end) ||
+          to <= from ||
+          !layer.timing!.isValid) {
+        throw const FormatException('Invalid time track');
       }
-      cursor = to;
+      playUntil(from - start);
+      final section = TimeSection._(
+        layer,
+        start,
+        to,
+        _editPasses(
+          layer.timing!,
+          from - start,
+          to - start,
+          passes.lastOrNull?.end ?? Duration.zero,
+        ),
+      );
+      active.add(section);
+      passes.addAll(section.passes);
     }
-    append(cursor, end - start, end - start - cursor, uninterrupted: true);
+    sections = List.unmodifiable(active);
+    if (sections.isEmpty) {
+      plan = null;
+      return;
+    }
+    playUntil(end - start);
     plan = TimePlan(passes);
   }
 
   final Duration start, end;
+
+  /// The complete source track, including bypassed and trimmed-out edits.
+  final List<Caption> edits;
+
+  /// Recording reservations on either side of [at]. An edit covering the
+  /// point is `after`, so a caller can tell a collision from free space.
+  /// A move ignores the layer or group that is leaving its old location.
+  ({Caption? before, Caption? after}) neighbors(
+    Duration at, {
+    int? exceptId,
+    int? exceptGroup,
+  }) {
+    Caption? before;
+    for (final other in edits) {
+      if (other.id == exceptId ||
+          exceptGroup != null && other.groupId == exceptGroup) {
+        continue;
+      }
+      if (other.end > at) return (before: before, after: other);
+      before = other;
+    }
+    return (before: before, after: null);
+  }
+
+  TimeMap withCut(Duration from, Duration to) => from == start && to == end
+      ? this
+      : TimeMap(layers: edits, start: from, end: to, sourceFrame: sourceFrame);
+
+  /// Overlay updates must leave the playback clock running. Only the time
+  /// track contributes to this map, including reservations in the margins.
+  TimeMap withLayers(List<Caption> layers) {
+    final track = layers.where((layer) => layer.isTime);
+    if (listEquals(edits, track.toList())) return this;
+    return TimeMap(
+      layers: layers,
+      start: start,
+      end: end,
+      sourceFrame: sourceFrame,
+    );
+  }
+
+  /// Moving an edit uses the ruler without its own contribution. Otherwise
+  /// every position inside a pause would land on the same recording frame.
+  TimeMap without(Caption edit, {bool wholeGroup = false}) => TimeMap(
+    layers: [
+      for (final other in edits)
+        if (other.id != edit.id &&
+            !(wholeGroup &&
+                edit.groupId != null &&
+                other.groupId == edit.groupId))
+          other,
+    ],
+    start: start,
+    end: end,
+    sourceFrame: sourceFrame,
+  );
+
+  /// The edits that actually play, in output order.
+  late final List<TimeSection> sections;
+  late final _byId = {for (final s in sections) s.layer.id: s};
+  TimeSection? section(int id) => _byId[id];
 
   /// One source frame of the recording this map describes, from its
   /// VideoInfo.sourceFrame. Only steps on the source side use it, never the
@@ -141,6 +210,10 @@ final class TimeMap {
   late final TimePlan? plan;
   Duration get duration => plan?.duration ?? end - start;
   Duration get timelineEnd => start + duration;
+
+  /// The whole ruler, including both untrimmed margins.
+  Duration timelineDuration(Duration recording) =>
+      timelineEnd + (recording - end);
 
   Duration timelineSource(Duration position) {
     if (position < start) return position;
@@ -165,11 +238,10 @@ final class TimeMap {
   /// The right edge of a hold and its first resumed frame share an image.
   /// Place a new time edit on the free side of the insertion timestamp.
   Duration timeEditSource(Duration position) {
-    final at = position - start;
-    for (final section in _sections) {
-      if (at < section.first) break;
-      if (section.pause case final hold? when at == section.first + hold) {
-        return start + section.to;
+    for (final section in sections) {
+      if (position < section.start) break;
+      if (section._pause && position == section.end) {
+        return section.source.end;
       }
     }
     return timelineSource(position);
@@ -183,23 +255,18 @@ final class TimeMap {
     Duration frame = Duration.zero,
   }) {
     if (_resumedAfter(position - start, frame) case final section?) {
-      return start + section.to;
+      return section.source.end;
     }
     return timeEditSource(position);
   }
 
   /// The edit after which playback resumes when [at] on the output clock is
   /// on its hold or within [frame] of its end.
-  _Section? _resumedAfter(Duration at, Duration frame) {
-    for (final section in _sections) {
-      if (at < section.first) break;
-      final held = switch (section.pause) {
-        final hold? => at <= section.first + hold,
-        null =>
-          section.edit.timing!.kind == TimeKind.freezeFrame &&
-              at < section.last,
-      };
-      if (held || at < section.last && section.last - at <= frame) {
+  TimeSection? _resumedAfter(Duration at, Duration frame) {
+    for (final section in sections) {
+      if (at < section._first) break;
+      if (at < section._resume &&
+          (section.passes.first.freeze || section._resume - at <= frame)) {
         return section;
       }
     }
@@ -237,8 +304,7 @@ final class TimeMap {
       // A Pause holds one frame, so no footage starts later on its hold.
       // Moved onto it toward the end, a layer starts after it.
       > 0 => switch (_resumedAfter(at, Duration.zero)) {
-        final section? when section.pause != null && at > section.first =>
-          section,
+        final section? when section._pause && at > section._first => section,
         _ => null,
       },
       _ => null,
@@ -253,7 +319,7 @@ final class TimeMap {
           direction: direction,
         );
       }
-      final from = start + resumed.to;
+      final from = resumed.source.end;
       return (start: from, end: from + length);
     }
     final pass = at.isNegative || at >= duration
@@ -344,8 +410,8 @@ final class TimeMap {
   }
 
   /// The play that follows [section] on the output clock.
-  TimePass? _passAfter(_Section section) => plan?.passes
-      .where((p) => p.start >= section.first && p.end > section.last)
+  TimePass? _passAfter(TimeSection section) => plan?.passes
+      .where((p) => p.start >= section._first && p.end > section._resume)
       .firstOrNull;
 
   /// Whether the ruler shows [position] in a backward play, such as a
@@ -366,26 +432,21 @@ final class TimeMap {
   /// Speed changes follow the pointer exactly.
   Duration trimSource(Duration position, {bool end = false}) {
     final at = position - start;
-    for (final section in _sections) {
+    for (final section in sections) {
       // An end on the left edge or a start on the right edge leaves the
       // section out of the cut.
-      if (at < section.first) break;
-      if (end && at == section.first) return start + section.from;
-      if (end ? at > section.last : at >= section.last) continue;
+      if (at < section._first) break;
+      if (end && at == section._first) return section.source.start;
+      if (end ? at > section._resume : at >= section._resume) continue;
       // An end on the right edge keeps exactly this section, also when a
       // Reverse follows and plays this moment from its other end.
-      if (end && at == section.last) return start + section.to;
-      final kind = section.edit.timing!.kind;
-      final hold = kind == TimeKind.pause || kind == TimeKind.freezeFrame;
-      if (hold && end) return start + section.to;
-      if (hold ||
-          kind == TimeKind.reverse ||
-          kind == TimeKind.replay ||
-          kind == TimeKind.boomerang ||
-          kind == TimeKind.stutter) {
-        final elapsed = at - section.first;
-        final nearer = elapsed * 2 < section.last - section.first;
-        return start + (nearer ? section.from : section.to);
+      if (end && at == section._resume) return section.source.end;
+      final kind = section.timing.kind;
+      if (kind.holdsFrame && end) return section.source.end;
+      if (!kind.isSpeedChange) {
+        final elapsed = at - section._first;
+        final nearer = elapsed * 2 < section._resume - section._first;
+        return nearer ? section.source.start : section.source.end;
       }
       break;
     }
@@ -398,33 +459,6 @@ final class TimeMap {
   /// Where a trim handle dropped at [position] ends up on the ruler.
   Duration trimPosition(Duration position, {bool end = false}) =>
       timelinePosition(trimSource(position, end: end));
-
-  /// Where a trim handle dragged to [position] shows on the ruler when it
-  /// must stay within [min]–[max], for example to keep the shortest clip.
-  /// Like [trimPosition] it never stops strictly inside a hold or repeat.
-  /// When the limits would keep it there, it goes to the side of that edit
-  /// they allow, like [clampTrimEdge] does when the cut is set.
-  Duration trimPositionWithin(
-    Duration position, {
-    bool end = false,
-    required Duration min,
-    required Duration max,
-  }) {
-    final snapped = trimPosition(position, end: end);
-    final kept = clampTimelinePosition(snapped, min, max);
-    if (kept == snapped) return kept;
-    final at = kept - start;
-    for (final section in _sections) {
-      if (at <= section.first) break;
-      if (at >= section.last || !_whole(section.edit)) continue;
-      final low = timelinePosition(start + section.from);
-      final high = timelinePosition(start + section.to);
-      if (low >= min && (high > max || kept - low <= high - kept)) return low;
-      if (high <= max) return high;
-      break;
-    }
-    return kept;
-  }
 
   /// Where the ruler counts its frames from. With time edits the ruler shows
   /// the edited video, whose frames start at the cut. Without them it shows
@@ -516,21 +550,13 @@ final class TimeMap {
     return next < start ? start : next;
   }
 
-  /// Every time edit inside the cut with each of its passes on the ruler.
-  List<({TimeEdit edit, List<({Duration start, Duration end})> passes})>
-  get timeEdits {
-    final passes = plan?.passes ?? const <TimePass>[];
-    return [
-      for (final section in _sections)
-        (
-          edit: section.edit.timing!,
-          passes: [
-            for (final pass in passes)
-              if (pass.start >= section.first && pass.end <= section.last)
-                (start: start + pass.start, end: start + pass.end),
-          ],
-        ),
-    ];
+  /// A group of beeps can only lead on the first play of its footage.
+  /// When that is impossible here, try again at the next pass.
+  Duration? editPassEnd(Duration position) {
+    final at = position - start;
+    final pass = plan?.passes.where((p) => p.end > at).firstOrNull;
+    if (pass == null || pass.uninterrupted || at < pass.start) return null;
+    return start + pass.end;
   }
 
   /// A censor beep covers [length] on the recording, even when the video
@@ -621,8 +647,6 @@ final class TimeMap {
     ];
   }
 
-  final _sections = <_Section>[];
-
   Duration sourceAt(Duration output) {
     if (output >= duration) return end;
     if (plan == null) return start + output;
@@ -637,8 +661,11 @@ final class TimeMap {
     if (_performer(layer) case final group?) {
       return _memberSpan(layer, group) != null;
     }
-    return layer.intersectsTrim(start, layer.outputTime ? timelineEnd : end);
+    return _intersectsCut(layer);
   }
+
+  bool _intersectsCut(Caption layer) =>
+      layer.intersectsTrim(start, layer.outputTime ? timelineEnd : end);
 
   /// Whether [layer] plays at its progress through the performance of its
   /// group's time edits, so its bar moves forward with its timestamps.
@@ -652,7 +679,7 @@ final class TimeMap {
   int? _performer(Caption layer) {
     final group = layer.groupId;
     if (group == null || layer.outputTime || layer.followsFootage) return null;
-    return _sections.any((s) => s.group == group) ? group : null;
+    return sections.any((s) => s.layer.groupId == group) ? group : null;
   }
 
   /// Where a member of a timed group plays, or null when the cut removed
@@ -660,7 +687,7 @@ final class TimeMap {
   /// shows its first frame.
   ({Duration start, Duration end})? _memberSpan(Caption layer, int group) {
     final first = _groupPosition(layer.start, group);
-    final cue = layer.isSound && !layer.isCensor;
+    final cue = layer.isCue;
     if (cue && !first.shown) return null;
     final a = first.at;
     final b = cue
@@ -760,22 +787,22 @@ final class TimeMap {
   // triggers occupy the complete edit, even if it contains repeated passes.
   // [shown] is false where the cut removed that frame from its play.
   ({Duration at, bool shown}) _groupPosition(Duration source, int group) {
-    final s = source - start;
-    for (final section in _sections) {
-      final from = section.edit.start - start;
-      final to = section.edit.end - start;
-      if (section.group != group || s < from || s > to) continue;
-      if (from == section.from && to == section.to) {
+    for (final section in sections) {
+      final edit = section.layer;
+      if (edit.groupId != group || source < edit.start || source > edit.end) {
+        continue;
+      }
+      final progress =
+          (source - edit.start).inMicroseconds /
+          (edit.end - edit.start).inMicroseconds;
+      if (edit.start == section.source.start &&
+          edit.end == section.source.end) {
         return (
-          at:
-              section.first +
-              (section.last - section.first) *
-                  ((s - section.from).inMicroseconds /
-                      (section.to - section.from).inMicroseconds),
+          at: section._first + (section._resume - section._first) * progress,
           shown: true,
         );
       }
-      return _clippedGroupPosition(section, s);
+      return _clippedGroupPosition(section, progress);
     }
     return (at: outputAt(source), shown: true);
   }
@@ -784,35 +811,20 @@ final class TimeMap {
   /// member on the complete performance first, then keep it on the same pass
   /// and frame of what remains. Parts that were cut away collapse.
   ({Duration at, bool shown}) _clippedGroupPosition(
-    _Section section,
-    Duration s,
+    TimeSection section,
+    double progress,
   ) {
-    final edit = section.edit;
-    final whole = TimeMap(
-      layers: [edit],
-      start: edit.start,
-      end: edit.end,
-      sourceFrame: sourceFrame,
-    );
-    final offset = edit.start - start;
-    final progress =
-        (s - offset).inMicroseconds / (edit.end - edit.start).inMicroseconds;
-    final at = whole.duration * progress;
-    final passes = whole.plan!.passes;
+    final passes = section._whole;
+    final at = passes.last.end * progress;
     final found = passes.indexWhere((p) => at < p.end);
     final index = found < 0 ? passes.length - 1 : found;
     final reference = passes[index];
-    final remaining = [
-      for (final pass in plan!.passes)
-        if (pass.start >= section.first && pass.end <= section.last) pass,
-    ];
-    if (remaining.isEmpty) return (at: section.first, shown: false);
-    final target = remaining[index.clamp(0, remaining.length - 1)];
+    final target = section.passes[index];
     if (target.freeze) {
       final elapsed = at - reference.start;
       return (at: target.start + _min(elapsed, target.output), shown: true);
     }
-    final footage = offset + reference.sourceAt(at);
+    final footage = section.layer.start - start + reference.sourceAt(at);
     return (
       at: target.outputAt(footage),
       // The end of the performance is the frame after the edit.
@@ -870,15 +882,21 @@ final class TimeMap {
     if (p == null) return layers;
     final result = <Caption>[];
     for (final layer in layers) {
-      if (layer.isTime || !includes(layer)) continue;
+      if (layer.isTime) continue;
+      if (_performer(layer) case final group?) {
+        if (_memberSpan(layer, group) case final span?) {
+          result.add(layer.copyWith(start: span.start, end: span.end));
+        }
+        continue;
+      }
+      if (!_intersectsCut(layer)) continue;
       if (layer.outputTime) {
         result.add(
           layer.copyWith(start: layer.start - start, end: layer.end - start),
         );
         continue;
       }
-      final group = layer.groupId;
-      final cue = layer.isSound && !layer.isCensor;
+      final cue = layer.isCue;
       void emit(Duration a, Duration b) {
         if (cue) b = a + (layer.end - layer.start);
         if (_plays(a, b)) {
@@ -890,18 +908,6 @@ final class TimeMap {
         }
       }
 
-      // A timed group's time edits and its recording-clock members share one
-      // recording (later, one clip). Members spread over the whole
-      // performance, but a censor beep masks its own footage in every pass,
-      // grouped or not, so grouping never changes what it covers.
-      if (group != null &&
-          !layer.followsFootage &&
-          _sections.any((s) => s.group == group)) {
-        if (_memberSpan(layer, group) case final span?) {
-          result.add(layer.copyWith(start: span.start, end: span.end));
-        }
-        continue;
-      }
       final a = layer.start - start;
       final b = layer.end - start;
       if (cue) {
@@ -950,13 +956,6 @@ final class TimeMap {
   }
 }
 
-/// Whether [edit] plays its footage whole, as a hold or repeat. A trim edge
-/// never lands inside one. Speed changes follow the edge.
-bool _whole(Caption edit) => switch (edit.timing!.kind) {
-  TimeKind.slowMotion || TimeKind.speedUp || TimeKind.speedRamp => false,
-  _ => true,
-};
-
 /// The active hold or repeat among [layers] that [time] lies strictly
 /// inside.
 Caption? _wholeEditAt(Iterable<Caption> layers, Duration time) => layers
@@ -964,7 +963,7 @@ Caption? _wholeEditAt(Iterable<Caption> layers, Duration time) => layers
       (layer) =>
           layer.isTime &&
           !layer.bypassed &&
-          _whole(layer) &&
+          !layer.timing!.kind.isSpeedChange &&
           time > layer.start &&
           time < layer.end,
     )
@@ -992,8 +991,8 @@ Duration clampTrimEdge(
 }
 
 /// The recording time where a trim handle at [position] on [ruler] sets
-/// [target] of the cut of [ruler], in a recording of [duration] with
-/// [layers]. It snaps out of a hold or repeat like [TimeMap.trimSource],
+/// [target] of the cut of [ruler], in a recording of [duration]. It snaps
+/// out of a hold or repeat like [TimeMap.trimSource],
 /// also out of one in the margins, which show the recording without its
 /// time edits. It keeps the shortest clip of [minimumRange] of recording
 /// like [clampTrimEdge]. A dragged handle shows here, and the cut is set
@@ -1003,15 +1002,13 @@ Duration trimEdgeAt(
   TimelineTarget target,
   Duration position, {
   required TimeMap ruler,
-  required List<Caption> layers,
   required Duration duration,
   required Duration minimumRange,
 }) {
   final end = target == TimelineTarget.end;
   var edge = ruler.trimSource(position, end: end);
-  if (_wholeEditAt(layers, edge) case final edit?) {
-    final kind = edit.timing!.kind;
-    final hold = kind == TimeKind.pause || kind == TimeKind.freezeFrame;
+  if (_wholeEditAt(ruler.edits, edge) case final edit?) {
+    final hold = edit.timing!.kind.holdsFrame;
     // Like [TimeMap.trimSource]: an end keeps a whole hold, otherwise the
     // nearer edge wins.
     final later =
@@ -1019,7 +1016,7 @@ Duration trimEdgeAt(
     edge = later ? edit.end : edit.start;
   }
   return clampTrimEdge(
-    layers,
+    ruler.edits,
     edge,
     bounds: timelineBounds(
       target,
@@ -1071,7 +1068,7 @@ Duration? stepTrimEdge(
 }
 
 /// Where a keyboard step moves [target] of the filmstrip of [ruler], the
-/// cut of a recording of [duration] with [layers], or null when it cannot
+/// cut of a recording of [duration], or null when it cannot
 /// move. A trim edge gets the recording time of [stepTrimEdge], with or
 /// without a time edit in the cut, so an edit just outside comes back
 /// whole. The playhead moves one frame from [playhead] on the ruler: on the
@@ -1084,7 +1081,6 @@ Duration? timelineKeyStep(
   TimelineTarget target,
   int direction, {
   required TimeMap ruler,
-  required List<Caption> layers,
   required Duration duration,
   required Duration minimumRange,
   required Duration playhead,
@@ -1096,7 +1092,7 @@ Duration? timelineKeyStep(
           ? stepTimelineFrame(playhead, frameRate, direction)
           : ruler.stepFrame(playhead, frameRate, direction),
       Duration.zero,
-      duration + (ruler.timelineEnd - ruler.end),
+      ruler.timelineDuration(duration),
     );
     // Without recording after the cut, the end of the ruler shows the
     // edited clip, whose preview rests on its last frame, which starts
@@ -1105,16 +1101,14 @@ Duration? timelineKeyStep(
         next == ruler.timelineEnd &&
         ruler.showsEdit(next, duration: duration)) {
       // The preview's frame rate, see VideoInfo.samplingFrameRate.
-      final clock = PlaybackClock(ruler, (frameRate ?? 30.0).clamp(1.0, 240.0));
-      if (playhead >=
-          ruler.start + clock.timeAt(clock.indexAt(ruler.duration))) {
-        return null;
-      }
+      final rate = previewFrameRate(frameRate);
+      final grid = FrameGrid(ruler.start, ruler.timelineEnd, rate);
+      if (playhead >= grid.lastTime) return null;
     }
     return next == playhead ? null : next;
   }
   return stepTrimEdge(
-    layers,
+    ruler.edits,
     start: ruler.start,
     end: ruler.end,
     endEdge: target == TimelineTarget.end,

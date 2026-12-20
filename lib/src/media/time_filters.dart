@@ -25,92 +25,51 @@ final class TimeFilters {
     required int pixels,
     double? sourceFps,
   }) {
-    final total = math.max(
-      1,
-      (plan.duration.inMicroseconds * fps / 1000000).round(),
-    );
-    // Pass edges use the same frame rule as layers and effects.
-    int frame(Duration d) => math.min(total, outputFrame(d, fps));
+    final grid = FrameGrid(Duration.zero, plan.duration, fps);
     final sourceRate = sourceFps ?? fps;
-    int source(Duration d) => (d.inMicroseconds * sourceRate / 1000000).round();
-    int end(TimePass pass) =>
-        pass.end == plan.duration ? total : frame(pass.end);
-    final input = math.max(1, source(plan.passes.last.to));
     final parts = <String>[];
     var scratchBytes = 0;
-    for (var i = 0; i < plan.passes.length; i++) {
-      final pass = plan.passes[i];
-      final int first, last;
-      final shift = pass.from - pass.start;
-      // How far into its first recording frame an uninterrupted pass starts,
-      // in recording frames.
-      var phase = 0.0;
-      if (pass.uninterrupted) {
-        // Footage between edits keeps the recording's frames, like the
-        // preview clock: each output frame shows the recording frame on
-        // screen at its time. At equal rates the pass is not retimed.
-        final at = frame(pass.start);
-        first = footageFrame(at, shift, fps, sourceRate).clamp(0, input - 1);
-        // Output frame times are not rounded here. Like the frame rule,
-        // allow half a microsecond.
-        final time = shift.inMicroseconds + at * 1000000 / fps + .5;
-        phase = (time * sourceRate / 1000000 - first).clamp(0.0, .999999);
-        // The recording frames the pass shows after its first, by the same
-        // rule as the retiming below.
-        final count = end(pass) - at;
-        final shown = sourceRate == fps
-            ? count - 1
-            : (phase + (count - 1 + .000001) * sourceRate / fps).floor();
-        last = first + math.max(1, shown + 1);
-      } else {
-        // A hold shows the frame on screen at its start, on the recording's
-        // own frames like the preview, also when the export has fewer.
-        first = pass.freeze
-            ? plan.heldFrame(i, sourceRate)
-            : math.min(input - 1, source(pass.from));
-        last = math.max(first + 1, source(pass.to));
-      }
-      final length = last - first;
-      var limit = i + 1;
+    var i = 0;
+    while (i < plan.passes.length) {
+      final slot = i++;
+      final pass = plan.passes[slot];
+      final frames = plan.frames(slot, grid, sourceFps: sourceRate);
+      final first = frames.first;
+      final length = frames.input;
+      // Three 803 ms plays at 30 fps take 25, 24 and 23 frames, 72 in all.
+      var n = frames.output;
+      final spans = [n];
       var backwards = pass.reverse ? 1 : 0;
       // FFmpeg's reverse filter and the queued legs of a split retain
       // decoded frames. For long intervals keep one seekable copy on disk.
       // Use actual output dimensions after cropping and scaling.
       final large = length * pixels * 3 ~/ 2 > 256 * 1024 * 1024;
       if (large && !pass.uninterrupted) {
-        while (limit < plan.passes.length) {
-          final next = plan.passes[limit];
+        while (i < plan.passes.length) {
+          final next = plan.passes[i];
           if (next.uninterrupted ||
               next.from != pass.from ||
               next.to != pass.to) {
             break;
           }
-          if (next.reverse) backwards |= 1 << (limit - i);
-          limit++;
+          if (next.reverse) backwards |= 1 << spans.length;
+          final count = plan.frames(i, grid, sourceFps: sourceRate).output;
+          spans.add(count);
+          n += count;
+          i++;
         }
       }
-      final slot = i;
-      final plays = limit - slot;
-      i = limit - 1;
-      final n = end(plan.passes[i]) - frame(pass.start);
       if (n <= 0) continue;
-      // Pass edges are computed once over the whole output plan, never per
-      // group, so export switches plays on the same frames as the preview
-      // clock. The plays of one repeat can differ by a frame: three 803 ms
-      // plays at 30 fps take 25, 24 and 23 frames, 72 in all.
-      final spans = [
-        for (var j = slot; j < limit; j++)
-          end(plan.passes[j]) - frame(plan.passes[j].start),
-      ];
+      final plays = spans.length;
       final onDisk = large && (pass.reverse || plays > 1);
       if (onDisk) scratchBytes += length * pixels * 3 ~/ 2;
       final filters = [
-        'trim=start_frame=$first:end_frame=${pass.freeze ? first + 1 : last}',
+        'trim=start_frame=$first:end_frame=${first + length}',
         if (onDisk)
           'pamloop=slot=$slot:plays=$plays:backwards=$backwards'
         else if (pass.reverse)
           'reverse',
-        if (sourceFps != null && sourceFps != fps) 'settb=expr=1/($rate)',
+        if (sourceRate != fps) 'settb=expr=1/($rate)',
         'setpts=N',
       ];
       // Retime when any play differs from the source length, even if the
@@ -132,7 +91,8 @@ final class TimeFilters {
         } else if (pass.uninterrupted) {
           // Each recording frame from its own start, at the exact ratio of
           // the rates, so no frame lags behind the one on screen.
-          position = 'max(0,(N-${phase.toStringAsFixed(9)})*$fps/$sourceRate)';
+          position =
+              'max(0,(N-${frames.phase.toStringAsFixed(9)})*$fps/$sourceRate)';
         } else if (pass.ramp) {
           position =
               'N*$n*($a+$b)/($length*($a+sqrt($a*$a*(1-N/$length)+$b*$b*N/$length)))';

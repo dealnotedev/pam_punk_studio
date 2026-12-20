@@ -29,7 +29,7 @@ final class _AudioPass {
 
   final TimePass clock;
   final int begin, end, first, last;
-  bool get silent => clock.mute || clock.freeze || first > last;
+  bool get silent => clock.mute || first > last;
 
   bool matches(_AudioPass other) =>
       begin == other.begin &&
@@ -66,6 +66,7 @@ final class LiveAudioMixer {
                     to: map.duration,
                     start: Duration.zero,
                     end: map.duration,
+                    mode: PassMode.uninterrupted,
                   ),
                 ])
           _AudioPass(p, map.start),

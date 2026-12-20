@@ -98,7 +98,7 @@ class _FunPanelState extends State<FunPanel> {
         onConflict: (other) => conflict = other,
       ),
     )) {
-      widget.onSeek(_controller.timelineGroupStart!);
+      widget.onSeek(_controller.timelineGroupBounds!.start);
       return;
     }
     // Recreate the timecode field with the unchanged group position.
@@ -200,7 +200,7 @@ class _FunPanelState extends State<FunPanel> {
                   ],
                   onSelected: (id) {
                     _controller.selectGroup(groups[id]!.id);
-                    widget.onSeek(_controller.timelineGroupStart!);
+                    widget.onSeek(_controller.timelineGroupBounds!.start);
                   },
                 ),
                 ?groupSettings,
@@ -301,8 +301,10 @@ class _GroupSettings extends StatelessWidget {
     final theme = Theme.of(context);
     final group = controller.selectedGroup;
     final timed = group.any((l) => l.isTime);
-    final start = controller.timelineGroupStart!;
-    final end = controller.timelineGroupEnd!;
+    final (:start, :end) = controller.timelineGroupBounds!;
+    final recording = timed && !group.any((l) => l.outputTime)
+        ? controller.groupBounds
+        : null;
     return Column(
       spacing: 6,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -332,9 +334,9 @@ class _GroupSettings extends StatelessWidget {
               '${l10n.funEnd} · ${VideoClock.of(controller).format(end)}',
               style: theme.textTheme.bodySmall,
             ),
-            if (timed && !group.any((l) => l.outputTime))
+            if (recording != null)
               Text(
-                '${l10n.funSourceLength} · ${formatSeconds(l10n, controller.groupEnd! - controller.groupStart!)}',
+                '${l10n.funSourceLength} · ${formatSeconds(l10n, recording.end - recording.start)}',
                 style: theme.textTheme.bodySmall,
               ),
             Text(

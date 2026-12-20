@@ -163,11 +163,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
     if (selected == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _controller.selected?.id != selected.id) return;
-      final span = _controller.timelineSpan(_controller.selected!);
-      final group = _controller.groupSelected;
-      final from =
-          (group ? _controller.timelineGroupStart : null) ?? span.start;
-      final to = (group ? _controller.timelineGroupEnd : null) ?? span.end;
+      final (start: from, end: to) = _controller.selectionBounds()!;
       final window = _window;
       if (window.intersects(from, to) || window.containsTime(from)) {
         return;

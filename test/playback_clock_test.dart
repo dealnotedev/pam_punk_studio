@@ -190,6 +190,34 @@ void main() {
     expect(clock.sample(clock.indexAt(ms(1520))).index, 30);
   });
 
+  test('holds with no frame between them keep the last reversed picture', () {
+    Caption edit(TimeKind kind, int from, int to) => Caption(
+      id: from,
+      text: kind.label,
+      start: ms(from),
+      end: ms(to),
+      timing: TimeEdit.defaults(kind),
+    );
+    final map = TimeMap(
+      start: ms(1000),
+      end: ms(2000),
+      layers: [
+        edit(TimeKind.reverse, 1000, 1514),
+        edit(TimeKind.pause, 1514, 1515),
+        edit(TimeKind.freezeFrame, 1515, 1600),
+      ],
+      sourceFrame: const Duration(microseconds: 8334),
+    );
+    final clock = PlaybackClock(map, 120);
+    // The recording resumes for 1 ms, entirely between two frames. Seeking
+    // to either hold must still show picture 120, without decoding backwards.
+    expect(clock.sample(61), (index: 120, reverse: true));
+    for (final i in [62, 181, 182, 301]) {
+      expect(clock.sample(i), (index: 120, reverse: false));
+    }
+    expect(clock.sample(302), (index: 192, reverse: false));
+  });
+
   test('a Pause holds the picture on screen at the end of another edit', () {
     for (final (kind, from, to, pause, video, held) in [
       // Between frames the last picture still belongs to the earlier edit.
@@ -276,14 +304,14 @@ void main() {
                 final exact = map.duration.inMicroseconds * fps / 1000000;
                 final total = exact.round();
                 final edits = [
-                  for (final edit in map.timeEdits)
-                    for (final pass in edit.passes)
-                      (pass.start - map.start, pass.end - map.start),
+                  for (final section in map.sections) ...section.passes,
                 ];
                 final passes = map.plan!.passes;
                 bool footageOf(TimePass pass) =>
                     !pass.freeze &&
-                    !edits.any((e) => pass.start >= e.$1 && pass.end <= e.$2);
+                    !edits.any(
+                      (e) => pass.start >= e.start && pass.end <= e.end,
+                    );
                 for (var j = 0; j < total; j++) {
                   final pass = passes.firstWhere(
                     (p) => outputFrame(p.end, fps) > j,

@@ -15,6 +15,15 @@ enum TimeKind {
   const TimeKind(this.label, this._milliseconds);
   final String label;
   final int _milliseconds;
+
+  /// Only speed changes allow a trim handle inside their footage.
+  bool get isSpeedChange => switch (this) {
+    slowMotion || speedUp || speedRamp => true,
+    pause || freezeFrame || reverse || replay || boomerang || stutter => false,
+  };
+
+  bool get holdsFrame => this == pause || this == freezeFrame;
+
   // Source ranges are half-open. Reserve only the insertion timestamp
   // for a pause, regardless of its visible duration on the result ruler.
   Duration get duration => this == pause
@@ -59,6 +68,12 @@ final class TimeEdit {
   /// Affects the original recording only. Sound FX have their own mute flag.
   final bool muteAudio;
 
+  int get passCount => switch (kind) {
+    TimeKind.boomerang => 3,
+    TimeKind.replay || TimeKind.stutter => repeats,
+    _ => 1,
+  };
+
   bool get isValid =>
       speed >= minSpeed &&
       speed <= maxSpeed &&
@@ -99,8 +114,9 @@ final class TimeEdit {
       TimeKind.freezeFrame => hold,
       TimeKind.pause => hold + input,
       TimeKind.reverse => input,
-      TimeKind.boomerang => input * 3,
-      TimeKind.replay || TimeKind.stutter => input * repeats,
+      TimeKind.boomerang ||
+      TimeKind.replay ||
+      TimeKind.stutter => input * passCount,
     };
   }
 

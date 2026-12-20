@@ -36,7 +36,6 @@ class _TrackRow {
   final List<Caption> spans;
   final int index;
   Caption get layer => spans[index];
-  Caption get editable => !isGroup && source.isTime ? source : layer;
   Duration get end => layer.end;
   final int count;
   final ValueChanged<Caption>? selectGroup;
@@ -122,10 +121,8 @@ class _LayerTracksState extends State<_LayerTracks> {
   TimeMap? _timeMap;
   Widget? _list;
   double? _width;
-  int? _selected;
-  int _selectedSpan = 0;
+  LayerSelection? _selection;
   int? _selectedGroup;
-  bool _groupSelected = false;
 
   @override
   void initState() {
@@ -164,20 +161,19 @@ class _LayerTracksState extends State<_LayerTracks> {
   void _selectGroup(Caption leader) => widget.onSelectGroup(leader);
 
   void _sync() {
-    final selected = _controller.selected;
-    final id = selected?.id;
-    final group = selected?.groupId;
-    // Selecting the group header keeps a collapsed group folded.
-    final header = _controller.groupSelected;
+    final selection = _controller.selection;
+    final id = selection.id;
+    final group = _controller.selected?.groupId;
+    // Selecting the group header keeps a collapsed group folded. Switching
+    // plays only updates the highlighted bar.
+    final header = selection.group;
     final changed =
-        id != _selected || group != _selectedGroup || header != _groupSelected;
-    _selected = id;
+        id != _selection?.id ||
+        group != _selectedGroup ||
+        header != _selection?.group;
+    if (selection != _selection || group != _selectedGroup) _list = null;
+    _selection = selection;
     _selectedGroup = group;
-    _groupSelected = header;
-    if (changed || _selectedSpan != _controller.selectedSpanIndex) {
-      _selectedSpan = _controller.selectedSpanIndex;
-      _list = null;
-    }
     final opened = changed && !header && _collapsed.remove(group);
     if (opened ||
         !identical(_layers, _controller.layers) ||
@@ -186,7 +182,7 @@ class _LayerTracksState extends State<_LayerTracks> {
     }
     if (!changed || id == null || header) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || _selected != id) return;
+      if (!mounted || !_scroll.hasClients || _selection?.id != id) return;
       final index = _rows.indexWhere((r) => !r.isGroup && r.layer.id == id);
       if (index < 0) return;
       final view = _scroll.position;
@@ -432,10 +428,10 @@ class _LayerTracksState extends State<_LayerTracks> {
   Widget _row(_TrackRow row, Widget track) {
     final theme = Theme.of(context);
     final active =
-        row.isGroup == _groupSelected &&
+        row.isGroup == _selection?.group &&
         (row.isGroup
             ? row.layer.groupId == _selectedGroup
-            : row.layer.id == _selected);
+            : row.layer.id == _selection?.id);
     final select = _timeline.enabled
         ? () => (row.selectGroup ?? widget.onSelect)(row.source)
         : null;

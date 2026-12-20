@@ -35,10 +35,13 @@ void main() {
       const end = Duration(seconds: 7);
       saved.complete(
         PreviewProject(
-          start: start,
-          end: end,
+          selection: TimeMap(
+            start: start,
+            end: end,
+            layers: const [],
+            sourceFrame: testSourceFrame,
+          ),
           layers: const [],
-          sourceFrame: testSourceFrame,
         ),
       );
       await opening;

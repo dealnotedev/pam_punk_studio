@@ -395,7 +395,7 @@ void main() {
       expect(find.text('Critical Hit'), findsNothing);
       expect(find.byTooltip('Fun Presets'), findsNothing);
       await enterTime(tester, 0, '1.5');
-      expect(controller.groupStart, const Duration(milliseconds: 1500));
+      expect(controller.groupBounds?.start, const Duration(milliseconds: 1500));
       await tap(tester, find.text('Preview group'));
       expect(previews, 1);
       await tap(tester, findPunkGlyph(PunkGlyph.chevronRight).first);
@@ -415,7 +415,7 @@ void main() {
       controller.select(first);
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      expect(controller.groupStart, Duration.zero);
+      expect(controller.groupBounds?.start, Duration.zero);
       await controller.flush();
     },
   );
@@ -439,7 +439,7 @@ void main() {
       await tap(tester, find.text('Critical Hit'));
       await tap(tester, find.byTooltip('Select a group'));
       await tap(tester, find.text('Bruh · 00:02.175'));
-      expect(controller.groupStart, delta);
+      expect(controller.groupBounds?.start, delta);
       expect(find.text('Preview group'), findsOneWidget);
       expect(selected, isEmpty);
       await controller.flush();

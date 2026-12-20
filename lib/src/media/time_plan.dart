@@ -2,6 +2,11 @@ import 'dart:math' as math;
 
 import 'frame_grid.dart';
 
+/// An edit uses its own recording interval, even when it plays at 1×.
+/// Uninterrupted footage instead keeps the recording's frame cadence across
+/// edit boundaries, so a hold between two frames does not shift either one.
+enum PassMode { forward, reverse, freeze, uninterrupted }
+
 /// One continuous pass through a range of the trimmed recording. Input and
 /// output offsets are relative to the start of their respective clips.
 /// A pause has equal [from] and [to] because it consumes no source time.
@@ -11,23 +16,20 @@ final class TimePass {
     required this.to,
     required this.start,
     required this.end,
-    this.reverse = false,
-    this.freeze = false,
-    this.mute = false,
+    this.mode = PassMode.forward,
+    bool mute = false,
     this.initial = 1,
     this.finalRate = 1,
-    this.uninterrupted = false,
-  });
+  }) : mute = mute || mode == PassMode.freeze;
 
   final Duration from, to, start, end;
-  final bool reverse, freeze, mute;
+  final PassMode mode;
+  final bool mute;
   final double initial, finalRate;
 
-  /// Footage between time edits, played once at normal speed. It keeps the
-  /// recording's own frames: each output frame shows the frame on screen at
-  /// that moment of the recording, so the frames around an edit never shift.
-  final bool uninterrupted;
-
+  bool get reverse => mode == PassMode.reverse;
+  bool get freeze => mode == PassMode.freeze;
+  bool get uninterrupted => mode == PassMode.uninterrupted;
   bool get ramp => initial != finalRate;
   Duration get input => to - from;
   Duration get output => end - start;
@@ -45,16 +47,9 @@ final class TimePass {
 
   Duration sourceAt(Duration position) {
     if (freeze) return from;
-    final t = ((position - start).inMicroseconds / output.inMicroseconds).clamp(
-      0.0,
-      1.0,
-    );
-    final offset = input * sourceFraction(t);
-    if (reverse) {
-      final result = to - offset - const Duration(microseconds: 1);
-      return result < from ? from : result;
-    }
-    return from + offset;
+    final edge = edgeAt(position);
+    if (!reverse) return edge;
+    return edge > from ? edge - const Duration(microseconds: 1) : from;
   }
 
   /// The source time at [position] as a point between frames. A backward
@@ -78,24 +73,89 @@ final class TimePass {
   }
 }
 
+/// Half-open frame ranges `[first, first + input)` on the recording and
+/// `[start, start + output)` on the video. `phase` is the fractional offset
+/// into the first recording frame when converting uninterrupted footage.
+typedef FramePass = ({
+  int first,
+  int input,
+  int start,
+  int output,
+  double phase,
+});
+
 final class TimePlan {
   TimePlan(List<TimePass> passes) : passes = List.unmodifiable(passes);
   final List<TimePass> passes;
   Duration get duration => passes.last.end;
 
+  /// Preview and export allocate each pass on the same absolute output
+  /// grid. A short pass may have no output frames. Never round its duration
+  /// independently, even when several plays share the same input.
+  FramePass frames(int slot, FrameGrid grid, {double? sourceFps}) {
+    assert(grid.start == Duration.zero && grid.end == duration);
+    final pass = passes[slot];
+    final start = grid.boundary(pass.start);
+    final output = grid.boundary(pass.end) - start;
+    final rate = sourceFps ?? grid.fps;
+    final int first, input;
+    var phase = 0.0;
+    switch (pass.mode) {
+      case PassMode.freeze:
+        first = _heldFrame(
+          slot,
+          rate == grid.fps ? grid : FrameGrid(Duration.zero, duration, rate),
+        );
+        input = 1;
+      case PassMode.uninterrupted:
+        final shift = pass.from - pass.start;
+        first = frameShown(
+          shift + grid.time(start),
+          rate,
+        ).clamp(0, _lastFrame(rate));
+        if (rate == grid.fps) {
+          input = math.max(1, output);
+        } else {
+          // Use unrounded output times, allowing the same half microsecond
+          // as frameShown. Find the last frame the rate conversion reaches.
+          final time = shift.inMicroseconds + start * 1000000 / grid.fps + .5;
+          phase = (time * rate / 1000000 - first).clamp(0.0, .999999);
+          final shown = (phase + (output - 1 + .000001) * rate / grid.fps)
+              .floor();
+          input = math.max(1, shown + 1);
+        }
+      case PassMode.forward || PassMode.reverse:
+        first = math.min(_lastFrame(rate), roundedFrame(pass.from, rate));
+        input = math.max(1, roundedFrame(pass.to, rate) - first);
+    }
+    return (
+      first: first,
+      input: input,
+      start: start,
+      output: output,
+      phase: phase,
+    );
+  }
+
   /// The recording frame shown at [output] on the preview grid, relative
-  /// to the cut. A hold always plays still, even if it holds a Reverse.
-  ({int index, bool reverse}) sample(int output, double fps) {
-    final slot = passes.indexWhere((p) => outputFrame(p.end, fps) > output);
-    final i = slot < 0 ? passes.length - 1 : slot;
-    final pass = passes[i];
-    if (pass.freeze) return (index: heldFrame(i, fps), reverse: false);
-    return (index: _sample(pass, output, fps), reverse: pass.reverse);
+  /// to the cut. Find the first pass whose exclusive end is past the frame.
+  ({int index, bool reverse}) sample(int output, FrameGrid grid) {
+    var low = 0, high = passes.length - 1;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (outputFrame(passes[mid].end, grid.fps) <= output) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return (index: _sample(low, output, grid), reverse: passes[low].reverse);
   }
 
   /// Preview and export freeze the picture on screen at the start of the
   /// hold, evaluated at the recording rate even for a lower-rate export.
-  int heldFrame(int slot, double fps) {
+  int _heldFrame(int slot, FrameGrid grid) {
+    final fps = grid.fps;
     while (true) {
       final hold = passes[slot];
       final at = frameShown(hold.start, fps);
@@ -108,32 +168,30 @@ final class TimePlan {
       do {
         slot--;
       } while (slot > 0 && outputFrame(passes[slot].start, fps) > at);
-      final previous = passes[slot];
-      if (!previous.freeze) return _sample(previous, at, fps);
+      if (!passes[slot].freeze) return _sample(slot, at, grid);
     }
   }
 
   int _lastFrame(double fps) =>
-      math.max(0, (passes.last.to.inMicroseconds * fps / 1000000).round() - 1);
+      math.max(0, roundedFrame(passes.last.to, fps) - 1);
 
-  int _sample(TimePass pass, int output, double fps) {
-    final start = outputFrame(pass.start, fps);
-    final last = _lastFrame(fps);
+  int _sample(int slot, int output, FrameGrid grid) {
+    final pass = passes[slot];
+    final span = frames(slot, grid);
+    if (pass.freeze) return span.first;
     if (pass.uninterrupted) {
       // Footage between edits advances one recording frame per output frame.
-      final first = footageFrame(start, pass.from - pass.start, fps);
-      return (first + output - start).clamp(0, last);
+      return (span.first + output - span.start).clamp(0, _lastFrame(grid.fps));
     }
-    int grid(Duration t) => (t.inMicroseconds * fps / 1000000).round();
-    final first = grid(pass.from);
-    final count = math.max(1, grid(pass.to) - first);
-    final end = math.min(grid(duration), outputFrame(pass.end, fps));
-    final length = math.max(1, end - start);
-    final t = ((output - start) / length).clamp(0.0, 1.0);
+    final count = span.input;
+    final t = ((output - span.start) / math.max(1, span.output)).clamp(
+      0.0,
+      1.0,
+    );
     final at = (pass.sourceFraction(t) * count + .000001).floor().clamp(
       0,
       count - 1,
     );
-    return (first + (pass.reverse ? count - 1 - at : at)).clamp(0, last);
+    return span.first + (pass.reverse ? count - 1 - at : at);
   }
 }

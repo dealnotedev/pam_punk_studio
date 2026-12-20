@@ -146,6 +146,11 @@ final class Caption {
   bool get isEffect => effect != null;
   bool get isSound => soundId != null;
   bool get isCensor => soundId == SoundSource.censorId;
+
+  /// A sound cue plays its own length from its first frame. A censor
+  /// beep instead spans the footage it masks.
+  bool get isCue => isSound && !isCensor;
+
   bool get isTime => timing != null;
   bool get isForeground => isText || isSticker;
 

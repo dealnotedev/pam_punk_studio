@@ -620,6 +620,27 @@ void _cases() {
     },
   );
 
+  test('a half-rate export keeps a Reverse picture across two holds', () async {
+    // No 120 fps picture fits between the Pause and Freeze & Skip. Both
+    // holds show frame 0 even though the 60 fps Reverse ends on frame 1.
+    await verifyTiming(
+      await _numberedVideo(engine, work, '120'),
+      [
+        _edit(TimeEdit.defaults(TimeKind.reverse), from: 0, to: 514),
+        _edit(TimeEdit.defaults(TimeKind.pause), from: 514, to: 515),
+        _edit(TimeEdit.defaults(TimeKind.freezeFrame), from: 515, to: 600),
+      ],
+      [
+        for (var i = 61; i >= 1; i -= 2) i,
+        ...List.filled(120, 0),
+        for (var i = 72; i < 120; i += 2) i,
+      ],
+      fps: 60,
+      name: 'reverse-two-holds',
+      checkDisk: true,
+    );
+  });
+
   // A pause between frames. Each output frame shows the recording frame on
   // screen at its time, so a recording at twice the export rate keeps its
   // even frames before, during and after the hold.

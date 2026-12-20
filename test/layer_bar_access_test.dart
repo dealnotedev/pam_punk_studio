@@ -156,7 +156,9 @@ void main() {
       await controller.flush();
     });
 
-    testWidgets('a turned off effect is announced as turned off', (tester) async {
+    testWidgets('a turned off effect is announced as turned off', (
+      tester,
+    ) async {
       await open();
       controller.add(
         start: const Duration(seconds: 2),
@@ -288,21 +290,26 @@ void main() {
     controller.selectGroup(a.id);
     await show(tester);
     final group = find.bySemanticsLabel('Move group · Pair');
-    final outline = tester
-        .widgetList<Container>(
-          find.descendant(of: group, matching: find.byType(Container)),
-        )
-        .map((box) => box.decoration)
-        .whereType<BoxDecoration>()
-        .first
-        .border! as Border;
+    final outline =
+        tester
+                .widgetList<Container>(
+                  find.descendant(of: group, matching: find.byType(Container)),
+                )
+                .map((box) => box.decoration)
+                .whereType<BoxDecoration>()
+                .first
+                .border!
+            as Border;
     expect(outline.top.width, 2);
     Focus.of(tester.element(group)).requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
     expect(controller.groupSelected, isTrue);
-    expect(controller.groupStart, const Duration(microseconds: 2033333));
+    expect(
+      controller.groupBounds?.start,
+      const Duration(microseconds: 2033333),
+    );
     await controller.flush();
   });
 

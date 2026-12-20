@@ -1,3 +1,4 @@
+import '../media/frame_grid.dart';
 import 'time/playback_clock.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
@@ -17,28 +18,26 @@ typedef TimeBand = ({
 /// Tile widths are measured in output microseconds and sum to the window span.
 final class FilmstripLayout {
   FilmstripLayout(TimeMap map, TimelineWindow window, int count, double? rate) {
-    final clock = PlaybackClock(map, (rate ?? 30).clamp(1.0, 240.0));
+    final clock = PlaybackClock(map, previewFrameRate(rate));
     final edges = {window.start};
-    for (final pass in map.plan!.passes) {
-      if (!pass.freeze) continue;
-      final start = map.start + pass.start;
-      final end = map.start + pass.end;
-      if (!window.intersects(start, end)) continue;
-      holds.add((start: start, end: end));
-      // A Freeze & Skip replaces footage. Playback continues after it.
-      if (pass.to > pass.from) skips.add(end);
-      if (start > window.start) edges.add(start);
-      if (end < window.end) edges.add(end);
-    }
-    for (final (:edit, :passes) in map.timeEdits) {
-      for (final (i, pass) in passes.indexed) {
-        if (!window.intersects(pass.start, pass.end)) continue;
+    for (final section in map.sections) {
+      for (final (i, pass) in section.passes.indexed) {
+        final start = map.start + pass.start;
+        final end = map.start + pass.end;
+        if (!window.intersects(start, end)) continue;
+        if (pass.freeze) {
+          holds.add((start: start, end: end));
+          // A Freeze & Skip replaces footage. Playback continues after it.
+          if (pass.to > pass.from) skips.add(end);
+          if (start > window.start) edges.add(start);
+          if (end < window.end) edges.add(end);
+        }
         bands.add((
-          start: pass.start,
-          end: pass.end,
-          edit: edit,
+          start: start,
+          end: end,
+          edit: section.timing,
           pass: i + 1,
-          count: passes.length,
+          count: section.passes.length,
         ));
       }
     }

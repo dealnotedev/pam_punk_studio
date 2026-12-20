@@ -51,36 +51,30 @@ final class FunPreset {
     return extra.isNegative ? source : source + extra;
   }
 
-  /// Fit the whole recipe on the source clock. If even the entire selection
-  /// is too short, report every affected member before the editor can commit.
-  ///
-  /// A timed recipe also fits between the [timeEdits] already in the clip,
-  /// like a single time edit: it moves earlier or is shortened to end before
-  /// the next one. When [at] lies inside a time edit the editor reports it.
+  /// Place the recipe at a ruler position. Timed recipes reserve recording
+  /// footage. Plain recipes use the edited video, including inside holds.
+  /// If the cursor is inside a reserved interval, leave the overlap for the
+  /// editor to report instead of silently choosing different footage.
   PresetPlacement place({
-    required Duration at,
-    required Duration start,
-    required Duration end,
-    TimeMap? timeline,
-    Iterable<Caption> timeEdits = const [],
+    required Duration position,
+    required TimeMap timeline,
   }) {
+    final timed = hasTime;
+    var start = timeline.start;
+    var end = timed ? timeline.end : timeline.timelineEnd;
     if (end <= start || !Caption.validTimeTrack(layers)) {
       throw const FormatException('Invalid preset or selection');
     }
-    if (hasTime) {
-      var floor = start, limit = end;
-      var inside = false;
-      for (final other in timeEdits) {
-        if (!other.isTime) continue;
-        if (other.end <= at) {
-          if (other.end > floor) floor = other.end;
-        } else if (other.start >= at) {
-          if (other.start < limit) limit = other.start;
-        } else {
-          inside = true;
-        }
-      }
-      if (!inside && floor < limit) {
+    final at = timed
+        ? timeline.timeInsertionSource(position, frame: timeline.sourceFrame)
+        : position;
+    if (timed) {
+      final gap = timeline.neighbors(at);
+      final before = gap.before?.end;
+      final after = gap.after?.start;
+      final floor = before != null && before > start ? before : start;
+      final limit = after != null && after < end ? after : end;
+      if ((after == null || after >= at) && floor < limit) {
         start = floor;
         end = limit;
       }
@@ -97,21 +91,15 @@ final class FunPreset {
         ? latest
         : requested;
     final placed = <Caption>[], shortened = <Caption>[], omitted = <Caption>[];
-    // Plain presets already receive output coordinates from the editor.
-    final outputOrigin = hasTime
-        ? timeline?.timelinePosition(origin) ?? origin
-        : origin;
+    final outputOrigin = timed ? timeline.timelinePosition(origin) : origin;
     late final available = end - origin;
-    late final outputEnd = hasTime
-        ? (timeline?.timelineEnd ?? end) +
-              TimeMap(
-                layers: layers,
-                start: Duration.zero,
-                end: available,
-                // Only the length of the recipe's own edits is read here.
-                sourceFrame: timeline?.sourceFrame ?? Duration.zero,
-              ).duration -
-              available
+    late final outputEnd = timed
+        ? TimeMap(
+            layers: layers,
+            start: Duration.zero,
+            end: available,
+            sourceFrame: timeline.sourceFrame,
+          ).timelineDuration(timeline.timelineEnd)
         : end;
     for (final member in layers) {
       Caption.fromJson(member.toJson());
