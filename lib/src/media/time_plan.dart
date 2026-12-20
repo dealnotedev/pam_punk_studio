@@ -108,18 +108,19 @@ final class TimePlan {
         );
         input = 1;
       case PassMode.uninterrupted:
-        final shift = pass.from - pass.start;
-        first = frameShown(
-          shift + grid.time(start),
-          rate,
-        ).clamp(0, _lastFrame(rate));
+        // A shift of a whole number of frames may round up by half a
+        // microsecond. Preserve that cadence in preview and in the export
+        // phase. Comparing rounded timestamps would lose a frame here.
+        final shift = (pass.from - pass.start).inMicroseconds + .5;
+        final time = shift + grid.time(start).inMicroseconds;
+        first = (time * rate / 1000000).floor().clamp(0, _lastFrame(rate));
         if (rate == grid.fps) {
           input = math.max(1, output);
         } else {
-          // Use unrounded output times with half a microsecond of rounding
-          // tolerance. Find the last frame the rate conversion reaches.
-          final time = shift.inMicroseconds + start * 1000000 / grid.fps + .5;
-          phase = (time * rate / 1000000 - first).clamp(0.0, .999999);
+          // Find the last frame the rate conversion reaches at the exact
+          // ratio of the two frame rates.
+          final at = shift + start * 1000000 / grid.fps;
+          phase = (at * rate / 1000000 - first).clamp(0.0, .999999);
           final shown = (phase + (output - 1 + .000001) * rate / grid.fps)
               .floor();
           input = math.max(1, shown + 1);

@@ -708,6 +708,54 @@ void _cases() {
     });
   }
 
+  for (final (source, rate, output, at, hold, frames) in [
+    ('128', 128.0, 60.0, 1000, 54688, 7),
+    ('240000/1001', 240000 / 1001, 60000 / 1001, 10000, 87588, 21),
+  ]) {
+    test(
+      'a whole-frame Pause at $source fps keeps preview and export in step',
+      () async {
+        final start = Duration(microseconds: at);
+        final edit = Caption(
+          id: 1,
+          text: 'Pause',
+          start: start,
+          end: start + TimeKind.pause.duration,
+          timing: TimeEdit(
+            kind: TimeKind.pause,
+            hold: Duration(microseconds: hold),
+          ),
+        );
+        final map = TimeMap(
+          layers: [edit],
+          start: Duration.zero,
+          end: _ms(1000),
+          sourceFrame: framePeriod(rate),
+        );
+        final clock = PlaybackClock(map, rate);
+        final expected = [
+          for (
+            var k = 0;
+            k < (map.duration.inMicroseconds * output / 1e6).round();
+            k++
+          )
+            clock.sample(clock.indexAt(frameTime(k, output))).index,
+        ];
+        // A whole-frame pause shifts all resumed footage by exactly that
+        // many frames, also when the duration rounds up half a microsecond.
+        expect(clock.sample(32).index, 32 - frames);
+        await verifyTiming(
+          await _numberedVideo(engine, work, source),
+          [edit],
+          expected,
+          fps: output,
+          name: 'pause-$hold',
+          chosenRate: true,
+        );
+      },
+    );
+  }
+
   test('half speed preserves all 120 source frames at 60 fps', () async {
     await verifyTiming(
       await _numberedVideo(engine, work, '120'),
