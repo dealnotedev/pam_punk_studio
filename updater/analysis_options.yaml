@@ -5,3 +5,8 @@ analyzer:
     - build/**
     - lib/l10n/generated/**
     - windows/**
+    - android/**
+    - ios/**
+    - web/**
+    - macos/**
+    - linux/**
