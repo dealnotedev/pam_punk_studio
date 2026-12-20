@@ -145,7 +145,9 @@ class _LayerTracksState extends State<_LayerTracks> {
     // Playback changes the playhead at frame rate. Keep the list and its
     // waveform painters intact until the inputs to a row actually change.
     final old = oldWidget.timeline;
-    if (old.enabled != _timeline.enabled ||
+    // Drop the temporary highlight on the two cuts a pause was moving.
+    if (oldWidget.readout != null && widget.readout == null ||
+        old.enabled != _timeline.enabled ||
         old.padding != _timeline.padding ||
         old.checked != _timeline.checked ||
         old.frameRate != _timeline.frameRate ||

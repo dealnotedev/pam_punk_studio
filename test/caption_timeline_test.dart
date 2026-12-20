@@ -892,6 +892,206 @@ void main() {
     );
   }
 
+  Caption pauseBetweenSlows({double before = .5, double after = .5}) {
+    const start = Duration(seconds: 2);
+    final resume = start + TimeKind.pause.duration;
+    expect(
+      controller.addTime(
+        timing: TimeEdit(kind: TimeKind.slowMotion, speed: before),
+        start: const Duration(seconds: 1),
+        end: start,
+      ),
+      isTrue,
+    );
+    expect(
+      controller.addTime(
+        timing: TimeEdit(kind: TimeKind.slowMotion, speed: after),
+        start: resume,
+        end: resume + const Duration(seconds: 1),
+      ),
+      isTrue,
+    );
+    expect(
+      controller.addTime(
+        timing: const TimeEdit(
+          kind: TimeKind.pause,
+          hold: Duration(seconds: 2),
+        ),
+        start: start,
+        end: resume,
+      ),
+      isTrue,
+    );
+    return controller.selected!;
+  }
+
+  testWidgets('moving Pause rolls both slow motions in one undo step', (
+    tester,
+  ) async {
+    await show(tester, height: 260);
+    final pause = pauseBetweenSlows();
+    final original = controller.layers;
+    final duration = controller.timelineDuration;
+    await tester.pump();
+    // The two seconds of Pause sit between two seconds of slow motion
+    // on either side. Drag back across the original frame, then forward.
+    final drag = await tester.startGesture(at(tester, 4, row: 'Pause'));
+    await drag.moveTo(at(tester, 3.5, row: 'Pause'));
+    await tester.pump();
+    expect(controller.selected!.start, const Duration(milliseconds: 1750));
+    await drag.moveTo(at(tester, 4.5, row: 'Pause'));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+
+    final moved = controller.selected!;
+    expect(moved.id, pause.id);
+    expect(moved.start, const Duration(milliseconds: 2250));
+    expect(moved.end, moved.start + TimeKind.pause.duration);
+    expect(moved.timing, pause.timing);
+    final edits = controller.layers.where((l) => l.isTime);
+    expect(edits.first, original.first.copyWith(end: moved.start));
+    expect(edits.last, original[2].copyWith(start: moved.end));
+    expect(controller.timelineDuration, duration);
+    expect(seeks.last, const Duration(milliseconds: 3500));
+    expect(controller.timeMap.timelineSource(seeks.last), moved.start);
+    controller.undo();
+    expect(controller.layers, original);
+    controller.redo();
+    expect(controller.selected, moved);
+    await controller.flush();
+  });
+
+  testWidgets(
+    'rolling Pause leaves a sticker and a sound on the result clock',
+    (tester) async {
+      await show(tester, height: 300);
+      final pause = pauseBetweenSlows(after: .25);
+      controller.add(
+        text: 'Star',
+        stickerId: 'star',
+        start: const Duration(milliseconds: 3200),
+        end: const Duration(milliseconds: 4400),
+        outputTime: true,
+      );
+      final sticker = controller.selected!;
+      controller.addSoundAt(
+        id: 'pop',
+        label: 'Pop',
+        duration: const Duration(milliseconds: 3200),
+        at: const Duration(milliseconds: 3800),
+      );
+      final sound = controller.selected!;
+      controller.select(pause.id);
+      await tester.pump();
+      final duration = controller.timelineDuration;
+      final drag = await tester.startGesture(at(tester, 4, row: 'Pause'));
+      await drag.moveTo(at(tester, 4.5, row: 'Pause'));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      // 250 ms of recording moves from 0.25x to 0.5x.
+      expect(
+        controller.timelineDuration,
+        duration - const Duration(milliseconds: 500),
+      );
+      expect(controller.layers, containsAll([sticker, sound]));
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'Pause releases touching edges on a small drag and still snaps elsewhere',
+    (tester) async {
+      await show(tester, height: 300);
+      final pause = pauseBetweenSlows();
+      controller.add(
+        text: 'Aligned',
+        start: const Duration(seconds: 3),
+        end: const Duration(seconds: 5),
+        outputTime: true,
+      );
+      controller.add(
+        text: 'Target',
+        start: const Duration(milliseconds: 5600),
+        end: const Duration(seconds: 7),
+        outputTime: true,
+      );
+      controller.select(pause.id);
+      await tester.pump();
+      final middle = await tester.startGesture(at(tester, 4, row: 'Pause'));
+      await middle.moveBy(const Offset(-5, 0));
+      await tester.pump();
+      expect(controller.selected!.start, lessThan(pause.start));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await middle.up();
+      await tester.pump();
+      expect(controller.selected, pause);
+
+      final edge = at(tester, 5, row: 'Pause');
+      final nearTarget = at(tester, 5.5, row: 'Pause');
+      final resize = await tester.startGesture(edge);
+      await resize.moveBy(const Offset(5, 0));
+      await tester.pump();
+      expect(
+        controller.selected!.timing!.hold,
+        greaterThan(pause.timing!.hold),
+      );
+      await resize.moveTo(nearTarget);
+      await tester.pump();
+      await resize.up();
+      expect(controller.selected!.start, pause.start);
+      expect(
+        controller.selected!.timing!.hold,
+        const Duration(milliseconds: 2600),
+      );
+      await controller.flush();
+    },
+  );
+
+  testWidgets('a short Pause cannot snap its right grip to its own start', (
+    tester,
+  ) async {
+    await show(tester, height: 260);
+    final pause = pauseBetweenSlows();
+    const hold = Duration(milliseconds: 100);
+    controller.update(
+      pause.copyWith(timing: pause.timing!.copyWith(hold: hold)),
+    );
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(at(tester, 3.1, row: 'Pause'));
+    await drag.moveBy(const Offset(3.5, 0));
+    await tester.pump();
+    await drag.up();
+    expect(controller.selected!.timing!.hold, greaterThan(hold));
+    await controller.flush();
+  });
+
+  testWidgets(
+    'rolling back to a short trimmed neighbor restores the exact cut',
+    (tester) async {
+      await show(tester, height: 260);
+      pauseBetweenSlows();
+      controller.setFraming(
+        start: const Duration(milliseconds: 1992),
+        end: const Duration(seconds: 6),
+        crop: null,
+      );
+      final original = controller.layers;
+      await tester.pumpAndSettle();
+      final origin = at(tester, 3.008, row: 'Pause');
+      final drag = await tester.startGesture(origin);
+      await drag.moveBy(const Offset(40, 0));
+      await tester.pump();
+      expect(controller.layers, isNot(original));
+      await drag.moveTo(origin);
+      await tester.pump();
+      await drag.up();
+      expect(controller.layers, original);
+      await controller.flush();
+    },
+  );
+
   testWidgets('dragging Pause resizes the hold without moving its anchor', (
     tester,
   ) async {
@@ -2337,6 +2537,30 @@ void main() {
       await tester.sendKeyEvent(key);
       await tester.pumpAndSettle();
     }
+
+    testWidgets(
+      'Pause announces and moves one result frame inside trimmed slow motion',
+      (tester) async {
+        await show(tester, height: 260);
+        pauseBetweenSlows(before: .125);
+        controller.setFraming(start: ms(1500), end: ms(2500), crop: null);
+        await tester.pumpAndSettle();
+        const label = 'Move time edit · Pause';
+        await focus(tester, label);
+        final bar = find.bySemanticsLabel(label);
+        final next = tester.getSemantics(bar).increasedValue;
+        expect(next, contains('00:04.033'));
+        for (var i = 1; i <= 4; i++) {
+          await press(tester, LogicalKeyboardKey.arrowRight);
+          if (i == 1) expect(tester.getSemantics(bar).value, next);
+          final span = controller.timelineSpan(controller.selected!);
+          expect(outputFrame(span.start - ms(1500), 30), 120 + i);
+          expect(seeks.last, span.start);
+          expect(frames(), 60);
+        }
+        await controller.flush();
+      },
+    );
 
     for (final (name, label, add) in [
       ('a Pause', 'Time edit end · Pause', () => pause(ms(1020))),

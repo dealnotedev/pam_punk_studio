@@ -269,49 +269,76 @@ final class _OutputRipple {
     }
     // Footage that plays backwards maps the two edges in reverse order.
     if (to < from && before.backward(layer)) (from, to) = (to, from);
-    if (from.isNegative) from = Duration.zero;
-    // A recording keeps its playback rate. A removed hold can also collapse
-    // both visual endpoints to a single instant. Keep the layer editable.
-    if (to <= from) to = from + length;
-    if (to > limit) {
-      // A sound keeps its first frame and loses the tail past the end.
-      if (!sound || from >= limit) {
-        from = clampTimelinePosition(from - (to - limit), Duration.zero, limit);
-      }
-      to = limit;
-    }
-    // A cut sound remembers its whole length and fades until the video
-    // grows again, also across reopening the clip.
-    final cut = sound && to - from < length
-        ? (
-            length: length,
-            fadeIn: uncut?.fadeIn ?? layer.fadeIn,
-            fadeOut: uncut?.fadeOut ?? layer.fadeOut,
-          )
-        : null;
-    if (from == layer.start &&
-        to == layer.end &&
-        anchor == layer.suspendedAnchor &&
-        endAnchor == layer.suspendedEnd &&
-        cut == layer.uncut) {
-      return layer;
-    }
-    if (uncut != null) {
-      layer = layer.copyWith(
-        end: layer.start + uncut.length,
-        fadeIn: uncut.fadeIn,
-        fadeOut: uncut.fadeOut,
-      );
-    }
-    if (layer.isCensor || layer.isSound && to - from < length) {
-      layer = layer.trimTo(layer.start, layer.start + (to - from));
-    }
-    return layer.copyWith(
-      start: from,
-      end: to,
-      suspendedAnchor: anchor,
-      suspendedEnd: endAnchor,
-      uncut: cut,
+    return _fitOutput(
+      layer,
+      limit,
+      moved: (start: from, end: to, anchor: anchor, endAnchor: endAnchor),
     );
   }
+}
+
+/// Fit a result layer to the new video length, retaining a cut sound's
+/// original length and fades even if its start did not move.
+Caption _fitOutput(
+  Caption layer,
+  Duration limit, {
+  ({
+    Duration start,
+    Duration end,
+    OutputAnchor? anchor,
+    OutputEndAnchor? endAnchor,
+  })?
+  moved,
+}) {
+  final sound = layer.isSound && !layer.isCensor;
+  final uncut = sound ? layer.uncut : null;
+  final length = uncut?.length ?? layer.end - layer.start;
+  var from = moved?.start ?? layer.start;
+  var to = moved?.end ?? from + length;
+  final anchor = moved == null ? layer.suspendedAnchor : moved.anchor;
+  final endAnchor = moved == null ? layer.suspendedEnd : moved.endAnchor;
+  if (from.isNegative) from = Duration.zero;
+  // A recording keeps its playback rate. A removed hold can also collapse
+  // both visual endpoints to a single instant. Keep the layer editable.
+  if (to <= from) to = from + length;
+  if (to > limit) {
+    // A sound keeps its first frame and loses the tail past the end.
+    if (!sound || from >= limit) {
+      from = clampTimelinePosition(from - (to - limit), Duration.zero, limit);
+    }
+    to = limit;
+  }
+  // A cut sound remembers its whole length and fades until the video
+  // grows again, also across reopening the clip.
+  final cut = sound && to - from < length
+      ? (
+          length: length,
+          fadeIn: uncut?.fadeIn ?? layer.fadeIn,
+          fadeOut: uncut?.fadeOut ?? layer.fadeOut,
+        )
+      : null;
+  if (from == layer.start &&
+      to == layer.end &&
+      anchor == layer.suspendedAnchor &&
+      endAnchor == layer.suspendedEnd &&
+      cut == layer.uncut) {
+    return layer;
+  }
+  if (uncut != null) {
+    layer = layer.copyWith(
+      end: layer.start + uncut.length,
+      fadeIn: uncut.fadeIn,
+      fadeOut: uncut.fadeOut,
+    );
+  }
+  if (layer.isCensor || layer.isSound && to - from < length) {
+    layer = layer.trimTo(layer.start, layer.start + (to - from));
+  }
+  return layer.copyWith(
+    start: from,
+    end: to,
+    suspendedAnchor: anchor,
+    suspendedEnd: endAnchor,
+    uncut: cut,
+  );
 }

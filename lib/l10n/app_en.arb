@@ -1267,6 +1267,7 @@
   "timePauseAlign": "Align to previous end",
   "timePauseAligned": "Starts at the previous edit’s end.",
   "timePauseBetween": "Aligned with both neighboring edits.",
+  "timePauseRoll": "Moving Pause adjusts both Slow Motion clips.",
   "timePauseFixed": "The neighboring edit and the start or end of the recording fix this position.",
   "timeSourceStart": "Start in recording",
   "timeSourceEnd": "End in recording",

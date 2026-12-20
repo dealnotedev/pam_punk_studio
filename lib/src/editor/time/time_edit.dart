@@ -104,6 +104,23 @@ final class TimeEdit {
     };
   }
 
+  /// Invert a proportional speed or repeat edit within [available]. Stop
+  /// at the last recording microsecond that does not add an output frame.
+  Duration inputForOutput(Duration desired, Duration available) {
+    if (desired <= Duration.zero) return Duration.zero;
+    final output = outputDuration(available);
+    if (desired >= output) return available;
+    const us = Duration(microseconds: 1);
+    var length = available * (desired.inMicroseconds / output.inMicroseconds);
+    while (outputDuration(length + us) <= desired) {
+      length += us;
+    }
+    while (length > us && outputDuration(length) > desired) {
+      length -= us;
+    }
+    return length;
+  }
+
   TimeEdit copyWith({
     TimeKind? kind,
     double? speed,

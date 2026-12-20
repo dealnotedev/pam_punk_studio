@@ -18,6 +18,7 @@ import 'caption.dart';
 import 'caption_store.dart';
 
 part 'output_ripple.dart';
+part 'pause_roll.dart';
 
 typedef ProjectFraming = ({Duration start, Duration end, VideoCrop? crop});
 
@@ -337,6 +338,61 @@ final class CaptionController extends ChangeNotifier {
       if (other.start >= layer.end && other.start < max) max = other.start;
     }
     return (min: min, max: max);
+  }
+
+  /// Only two active, touching slow motions can trade footage across a
+  /// pause. Gaps, bypassed edits and the cut boundaries stay independent.
+  PauseRoll? pauseRoll(int id) {
+    final index = layers.indexWhere((layer) => layer.id == id);
+    if (index < 1 || index + 1 >= layers.length) return null;
+    final pause = layers[index];
+    final left = layers[index - 1];
+    final right = layers[index + 1];
+    if (pause.timing?.kind != TimeKind.pause ||
+        left.timing?.kind != TimeKind.slowMotion ||
+        right.timing?.kind != TimeKind.slowMotion ||
+        left.end != pause.start ||
+        right.start != pause.end ||
+        left.bypassed ||
+        pause.bypassed ||
+        right.bypassed ||
+        pause.start <= framing.start ||
+        pause.end >= framing.end) {
+      return null;
+    }
+    final original = _gesture?.layers.elementAtOrNull(index);
+    return PauseRoll._(
+      left,
+      right,
+      timeMap,
+      original != null && original.id == id ? original.start : pause.start,
+    );
+  }
+
+  /// Move the selected hold without changing its length. Write both
+  /// adjoining cuts together so no intermediate time track can overlap.
+  void movePause(Duration start, {Object? coalesceKey}) {
+    final pause = selected;
+    if (!ready ||
+        pause == null ||
+        pause.timing?.kind != TimeKind.pause ||
+        start == pause.start) {
+      return;
+    }
+    final end = start + TimeKind.pause.duration;
+    final moved = pause.copyWith(start: start, end: end);
+    final roll = pauseRoll(pause.id);
+    if (roll == null) {
+      update(moved, coalesceKey: coalesceKey);
+      return;
+    }
+    if (start < roll.min || start > roll.max) return;
+    final index = _index;
+    final next = [...layers]
+      ..[index - 1] = roll.left.copyWith(end: start)
+      ..[index] = moved
+      ..[index + 1] = roll.right.copyWith(start: end);
+    _change(next, pause.id, coalesceKey: coalesceKey, keepOutputTimes: true);
   }
 
   bool _canMove(int direction) {
@@ -2436,6 +2492,7 @@ final class CaptionController extends ChangeNotifier {
     ProjectFraming frame, {
     int? movingGroup,
     _Snapshot? from,
+    bool keepOutputTimes = false,
   }) {
     if (!next.any((l) => l.outputTime)) return next;
     final newEdits = next.where((l) => l.isTime).toList();
@@ -2448,6 +2505,23 @@ final class CaptionController extends ChangeNotifier {
     // clamp at a short duration must not permanently shorten a layer.
     final origin = from ?? _gesture;
     final original = origin?.layers;
+    final previous = {
+      for (final l in original ?? layers)
+        if (l.outputTime) l.id: l,
+    };
+    // Rolling a pause chooses a different frame beneath independent
+    // layers. Only the end of a shorter result can cut those layers.
+    if (keepOutputTimes) {
+      final map = _mapWith(newEdits, frame);
+      final limit = duration + (map.timelineEnd - map.end);
+      return [
+        for (final layer in next)
+          if (previous[layer.id] case final original?)
+            _fitOutput(original, limit)
+          else
+            layer,
+      ];
+    }
     final oldEdits = (original ?? layers).where((l) => l.isTime).toList();
     final ripple = _OutputRipple(
       before: _EditTrack(
@@ -2457,10 +2531,6 @@ final class CaptionController extends ChangeNotifier {
       after: _EditTrack(newEdits, _mapWith(newEdits, frame)),
       duration: duration,
     );
-    final previous = {
-      for (final l in original ?? layers)
-        if (l.outputTime) l.id: l,
-    };
     return List.unmodifiable([
       for (final layer in next)
         if (layer.outputTime &&
@@ -2483,12 +2553,19 @@ final class CaptionController extends ChangeNotifier {
     bool wholeGroup = false,
     int? movingGroup,
     _Snapshot? rippleFrom,
+    bool keepOutputTimes = false,
   }) {
     if (!ready) return;
     final before = _current;
     final held = groupSelected ? selected?.groupId : null;
     final changed = List<Caption>.unmodifiable(
-      _ripple(next, framing, movingGroup: movingGroup, from: rippleFrom),
+      _ripple(
+        next,
+        framing,
+        movingGroup: movingGroup,
+        from: rippleFrom,
+        keepOutputTimes: keepOutputTimes,
+      ),
     );
     final group = changed.where((l) => l.id == id).firstOrNull?.groupId;
     _current = (

@@ -154,10 +154,18 @@ class CaptionTimes extends StatelessWidget {
   final ValueChanged<Duration>? onSeek;
 
   void _update(Caption next) {
+    void apply() {
+      if (next.timing?.kind == TimeKind.pause) {
+        controller.movePause(next.start);
+      } else {
+        controller.update(next);
+      }
+    }
+
     if (onSeek == null) {
-      controller.update(next);
+      apply();
     } else {
-      controller.withTimelineSeek(() => controller.update(next));
+      controller.withTimelineSeek(apply);
     }
   }
 
@@ -170,10 +178,11 @@ class CaptionTimes extends StatelessWidget {
   Widget _time(BuildContext context) {
     final result = controller.timelineSpan(layer);
     final pause = layer.timing!.kind == TimeKind.pause;
+    final roll = pause ? controller.pauseRoll(layer.id) : null;
     final gap = controller.timeBounds(layer);
     final span = layer.end - layer.start;
     final latest = gap.max - span;
-    final locked = gap.min >= latest;
+    final locked = roll == null ? gap.min >= latest : roll.min >= roll.max;
     final l10n = context.l10n;
     final between = gap.min > Duration.zero && gap.max < controller.duration;
     final previousInCut =
@@ -182,7 +191,7 @@ class CaptionTimes extends StatelessWidget {
     final theme = Theme.of(context);
     // Map a typed start through the other edits only. The edit's own speed
     // or hold must not distort where it lands.
-    final others = TimeMap(
+    late final others = TimeMap(
       layers: [
         for (final other in controller.layers)
           if (other.isTime && other.id != layer.id) other,
@@ -214,16 +223,22 @@ class CaptionTimes extends StatelessWidget {
                   label: pause ? l10n.timePauseAt : l10n.timeResultStart,
                   clock: VideoClock.of(controller),
                   value: result.start,
-                  bounds: (
-                    min: others.timelinePosition(gap.min),
-                    max: others.timelinePosition(latest),
-                  ),
+                  bounds: roll == null
+                      ? (
+                          min: others.timelinePosition(gap.min),
+                          max: others.timelinePosition(latest),
+                        )
+                      : (
+                          min: roll.position(roll.min),
+                          max: roll.position(roll.max),
+                        ),
                   onChanged: (time) => move(
-                    clampTimelinePosition(
-                      others.timeEditSource(time),
-                      gap.min,
-                      latest,
-                    ),
+                    roll?.sourceAt(time) ??
+                        clampTimelinePosition(
+                          others.timeEditSource(time),
+                          gap.min,
+                          latest,
+                        ),
                   ),
                 ),
         ),
@@ -240,7 +255,9 @@ class CaptionTimes extends StatelessWidget {
               const Gap(6),
               Expanded(
                 child: Text(
-                  locked
+                  roll != null && !locked
+                      ? l10n.timePauseRoll
+                      : locked
                       ? (between ? l10n.timePauseBetween : l10n.timePauseFixed)
                       : l10n.timePauseAligned,
                   style: theme.textTheme.bodySmall,
@@ -347,19 +364,7 @@ Duration _sourceEnd(_TrackRow row, Duration delta, TimeMap map) {
   final timing = layer.timing!;
   final output = timing.outputDuration(input);
   if (desired >= output) return map.end + (desired - output);
-  // Round the recording end toward the requested video edge, never past
-  // it. At a slow speed or in a repeat a microsecond of recording lasts
-  // longer on the video, so rounding up could end the edit just past a
-  // frame boundary and add that frame.
-  const us = Duration(microseconds: 1);
-  var length = input * (desired.inMicroseconds / output.inMicroseconds);
-  while (timing.outputDuration(length + us) <= desired) {
-    length += us;
-  }
-  while (length > us && timing.outputDuration(length) > desired) {
-    length -= us;
-  }
-  return from + length;
+  return from + timing.inputForOutput(desired, input);
 }
 
 /// A layer bar keeps the arrow keys only until the user clicks elsewhere,
@@ -451,6 +456,7 @@ typedef _BarDrag = ({
   int device,
   _Part part,
   _TrackRow row,
+  PauseRoll? roll,
   double x,
   bool seekOnTap,
   TimelineWindow window,
@@ -626,12 +632,14 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 widget.controller.timeMap.includes(layer));
   }
 
-  Caption _adjust(_TrackRow row, _Part part, Duration delta) {
-    // The start and body of a time edit move through ordinary playback.
-    // Only its right edge needs the inverse duration ratio.
+  Caption _adjust(_TrackRow row, _Part part, Duration delta, PauseRoll? roll) {
     final layer = row.editable;
     final timing = row.isGroup ? null : layer.timing;
     final pause = timing?.kind == TimeKind.pause;
+    if (roll != null) {
+      final start = roll.sourceAt(row.layer.start + delta);
+      return layer.copyWith(start: start, end: start + TimeKind.pause.duration);
+    }
     if (part == _Part.span || part == _Part.group) {
       final gap = timing != null
           ? widget.controller.timeBounds(layer)
@@ -836,6 +844,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       device: drag.device,
       part: drag.part,
       row: drag.row,
+      roll: drag.roll,
       x:
           drag.x -
           _trackWidth * shift.inMicroseconds / drag.window.span.inMicroseconds,
@@ -878,6 +887,8 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             coalesceKey: (_Part.group, next.groupId),
           );
           if (!moved) return;
+        } else if (part == _Part.span && next.timing?.kind == TimeKind.pause) {
+          widget.controller.movePause(next.start, coalesceKey: part);
         } else {
           widget.controller.update(
             _storePosition(widget.controller, next),
@@ -962,7 +973,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final controller = widget.controller;
     final trim = widget.selection ?? fullTimeline(widget.duration);
     final group = row.isGroup ? row.layer.groupId : null;
-    return [
+    final targets = <_SnapTarget>[
       (time: widget.position, label: l10n.timelineSnapPlayhead, playhead: true),
       (time: trim.start, label: l10n.timelineSnapVideoStart, playhead: false),
       (time: trim.end, label: l10n.timelineSnapVideoEnd, playhead: false),
@@ -977,6 +988,17 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 playhead: false,
               ),
     ];
+    if (!row.isGroup && row.source.timing?.kind == TimeKind.pause) {
+      // Both shared cuts move with a pause. On narrow bars the opposite
+      // edge can also be within snap range. The resumed edit may start
+      // one recording tick past the hold.
+      targets.removeWhere(
+        (target) =>
+            (target.time - row.layer.start).abs() <= TimeKind.pause.duration ||
+            (target.time - row.end).abs() <= TimeKind.pause.duration,
+      );
+    }
+    return targets;
   }
 
   /// Selecting, dragging or clicking an edge puts the playhead on that edge,
@@ -1023,6 +1045,8 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     double trackWidth,
   ) {
     _snapped = null;
+    final pause = !row.isGroup && row.source.timing?.kind == TimeKind.pause;
+    if (pause && requested == Duration.zero) return Duration.zero;
     final edges = switch (part) {
       _Part.start => [row.layer.start],
       _Part.end => [row.end],
@@ -1111,7 +1135,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 : window.start - drag.row.end + us,
             upper,
           );
-    final next = _adjust(drag.row, drag.part, delta);
+    final next = _adjust(drag.row, drag.part, delta, drag.roll);
     final blocked = _blockedBy;
     _blockedBy = null;
     // The guide follows Alt and the snap target even when nothing moves.
@@ -1261,7 +1285,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       inset + (width - body),
     );
     final end = start + body;
-    final grip = math.min(5.0, (body - 8).clamp(0.0, width) / 2);
+    // Pause has one grip. Keep it visible and grabbable even on the
+    // shortest bars, with the left side and center available to move.
+    final grip = layer.timing?.kind == TimeKind.pause
+        ? math.min(5.0, body * .4)
+        : math.min(5.0, (body - 8).clamp(0.0, width) / 2);
     final visible = _window.intersects(layer.start, row.end);
     if (row.isGroup) {
       return [
@@ -1392,6 +1420,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
             // Every play of a repeated layer is selected, because editing one
             // changes them all. The clicked play keeps the stronger outline.
             final related = _selected(row);
+            final roll = _moved ? _drag?.roll : null;
+            final movingStart = roll?.right.id == layer.id;
+            final movingEnd = roll?.left.id == layer.id;
+            final highlighted = related || movingStart || movingEnd;
             final active =
                 related &&
                 (row.spans.length == 1 ||
@@ -1436,7 +1468,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: accent.withValues(
-                      alpha: off ? (related ? .2 : .08) : (related ? .45 : .2),
+                      alpha: off
+                          ? (related ? .2 : .08)
+                          : (highlighted ? .45 : .2),
                     ),
                     borderRadius: shape,
                   ),
@@ -1448,10 +1482,12 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                     child: CustomPaint(painter: _OffHatch(accent)),
                   ),
                 ?_waveform(layer, accent),
-                if (startVisible && (grip > 0 || start.hasFocus))
-                  handle(true, start.hasFocus),
-                if (endVisible && (grip > 0 || end.hasFocus))
-                  handle(false, end.hasFocus),
+                if (row.source.timing?.kind != TimeKind.pause &&
+                    startVisible &&
+                    (grip > 0 || start.hasFocus || movingStart))
+                  handle(true, start.hasFocus || movingStart),
+                if (endVisible && (grip > 0 || end.hasFocus || movingEnd))
+                  handle(false, end.hasFocus || movingEnd),
                 _barLabel(row, width - 2 * grip),
                 DecoratedBox(
                   decoration: BoxDecoration(
@@ -1618,6 +1654,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       _Part.group => l10n.layerGroupMove(layer.groupName!),
     };
     final position = part == _Part.end ? layer.end : layer.start;
+    final original = row.editable;
+    final roll = part == _Part.span && original.timing?.kind == TimeKind.pause
+        ? widget.controller.pauseRoll(original.id)
+        : null;
     // Every bar shows on the ruler, time edits included, so every bar
     // steps on the ruler's frames, like its drag and the playhead. An edge
     // can lie between two frames, such as a Pause added at a playhead
@@ -1628,12 +1668,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       final map = widget.controller.timeMap;
       final from = map.edgeFrame(position, widget.frameRate);
       final target = map.stepVideoFrame(from, widget.frameRate, direction);
-      return _adjust(row, part, target - position);
+      return _adjust(row, part, target - position, roll);
     }
 
     final increased = step(1);
     final decreased = step(-1);
-    final original = row.editable;
     // A step that cannot move the layer, such as Right on a cut sound at the
     // end of the video, is not offered.
     final increases = increased.unmoved(original) != original;
@@ -1644,7 +1683,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
 
     String value(Caption change) {
       final clock = VideoClock.of(widget.controller);
-      final left = clock.show(layer.start + (change.start - original.start));
+      final left = clock.show(
+        roll?.position(change.start) ??
+            layer.start + (change.start - original.start),
+      );
       if (span) {
         return l10n.layerInterval(
           timecode(left),
@@ -1739,6 +1781,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 device: event.device,
                 part: part,
                 row: row,
+                roll: roll,
                 window: _window,
                 x: event.position.dx,
                 seekOnTap: seekOnTap,

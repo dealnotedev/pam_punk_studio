@@ -136,7 +136,7 @@ void main() {
   }
 
   testWidgets(
-    'video boundaries copy exact timestamps and a touching pause is already aligned',
+    'a pause between slow motions copies and edits exact result times',
     (tester) async {
       await load(
         tester,
@@ -189,14 +189,27 @@ void main() {
       );
       controller.select(pause.id);
       await tester.pumpAndSettle();
-      expect(find.text('Aligned with both neighboring edits.'), findsOneWidget);
-      expect(find.byType(EditableText), findsOneWidget);
+      expect(find.text('Pause at'), findsOneWidget);
+      expect(find.byType(EditableText), findsNWidgets(2));
       await tap(tester, find.byTooltip('Copy start time'));
       await tap(tester, find.byTooltip('Copy end time'));
       expect(clipboard.skip(2), ['00:20.792647', '00:22.592647']);
       await tap(tester, find.text('2 s'));
       expect(controller.selected!.timing!.hold, const Duration(seconds: 2));
       expect(controller.selected!.start, end);
+      // Moving the boundary by 800 ms at 0.125x transfers 100 ms of footage.
+      await tester.enterText(find.byType(EditableText).first, '00:21.592647');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        controller.selected!.start,
+        end + const Duration(milliseconds: 100),
+      );
+      expect(controller.selected!.timing!.hold, const Duration(seconds: 2));
+      expect(seeks.last, const Duration(microseconds: 21592647));
+      controller.undo();
+      expect(controller.selected!.start, end);
+      expect(controller.selected!.timing!.hold, const Duration(seconds: 2));
       await controller.flush();
     },
   );
