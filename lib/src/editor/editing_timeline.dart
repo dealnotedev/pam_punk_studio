@@ -352,9 +352,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
           value: _LayerMenu.duplicate,
           label: l10n.layerGroupDuplicate,
           icon: PunkGlyph.duplicate,
-          disabledReason: _controller.canDuplicateGroup
-              ? null
-              : l10n.captionDuplicateNoRoom,
+          disabledReason: duplicateBlockedReason(context, _controller),
         ),
         if (widget.onSavePreset != null)
           PunkMenuItem(
@@ -385,9 +383,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
         value: _LayerMenu.duplicate,
         label: l10n.captionDuplicate,
         icon: PunkGlyph.duplicate,
-        disabledReason: _controller.canDuplicate
-            ? null
-            : l10n.captionDuplicateNoRoom,
+        disabledReason: duplicateBlockedReason(context, _controller),
       ),
       if (layer.isForeground) ...[
         PunkMenuItem(

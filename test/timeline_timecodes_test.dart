@@ -2,6 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/timecode.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
+import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_timecodes.dart';
 import 'package:pam_punk_studio/src/editor/video_clock.dart';
 
@@ -348,6 +352,81 @@ void main() {
       );
     },
   );
+
+  // The simple trim view shows and types its playhead in recording time and
+  // seeks the recording itself, as ClipEditor._timecodes sets it up with
+  // timecodePlayhead. A trip through the video clock could not keep a typed
+  // time: a Reverse shows its first recording moment last, and Freeze &
+  // Skip never shows the footage it skips.
+  for (final (kind, typed, video) in [
+    (TimeKind.reverse, 1000, const Duration(microseconds: 1999999)),
+    (TimeKind.freezeFrame, 1500, const Duration(seconds: 1)),
+  ]) {
+    testWidgets('Playhead in recording keeps a time typed in ${kind.label}', (
+      tester,
+    ) async {
+      final time = Duration(milliseconds: typed);
+      final map = TimeMap(
+        layers: [
+          Caption(
+            id: 1,
+            text: '',
+            start: const Duration(seconds: 1),
+            end: const Duration(seconds: 2),
+            timing: TimeEdit.defaults(kind),
+          ),
+        ],
+        start: Duration.zero,
+        end: const Duration(seconds: 10),
+        sourceFrame: const Duration(microseconds: 33334),
+      );
+      expect(map.timelineSource(map.timelinePosition(time)), video);
+      final videoSeeks = <Duration>[], recordingSeeks = <Duration>[];
+      // The player rests on [at] of the recording, which the ruler shows at
+      // its own position.
+      Widget timecodes(bool layerEditor, Duration at) {
+        final playhead = timecodePlayhead(
+          layerEditor: layerEditor,
+          map: map,
+          timeline: map.timelinePosition(at),
+          recording: at,
+          seekVideo: videoSeeks.add,
+          seekRecording: recordingSeeks.add,
+        );
+        return TimelineTimecodes(
+          duration: const Duration(seconds: 12),
+          start: Duration.zero,
+          end: const Duration(seconds: 10),
+          minimumRange: const Duration(seconds: 1),
+          position: playhead.position,
+          clock: playhead.clock,
+          layerEditor: layerEditor,
+          enabled: true,
+          onStart: (_) {},
+          onEnd: (_) {},
+          onSeek: playhead.onSeek,
+        );
+      }
+
+      await tester.pumpWidget(
+        _host(timecodes(false, const Duration(seconds: 3))),
+      );
+      await tester.enterText(_field('Playhead in recording'), timecode(time));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(recordingSeeks, [time]);
+      expect(videoSeeks, isEmpty);
+      await tester.pumpWidget(_host(timecodes(false, time)));
+      expect(_input(tester, 'Playhead in recording').text, timecode(time));
+
+      // The layer editor keeps the playhead on the ruler.
+      await tester.pumpWidget(_host(timecodes(true, time)));
+      expect(
+        _input(tester, 'Playhead in video').text,
+        timecode(map.timelinePosition(time)),
+      );
+    });
+  }
 }
 
 Finder _field(String label) => find.byWidgetPredicate(

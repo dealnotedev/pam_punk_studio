@@ -1543,14 +1543,12 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!_canEdit || !_captions.ready) return;
     _audio.audition(null);
     final map = _selectionMap();
-    final range = map.insertionRange(_insertionPosition(map), sound.duration);
-    final added = _captions.addSound(
+    final (:start, :added) = _captions.addSoundAt(
       id: sound.id,
       label: sound.label,
-      start: range.start,
-      end: range.end,
       duration: sound.duration,
-      outputTime: true,
+      at: _insertionPosition(map),
+      map: map,
     );
     // A censor beep covers footage. On a still frame that ends the video,
     // none plays after the playhead. Late in a backward play that ends it,
@@ -1559,7 +1557,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _notify(context.l10n.censorNoFootage);
       return;
     }
-    _seekLayer(range.start);
+    _seekLayer(start);
     _showTool(EditorTool.sounds, inspect: true);
   }
 
@@ -1681,7 +1679,8 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<bool> _savePreset(String name, List<Caption> layers) async {
     try {
-      await _fun.save(name, layers, timeline: _selectionMap());
+      // A censor beep is saved under its title, where the video plays it.
+      await _captions.savePreset(_fun, name, layers, map: _selectionMap());
       if (mounted) setState(() {});
       return true;
     } catch (error) {
@@ -3372,7 +3371,14 @@ class _ClipEditorState extends State<ClipEditor> {
         final state = _viewModel.state.current;
         // A trim drag keeps the clock it started with, like the ruler.
         final live = _selectionMap();
-        final clock = _trimClock ?? live;
+        final playhead = timecodePlayhead(
+          layerEditor: layerEditor,
+          map: _trimClock ?? live,
+          timeline: position,
+          recording: _position,
+          seekVideo: _seekLayer,
+          seekRecording: _seekSource,
+        );
         return TimelineTimecodes(
           key: ValueKey(video.path),
           outputDuration: live.plan?.duration,
@@ -3380,16 +3386,14 @@ class _ClipEditorState extends State<ClipEditor> {
           minimumRange: state.minimumClip,
           start: state.start,
           end: state.end,
-          position: layerEditor ? position : clock.timelineSource(position),
+          position: playhead.position,
           playheadDuration: layerEditor ? _timelineDuration(video) : null,
-          clock: layerEditor ? VideoClock(clock.start) : VideoClock.recording,
+          clock: playhead.clock,
           layerEditor: layerEditor,
           enabled: _canEdit,
           onStart: _typeTrimStart,
           onEnd: _typeTrimEnd,
-          onSeek: layerEditor
-              ? _seekLayer
-              : (source) => _seekLayer(clock.timelinePosition(source)),
+          onSeek: playhead.onSeek,
         );
       },
     );

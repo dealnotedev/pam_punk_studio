@@ -14,6 +14,7 @@ import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/audio_mix.dart';
+import 'package:pam_punk_studio/src/media/frame_grid.dart';
 import 'package:pam_punk_studio/src/media/time_filters.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -459,6 +460,8 @@ void _cases() {
     required double fps,
     int endMs = 1000,
     bool checkDisk = false,
+    String name = 'export',
+    bool chosenRate = false,
   }) async {
     final map = TimeMap(
       layers: edits,
@@ -466,13 +469,24 @@ void _cases() {
       end: _ms(endMs),
       sourceFrame: testSourceFrame,
     );
-    final output = '${input.path}-$endMs-export.mp4';
-    final plan = ExportPlan.forClip(
-      duration: map.duration,
-      frameSize: input.frameSize,
-      frameRate: input.averageFrameRate,
-      hasAudio: input.hasAudio,
-    )!;
+    final output = '${input.path}-$endMs-$name.mp4';
+    // The app halves only rates above 60 fps. A chosen rate takes the same
+    // filter path at any ratio.
+    final plan = chosenRate
+        ? ExportPlan(
+            width: input.frameSize!.width,
+            height: input.frameSize!.height,
+            frameRate: fps,
+            videoBitRate: 4000000,
+            audioBitRate: 0,
+            crf: 18,
+          )
+        : ExportPlan.forClip(
+            duration: map.duration,
+            frameSize: input.frameSize,
+            frameRate: input.averageFrameRate,
+            hasAudio: input.hasAudio,
+          )!;
     expect(plan.frameRate, fps);
     await engine
         .encode(
@@ -500,6 +514,132 @@ void _cases() {
       );
       await _verifyGraph(work, graph, expected, input: input);
     }
+  }
+
+  test(
+    'time edits between frames keep the footage around them on its frames',
+    () async {
+      Caption at(TimeKind kind, int microseconds) {
+        final start = Duration(microseconds: microseconds);
+        return Caption(
+          id: 1,
+          text: kind.label,
+          start: start,
+          end: start + kind.duration,
+          timing: TimeEdit.defaults(kind),
+        );
+      }
+
+      // Frame 30 is on screen from 1.000 s to 1.033 s. Footage before and
+      // after each edit plays on time, up to the recording's last frame.
+      for (final (name, edit, expected) in [
+        (
+          'pause-1001',
+          at(TimeKind.pause, 1001000),
+          [..._range(0, 30), ...List.filled(31, 30), ..._range(31, 90)],
+        ),
+        (
+          'freeze-1007',
+          at(TimeKind.freezeFrame, 1007300),
+          [..._range(0, 31), ...List.filled(30, 30), ..._range(46, 90)],
+        ),
+        (
+          'reverse-1007',
+          at(TimeKind.reverse, 1007300),
+          [..._range(0, 31), ..._range(30, 66).reversed, ..._range(67, 90)],
+        ),
+      ]) {
+        final clock = PlaybackClock(
+          TimeMap(
+            layers: [edit],
+            start: Duration.zero,
+            end: _ms(3000),
+            sourceFrame: testSourceFrame,
+          ),
+          30,
+        );
+        expect(
+          [for (var i = 0; i < expected.length; i++) clock.sample(i).index],
+          expected,
+          reason: name,
+        );
+        await verifyTiming(
+          silent,
+          [edit],
+          expected,
+          fps: 30,
+          endMs: 3000,
+          name: name,
+        );
+      }
+    },
+  );
+
+  // A pause between frames. Each output frame shows the recording frame on
+  // screen at its time, so a recording at twice the export rate keeps its
+  // even frames before, during and after the hold.
+  for (final (source, fps) in [('60', 30.0), ('120', 60.0)]) {
+    test(
+      'a $source fps recording exported at ${fps.round()} fps keeps its even frames',
+      () async {
+        final half = (fps / 2).round();
+        await verifyTiming(
+          await _numberedVideo(engine, work, source),
+          [_edit(TimeEdit.defaults(TimeKind.pause), from: 504, to: 505)],
+          [
+            for (var i = 0; i <= half; i++) 2 * i,
+            ...List.filled(fps.round(), 2 * half),
+            for (var i = 2 * half + 2; i < 4 * half; i += 2) i,
+          ],
+          fps: fps,
+          name: 'pause',
+          chosenRate: source == '60',
+        );
+      },
+    );
+  }
+
+  // A Pause between two recording frames at a rate the export halves or
+  // reduces by another ratio. The hold freezes the recording frame on
+  // screen at its start, an odd one at 120 fps, and every output frame
+  // shows the recording frame on screen at its time, as the preview clock
+  // at the recording's rate does.
+  for (final (source, at, held) in [('120', 510833, 61), ('100', 503000, 50)]) {
+    test('a $source fps recording exported at 60 fps shows the frames of '
+        'the preview', () async {
+      final start = Duration(microseconds: at);
+      final edit = Caption(
+        id: 1,
+        text: TimeKind.pause.label,
+        start: start,
+        end: start + TimeKind.pause.duration,
+        timing: TimeEdit.defaults(TimeKind.pause),
+      );
+      final map = TimeMap(
+        layers: [edit],
+        start: Duration.zero,
+        end: _ms(1000),
+        sourceFrame: testSourceFrame,
+      );
+      final clock = PlaybackClock(map, double.parse(source));
+      final expected = [
+        for (
+          var k = 0;
+          k < (map.duration.inMicroseconds * 60 / 1e6).round();
+          k++
+        )
+          clock.sample(clock.indexAt(frameTime(k, 60))).index,
+      ];
+      final hold = outputFrame(start, 60);
+      expect(expected.sublist(hold, hold + 60), List.filled(60, held));
+      await verifyTiming(
+        await _numberedVideo(engine, work, source),
+        [edit],
+        expected,
+        fps: 60,
+        name: 'pause-$at',
+      );
+    });
   }
 
   test('half speed preserves all 120 source frames at 60 fps', () async {
@@ -815,6 +955,7 @@ Future<VideoInfo> _numberedVideo(
   String fps,
 ) async {
   final path = '${work.path}/${fps.replaceAll('/', '-')}.mp4';
+  if (await File(path).exists()) return engine.probe(path);
   await _run(_generator, [
     '-f',
     'lavfi',

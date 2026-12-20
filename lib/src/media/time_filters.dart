@@ -31,8 +31,8 @@ final class TimeFilters {
     );
     // Pass edges use the same frame rule as layers and effects.
     int frame(Duration d) => math.min(total, outputFrame(d, fps));
-    int source(Duration d) =>
-        (d.inMicroseconds * (sourceFps ?? fps) / 1000000).round();
+    final sourceRate = sourceFps ?? fps;
+    int source(Duration d) => (d.inMicroseconds * sourceRate / 1000000).round();
     int end(TimePass pass) =>
         pass.end == plan.duration ? total : frame(pass.end);
     final input = math.max(1, source(plan.passes.last.to));
@@ -40,8 +40,40 @@ final class TimeFilters {
     var scratchBytes = 0;
     for (var i = 0; i < plan.passes.length; i++) {
       final pass = plan.passes[i];
-      final first = math.min(input - 1, source(pass.from));
-      final last = math.max(first + 1, source(pass.to));
+      final int first, last;
+      final shift = pass.from - pass.start;
+      // How far into its first recording frame an uninterrupted pass starts,
+      // in recording frames.
+      var phase = 0.0;
+      if (pass.uninterrupted) {
+        // Footage between edits keeps the recording's frames, like the
+        // preview clock: each output frame shows the recording frame on
+        // screen at its time. At equal rates the pass is not retimed.
+        final at = frame(pass.start);
+        first = footageFrame(at, shift, fps, sourceRate).clamp(0, input - 1);
+        // Output frame times are not rounded here. Like the frame rule,
+        // allow half a microsecond.
+        final time = shift.inMicroseconds + at * 1000000 / fps + .5;
+        phase = (time * sourceRate / 1000000 - first).clamp(0.0, .999999);
+        // The recording frames the pass shows after its first, by the same
+        // rule as the retiming below.
+        final count = end(pass) - at;
+        final shown = sourceRate == fps
+            ? count - 1
+            : (phase + (count - 1 + .000001) * sourceRate / fps).floor();
+        last = first + math.max(1, shown + 1);
+      } else {
+        // A hold shows the frame on screen at its start, on the recording's
+        // own frames like the preview, also when the export has fewer.
+        first = pass.freeze
+            ? footageFrame(
+                frameShown(pass.start, sourceRate),
+                shift,
+                sourceRate,
+              ).clamp(0, input - 1)
+            : math.min(input - 1, source(pass.from));
+        last = math.max(first + 1, source(pass.to));
+      }
       final length = last - first;
       var limit = i + 1;
       var backwards = pass.reverse ? 1 : 0;
@@ -49,10 +81,14 @@ final class TimeFilters {
       // decoded frames. For long intervals keep one seekable copy on disk.
       // Use actual output dimensions after cropping and scaling.
       final large = length * pixels * 3 ~/ 2 > 256 * 1024 * 1024;
-      if (large) {
+      if (large && !pass.uninterrupted) {
         while (limit < plan.passes.length) {
           final next = plan.passes[limit];
-          if (next.from != pass.from || next.to != pass.to) break;
+          if (next.uninterrupted ||
+              next.from != pass.from ||
+              next.to != pass.to) {
+            break;
+          }
           if (next.reverse) backwards |= 1 << (limit - i);
           limit++;
         }
@@ -97,6 +133,10 @@ final class TimeFilters {
             for (final (k, span) in spans.indexed)
               'clip(N-${k * length},0,$length)*$span/$length',
           ].join('+');
+        } else if (pass.uninterrupted) {
+          // Each recording frame from its own start, at the exact ratio of
+          // the rates, so no frame lags behind the one on screen.
+          position = 'max(0,(N-${phase.toStringAsFixed(9)})*$fps/$sourceRate)';
         } else if (pass.ramp) {
           position =
               'N*$n*($a+$b)/($length*($a+sqrt($a*$a*(1-N/$length)+$b*$b*N/$length)))';

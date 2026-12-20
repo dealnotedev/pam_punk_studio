@@ -14,9 +14,12 @@ import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
+import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit_monitor.dart';
+import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/editor/timeline_window.dart';
+import 'package:pam_punk_studio/src/media/frame_grid.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -1633,13 +1636,18 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
-    // The edited clip counts its frames from the cut start.
-    expect(controller.selected!.start, cut + const Duration(seconds: 2));
+    // The edited clip counts its frames from the cut start. The title
+    // starts to show on frame 60, at 2 s, so the first press already moves
+    // it to frame 61.
+    expect(
+      controller.selected!.start,
+      cut + const Duration(microseconds: 2033333),
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
     expect(
       controller.selected!.start,
-      cut + const Duration(microseconds: 2033333),
+      cut + const Duration(microseconds: 2066667),
     );
     await controller.flush();
   });
@@ -2269,6 +2277,507 @@ void main() {
     expect(controller.groupStart, const Duration(microseconds: 2200000));
     controller.undo();
     expect(controller.layers, before);
+    await controller.flush();
+  });
+
+  // A trim by mouse puts the cut start between two recording frames. With
+  // time edits, the ruler shows the edited video, whose frames start at the
+  // cut: edge previews, typed ends and key steps count them from there.
+  group('frames of the edited video count from the cut', () {
+    Duration ms(int value) => Duration(milliseconds: value);
+    const cut = Duration(milliseconds: 15);
+    final period = stepTimelineFrame(Duration.zero, 30, 1);
+
+    void pause(Duration at, {Duration? hold}) => expect(
+      controller.addTime(
+        timing: hold == null
+            ? TimeEdit.defaults(TimeKind.pause)
+            : TimeEdit(kind: TimeKind.pause, hold: hold),
+        start: at,
+        end: at + TimeKind.pause.duration,
+      ),
+      isTrue,
+    );
+
+    void slowMotion(Duration start, Duration end) => expect(
+      controller.addTime(
+        timing: TimeEdit.defaults(TimeKind.slowMotion),
+        start: start,
+        end: end,
+      ),
+      isTrue,
+    );
+
+    // The frame the preview shows at a seek, against the last frame that
+    // still lies inside [end].
+    void expectLastFrameBefore(Duration end) {
+      final map = controller.timeMap;
+      final clock = PlaybackClock(map, 30);
+      expect(
+        clock.indexAt(seeks.last - map.start),
+        outputFrame(end - map.start, 30) - 1,
+      );
+    }
+
+    // Output frames inside the selected time edit, by the rule that also
+    // switches the export on and off.
+    int frames() {
+      final map = controller.timeMap;
+      final span = controller.timelineSpan(controller.selected!);
+      return outputFrame(span.end - map.start, 30) -
+          outputFrame(span.start - map.start, 30);
+    }
+
+    Future<void> focus(WidgetTester tester, String label) async {
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    for (final (name, label, add) in [
+      ('a Pause', 'Time edit end · Pause', () => pause(ms(1020))),
+      (
+        'a Slow Motion',
+        'Time edit end · Slow Motion',
+        () => slowMotion(ms(1020), ms(1520)),
+      ),
+      (
+        'a title before a Pause',
+        'Text end · Title',
+        () {
+          pause(ms(5000));
+          controller.add(
+            text: 'Title',
+            outputTime: true,
+            start: ms(1020),
+            end: ms(2020),
+          );
+        },
+      ),
+    ]) {
+      testWidgets('the right edge of $name previews its last frame', (
+        tester,
+      ) async {
+        await show(tester);
+        controller.setFraming(start: cut, end: ms(9000), crop: null);
+        add();
+        await tester.pumpAndSettle();
+        await focus(tester, label);
+        final end = controller.timelineSpan(controller.selected!).end;
+        // The edge ends 5 ms into frame 60 of the video.
+        expect(end - cut, ms(2005));
+        expectLastFrameBefore(end);
+      });
+    }
+
+    testWidgets('a typed end previews the last frame inside it', (
+      tester,
+    ) async {
+      await show(tester, fields: true, width: 320);
+      controller.setFraming(start: cut, end: ms(9000), crop: null);
+      pause(ms(5000));
+      controller.add(
+        text: 'Title',
+        outputTime: true,
+        start: ms(1020),
+        end: ms(1520),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(_field('Text end'), '00:02.005');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final end = controller.timelineSpan(controller.selected!).end;
+      expect(end, cut + ms(2005));
+      expectLastFrameBefore(end);
+      await controller.flush();
+    });
+
+    // The dimmed margins show the recording on its own frames, also when the
+    // cut starts between two of them.
+    testWidgets('an edge in a margin previews the last recording frame '
+        'inside it', (tester) async {
+      await show(tester);
+      controller.setFraming(start: ms(1015), end: ms(7015), crop: null);
+      pause(ms(5000));
+      controller.add(
+        text: 'Early',
+        outputTime: true,
+        start: ms(200),
+        end: ms(510),
+      );
+      final late = controller.timeMap.timelineEnd - ms(7015);
+      controller.add(
+        text: 'Late',
+        outputTime: true,
+        start: late + ms(8200),
+        end: late + ms(8710),
+      );
+      await tester.pumpAndSettle();
+      // Recording frame 15 starts at 0.500 s, and frame 261 at 8.700 s.
+      await focus(tester, 'Text end · Early');
+      expect(seeks.last, ms(500));
+      await focus(tester, 'Text end · Late');
+      expect(seeks.last, late + ms(8700));
+      await controller.flush();
+    });
+
+    testWidgets('without time edits an edge keeps the recording frames', (
+      tester,
+    ) async {
+      await show(tester);
+      controller.setFraming(start: cut, end: ms(9000), crop: null);
+      controller.add(
+        text: 'Title',
+        outputTime: true,
+        start: ms(1020),
+        end: ms(2020),
+      );
+      await tester.pumpAndSettle();
+      await focus(tester, 'Text end · Title');
+      expect(seeks.last, ms(2000));
+    });
+
+    testWidgets('a cut on a recording frame keeps the same frames', (
+      tester,
+    ) async {
+      await show(tester);
+      pause(ms(5000));
+      controller.add(
+        text: 'Title',
+        outputTime: true,
+        start: ms(1020),
+        end: ms(2020),
+      );
+      await tester.pumpAndSettle();
+      await focus(tester, 'Text end · Title');
+      expect(seeks.last, ms(2000));
+      expectLastFrameBefore(ms(2020));
+    });
+
+    testWidgets('each key press on a Pause end adds or removes one frame', (
+      tester,
+    ) async {
+      await show(tester);
+      controller.setFraming(start: cut, end: ms(9000), crop: null);
+      // Added with the playhead on a frame of the video at 1.000 s.
+      pause(ms(1015));
+      await tester.pumpAndSettle();
+      await focus(tester, 'Time edit end · Pause');
+      expect(frames(), 30);
+      final end = controller.timelineSpan(controller.selected!).end;
+      expect(end, cut + ms(2000));
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      final next = controller.timelineSpan(controller.selected!).end;
+      expect(next, controller.timeMap.stepFrame(end, 30, 1));
+      expect(next - cut, ms(2000) + period);
+      expect(frames(), 31);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(
+        controller.timelineSpan(controller.selected!).end - cut,
+        ms(2000) - period,
+      );
+      expect(frames(), 29);
+      await controller.flush();
+    });
+
+    // A Pause added with the playhead between two frames, and a title that
+    // starts and ends between them. The first press already changes the
+    // frame where each edge switches the picture.
+    testWidgets('each key press on an edge between frames changes one '
+        'frame', (tester) async {
+      await show(tester);
+      const between = Duration(microseconds: 2007100);
+      pause(between);
+      controller.add(
+        text: 'Title',
+        outputTime: true,
+        start: between,
+        end: between + const Duration(microseconds: 1234567),
+      );
+      await tester.pumpAndSettle();
+      for (final (label, end) in [
+        ('Time edit end · Pause', true),
+        ('Text start · Title', false),
+        ('Text end · Title', true),
+      ]) {
+        await focus(tester, label);
+        int frame() {
+          final span = controller.timelineSpan(controller.selected!);
+          return outputFrame(end ? span.end : span.start, 30);
+        }
+
+        var expected = frame();
+        for (final direction in [1, 1, -1, -1, -1, -1]) {
+          await press(
+            tester,
+            direction > 0
+                ? LogicalKeyboardKey.arrowRight
+                : LogicalKeyboardKey.arrowLeft,
+          );
+          expected += direction;
+          expect(frame(), expected, reason: '$label, $direction');
+        }
+      }
+      await controller.flush();
+    });
+
+    testWidgets('a key press moves a Slow Motion start by one video frame', (
+      tester,
+    ) async {
+      await show(tester);
+      controller.setFraming(start: cut, end: ms(9000), crop: null);
+      slowMotion(ms(2015), ms(3015));
+      await tester.pumpAndSettle();
+      await focus(tester, 'Time edit start · Slow Motion');
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      Duration start() => controller.timelineSpan(controller.selected!).start;
+      expect(start() - cut, ms(2000) + period);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(start() - cut, ms(2000));
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(start() - cut, ms(2000) - period);
+      await controller.flush();
+    });
+
+    // At 0.5x one microsecond of recording lasts two on the video. The
+    // recording end must not put the video end just past a frame.
+    testWidgets('every Left press on a slow end removes one frame', (
+      tester,
+    ) async {
+      await show(tester);
+      slowMotion(ms(1000), ms(2000));
+      await tester.pumpAndSettle();
+      await focus(tester, 'Time edit end · Slow Motion');
+      expect(frames(), 60);
+      for (var i = 1; i <= 4; i++) {
+        await press(tester, LogicalKeyboardKey.arrowLeft);
+        final end = controller.timelineSpan(controller.selected!).end;
+        expect(frames(), 60 - i, reason: 'press $i ends at $end');
+        // The bar ends on the frame boundary the edit switches on.
+        expect(outputFrame(end, 30), (end.inMicroseconds * 30 / 1e6).round());
+      }
+      for (var i = 3; i >= 0; i--) {
+        await press(tester, LogicalKeyboardKey.arrowRight);
+        expect(frames(), 60 - i);
+      }
+      await controller.flush();
+    });
+    testWidgets('a slow end saved just past a frame steps by one frame', (
+      tester,
+    ) async {
+      await show(tester);
+      // Earlier builds rounded this end up, just past the start of frame 89.
+      slowMotion(ms(1000), const Duration(microseconds: 1983334));
+      await tester.pumpAndSettle();
+      await focus(tester, 'Time edit end · Slow Motion');
+      expect(frames(), 60);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(frames(), 61);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(frames(), 60);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(frames(), 59);
+      await controller.flush();
+    });
+  });
+
+  // A bar ends the gesture it began on every way out of a drag, so a lost
+  // pointer never blocks autosave, the shortcuts or Esc.
+  group('a bar drag always ends its gesture', () {
+    Future<(TestGesture, List<Caption>, List<Caption>)> grab(
+      WidgetTester tester,
+    ) async {
+      final before = controller.layers;
+      final drag = await tester.startGesture(
+        tester.getCenter(find.bySemanticsLabel('Move text interval · Hello')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(-40, 0));
+      await tester.pump();
+      expect(controller.gestureActive, isTrue);
+      expect(controller.layers, isNot(before));
+      return (drag, before, controller.layers);
+    }
+
+    testWidgets('the next hover of a mouse that lost its button up', (
+      tester,
+    ) async {
+      await show(tester);
+      final (drag, before, moved) = await grab(tester);
+      // The window lost the mouse: no up arrives, then the mouse moves
+      // without its button.
+      await tester.sendEventToBinding(
+        TestPointer(99, PointerDeviceKind.mouse).hover(const Offset(5, 5)),
+      );
+      await tester.pump();
+      expect(controller.gestureActive, isFalse);
+      expect(controller.layers, moved);
+      controller.undo();
+      expect(controller.layers, before);
+      await drag.up();
+      await controller.flush();
+    });
+
+    testWidgets('the next press of that mouse, which starts a new drag', (
+      tester,
+    ) async {
+      await show(tester);
+      final (lost, before, moved) = await grab(tester);
+      final next = await tester.startGesture(
+        tester.getCenter(find.bySemanticsLabel('Move text interval · Hello')),
+        kind: PointerDeviceKind.mouse,
+      );
+      expect(controller.layers, moved);
+      expect(controller.gestureActive, isTrue);
+      await next.moveBy(const Offset(-40, 0));
+      await next.up();
+      await tester.pumpAndSettle();
+      expect(controller.gestureActive, isFalse);
+      expect(controller.layers, isNot(moved));
+      controller.undo();
+      expect(controller.layers, moved);
+      controller.undo();
+      expect(controller.layers, before);
+      await lost.up();
+      await controller.flush();
+    });
+
+    testWidgets('the timeline closing during the drag', (tester) async {
+      await show(tester);
+      final (drag, before, moved) = await grab(tester);
+      await tester.pumpWidget(const SizedBox());
+      expect(controller.gestureActive, isFalse);
+      expect(controller.layers, moved);
+      controller.undo();
+      expect(controller.layers, before);
+      await drag.up();
+      await controller.flush();
+    });
+
+    testWidgets('a new controller during the drag', (tester) async {
+      await show(tester);
+      final first = controller;
+      final second = CaptionController(store: _Store());
+      addTearDown(second.dispose);
+      await second.open(
+        const VideoInfo(
+          path: 'other.mp4',
+          duration: _duration,
+          averageFrameRate: 30,
+          hasAudio: false,
+        ),
+      );
+      final current = ValueNotifier(first);
+      addTearDown(current.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: Themes.dark,
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 702 + CaptionTimeline.scrollGutter,
+                height: 180,
+                child: ValueListenableBuilder(
+                  valueListenable: current,
+                  builder: (_, controller, _) => ListenableBuilder(
+                    listenable: controller,
+                    builder: (_, _) => CaptionTimeline(
+                      controller: controller,
+                      duration: controller.timelineDuration,
+                      position: Duration.zero,
+                      frameRate: 30,
+                      enabled: true,
+                      onSeek: seeks.add,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final (drag, before, moved) = await grab(tester);
+      current.value = second;
+      await tester.pump();
+      expect(first.gestureActive, isFalse);
+      expect(first.layers, moved);
+      first.undo();
+      expect(first.layers, before);
+      await drag.up();
+      await tester.pump();
+      expect(second.gestureActive, isFalse);
+      await first.flush();
+    });
+  });
+
+  // A sound cut by the end of the video ends there, so nothing can move or
+  // grow it to the right. Trying changes nothing: it keeps the length and
+  // the hidden Pause it remembers, and adds no undo step.
+  testWidgets('a key or drag that cannot move a cut sound keeps its full '
+      'length', (tester) async {
+    await show(tester);
+    Duration ms(int value) => Duration(milliseconds: value);
+    expect(
+      controller.addTime(
+        timing: TimeEdit.defaults(TimeKind.pause),
+        start: ms(9500),
+        end: ms(9500) + TimeKind.pause.duration,
+      ),
+      isTrue,
+    );
+    final pause = controller.selected!;
+    expect(
+      controller.addSound(
+        id: 'pop',
+        label: 'Pop',
+        start: ms(9500),
+        end: ms(10500),
+        duration: ms(5000),
+        outputTime: true,
+      ),
+      isTrue,
+    );
+    final whole = controller.selected!;
+    void turnOff(bool off) {
+      final selected = controller.selected!.id;
+      controller.select(pause.id);
+      controller.update(controller.selected!.copyWith(bypassed: off));
+      controller.select(selected);
+    }
+
+    turnOff(true);
+    await tester.pumpAndSettle();
+    final cut = controller.selected!;
+    expect((cut.start, cut.end), (ms(9500), ms(10000)));
+    expect(cut.uncut?.length, ms(1000));
+    final revision = controller.historyRevision;
+
+    for (final label in ['Sound end · Pop', 'Move sound interval · Pop']) {
+      await tester.tap(find.bySemanticsLabel(label));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(controller.selected, cut, reason: label);
+    }
+    final edge = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('Sound end · Pop')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await edge.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await edge.up();
+    await tester.pumpAndSettle();
+    expect(controller.selected, cut);
+    expect(controller.historyRevision, revision);
+
+    turnOff(false);
+    expect(controller.selected, whole);
     await controller.flush();
   });
 }

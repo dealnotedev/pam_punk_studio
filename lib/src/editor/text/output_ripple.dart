@@ -178,10 +178,13 @@ final class _OutputRipple {
   }
 
   Caption move(Caption layer) {
-    final length = layer.end - layer.start;
-    var from = _edge(layer.start, end: false);
     // A censor beep covers footage, so its end follows the frames.
     final sound = layer.isSound && !layer.isCensor;
+    // A sound that the end of the video cut plays its whole length again
+    // once the video has room for it.
+    final uncut = sound ? layer.uncut : null;
+    final length = uncut?.length ?? layer.end - layer.start;
+    var from = _edge(layer.start, end: false);
     var to = sound ? from + length : _edge(layer.end, end: true);
     // A layer over a whole edit keeps covering it, for example a title over
     // every play of a Replay when another play is added. When the edit
@@ -200,56 +203,69 @@ final class _OutputRipple {
     // A sound always plays its own length from its first frame.
     if (sound) to = from + length;
     // A disabled or trimmed pass no longer has a unique inverse on the
-    // output clock. Save the lost offsets until the pass is restored.
+    // output clock. Save the lost offsets until the pass is restored. Each
+    // end has its own anchor, so a layer that starts in one hidden pass and
+    // ends in another gets both back, in any order.
     var anchor = layer.suspendedAnchor;
-    if (anchor == null && after.hidden.isNotEmpty) {
-      for (final span in before.spans.values) {
-        // The first resumed frame of a pause shows the same image as its hold.
-        final resume =
-            span.timing!.kind == TimeKind.pause && layer.start == span.end;
-        // A layer that starts earlier keeps where it ends inside the pass.
-        // A sound always ends its own length after its first frame.
-        final ends =
-            !sound &&
-            layer.start < span.start &&
-            layer.end > span.start &&
-            layer.end <= span.end;
-        if (after.hidden.contains(span.id) &&
-            (span.visibleAt(layer.start) || resume || ends)) {
-          anchor = (
-            editId: span.id,
-            offset: layer.start - span.start,
-            endOffset: layer.end <= span.end ? layer.end - span.start : null,
-          );
-          break;
-        }
+    var endAnchor = layer.suspendedEnd;
+    for (final span in before.spans.values) {
+      if (!after.hidden.contains(span.id)) continue;
+      // The first resumed frame of a pause shows the same image as its hold.
+      final resume =
+          span.timing!.kind == TimeKind.pause && layer.start == span.end;
+      final endsInside = layer.end > span.start && layer.end <= span.end;
+      if (anchor == null && (span.visibleAt(layer.start) || resume)) {
+        anchor = (
+          editId: span.id,
+          offset: layer.start - span.start,
+          endOffset: endsInside ? layer.end - span.start : null,
+        );
+      } else if (endAnchor == null && endsInside && !sound) {
+        // A layer that starts somewhere else keeps where it ends inside the
+        // pass. A sound always ends its own length after its first frame.
+        endAnchor = (
+          editId: span.id,
+          offset: layer.end - span.start,
+          nested: anchor?.endOffset != null,
+        );
       }
     }
+    // The edit may have become shorter while it was hidden.
+    Duration at(Caption active, Duration offset) {
+      final room = active.end - active.start;
+      return active.start + (offset < room ? offset : room);
+    }
+
+    // When both anchors hold the end, the one saved first wins. The other
+    // one only keeps where the end went while that first pass was hidden.
     if (anchor != null && !after.hidden.contains(anchor.editId)) {
-      final active = after.spans[anchor.editId];
-      if (active != null) {
-        // The edit may have become shorter while it was hidden.
-        final room = active.end - active.start;
-        Duration at(Duration offset) =>
-            active.start + (offset < room ? offset : room);
-        if (anchor.offset.isNegative) {
-          // The layer starts on earlier footage, which kept its start. Only
-          // its end was inside the pass. Once the pass starts before that
-          // start, the layer no longer reaches into it.
-          if (anchor.endOffset case final end?
-              when !sound && active.start >= from) {
-            to = at(end);
-          }
-        } else {
-          from = at(anchor.offset);
-          if (sound) {
-            to = from + length;
-          } else if (anchor.endOffset case final end?) {
-            to = at(end);
-          }
+      if (after.spans[anchor.editId] case final active?) {
+        from = at(active, anchor.offset);
+        if (sound) {
+          to = from + length;
+        } else if (anchor.endOffset case final end?) {
+          to = at(active, end);
+          if (endAnchor?.nested ?? false) endAnchor = null;
         }
       }
       anchor = null;
+    }
+    if (endAnchor != null && !after.hidden.contains(endAnchor.editId)) {
+      // Once the pass starts before the start of the layer, the layer no
+      // longer reaches into it and its end stays on its footage.
+      if (after.spans[endAnchor.editId] case final active?
+          when !sound && active.start >= from) {
+        to = at(active, endAnchor.offset);
+        if (anchor case (:final editId, :final offset, endOffset: _?)
+            when !endAnchor.nested) {
+          anchor = (editId: editId, offset: offset, endOffset: null);
+        }
+      }
+      endAnchor = null;
+    }
+    if (endAnchor case (:final editId, :final offset, nested: true)
+        when anchor?.endOffset == null) {
+      endAnchor = (editId: editId, offset: offset, nested: false);
     }
     // Footage that plays backwards maps the two edges in reverse order.
     if (to < from && before.backward(layer)) (from, to) = (to, from);
@@ -264,14 +280,38 @@ final class _OutputRipple {
       }
       to = limit;
     }
+    // A cut sound remembers its whole length and fades until the video
+    // grows again, also across reopening the clip.
+    final cut = sound && to - from < length
+        ? (
+            length: length,
+            fadeIn: uncut?.fadeIn ?? layer.fadeIn,
+            fadeOut: uncut?.fadeOut ?? layer.fadeOut,
+          )
+        : null;
     if (from == layer.start &&
         to == layer.end &&
-        anchor == layer.suspendedAnchor) {
+        anchor == layer.suspendedAnchor &&
+        endAnchor == layer.suspendedEnd &&
+        cut == layer.uncut) {
       return layer;
+    }
+    if (uncut != null) {
+      layer = layer.copyWith(
+        end: layer.start + uncut.length,
+        fadeIn: uncut.fadeIn,
+        fadeOut: uncut.fadeOut,
+      );
     }
     if (layer.isCensor || layer.isSound && to - from < length) {
       layer = layer.trimTo(layer.start, layer.start + (to - from));
     }
-    return layer.copyWith(start: from, end: to, suspendedAnchor: anchor);
+    return layer.copyWith(
+      start: from,
+      end: to,
+      suspendedAnchor: anchor,
+      suspendedEnd: endAnchor,
+      uncut: cut,
+    );
   }
 }

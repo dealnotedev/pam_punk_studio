@@ -2666,6 +2666,837 @@ void main() {
       await c.flush();
       expect(errors, isEmpty);
     });
+
+    test('at the playhead the frame on screen decides a beep, before it '
+        'moves back from the end of the video', () async {
+      const frame = Duration(microseconds: 33333);
+      // Like the editor: a one-second beep at the playhead [at].
+      bool beepAt(CaptionController c, Duration at) => c
+          .addSoundAt(
+            id: censor.id,
+            label: censor.label,
+            duration: ms(1000),
+            at: at,
+          )
+          .added;
+
+      // Freeze & Skip with a 500 ms hold over 9.5-10 s of the recording
+      // ends the video, or a cut at 8 s ends it on a hold over 7.5-8 s.
+      // Nothing plays after the hold, also on its last frames and after
+      // playback, so no beep is added.
+      for (final (name, edit, cut) in [
+        ('recording', 9500, 10000),
+        ('cut', 7500, 8000),
+      ]) {
+        final c = controller();
+        await c.open(await video('freeze-$name.mp4'));
+        expect(
+          c.addTime(
+            timing: TimeEdit(kind: TimeKind.freezeFrame, hold: ms(500)),
+            start: ms(edit),
+            end: ms(edit + 500),
+          ),
+          isTrue,
+        );
+        c.setFraming(start: Duration.zero, end: ms(cut), crop: null);
+        final end = c.timeMap.timelineEnd;
+        expect(end, ms(cut), reason: name);
+        final before = c.layers;
+        for (final at in [
+          end - ms(300),
+          end - frame * 2,
+          end - ms(50),
+          end - frame,
+          end,
+        ]) {
+          expect(beepAt(c, at), isFalse, reason: '$name at $at');
+          expect(c.layers, same(before), reason: '$name at $at');
+        }
+        // Another sound there still moves back to the last second.
+        expect(c.timeMap.insertionRange(end - ms(50), ms(1000)), (
+          start: end - ms(1000),
+          end: end,
+        ));
+        await c.flush();
+      }
+
+      // On a plain clip, a beep on the last frame or after playback still
+      // moves back to the last second.
+      final plain = controller();
+      await plain.open(await video('plain.mp4'));
+      for (final at in [ms(10000) - frame, ms(10000)]) {
+        expect(beepAt(plain, at), isTrue, reason: '$at');
+        expect(range(plain.selected!), (start: ms(9000), end: ms(10000)));
+        plain.undo();
+      }
+
+      // A Pause on the last frame leaves one frame of footage after its
+      // hold, and Slow Motion that ends the video shows little footage in
+      // its last frames. The beep moves back the same way and keeps its
+      // length, so it ends with the video instead of shrinking to a sliver.
+      final paused = controller();
+      await paused.open(await video('pause.mp4'));
+      final hold = paused.timeInsertionRange(TimeKind.pause, ms(10000));
+      expect(
+        paused.addTime(
+          timing: TimeEdit.defaults(TimeKind.pause),
+          start: hold.start,
+          end: hold.end,
+        ),
+        isTrue,
+      );
+      final slow = controller();
+      await slow.open(await video('slow.mp4'));
+      expect(
+        slow.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: ms(9000),
+          end: ms(10000),
+        ),
+        isTrue,
+      );
+      for (final (name, c, at) in [
+        ('on the hold', paused, ms(10500)),
+        ('after the Pause', paused, paused.timeMap.timelineEnd),
+        ('Slow Motion', slow, slow.timeMap.timelineEnd - frame),
+        ('after Slow Motion', slow, slow.timeMap.timelineEnd),
+      ]) {
+        expect(beepAt(c, at), isTrue, reason: name);
+        final beep = c.selected!;
+        expect(range(beep), (start: ms(9000), end: ms(10000)), reason: name);
+        expect(beep.soundDuration, ms(1000), reason: name);
+        c.undo();
+      }
+
+      // On the first frame of a Reverse that ends the video, the beep plays
+      // backward from there.
+      final reversed = controller();
+      await reversed.open(await video('reverse.mp4'));
+      expect(
+        reversed.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: ms(9000),
+          end: ms(10000),
+        ),
+        isTrue,
+      );
+      expect(beepAt(reversed, ms(9000)), isTrue);
+      final backward = reversed.selected!;
+      expect(range(backward), (start: ms(9000), end: ms(10000)));
+      expect(reversed.timeMap.timelineSpans(backward).single.start, ms(9000));
+      for (final c in [plain, paused, slow, reversed]) {
+        await c.flush();
+      }
+      expect(errors, isEmpty);
+    });
+
+    test('a beep near the end keeps its length and ends with the cut, also '
+        'where the video plays the footage faster', () async {
+      const frame = Duration(microseconds: 33333);
+      final cases = [
+        // With 0.1 to 1 s of footage after the playhead.
+        ('plain, 0.5 s left', <(TimeEdit, int, int)>[], null, 9500, 9000),
+        ('plain, 0.97 s left', <(TimeEdit, int, int)>[], null, 9033, 9000),
+        // 0.5x over 9-10 s: the playhead at 9.5 s shows 9.25 s.
+        (
+          'Slow Motion',
+          [(TimeEdit.defaults(TimeKind.slowMotion), 9000, 10000)],
+          null,
+          9500,
+          9000,
+        ),
+        // The second play of a Replay over 9.5-10 s shows 9.533 s.
+        (
+          'Replay',
+          [(TimeEdit.defaults(TimeKind.replay), 9500, 10000)],
+          null,
+          10033,
+          9000,
+        ),
+        // A cut at 9.8 s that ends on a Pause.
+        ('cut on a Pause', <(TimeEdit, int, int)>[], 9800, 9300, 8800),
+        // 2x over 8-10 s ends the video at 9 s. At 8.5 s one second of
+        // footage still plays, so the beep starts at the playhead.
+        (
+          'Speed Up, 1 s left',
+          [(TimeEdit.defaults(TimeKind.speedUp), 8000, 10000)],
+          null,
+          8500,
+          9000,
+        ),
+        (
+          'Speed Up, 1.2 s left',
+          [(TimeEdit.defaults(TimeKind.speedUp), 8000, 10000)],
+          null,
+          8400,
+          8800,
+        ),
+      ];
+      for (final (name, edits, cut, at, from) in cases) {
+        final c = controller();
+        await c.open(await video('${name.replaceAll(RegExp(r'\W'), '')}.mp4'));
+        for (final (edit, start, end) in edits) {
+          expect(
+            c.addTime(timing: edit, start: ms(start), end: ms(end)),
+            isTrue,
+          );
+        }
+        if (cut != null) {
+          c.setFraming(start: Duration.zero, end: ms(cut), crop: null);
+          final hold = c.timeInsertionRange(
+            TimeKind.pause,
+            c.timeMap.timelineEnd,
+          );
+          expect(
+            c.addTime(
+              timing: TimeEdit.defaults(TimeKind.pause),
+              start: hold.start,
+              end: hold.end,
+            ),
+            isTrue,
+          );
+        }
+        final added = c.addSoundAt(
+          id: censor.id,
+          label: censor.label,
+          duration: ms(1000),
+          at: ms(at),
+        );
+        expect(added.added, isTrue, reason: name);
+        final beep = c.selected!;
+        expect(range(beep), (
+          start: ms(from),
+          end: ms(from + 1000),
+        ), reason: name);
+        expect(beep.soundDuration, ms(1000), reason: name);
+        expect(
+          added.start,
+          c.timeMap.timelineSpans(beep).first.start,
+          reason: name,
+        );
+        await c.flush();
+      }
+
+      // A video that ends on footage played 2x, 4x or on a Speed Ramp. On
+      // its last frame or after playback the full one-second beep moves
+      // back, and its last bar ends with the video.
+      for (final (name, edit) in [
+        ('2x', TimeEdit.defaults(TimeKind.speedUp)),
+        ('4x', TimeEdit(kind: TimeKind.speedUp, speed: 4)),
+        ('ramp', TimeEdit.defaults(TimeKind.speedRamp)),
+      ]) {
+        final c = controller();
+        await c.open(await video('fast-$name.mp4'));
+        expect(
+          c.addTime(timing: edit, start: ms(8000), end: ms(10000)),
+          isTrue,
+        );
+        final end = c.timeMap.timelineEnd;
+        for (final at in [end - frame, end]) {
+          expect(
+            c
+                .addSoundAt(
+                  id: censor.id,
+                  label: censor.label,
+                  duration: ms(1000),
+                  at: at,
+                )
+                .added,
+            isTrue,
+            reason: '$name at $at',
+          );
+          final beep = c.selected!;
+          expect(range(beep), (start: ms(9000), end: ms(10000)), reason: name);
+          expect(beep.soundDuration, ms(1000), reason: name);
+          expect(c.timeMap.timelineSpans(beep).last.end, end, reason: name);
+          c.undo();
+        }
+        await c.flush();
+      }
+      expect(errors, isEmpty);
+    });
+
+    test('a duplicated group with a time edit stays inside a trimmed '
+        'video', () async {
+      // The video ends at 5.4 s of the recording. A Pause at 4 s and a
+      // member that plays on from there are grouped. After the group, the
+      // copied member would play past the end of the video, so the copy
+      // goes before the group.
+      for (final kind in ['sound', 'title', 'beep']) {
+        final c = controller();
+        await c.open(await video('$kind.mp4'));
+        c.setFraming(start: Duration.zero, end: ms(5400), crop: null);
+        final at = c.timeInsertionRange(TimeKind.pause, ms(4000));
+        expect(
+          c.addTime(
+            timing: TimeEdit.defaults(TimeKind.pause),
+            start: at.start,
+            end: at.end,
+          ),
+          isTrue,
+        );
+        final pause = c.selected!;
+        switch (kind) {
+          case 'sound':
+            c.addSound(
+              id: 'bass',
+              label: 'Bass',
+              start: ms(4000),
+              end: ms(6000),
+              duration: ms(2000),
+              outputTime: true,
+            );
+          case 'title':
+            c.add(start: ms(4000), end: ms(6000), text: 'Hi', outputTime: true);
+          default:
+            c.addSound(
+              id: censor.id,
+              label: censor.label,
+              start: ms(4000),
+              end: ms(5000),
+              duration: ms(1000),
+              outputTime: true,
+            );
+        }
+        final member = c.selected!;
+        expect(c.groupLayers({pause.id, member.id}, 'Intro'), isTrue);
+        c.selectGroup(pause.id);
+        expect(c.canDuplicateGroup, isTrue, reason: kind);
+        expect(c.duplicateGroup(), isTrue, reason: kind);
+        final end = c.timeMap.timelineEnd;
+        for (final layer in c.layers) {
+          expect(
+            layer.end,
+            lessThanOrEqualTo(layer.outputTime ? end : c.framing.end),
+            reason: '$kind: ${range(layer)} in a video ending at $end',
+          );
+        }
+        final copied = c.selectedGroup.singleWhere((l) => l.isTime);
+        expect(copied.start, lessThan(find(c, pause).start), reason: kind);
+        await c.flush();
+      }
+
+      // Speed Up over 0.5-1.5 s of a video cut at 4 s, grouped with a bass
+      // at 0.5-2 s. A copy after the group speeds up more footage, so the
+      // video it makes ends earlier, and every copied member must still end
+      // inside that video.
+      final fast = controller();
+      await fast.open(await video('fast.mp4'));
+      fast.setFraming(start: Duration.zero, end: ms(4000), crop: null);
+      expect(
+        fast.addTime(
+          timing: TimeEdit.defaults(TimeKind.speedUp),
+          start: ms(500),
+          end: ms(1500),
+        ),
+        isTrue,
+      );
+      final speed = fast.selected!;
+      expect(
+        fast.addSound(
+          id: 'bass',
+          label: 'Bass',
+          start: ms(500),
+          end: ms(2000),
+          duration: ms(1500),
+          outputTime: true,
+        ),
+        isTrue,
+      );
+      expect(fast.groupLayers({speed.id, fast.selected!.id}, 'Rush'), isTrue);
+      fast.selectGroup(speed.id);
+      final copies = fast.canDuplicateGroup;
+      expect(fast.duplicateGroup(), copies);
+      final fastEnd = fast.timeMap.timelineEnd;
+      for (final layer in fast.layers) {
+        expect(
+          layer.end,
+          lessThanOrEqualTo(layer.outputTime ? fastEnd : fast.framing.end),
+          reason: 'Speed Up: ${range(layer)} in a video ending at $fastEnd',
+        );
+      }
+      await fast.flush();
+
+      // A video cut at 1.2 s with a Pause at its start and a two-second
+      // sound. A copy after the group would play past the end, and before
+      // it the copy would start before the video.
+      final c = controller();
+      await c.open(await video('short.mp4'));
+      c.setFraming(start: Duration.zero, end: ms(1200), crop: null);
+      final at = c.timeInsertionRange(TimeKind.pause, Duration.zero);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.pause),
+          start: at.start,
+          end: at.end,
+        ),
+        isTrue,
+      );
+      final pause = c.selected!;
+      expect(
+        c.addSound(
+          id: 'bass',
+          label: 'Bass',
+          start: Duration.zero,
+          end: ms(2000),
+          duration: ms(2000),
+          outputTime: true,
+        ),
+        isTrue,
+      );
+      expect(c.groupLayers({pause.id, c.selected!.id}, 'Intro'), isTrue);
+      c.selectGroup(pause.id);
+      final before = c.layers;
+      expect(c.canDuplicateGroup, isFalse);
+      expect(c.duplicateGroup(), isFalse);
+      expect(c.layers, same(before));
+
+      // Without the cut, the copy goes after the group.
+      final d = controller();
+      await d.open(await video('whole.mp4'));
+      final whole = d.timeInsertionRange(TimeKind.pause, ms(4000));
+      expect(
+        d.addTime(
+          timing: TimeEdit.defaults(TimeKind.pause),
+          start: whole.start,
+          end: whole.end,
+        ),
+        isTrue,
+      );
+      final original = d.selected!;
+      d.addSound(
+        id: 'bass',
+        label: 'Bass',
+        start: ms(4000),
+        end: ms(6000),
+        duration: ms(2000),
+        outputTime: true,
+      );
+      expect(d.groupLayers({original.id, d.selected!.id}, 'Intro'), isTrue);
+      d.selectGroup(original.id);
+      expect(d.duplicateGroup(), isTrue);
+      final copy = d.selectedGroup.singleWhere((l) => l.isTime);
+      expect(copy.start, greaterThan(original.start));
+      expect(range(find(d, original)), range(original));
+      for (final layer in d.layers.where((l) => l.outputTime)) {
+        expect(layer.end, lessThanOrEqualTo(d.timeMap.timelineEnd));
+      }
+      await c.flush();
+      await d.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('a title and beep saved as a preset without time edits play '
+        'together where it is inserted', () async {
+      // Like the editor: save the layers, read the library back and insert
+      // the preset at [at] on the video.
+      Future<List<Caption>> saveAndInsert(
+        CaptionController c,
+        List<Caption> layers,
+        Duration at,
+      ) async {
+        final saving = FunLibrary(directory: folder);
+        await saving.open({});
+        final saved = await c.savePreset(saving, 'Bleep', layers);
+        final library = FunLibrary(directory: folder);
+        await library.open({});
+        final preset = library.presets.singleWhere((p) => p.id == saved.id);
+        final clock = c.timeMap;
+        final placement = preset.place(
+          at: at,
+          start: clock.start,
+          end: clock.timelineEnd,
+          timeline: clock,
+          timeEdits: c.layers,
+        );
+        expect(
+          c.addPreset(preset.name, placement.layers, outputTime: true),
+          isTrue,
+        );
+        return c.selectedGroup;
+      }
+
+      // Each inserted beep's first bar starts with its title.
+      void expectUnder(CaptionController c, List<Caption> inserted, String as) {
+        final titles = [
+          for (final layer in inserted)
+            if (layer.isText) layer.start,
+        ]..sort();
+        final bars = [
+          for (final layer in inserted)
+            if (layer.isCensor) c.timeMap.timelineSpans(layer).first.start,
+        ]..sort();
+        expect(bars, hasLength(titles.length), reason: as);
+        for (final (i, title) in titles.indexed) {
+          expect(
+            (bars[i] - title).abs(),
+            lessThanOrEqualTo(ms(1)),
+            reason: '$as: beep at ${bars[i]}, title at $title',
+          );
+        }
+      }
+
+      Caption beepAt(CaptionController c, int start, int length) {
+        expect(
+          c.addSound(
+            id: censor.id,
+            label: censor.label,
+            start: ms(start),
+            end: ms(start + length),
+            duration: ms(length),
+            outputTime: true,
+          ),
+          isTrue,
+        );
+        return c.selected!;
+      }
+
+      Caption titleAt(CaptionController c, int start, int length) {
+        c.add(
+          start: ms(start),
+          end: ms(start + length),
+          text: 'Word',
+          outputTime: true,
+        );
+        return c.selected!;
+      }
+
+      // A Reverse over 2-4 s plays a one-second beep at 2.2 s from the end
+      // of its footage, and a Replay over 2-3 s plays a beep on its second
+      // play a second after its footage.
+      for (final (name, edit, end, at, length) in [
+        ('Reverse', TimeKind.reverse, 4000, 2200, 1000),
+        ('Replay', TimeKind.replay, 3000, 3200, 300),
+      ]) {
+        final c = controller();
+        await c.open(await video('$name.mp4'));
+        expect(
+          c.addTime(
+            timing: TimeEdit.defaults(edit),
+            start: ms(2000),
+            end: ms(end),
+          ),
+          isTrue,
+        );
+        final title = titleAt(c, at, length);
+        final beep = beepAt(c, at, length);
+        expect(beep.outputTime, isFalse);
+        expectUnder(c, await saveAndInsert(c, [title, beep], ms(6000)), name);
+        // Saved from their group, they play together too.
+        c.undo();
+        expect(c.groupLayers({title.id, beep.id}, 'Bleep'), isTrue);
+        c.selectGroup(title.id);
+        expectUnder(
+          c,
+          await saveAndInsert(c, c.selectedGroup, ms(6000)),
+          '$name group',
+        );
+        await c.flush();
+      }
+
+      // Two pairs with a Pause between them, not saved with them.
+      final c = controller();
+      await c.open(first);
+      final hold = c.timeInsertionRange(TimeKind.pause, ms(3000));
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.pause),
+          start: hold.start,
+          end: hold.end,
+        ),
+        isTrue,
+      );
+      final pairs = [
+        titleAt(c, 1000, 300),
+        beepAt(c, 1000, 300),
+        titleAt(c, 5000, 300),
+        beepAt(c, 5000, 300),
+      ];
+      final inserted = await saveAndInsert(c, pairs, ms(6000));
+      expect(
+        [
+          for (final layer in inserted)
+            if (layer.isText) layer.start,
+        ]..sort(),
+        [ms(6000), ms(10000)],
+      );
+      expectUnder(c, inserted, 'across a Pause');
+
+      // Beeps alone keep their spacing on the recording, and with a time
+      // edit they stay on the recording with it.
+      final beeps = [pairs[1], pairs[3]];
+      expect(c.presetLayers(beeps, map: c.timeMap), same(beeps));
+      final timed = [c.layers.singleWhere((l) => l.isTime), ...pairs];
+      expect(c.presetLayers(timed, map: c.timeMap), same(timed));
+
+      // Without time edits, the beep keeps its place under the title.
+      final d = controller();
+      await d.open(second);
+      final title = titleAt(d, 2000, 500);
+      final beep = beepAt(d, 2250, 250);
+      final plain = await saveAndInsert(d, [title, beep], ms(6000));
+      final copy = plain.singleWhere((l) => l.isCensor);
+      expect(range(copy), (start: ms(6250), end: ms(6500)));
+
+      // A Replay over 5-6 s plays at 5-6 and 6-7 s of the video. Titles at
+      // 4.2 and 5.2 s and a beep under the second one, at 5.2 and 6.2 s, are
+      // grouped. A move there and back makes the group remember the beep's
+      // play, one second after the first title. Saved with the second title
+      // alone, the beep stays under that title.
+      final e = controller();
+      await e.open(await video('partial.mp4'));
+      expect(
+        e.addTime(
+          timing: TimeEdit.defaults(TimeKind.replay),
+          start: ms(5000),
+          end: ms(6000),
+        ),
+        isTrue,
+      );
+      final early = titleAt(e, 4200, 300);
+      final late = titleAt(e, 5200, 300);
+      final under = beepAt(e, 5200, 300);
+      expect(
+        [for (final span in e.timeMap.timelineSpans(under)) span.start],
+        [ms(5200), ms(6200)],
+      );
+      expect(e.groupLayers({early.id, late.id, under.id}, 'Words'), isTrue);
+      e.selectGroup(early.id);
+      final start = e.timelineGroupStart!;
+      const step = Duration(microseconds: 33333);
+      expect(
+        e.moveGroup(start + step, timeline: true, stopAtEdits: true),
+        isTrue,
+      );
+      expect(e.moveGroup(start, timeline: true, stopAtEdits: true), isTrue);
+      final part = [
+        for (final layer in e.layers)
+          if (layer.id == late.id || layer.id == under.id) layer,
+      ];
+      expectUnder(e, await saveAndInsert(e, part, ms(8000)), 'part of a group');
+      await c.flush();
+      await d.flush();
+      await e.flush();
+      expect(errors, isEmpty);
+    });
+
+    test('in a group with a time edit, a beep follows its title across a '
+        'speed change or a Pause', () async {
+      // Slow Motion at half speed over the first second of the recording
+      // makes the video a second longer. A title at 3-4.2 s, a beep under
+      // its last 200 ms and a Pause at 5 s are grouped. Group start at 1 s
+      // and a drag there move the title two seconds on the video, but the
+      // footage only one and a half.
+      for (final drag in [false, true]) {
+        final c = controller();
+        await c.open(await video('slow-$drag.mp4'));
+        expect(
+          c.addTime(
+            timing: TimeEdit.defaults(TimeKind.slowMotion),
+            start: Duration.zero,
+            end: ms(1000),
+          ),
+          isTrue,
+        );
+        final at = c.timeInsertionRange(TimeKind.pause, ms(5000));
+        expect(
+          c.addTime(
+            timing: TimeEdit.defaults(TimeKind.pause),
+            start: at.start,
+            end: at.end,
+          ),
+          isTrue,
+        );
+        final pause = c.selected!;
+        c.add(start: ms(3000), end: ms(4200), text: 'word', outputTime: true);
+        final title = c.selected!;
+        c.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: ms(4000),
+          end: ms(4200),
+          duration: ms(200),
+          outputTime: true,
+        );
+        final beep = c.selected!;
+        expect(
+          c.groupLayers({pause.id, title.id, beep.id}, 'Title and time'),
+          isTrue,
+        );
+        c.selectGroup(pause.id);
+        expect(
+          c.moveGroup(ms(1000), timeline: true, stopAtEdits: drag),
+          isTrue,
+        );
+        final moved = find(c, title);
+        expect(moved.start, ms(1000));
+        // The beep still covers the last 200 ms of the title, and the Pause
+        // stays two seconds after it.
+        final bar = c.timeMap.timelineSpans(find(c, beep)).first;
+        expect((bar.start - ms(2000)).abs(), lessThanOrEqualTo(ms(1)));
+        expect(bar.end - bar.start, ms(200));
+        expect(
+          c.timeMap.timelineSpans(find(c, pause)).first.start,
+          ms(3000),
+          reason: 'drag: $drag',
+        );
+        await c.flush();
+      }
+
+      // A Pause outside the group at 2 s of the recording holds the video
+      // at 2-3 s. A title at 4-5.2 s, a beep under its last 200 ms and a
+      // Pause at 6.5 s are grouped. Where the beep would start on that
+      // hold, the group stays where it is. Elsewhere it moves, and the beep
+      // and the Pause keep their places from the title.
+      final c = controller();
+      await c.open(await video('pause.mp4'));
+      final outside = c.timeInsertionRange(TimeKind.pause, ms(2000));
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.pause),
+          start: outside.start,
+          end: outside.end,
+        ),
+        isTrue,
+      );
+      c.add(start: ms(4000), end: ms(5200), text: 'word', outputTime: true);
+      final title = c.selected!;
+      c.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(5000),
+        end: ms(5200),
+        duration: ms(200),
+        outputTime: true,
+      );
+      final beep = c.selected!;
+      final inside = c.timeInsertionRange(TimeKind.pause, ms(6500));
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.pause),
+          start: inside.start,
+          end: inside.end,
+        ),
+        isTrue,
+      );
+      final pause = c.selected!;
+      expect(c.groupLayers({pause.id, title.id, beep.id}, 'Hold'), isTrue);
+      c.selectGroup(title.id);
+      final before = c.layers;
+      expect(c.moveGroup(ms(1500), timeline: true), isFalse);
+      expect(c.layers, same(before));
+      for (final start in [ms(2500), ms(500)]) {
+        expect(c.moveGroup(start, timeline: true), isTrue, reason: '$start');
+        expect(find(c, title).start, start);
+        final bar = c.timeMap.timelineSpans(find(c, beep)).first.start;
+        expect((bar - start - ms(1000)).abs(), lessThanOrEqualTo(ms(1)));
+        final hold = c.timeMap.timelineSpans(find(c, pause)).first.start;
+        expect((hold - start - ms(2500)).abs(), lessThanOrEqualTo(ms(1)));
+      }
+
+      // A beep on the second play of the group's own Replay keeps covering
+      // the same words in both plays when the group moves past Slow Motion.
+      final d = controller();
+      await d.open(await video('replay.mp4'));
+      expect(
+        d.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: ms(6000),
+          end: ms(7000),
+        ),
+        isTrue,
+      );
+      expect(
+        d.addTime(
+          timing: TimeEdit.defaults(TimeKind.replay),
+          start: ms(4000),
+          end: ms(5000),
+        ),
+        isTrue,
+      );
+      final replay = d.selected!;
+      d.add(start: ms(5250), end: ms(5750), text: 'word', outputTime: true);
+      final said = d.selected!;
+      d.addSound(
+        id: censor.id,
+        label: censor.label,
+        start: ms(5250),
+        end: ms(5750),
+        duration: ms(500),
+        outputTime: true,
+      );
+      final bleep = d.selected!;
+      expect(range(bleep), (start: ms(4250), end: ms(4750)));
+      expect(d.groupLayers({replay.id, said.id, bleep.id}, 'Again'), isTrue);
+      d.selectGroup(replay.id);
+      expect(d.moveGroup(ms(9000), timeline: true), isTrue);
+      final shift = find(d, replay).start - replay.start;
+      expect(shift, greaterThan(Duration.zero));
+      expect(range(find(d, bleep)), (
+        start: ms(4250) + shift,
+        end: ms(4750) + shift,
+      ));
+      expect(d.timeMap.timelineSpans(find(d, bleep)), hasLength(2));
+      expect(
+        d.timeMap.timelineSpans(find(d, bleep)).last.start,
+        find(d, said).start,
+      );
+
+      // The group's own Pause at 3 s holds the video before its title at
+      // 4.5-5 s, with a beep under the title. The beep lands on the video
+      // that the moved Pause makes, so it stays under its title.
+      for (final drag in [false, true]) {
+        final e = controller();
+        await e.open(await video('before-$drag.mp4'));
+        final hold = e.timeInsertionRange(TimeKind.pause, ms(3000));
+        expect(
+          e.addTime(
+            timing: TimeEdit.defaults(TimeKind.pause),
+            start: hold.start,
+            end: hold.end,
+          ),
+          isTrue,
+        );
+        final own = e.selected!;
+        e.add(start: ms(4500), end: ms(5000), text: 'word', outputTime: true);
+        final word = e.selected!;
+        e.addSound(
+          id: censor.id,
+          label: censor.label,
+          start: ms(4500),
+          end: ms(5000),
+          duration: ms(500),
+          outputTime: true,
+        );
+        final hidden = e.selected!;
+        expect(range(hidden), (start: ms(3500), end: ms(4000)));
+        expect(
+          e.groupLayers({own.id, word.id, hidden.id}, 'Late word'),
+          isTrue,
+        );
+        e.selectGroup(own.id);
+        for (final start in [ms(1000), ms(5000), ms(2000)]) {
+          expect(
+            e.moveGroup(start, timeline: true, stopAtEdits: drag),
+            isTrue,
+            reason: 'drag: $drag, $start',
+          );
+          final title = find(e, word).start;
+          expect(title, start + ms(1500));
+          final bar = e.timeMap.timelineSpans(find(e, hidden)).first;
+          expect(
+            (bar.start - title).abs(),
+            lessThanOrEqualTo(ms(1)),
+            reason: 'drag: $drag, $start',
+          );
+          expect(bar.end - bar.start, ms(500));
+        }
+        await e.flush();
+      }
+      await c.flush();
+      await d.flush();
+      expect(errors, isEmpty);
+    });
   });
 
   test(

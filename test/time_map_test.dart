@@ -1241,13 +1241,17 @@ void main() {
       fps,
     ).span(caption.start, caption.end)!;
     expect((overlay.first, overlay.end), (starts[1], starts[2]));
-    // The preview clock places the same pass edges on its own grid.
+    // The preview clock places the same pass edges on its own grid. The
+    // pause freezes the frame on screen at its start, so the footage moves
+    // up to the frame before the hold, stops for the whole hold and moves
+    // on at its end, without skipping or repeating a recording frame.
     final clock = PlaybackClock(map, fps);
-    expect(
-      clock.sample(starts[1] - 1).index,
-      isNot(clock.sample(starts[1]).index),
-    );
-    expect(clock.sample(starts[1]).index, clock.sample(starts[2] - 1).index);
+    final held = clock.sample(starts[1]).index;
+    expect(clock.sample(starts[1] - 2).index, held - 1);
+    for (var i = starts[1] - 1; i < starts[2]; i++) {
+      expect(clock.sample(i).index, held, reason: 'Output frame $i');
+    }
+    expect(clock.sample(starts[2]).index, held + 1);
   });
 
   test('pass edges match layer edges at fractional output phases', () {

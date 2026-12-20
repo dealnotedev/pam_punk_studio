@@ -12,6 +12,25 @@ int outputFrame(Duration time, double fps) =>
     ((time.inMicroseconds - .5) / (Duration.microsecondsPerSecond / fps))
         .ceil();
 
+/// The frame on screen at [time]: the last frame that starts at or before
+/// it. Frame times are rounded to whole microseconds, so allow half a
+/// microsecond. The playhead and [footageFrame] use this rule.
+int frameShown(Duration time, double fps) =>
+    ((time.inMicroseconds + .5) * fps / Duration.microsecondsPerSecond).floor();
+
+/// When [frame] starts, rounded to whole microseconds.
+Duration frameTime(int frame, double fps) => Duration(
+  microseconds: (frame * Duration.microsecondsPerSecond / fps).round(),
+);
+
+/// The recording frame on screen at output [frame] of footage that plays at
+/// normal speed [shift] ahead of the video clock. Recording frames count
+/// from the start of the cut at [sourceFps]. The footage between time edits
+/// and holds use this rule in preview and export, so the frames around an
+/// edit keep their place and a hold freezes the frame on screen.
+int footageFrame(int frame, Duration shift, double fps, [double? sourceFps]) =>
+    frameShown(shift + frameTime(frame, fps), sourceFps ?? fps);
+
 /// Map a trim on the source clock onto the constant-rate output grid.
 final class FrameGrid {
   FrameGrid(this.start, this.end, this.fps)

@@ -15,13 +15,18 @@ import 'package:pam_punk_studio/src/editor/clip_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_timeline.dart';
 import 'package:pam_punk_studio/src/editor/editing_workspace.dart';
 import 'package:pam_punk_studio/src/editor/sounds/library_text_field.dart';
+import 'package:pam_punk_studio/src/editor/sounds/sound_source.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 class _MemoryStore extends CaptionStore {
+  /// The last project autosave wrote.
+  CaptionProject? saved;
+
   @override
   Future<ClipFileKey> identify(VideoInfo video) async =>
       (pathKey: video.path, sizeBytes: 100, modifiedAtUs: 0);
@@ -30,14 +35,18 @@ class _MemoryStore extends CaptionStore {
   Future<CaptionProject?> readProject(ClipFileKey key) async => null;
 
   @override
-  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {}
+  Future<void> writeProject(ClipFileKey key, CaptionProject project) async {
+    saved = project;
+  }
 }
 
 void main() {
   late CaptionController controller;
+  late _MemoryStore store;
 
   setUp(() async {
-    controller = CaptionController(store: _MemoryStore());
+    store = _MemoryStore();
+    controller = CaptionController(store: store);
     await controller.open(
       const VideoInfo(
         path: 'clip.mp4',
@@ -328,6 +337,61 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(controller.layers, hasLength(1));
+    // The shortcut gives the reason the disabled button and menu item give.
+    expect(
+      find.text('No room for a copy next to it in the video'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Ctrl+D and the menu agree that a group has no room', (
+    tester,
+  ) async {
+    const reason = 'No room for a copy next to it in the video';
+    controller.add(
+      text: 'GG',
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 10),
+      outputTime: true,
+    );
+    final title = controller.selected!.id;
+    controller.addSound(
+      id: 'bass',
+      label: 'Bass',
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 10),
+      duration: const Duration(seconds: 8),
+      outputTime: true,
+    );
+    expect(
+      controller.groupLayers({title, controller.selected!.id}, 'Big'),
+      isTrue,
+    );
+    controller.selectGroup(title);
+    await showWorkspace(tester);
+    expect(controller.canDuplicateGroup, isFalse);
+    await tester.tap(
+      find.bySemanticsLabel('Move group · Big'),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    final item = find.widgetWithText(MenuItemButton, 'Duplicate group');
+    expect(tester.widget<MenuItemButton>(item).onPressed, isNull);
+    final tips = find.ancestor(of: item, matching: find.byType(Tooltip));
+    expect(tester.widgetList<Tooltip>(tips).map((tip) => tip.message), [
+      reason,
+    ]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(reason), findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(controller.layers, hasLength(2));
+    expect(find.text(reason), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('the layer menu closes on a click in the timeline and keeps '
@@ -893,4 +957,289 @@ void main() {
       expect(done, isTrue);
     },
   );
+
+  // The timeline names a group by its earliest member on the video. The
+  // controller can stand for it with another member, for example after
+  // Duplicate, Redo or the Fun panel's group menu. A drag of the group bar
+  // must move the group and end its gesture whichever member that is.
+  group('a group bar drag ends its gesture', () {
+    const second = Duration(seconds: 1);
+
+    Future<void> ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    List<int> titles(List<String> texts) {
+      final ids = <int>[];
+      for (final text in texts) {
+        controller.add(
+          text: text,
+          outputTime: true,
+          start: second * 2,
+          end: second * 4,
+        );
+        ids.add(controller.selected!.id);
+      }
+      return ids;
+    }
+
+    void makeGroup(List<int> ids) =>
+        expect(controller.groupLayers({...ids}, 'Intro'), isTrue);
+
+    // The copy is the bar further right.
+    Offset bar(WidgetTester tester) {
+      final bars = find.bySemanticsLabel('Move group · Intro');
+      final centers = [
+        for (var i = 0; i < bars.evaluate().length; i++)
+          tester.getCenter(bars.at(i)),
+      ]..sort((a, b) => a.dx.compareTo(b.dx));
+      return centers.last;
+    }
+
+    Future<TestGesture> grab(WidgetTester tester) async {
+      final drag = await tester.startGesture(
+        bar(tester),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      return drag;
+    }
+
+    Future<void> dragCopy(WidgetTester tester) async {
+      final drag = await grab(tester);
+      await drag.up();
+      await tester.pumpAndSettle();
+    }
+
+    // The controller opened in setUp, outside the test's fake clock, so a
+    // write that autosave starts after its delay finishes on the real loop.
+    Future<void> autosave(WidgetTester tester) async {
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+
+    // Autosave runs and Delete asks about the group again.
+    Future<void> expectReleased(
+      WidgetTester tester, {
+      required int group,
+      required Duration before,
+    }) async {
+      expect(controller.gestureActive, isFalse);
+      expect(controller.selected?.groupId, group);
+      final start = controller.timelineGroupStart!;
+      expect(start, lessThan(before));
+      controller.setSourceMuted(true);
+      await autosave(tester);
+      expect(store.saved?.sourceMuted, isTrue);
+      expect(store.saved?.layers, controller.layers);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove group and layers?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(controller.timelineGroupStart, start);
+    }
+
+    testWidgets('after duplicating two titles that start together', (
+      tester,
+    ) async {
+      final ids = titles(['First', 'Second']);
+      makeGroup(ids);
+      controller.selectGroup(ids.first);
+      await showWorkspace(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyD);
+      expect(controller.layers, hasLength(4));
+      final copy = controller.selected!.groupId!;
+      final before = controller.timelineGroupStart!;
+      await dragCopy(tester);
+      await expectReleased(tester, group: copy, before: before);
+    });
+
+    testWidgets('after duplicating a beep placed before its title', (
+      tester,
+    ) async {
+      expect(
+        controller.addSound(
+          id: SoundSource.censorId,
+          label: 'Censor beep',
+          start: second * 2,
+          end: second * 3,
+          duration: second,
+        ),
+        isTrue,
+      );
+      final beep = controller.selected!.id;
+      controller.add(
+        text: 'Bleep',
+        outputTime: true,
+        start: second * 2,
+        end: second * 3,
+      );
+      makeGroup([beep, controller.selected!.id]);
+      controller.select(null);
+      await showWorkspace(tester);
+      await tester.tap(
+        find.bySemanticsLabel('Move group · Intro'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await ctrl(tester, LogicalKeyboardKey.keyD);
+      final copy = controller.selected!.groupId!;
+      final before = controller.timelineGroupStart!;
+      await dragCopy(tester);
+      // The focused group bar keeps the arrow keys after the drag.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      // A trim, as the precise trim drag sets it, keeps the copy together.
+      controller.beginGesture();
+      controller.setFraming(
+        start: const Duration(milliseconds: 500),
+        end: controller.duration,
+        crop: null,
+      );
+      controller.endGesture();
+      final members = [
+        for (final layer in controller.layers)
+          if (layer.groupId == copy) controller.timelineSpan(layer).start,
+      ];
+      expect(members, hasLength(2));
+      expect(members.first, members.last);
+      await expectReleased(tester, group: copy, before: before);
+    });
+
+    testWidgets('after the Fun panel selects the group by another member', (
+      tester,
+    ) async {
+      final ids = titles(['First', 'Second']);
+      makeGroup(ids);
+      // The Fun panel's group menu picks the first layer in the list.
+      controller.selectGroup(controller.layers.first.id);
+      await showWorkspace(tester);
+      final before = controller.timelineGroupStart!;
+      await dragCopy(tester);
+      await expectReleased(
+        tester,
+        group: controller.layers.first.groupId!,
+        before: before,
+      );
+    });
+
+    testWidgets('after a speed edit puts the beep first on the video', (
+      tester,
+    ) async {
+      expect(
+        controller.addTime(
+          timing: TimeEdit.defaults(TimeKind.speedUp),
+          start: Duration.zero,
+          end: second * 2,
+        ),
+        isTrue,
+      );
+      // The title starts first in the recording, the beep on the video.
+      controller.add(
+        text: 'Bleep',
+        outputTime: true,
+        start: const Duration(milliseconds: 4800),
+        end: const Duration(milliseconds: 5800),
+      );
+      final title = controller.selected!.id;
+      expect(
+        controller.addSound(
+          id: SoundSource.censorId,
+          label: 'Censor beep',
+          start: const Duration(milliseconds: 5500),
+          end: second * 6,
+          duration: const Duration(milliseconds: 500),
+        ),
+        isTrue,
+      );
+      final beep = controller.selected!.id;
+      expect(
+        controller.timelineSpan(controller.selected!).start,
+        const Duration(milliseconds: 4500),
+      );
+      makeGroup([title, beep]);
+      controller.selectGroup(title);
+      await showWorkspace(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyD);
+      final copy = controller.selected!.groupId!;
+      expect(copy, isNot(controller.layers.first.groupId));
+      final before = controller.timelineGroupStart!;
+      await dragCopy(tester);
+      await expectReleased(tester, group: copy, before: before);
+    });
+
+    testWidgets('after Redo brings back a duplicated group', (tester) async {
+      final ids = titles(['First', 'Second']);
+      makeGroup(ids);
+      controller.select(null);
+      await showWorkspace(tester);
+      await tester.tap(
+        find.bySemanticsLabel('Move group · Intro'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await ctrl(tester, LogicalKeyboardKey.keyD);
+      await ctrl(tester, LogicalKeyboardKey.keyZ);
+      expect(controller.layers, hasLength(2));
+      await ctrl(tester, LogicalKeyboardKey.keyY);
+      expect(controller.layers, hasLength(4));
+      final copy = controller.selected!.groupId!;
+      final before = controller.timelineGroupStart!;
+      await dragCopy(tester);
+      await expectReleased(tester, group: copy, before: before);
+    });
+
+    testWidgets('a cancelled pointer puts the copy back and ends the gesture', (
+      tester,
+    ) async {
+      final ids = titles(['First', 'Second']);
+      makeGroup(ids);
+      controller.selectGroup(ids.first);
+      await showWorkspace(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyD);
+      final layers = controller.layers;
+      final drag = await grab(tester);
+      expect(controller.layers, isNot(layers));
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(controller.gestureActive, isFalse);
+      expect(controller.layers, layers);
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+
+    testWidgets('Escape and closing keep every edit made after the drag', (
+      tester,
+    ) async {
+      final ids = titles(['First', 'Second']);
+      makeGroup(ids);
+      controller.selectGroup(ids.first);
+      await showWorkspace(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyD);
+      await dragCopy(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      controller.setSourceMuted(true);
+      final layers = controller.layers;
+      // Esc steps back to deselecting instead of reverting a drag.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(controller.selected, isNull);
+      // Closing the editor cancels a running gesture. None is left.
+      controller.cancelGesture();
+      expect(controller.layers, layers);
+      expect(controller.sourceMuted, isTrue);
+      await autosave(tester);
+      await tester.runAsync(controller.flush);
+      expect(controller.dirty, isFalse);
+      expect(store.saved?.layers, layers);
+      expect(store.saved?.sourceMuted, isTrue);
+    });
+  });
 }

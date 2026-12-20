@@ -3,10 +3,33 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
+import 'package:pam_punk_studio/src/media/frame_grid.dart';
+import 'package:pam_punk_studio/src/media/time_plan.dart';
 
 import 'source_frame.dart';
 
 Duration ms(int value) => Duration(milliseconds: value);
+
+/// The frame of a recording at [fps] on screen at [time]: the last frame
+/// that starts at or before it, with frame times in whole microseconds.
+int onScreen(Duration time, double fps) =>
+    ((time.inMicroseconds + .5) * fps / 1000000).floor();
+
+/// A three-second recording at 30 fps with a one-second Pause at [at].
+TimeMap pauseAt(Duration at) => TimeMap(
+  layers: [
+    Caption(
+      id: 1,
+      text: 'Pause',
+      start: at,
+      end: at + TimeKind.pause.duration,
+      timing: TimeEdit.defaults(TimeKind.pause),
+    ),
+  ],
+  start: Duration.zero,
+  end: ms(3000),
+  sourceFrame: testSourceFrame,
+);
 
 PlaybackClock clock(TimeEdit edit, {double fps = 30}) {
   final layer = Caption(
@@ -135,5 +158,177 @@ void main() {
     // FFmpeg samples source frames 79 through 118 in those slots.
     expect(c.indexAt(c.map.duration), 109);
     expect(c.sample(109).index, 118);
+  });
+
+  test('a pause between frames leaves the footage around it on its frames', () {
+    // Frame 30 is on screen from 1.000 s to 1.033 s. A pause anywhere in
+    // it holds frame 30. Frames 31 to 89 then play on time, up to the last.
+    final expected = [
+      for (var i = 0; i < 30; i++) i,
+      ...List.filled(31, 30),
+      for (var i = 31; i < 90; i++) i,
+    ];
+    for (final at in [
+      ms(1000),
+      ms(1001),
+      ms(1020),
+      const Duration(microseconds: 1033332),
+    ]) {
+      final clock = PlaybackClock(pauseAt(at), 30);
+      expect(
+        [for (var i = 0; i < 120; i++) clock.sample(i).index],
+        expected,
+        reason: 'Pause at $at',
+      );
+    }
+  });
+
+  test('a paused seek to the start of a hold shows the held frame', () {
+    final clock = PlaybackClock(pauseAt(ms(1020)), 30);
+    expect(clock.sample(clock.indexAt(ms(1020))).index, 30);
+    expect(clock.sample(clock.indexAt(ms(1520))).index, 30);
+  });
+
+  test(
+    'every time edit keeps the footage around it on the recording frames',
+    () {
+      var footage = 0, holds = 0, endings = 0;
+      for (final fps in [30.0, 60.0, 30000 / 1001]) {
+        Duration frameAt(int frame) =>
+            Duration(microseconds: (frame * 1000000 / fps).round());
+        final recording = frameAt((10 * fps).round());
+        final last = (recording.inMicroseconds * fps / 1000000).round() - 1;
+        // Ruler clicks land on any microsecond. A paused playhead or the
+        // arrow keys put the edit on a frame.
+        final positions = {
+          for (var i = 0; i < 24; i++)
+            Duration(microseconds: 1001000 + i * 1307),
+          const Duration(microseconds: 1007300),
+          ms(1020),
+          for (var i = 0; i < 3; i++) frameAt(fps.round() + i),
+        };
+        for (final kind in TimeKind.values) {
+          for (final cut in [Duration.zero, ms(20)]) {
+            for (final stutter in [false, true]) {
+              for (final at in positions) {
+                final map = TimeMap(
+                  layers: [
+                    // Its four plays add 10.8 frames at 30 fps, so the
+                    // footage after it starts between frames of the video.
+                    if (stutter)
+                      Caption(
+                        id: 2,
+                        text: 'Stutter',
+                        start: ms(200),
+                        end: ms(320),
+                        timing: TimeEdit.defaults(TimeKind.stutter),
+                      ),
+                    Caption(
+                      id: 1,
+                      text: kind.label,
+                      start: at,
+                      end: at + kind.duration,
+                      timing: TimeEdit.defaults(kind),
+                    ),
+                  ],
+                  start: cut,
+                  end: recording,
+                  sourceFrame: testSourceFrame,
+                );
+                final reason =
+                    '${kind.label} at $at, $fps fps, cut from $cut'
+                    '${stutter ? ' after a Stutter' : ''}';
+                final clock = PlaybackClock(map, fps);
+                final first = (cut.inMicroseconds * fps / 1000000).round();
+                final exact = map.duration.inMicroseconds * fps / 1000000;
+                final total = exact.round();
+                final edits = [
+                  for (final edit in map.timeEdits)
+                    for (final pass in edit.passes)
+                      (pass.start - map.start, pass.end - map.start),
+                ];
+                final passes = map.plan!.passes;
+                bool footageOf(TimePass pass) =>
+                    !pass.freeze &&
+                    !edits.any((e) => pass.start >= e.$1 && pass.end <= e.$2);
+                for (var j = 0; j < total; j++) {
+                  final pass = passes.firstWhere(
+                    (p) => outputFrame(p.end, fps) > j,
+                    orElse: () => passes.last,
+                  );
+                  final frame = clock.sample(j).index;
+                  if (pass.freeze) {
+                    // A Pause or Freeze & Skip holds the frame shown with the
+                    // playhead at the start of its bar.
+                    expect(
+                      frame,
+                      clock.sample(clock.indexAt(pass.start)).index,
+                      reason: '$reason, hold at $j',
+                    );
+                    holds++;
+                  } else if (footageOf(pass)) {
+                    final source = map.sourceAt(clock.timeAt(j)) - map.start;
+                    expect(
+                      frame,
+                      first + onScreen(source, fps),
+                      reason: '$reason, footage at $j',
+                    );
+                    footage++;
+                  }
+                }
+                // A video of whole frames that ends in footage ends on the
+                // last frame of the recording.
+                if (cut == Duration.zero &&
+                    (exact - total).abs() < 1e-3 &&
+                    footageOf(passes.last)) {
+                  expect(clock.sample(total - 1).index, last, reason: reason);
+                  endings++;
+                }
+              }
+            }
+          }
+        }
+      }
+      expect(footage, greaterThan(1000000));
+      expect(holds, greaterThan(10000));
+      expect(endings, greaterThan(100));
+    },
+  );
+
+  test('repeats keep their 25, 24 and 23 frame plays', () {
+    // Three plays of 24 recording frames in 72 output frames.
+    final forward = [for (var i = 0; i < 24; i++) i];
+    for (final kind in [
+      TimeKind.replay,
+      TimeKind.boomerang,
+      TimeKind.stutter,
+    ]) {
+      final layer = Caption(
+        id: 1,
+        text: kind.label,
+        start: Duration.zero,
+        end: ms(803),
+        timing: TimeEdit(kind: kind, repeats: 3),
+      );
+      final clock = PlaybackClock(
+        TimeMap(
+          layers: [layer],
+          start: Duration.zero,
+          end: ms(803),
+          sourceFrame: testSourceFrame,
+        ),
+        30,
+      );
+      expect(
+        [for (var i = 0; i < 72; i++) clock.sample(i).index],
+        [
+          0,
+          ...forward,
+          ...kind == TimeKind.boomerang ? forward.reversed : forward,
+          ...forward.take(23),
+        ],
+        reason: kind.label,
+      );
+    }
   });
 }

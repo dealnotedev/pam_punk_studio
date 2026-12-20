@@ -1,3 +1,4 @@
+import '../../media/frame_grid.dart';
 import '../../media/time_plan.dart';
 import '../text/caption.dart';
 import '../timeline_position.dart';
@@ -47,6 +48,7 @@ final class TimeMap {
       bool mute = false,
       double initial = 1,
       double finalRate = 1,
+      bool uninterrupted = false,
     }) {
       if (length <= Duration.zero) return;
       final next = output + length;
@@ -61,6 +63,7 @@ final class TimeMap {
           mute: mute,
           initial: initial,
           finalRate: finalRate,
+          uninterrupted: uninterrupted,
         ),
       );
       output = next;
@@ -75,7 +78,7 @@ final class TimeMap {
           !edit.isValid) {
         throw const FormatException('Invalid time track');
       }
-      append(cursor, from, from - cursor);
+      append(cursor, from, from - cursor, uninterrupted: true);
       final length = _max(
         const Duration(microseconds: 1),
         edit.outputDuration(to - from),
@@ -125,7 +128,7 @@ final class TimeMap {
       }
       cursor = to;
     }
-    append(cursor, end - start, end - start - cursor);
+    append(cursor, end - start, end - start - cursor, uninterrupted: true);
     plan = TimePlan(passes);
   }
 
@@ -423,6 +426,55 @@ final class TimeMap {
     return kept;
   }
 
+  /// Where the ruler counts its frames from. With time edits the ruler shows
+  /// the edited video, whose frames start at the cut. Without them it shows
+  /// the recording on its own frame grid. Layer bar drags, key steps and
+  /// edge previews all use this one rule.
+  Duration get frameOrigin => plan != null ? start : Duration.zero;
+
+  static double _frameRate(double? frameRate) =>
+      frameRate != null && frameRate.isFinite && frameRate > 0
+      ? frameRate
+      : 30.0;
+
+  Duration _frameTime(int frame, double rate) =>
+      frameOrigin +
+      Duration(
+        microseconds: (frame * (Duration.microsecondsPerSecond / rate)).round(),
+      );
+
+  /// The frame boundary of the ruler nearest [position], counted from
+  /// [frameOrigin].
+  Duration nearestFrame(Duration position, double? frameRate) {
+    final rate = _frameRate(frameRate);
+    final period = Duration.microsecondsPerSecond / rate;
+    return _frameTime(
+      ((position - frameOrigin).inMicroseconds / period).round(),
+      rate,
+    );
+  }
+
+  /// The frame boundary of the ruler where an edge at [position] switches
+  /// the picture, by the rule of the preview and export ([outputFrame]). A
+  /// speed edit's end lies on a whole microsecond of the recording, which
+  /// at a slow speed or in a repeat can be a few microseconds of video
+  /// before that boundary.
+  Duration edgeFrame(Duration position, double? frameRate) {
+    final rate = _frameRate(frameRate);
+    return _frameTime(outputFrame(position - frameOrigin, rate), rate);
+  }
+
+  /// One frame from [position], counted from [frameOrigin]. Unlike
+  /// [stepFrame] it keeps the same grid past the ends of the cut, like a
+  /// dragged bar does.
+  Duration stepVideoFrame(
+    Duration position,
+    double? frameRate,
+    int direction,
+  ) =>
+      frameOrigin +
+      stepTimelineFrame(position - frameOrigin, frameRate, direction);
+
   /// One frame from [position] on the ruler. The result counts frames from
   /// the cut start. The margins use the recording's own frame grid. A step
   /// that would cross either end of the cut stops there, so it never skips
@@ -444,8 +496,7 @@ final class TimeMap {
       );
       return !forward && next < end ? timelineEnd : timelineEnd + next - end;
     }
-    final next =
-        start + stepTimelineFrame(position - start, frameRate, direction);
+    final next = stepVideoFrame(position, frameRate, direction);
     if (forward) return next > timelineEnd ? timelineEnd : next;
     // Just after the cut start, a step back can count from the start's own
     // frame and go a whole frame past it.
@@ -472,15 +523,45 @@ final class TimeMap {
   /// Sounds keep their full length across time edits, up to the cut. Near
   /// the end, for example on the last frame after playback, a new layer
   /// moves back so it keeps its length.
+  ///
+  /// A layer that follows the [footage], such as a censor beep, keeps
+  /// [length] on the recording, so the range can reach past the end of the
+  /// video where footage plays faster. It is decided by the frame on screen
+  /// at [at], before any move. At the end of the video that is its last
+  /// frame, taken a millisecond before the end, clear of the rounding of
+  /// footage that ends there. The layer goes onto the footage shown there,
+  /// see [footageAt]. When that footage lies past the cut, as on a still
+  /// frame that ends the video, nothing plays after [at] and the range is
+  /// empty. When less of it plays before the end of the cut than [length],
+  /// for example near the end of the clip or on a Pause that ends the video,
+  /// the layer moves back like a sound at the end of a plain clip: the range
+  /// starts where the video first shows the footage that ends with the cut.
   ({Duration start, Duration end}) insertionRange(
     Duration at,
-    Duration length,
-  ) {
+    Duration length, {
+    bool footage = false,
+  }) {
+    if (footage) {
+      const last = Duration(milliseconds: 1);
+      final shown = footageAt(
+        at < timelineEnd ? at : timelineEnd - last,
+        length,
+      );
+      if (shown.start >= end) return (start: at, end: at);
+      if (end - shown.start < length) {
+        final from = _max(start, end - length);
+        final bar = timelinePosition(from);
+        return (start: bar, end: bar + (end - from));
+      }
+    }
     final room = timelineEnd - at;
     final from = room < length && room < insertionMinimum
         ? _max(start, timelineEnd - length)
         : _max(start, at);
-    return (start: from, end: _min(timelineEnd, from + length));
+    return (
+      start: from,
+      end: footage ? from + length : _min(timelineEnd, from + length),
+    );
   }
 
   /// A visual added during a hold initially ends with the still image. Near

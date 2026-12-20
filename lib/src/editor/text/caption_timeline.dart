@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/gestures.dart' show PointerSignalEvent;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerSignalEvent;
 
 import 'package:flutter/rendering.dart' as rendering;
 import 'package:flutter/services.dart';
@@ -63,10 +63,17 @@ part 'layer_tracks.dart';
       : (min: layer.start + minimum, max: latest);
 }
 
-// The end timestamp itself is exclusive. Preview the last frame inside it.
-Duration _previewTime(Caption layer, bool start, double? frameRate) {
+// The end timestamp itself is exclusive. Preview the last frame inside it,
+// on the ruler's frames: with time edits they start at the cut, and the
+// dimmed margins show the recording on its own frames.
+Duration _previewTime(
+  Caption layer,
+  bool start,
+  double? frameRate,
+  TimeMap map,
+) {
   if (start) return layer.start;
-  final last = stepTimelineFrame(layer.end, frameRate, -1);
+  final last = map.stepFrame(layer.end, frameRate, -1);
   return last < layer.start ? layer.start : last;
 }
 
@@ -312,6 +319,7 @@ class CaptionTimes extends StatelessWidget {
                         controller.timelineSpan(controller.selected!),
                         start,
                         controller.frameRate,
+                        controller.timeMap,
                       ),
                     );
                   },
@@ -336,9 +344,22 @@ Duration _sourceEnd(_TrackRow row, Duration delta, TimeMap map) {
   if (input <= Duration.zero || desired <= Duration.zero) {
     return from + desired;
   }
-  final output = layer.timing!.outputDuration(input);
+  final timing = layer.timing!;
+  final output = timing.outputDuration(input);
   if (desired >= output) return map.end + (desired - output);
-  return from + input * (desired.inMicroseconds / output.inMicroseconds);
+  // Round the recording end toward the requested video edge, never past
+  // it. At a slow speed or in a repeat a microsecond of recording lasts
+  // longer on the video, so rounding up could end the edit just past a
+  // frame boundary and add that frame.
+  const us = Duration(microseconds: 1);
+  var length = input * (desired.inMicroseconds / output.inMicroseconds);
+  while (timing.outputDuration(length + us) <= desired) {
+    length += us;
+  }
+  while (length > us && timing.outputDuration(length) > desired) {
+    length -= us;
+  }
+  return from + length;
 }
 
 /// A layer bar keeps the arrow keys only until the user clicks elsewhere,
@@ -424,6 +445,17 @@ class CaptionTimeline extends StatefulWidget {
 
 typedef _FocusKey = ({int id, _Part part, int span});
 
+/// A drag on a bar. [device] tells a lost mouse drag from a new one.
+typedef _BarDrag = ({
+  int pointer,
+  int device,
+  _Part part,
+  _TrackRow row,
+  double x,
+  bool seekOnTap,
+  TimelineWindow window,
+});
+
 /// A time a dragged edge can snap to, and what to call it.
 typedef _SnapTarget = ({Duration time, String label, bool playhead});
 
@@ -446,15 +478,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
 
   late TimelineWindow _window;
   PointerDownEvent? _touch;
-  ({
-    int pointer,
-    _Part part,
-    _TrackRow row,
-    double x,
-    bool seekOnTap,
-    TimelineWindow window,
-  })?
-  _drag;
+  _BarDrag? _drag;
   bool _moved = false;
   Offset _dragPoint = Offset.zero;
   Caption? _blockedBy;
@@ -487,6 +511,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_controllerChanged);
+      _finishDragLater(oldWidget.controller);
       widget.controller.addListener(_controllerChanged);
       _selection = _currentSelection();
       _controllerChanged();
@@ -496,6 +521,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   @override
   void dispose() {
     widget.controller.removeListener(_controllerChanged);
+    _finishDragLater(widget.controller);
     _stopAutoPan();
     for (final node in _focus.values) {
       node.dispose();
@@ -653,7 +679,12 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   void _seek(Caption layer, _Part part) => widget.onSeek(
     part == _Part.span
         ? layer.restPosition
-        : _previewTime(layer, part != _Part.end, widget.frameRate),
+        : _previewTime(
+            layer,
+            part != _Part.end,
+            widget.frameRate,
+            widget.controller.timeMap,
+          ),
   );
 
   // A click inside the selected bar moves the playhead to that point. [x]
@@ -662,7 +693,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     clampTimelinePosition(
       _window.timeAt(x / trackWidth),
       layer.start,
-      _previewTime(layer, false, widget.frameRate),
+      _previewTime(layer, false, widget.frameRate, widget.controller.timeMap),
     ),
   );
 
@@ -802,6 +833,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final shift = next.start - drag.window.start;
     _drag = (
       pointer: drag.pointer,
+      device: drag.device,
       part: drag.part,
       row: drag.row,
       x:
@@ -860,17 +892,65 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         );
       });
 
-  void _cancel() {
+  /// Clears the drag of this timeline and returns it. Every way a drag ends
+  /// comes through here: pointer up, pointer cancel, Esc, a lost pointer, a
+  /// new controller and dispose. The callers then end the gesture the bar
+  /// began, so it can never block autosave or the shortcuts.
+  _BarDrag? _stopDrag() {
     _stopAutoPan();
     final drag = _drag;
+    if (drag == null) return null;
     _drag = null;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_watchPointer);
+    return drag;
+  }
+
+  /// Keeps what the drag changed, on pointer up or when its pointer went
+  /// missing.
+  void _finishDrag() {
+    if (_stopDrag() == null) return;
+    // A drag back to its origin commits no change and sends no controller
+    // notification. Hide the readout anyway.
+    setState(() {});
+    widget.controller.endGesture();
+  }
+
+  /// A bar removed or handed a new controller during its drag still ends
+  /// the gesture it began. Listeners rebuild then, so wait until the tree
+  /// is unlocked. A disposed controller has no gesture left to end.
+  void _finishDragLater(CaptionController controller) {
+    if (_stopDrag() == null) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => controller.endGesture(),
+    );
+  }
+
+  /// The window can lose the mouse during a drag, for example to Alt+Tab
+  /// with the button held, and then no up or cancel arrives. The next hover
+  /// or press of the same mouse shows the button was released.
+  void _watchPointer(PointerEvent event) {
+    final drag = _drag;
     if (drag == null ||
-        !widget.controller.gestureActive ||
-        widget.controller.selected?.id != drag.row.layer.id) {
+        event.kind != PointerDeviceKind.mouse ||
+        event.device != drag.device) {
       return;
     }
-    if (!widget.enabled) return widget.controller.cancelGesture();
-    widget.controller.withTimelineSeek(widget.controller.cancelGesture);
+    if (event is PointerHoverEvent ||
+        event is PointerDownEvent && event.pointer != drag.pointer) {
+      _finishDrag();
+    }
+  }
+
+  /// Puts the layers back where the drag found them.
+  void _cancel() {
+    final drag = _stopDrag();
+    final controller = widget.controller;
+    if (drag == null || !controller.gestureActive) return;
+    // The bar began this gesture. Release it even when the selection moved.
+    if (!widget.enabled || !_selected(drag.row)) {
+      return controller.cancelGesture();
+    }
+    controller.withTimelineSeek(controller.cancelGesture);
     _seek(drag.row.layer, drag.part);
   }
 
@@ -968,18 +1048,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     }
     if (!row.isGroup && row.source.isSound) return requested;
     final edge = edges.first;
-    return _nearestFrame(edge + requested) - edge;
-  }
-
-  // Frames of the edited video start at the cut when time edits exist.
-  Duration _nearestFrame(Duration time) {
-    final rate = widget.frameRate;
-    final fps = rate != null && rate.isFinite && rate > 0 ? rate : 30.0;
-    final map = widget.controller.timeMap;
-    final origin = map.plan != null ? map.start : Duration.zero;
-    final period = Duration.microsecondsPerSecond / fps;
-    final frames = ((time - origin).inMicroseconds / period).round();
-    return origin + Duration(microseconds: (frames * period).round());
+    return widget.controller.timeMap.nearestFrame(
+          edge + requested,
+          widget.frameRate,
+        ) -
+        edge;
   }
 
   void _move(PointerEvent event, double trackWidth) {
@@ -987,12 +1060,13 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     if (drag == null || event.pointer != drag.pointer) return;
     // Undo can finish the gesture while the pointer is still down.
     if (!widget.controller.gestureActive) {
-      _stopAutoPan();
-      _drag = null;
+      _stopDrag();
       return;
     }
+    // A group drag keeps going whichever member stands for the group, the
+    // same identity the bar was selected with.
     final current = widget.controller.selected;
-    if (!widget.enabled || current?.id != drag.row.layer.id) {
+    if (!widget.enabled || !_selected(drag.row)) {
       _cancel();
       return;
     }
@@ -1046,9 +1120,14 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       if (_moved && _snapped != snapped) setState(() {});
     }
 
-    if (!_moved && next == drag.row.editable) return unchanged();
+    // A drag that cannot move the layer, such as the end of a cut sound
+    // against the end of the video, changes nothing.
+    if (!_moved && next.unmoved(drag.row.editable) == drag.row.editable) {
+      return unchanged();
+    }
     if (drag.part != _Part.group &&
-        current == _storePosition(widget.controller, next)) {
+        current != null &&
+        current == _storePosition(widget.controller, next).unmoved(current)) {
       return unchanged();
     }
     _moved = true;
@@ -1539,21 +1618,26 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       _Part.group => l10n.layerGroupMove(layer.groupName!),
     };
     final position = part == _Part.end ? layer.end : layer.start;
-    // Result-time layers step on the frames of the edited clip.
-    final map = widget.controller.timeMap;
-    final origin = layer.outputTime && map.plan != null
-        ? map.start
-        : Duration.zero;
+    // Every bar shows on the ruler, time edits included, so every bar
+    // steps on the ruler's frames, like its drag and the playhead. An edge
+    // can lie between two frames, such as a Pause added at a playhead
+    // between them, or a few microseconds off its frame, like a speed
+    // edit's end, see _sourceEnd. It steps from the frame where it switches
+    // the picture, so each press adds or removes one frame.
     Caption step(int direction) {
-      final target =
-          origin +
-          stepTimelineFrame(position - origin, widget.frameRate, direction);
+      final map = widget.controller.timeMap;
+      final from = map.edgeFrame(position, widget.frameRate);
+      final target = map.stepVideoFrame(from, widget.frameRate, direction);
       return _adjust(row, part, target - position);
     }
 
     final increased = step(1);
     final decreased = step(-1);
     final original = row.editable;
+    // A step that cannot move the layer, such as Right on a cut sound at the
+    // end of the video, is not offered.
+    final increases = increased.unmoved(original) != original;
+    final decreases = decreased.unmoved(original) != original;
     void apply(Caption next) {
       if (_activate(row, part)) _apply(next, part);
     }
@@ -1652,11 +1736,15 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               _trackWidth = trackWidth;
               _drag = (
                 pointer: event.pointer,
+                device: event.device,
                 part: part,
                 row: row,
                 window: _window,
                 x: event.position.dx,
                 seekOnTap: seekOnTap,
+              );
+              GestureBinding.instance.pointerRouter.addGlobalRoute(
+                _watchPointer,
               );
               widget.controller.beginGesture();
             }
@@ -1684,14 +1772,10 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               label: label,
               value: spoken(original),
               hint: row.isGroup ? null : labels.hint,
-              increasedValue: increased == original ? null : spoken(increased),
-              decreasedValue: decreased == original ? null : spoken(decreased),
-              onIncrease: enabled && increased != original
-                  ? () => apply(increased)
-                  : null,
-              onDecrease: enabled && decreased != original
-                  ? () => apply(decreased)
-                  : null,
+              increasedValue: increases ? spoken(increased) : null,
+              decreasedValue: decreases ? spoken(decreased) : null,
+              onIncrease: enabled && increases ? () => apply(increased) : null,
+              onDecrease: enabled && decreases ? () => apply(decreased) : null,
               child: MouseRegion(
                 cursor: !enabled
                     ? MouseCursor.defer
@@ -1701,6 +1785,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (event) {
+                    // A new press of the mouse that began a drag means that
+                    // drag lost its pointer. Keep its change and start over.
+                    _watchPointer(event);
                     if (!enabled ||
                         event.buttons != 1 ||
                         _drag != null ||
@@ -1725,13 +1812,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                     resolveTouch(event);
                     if (_drag?.pointer != event.pointer) return;
                     _move(event, trackWidth);
-                    _stopAutoPan();
                     final drag = _drag;
                     if (drag == null) return;
-                    // A drag back to its origin commits no change and sends
-                    // no controller notification. Hide the readout anyway.
-                    setState(() => _drag = null);
-                    widget.controller.endGesture();
+                    _finishDrag();
                     if (!_moved && drag.seekOnTap) {
                       if (part == _Part.span) {
                         _seekAt(

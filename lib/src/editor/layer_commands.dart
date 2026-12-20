@@ -12,10 +12,24 @@ bool canDuplicateSelection(CaptionController controller) =>
     ? controller.canDuplicateGroup
     : controller.canDuplicate;
 
+/// Why Duplicate is unavailable, or null when the selection can be copied.
+/// The right-click menu shows it on its disabled item.
+String? duplicateBlockedReason(
+  BuildContext context,
+  CaptionController controller,
+) => canDuplicateSelection(controller)
+    ? null
+    : context.l10n.captionDuplicateNoRoom;
+
+/// Ctrl+D cannot be disabled, so it shows the same reason in a snackbar.
 void duplicateSelection(BuildContext context, CaptionController controller) {
-  if (controller.groupSelected) {
+  if (duplicateBlockedReason(context, controller) case final reason?) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(reason)));
+  } else if (controller.groupSelected) {
     controller.duplicateGroup();
-  } else if (controller.canDuplicate) {
+  } else {
     duplicateLayer(context, controller);
   }
 }

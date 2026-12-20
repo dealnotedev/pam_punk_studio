@@ -21,9 +21,25 @@ typedef MotionTransform = ({
 
 enum CaptionPreset { studio, meme, clean, neon, comic }
 
-/// Remember a cue's placement if its pass is temporarily bypassed or trimmed.
-/// [endOffset] is set when the layer also ends inside that pass.
+/// Remember where a cue starts if its pass is temporarily bypassed or
+/// trimmed. Both offsets count from the start of the pass. [endOffset] is set
+/// when the layer also ends inside that pass.
 typedef OutputAnchor = ({int editId, Duration offset, Duration? endOffset});
+
+/// Remember where a cue ends inside a temporarily bypassed or trimmed pass
+/// when it starts somewhere else, for example in another hidden pass.
+/// [offset] counts from the start of the pass.
+///
+/// The start anchor can hold an end as well. Then the anchor saved first
+/// wins once its pass is back, and the other one only keeps where the end
+/// went while that pass was hidden. [nested] is set when the start anchor
+/// was first.
+typedef OutputEndAnchor = ({int editId, Duration offset, bool nested});
+
+/// The length and fades of a sound that the end of the video cut. Each is
+/// measured like the sound's own, so the sound plays them again once the
+/// video has room for it.
+typedef UncutSound = ({Duration length, Duration fadeIn, Duration fadeOut});
 
 enum CaptionFont {
   studio(Themes.fontFamily),
@@ -51,6 +67,8 @@ final class Caption {
     required this.end,
     this.outputTime = false,
     this.suspendedAnchor,
+    this.suspendedEnd,
+    this.uncut,
     this.stickerId,
     this.animateSticker = true,
     this.effect,
@@ -89,7 +107,11 @@ final class Caption {
     this.italic = true,
     this.alignment = TextAlign.center,
   }) : assert(timing == null || !outputTime),
-       assert(outputTime || suspendedAnchor == null),
+       assert(
+         outputTime ||
+             suspendedAnchor == null && suspendedEnd == null && uncut == null,
+       ),
+       assert(uncut == null || soundId != null),
        assert(effect == null || stickerId == null),
        assert(soundId == null || stickerId == null && effect == null),
        assert(
@@ -194,6 +216,10 @@ final class Caption {
   /// including the leading untrimmed footage. Time edits use source positions.
   final bool outputTime;
   final OutputAnchor? suspendedAnchor;
+  final OutputEndAnchor? suspendedEnd;
+
+  /// Set only on a sound on the video clock that the end of the video cut.
+  final UncutSound? uncut;
   final double x, y, angle, width;
   final CaptionMotion entrance, exit;
   final Duration motionDuration;
@@ -245,7 +271,19 @@ final class Caption {
         gain >= 0 &&
         gain <= 2 &&
         duck >= 0 &&
-        duck <= 1;
+        duck <= 1 &&
+        switch (uncut) {
+          null => true,
+          (:final length, :final fadeIn, :final fadeOut) =>
+            outputTime &&
+                !isCensor &&
+                length > end - start &&
+                length <= soundDuration - soundOffset &&
+                fadeIn >= Duration.zero &&
+                fadeIn <= length &&
+                fadeOut >= Duration.zero &&
+                fadeOut <= length,
+        };
   }
 
   /// A recorded cue stays fixed under the cut. The generated beep can instead
@@ -262,6 +300,29 @@ final class Caption {
       fadeOut: fadeOut > length ? length : fadeOut,
     );
   }
+
+  /// This layer with what [before] remembers: where it sat in hidden passes
+  /// and the length that the end of the video cut. Only when it starts,
+  /// ends and plays its sound exactly like [before]. A step or drag that
+  /// cannot move a layer, such as a cut sound against the end of the video,
+  /// then changes nothing.
+  Caption unmoved(Caption before) =>
+      id == before.id &&
+          start == before.start &&
+          end == before.end &&
+          outputTime == before.outputTime &&
+          soundId == before.soundId &&
+          soundOffset == before.soundOffset &&
+          soundDuration == before.soundDuration &&
+          fadeIn == before.fadeIn &&
+          fadeOut == before.fadeOut
+      ? copyWith(
+          start: start,
+          suspendedAnchor: before.suspendedAnchor,
+          suspendedEnd: before.suspendedEnd,
+          uncut: before.uncut,
+        )
+      : this;
 
   int get motionMicroseconds => math.min(
     motionDuration.inMicroseconds,
@@ -408,6 +469,8 @@ final class Caption {
     Duration? end,
     bool? outputTime,
     OutputAnchor? suspendedAnchor,
+    OutputEndAnchor? suspendedEnd,
+    UncutSound? uncut,
     double? x,
     double? y,
     double? angle,
@@ -427,57 +490,68 @@ final class Caption {
     bool? bold,
     bool? italic,
     TextAlign? alignment,
-  }) => Caption(
-    id: id ?? this.id,
-    text: text ?? timing?.kind.label ?? effect?.label ?? this.text,
-    stickerId: stickerId,
-    animateSticker: animateSticker ?? this.animateSticker,
-    effect: effect ?? this.effect,
-    timing: timing ?? this.timing,
-    intensity: intensity ?? this.intensity,
-    bypassed: bypassed ?? this.bypassed,
-    soundId: soundId ?? this.soundId,
-    soundDuration: soundDuration ?? this.soundDuration,
-    soundOffset: soundOffset ?? this.soundOffset,
-    gain: gain ?? this.gain,
-    fadeIn: fadeIn ?? this.fadeIn,
-    fadeOut: fadeOut ?? this.fadeOut,
-    duck: duck ?? this.duck,
-    muted: muted ?? this.muted,
-    groupId: clearGroup ? null : groupId ?? this.groupId,
-    groupName: clearGroup ? null : groupName ?? this.groupName,
-    flipX: flipX ?? this.flipX,
-    flipY: flipY ?? this.flipY,
-    start: start ?? this.start,
-    end: end ?? this.end,
-    outputTime: outputTime ?? this.outputTime,
+  }) {
     // Moving or duplicating the layer explicitly detaches it from a hidden
-    // pass. This also keeps project IDs out of saved presets.
-    suspendedAnchor:
-        suspendedAnchor ??
-        (id == null && start == null && end == null && outputTime != false
-            ? this.suspendedAnchor
-            : null),
-    x: x ?? this.x,
-    y: y ?? this.y,
-    angle: angle ?? this.angle,
-    width: width ?? this.width,
-    entrance: entrance ?? this.entrance,
-    exit: exit ?? this.exit,
-    motionDuration: motionDuration ?? this.motionDuration,
-    font: font ?? this.font,
-    preset: preset ?? this.preset,
-    color: color ?? this.color,
-    background: background ?? this.background,
-    strokeColor: strokeColor ?? this.strokeColor,
-    fontSize: fontSize ?? this.fontSize,
-    strokeWidth: strokeWidth ?? this.strokeWidth,
-    opacity: opacity ?? this.opacity,
-    shadow: shadow ?? this.shadow,
-    bold: bold ?? this.bold,
-    italic: italic ?? this.italic,
-    alignment: alignment ?? this.alignment,
-  );
+    // pass and from the length the end of the video cut. This also keeps
+    // project IDs out of saved presets.
+    final attached =
+        id == null && start == null && end == null && outputTime != false;
+    // A new fade, source trim or sound replaces what the cut remembered.
+    final sameSound =
+        fadeIn == null &&
+        fadeOut == null &&
+        soundId == null &&
+        soundOffset == null &&
+        soundDuration == null;
+    return Caption(
+      id: id ?? this.id,
+      text: text ?? timing?.kind.label ?? effect?.label ?? this.text,
+      stickerId: stickerId,
+      animateSticker: animateSticker ?? this.animateSticker,
+      effect: effect ?? this.effect,
+      timing: timing ?? this.timing,
+      intensity: intensity ?? this.intensity,
+      bypassed: bypassed ?? this.bypassed,
+      soundId: soundId ?? this.soundId,
+      soundDuration: soundDuration ?? this.soundDuration,
+      soundOffset: soundOffset ?? this.soundOffset,
+      gain: gain ?? this.gain,
+      fadeIn: fadeIn ?? this.fadeIn,
+      fadeOut: fadeOut ?? this.fadeOut,
+      duck: duck ?? this.duck,
+      muted: muted ?? this.muted,
+      groupId: clearGroup ? null : groupId ?? this.groupId,
+      groupName: clearGroup ? null : groupName ?? this.groupName,
+      flipX: flipX ?? this.flipX,
+      flipY: flipY ?? this.flipY,
+      start: start ?? this.start,
+      end: end ?? this.end,
+      outputTime: outputTime ?? this.outputTime,
+      suspendedAnchor:
+          suspendedAnchor ?? (attached ? this.suspendedAnchor : null),
+      suspendedEnd: suspendedEnd ?? (attached ? this.suspendedEnd : null),
+      uncut: uncut ?? (attached && sameSound ? this.uncut : null),
+      x: x ?? this.x,
+      y: y ?? this.y,
+      angle: angle ?? this.angle,
+      width: width ?? this.width,
+      entrance: entrance ?? this.entrance,
+      exit: exit ?? this.exit,
+      motionDuration: motionDuration ?? this.motionDuration,
+      font: font ?? this.font,
+      preset: preset ?? this.preset,
+      color: color ?? this.color,
+      background: background ?? this.background,
+      strokeColor: strokeColor ?? this.strokeColor,
+      fontSize: fontSize ?? this.fontSize,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      opacity: opacity ?? this.opacity,
+      shadow: shadow ?? this.shadow,
+      bold: bold ?? this.bold,
+      italic: italic ?? this.italic,
+      alignment: alignment ?? this.alignment,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -504,6 +578,12 @@ final class Caption {
       'fadeOutUs': fadeOut.inMicroseconds,
       'duck': duck,
       'muted': muted,
+      if (uncut case final full?)
+        'uncut': {
+          'lengthUs': full.length.inMicroseconds,
+          'fadeInUs': full.fadeIn.inMicroseconds,
+          'fadeOutUs': full.fadeOut.inMicroseconds,
+        },
     },
     if (groupId != null) ...{'groupId': groupId, 'groupName': groupName},
     'startUs': start.inMicroseconds,
@@ -514,6 +594,20 @@ final class Caption {
         'id': anchor.editId,
         'offsetUs': anchor.offset.inMicroseconds,
         if (anchor.endOffset case final end?) 'endOffsetUs': end.inMicroseconds,
+      }
+    // An end anchor alone keeps the form of earlier builds, a start anchor
+    // before the pass, so they still restore the end.
+    else if (suspendedEnd case (:final editId, :final offset, nested: _))
+      'suspendedAnchor': {
+        'id': editId,
+        'offsetUs': -1,
+        'endOffsetUs': offset.inMicroseconds,
+      },
+    if (suspendedEnd case final anchor? when suspendedAnchor != null)
+      'suspendedEnd': {
+        'id': anchor.editId,
+        'offsetUs': anchor.offset.inMicroseconds,
+        if (anchor.nested) 'nested': true,
       },
     'x': x,
     'y': y,
@@ -592,6 +686,7 @@ final class Caption {
         json.containsKey('outputTime') && field<bool>('outputTime');
     if (outputTime && timing != null) invalid('outputTime');
     OutputAnchor? anchor;
+    OutputEndAnchor? endAnchor;
     if (json.containsKey('suspendedAnchor')) {
       final saved = json['suspendedAnchor'];
       if (saved case {'id': int id, 'offsetUs': int offset}
@@ -604,17 +699,61 @@ final class Caption {
           {'endOffsetUs': _} => invalid('suspendedAnchor'),
           _ => null,
         };
-        // A layer that starts before the pass is anchored by its end.
-        if (offset < 0 && (endOffset == null || endOffset <= Duration.zero)) {
+        if (offset >= 0) {
+          anchor = (
+            editId: id,
+            offset: Duration(microseconds: offset),
+            endOffset: endOffset,
+          );
+        } else if (endOffset != null && endOffset > Duration.zero) {
+          // Earlier builds saved a layer that starts before the pass and
+          // ends inside it with a negative start offset. Only its end is
+          // anchored.
+          endAnchor = (editId: id, offset: endOffset, nested: false);
+        } else {
           invalid('suspendedAnchor');
         }
-        anchor = (
-          editId: id,
-          offset: Duration(microseconds: offset),
-          endOffset: endOffset,
-        );
       } else {
         invalid('suspendedAnchor');
+      }
+    }
+    if (json.containsKey('suspendedEnd')) {
+      final saved = json['suspendedEnd'];
+      if (saved case {'id': int id, 'offsetUs': int offset}
+          when outputTime && endAnchor == null && id > 0 && offset > 0) {
+        // Only an end anchor saved after the end in the start anchor is
+        // nested.
+        final nested = switch (saved) {
+          {'nested': true} when anchor?.endOffset != null => true,
+          {'nested': _} => invalid('suspendedEnd'),
+          _ => false,
+        };
+        endAnchor = (
+          editId: id,
+          offset: Duration(microseconds: offset),
+          nested: nested,
+        );
+      } else {
+        invalid('suspendedEnd');
+      }
+    }
+    UncutSound? uncut;
+    if (json.containsKey('uncut')) {
+      // The reader's sound rules check the values below.
+      if (json['uncut']
+          case {
+            'lengthUs': int length,
+            'fadeInUs': int fadeIn,
+            'fadeOutUs': int fadeOut,
+          }
+          when sound != null && outputTime) {
+        uncut = (
+          length: Duration(microseconds: length),
+          fadeIn: Duration(microseconds: fadeIn),
+          fadeOut: Duration(microseconds: fadeOut),
+        );
+      } else {
+        invalid('uncut');
       }
     }
     if (timing != null &&
@@ -680,6 +819,8 @@ final class Caption {
       end: Duration(microseconds: end),
       outputTime: outputTime,
       suspendedAnchor: anchor,
+      suspendedEnd: endAnchor,
+      uncut: uncut,
       x: number('x', 0, 1),
       y: number('y', 0, 1),
       angle: number('angle', -2 * math.pi, 2 * math.pi),
@@ -739,6 +880,8 @@ final class Caption {
           other.end == end &&
           other.outputTime == outputTime &&
           other.suspendedAnchor == suspendedAnchor &&
+          other.suspendedEnd == suspendedEnd &&
+          other.uncut == uncut &&
           other.x == x &&
           other.y == y &&
           other.angle == angle &&
@@ -760,7 +903,7 @@ final class Caption {
   @override
   int get hashCode => Object.hash(
     id,
-    (start, end, outputTime, suspendedAnchor),
+    (start, end, outputTime, suspendedAnchor, suspendedEnd, uncut),
     x,
     y,
     angle,

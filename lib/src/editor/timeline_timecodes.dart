@@ -7,10 +7,36 @@ import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../app/ui/units.dart';
+import 'time/time_map.dart';
 import 'timeline_position.dart';
 import 'video_clock.dart';
 
 const _timeFontSize = 13.0;
+
+/// The playhead of [TimelineTimecodes]: what it shows, on which clock, and
+/// where a typed time seeks.
+typedef TimecodePlayhead = ({
+  Duration position,
+  VideoClock clock,
+  ValueChanged<Duration> onSeek,
+});
+
+/// The layer editor shows [timeline], the playhead on the ruler of [map],
+/// in video time and seeks the video. The simple trim view shows
+/// [recording], the recording time of the frame on screen, and seeks the
+/// recording itself, so a typed time stays exact. A trip through the video
+/// clock could not keep it: a Reverse shows its first moment last, and a
+/// Freeze & Skip never shows the footage it skips.
+TimecodePlayhead timecodePlayhead({
+  required bool layerEditor,
+  required TimeMap map,
+  required Duration timeline,
+  required Duration recording,
+  required ValueChanged<Duration> seekVideo,
+  required ValueChanged<Duration> seekRecording,
+}) => layerEditor
+    ? (position: timeline, clock: VideoClock(map.start), onSeek: seekVideo)
+    : (position: recording, clock: VideoClock.recording, onSeek: seekRecording);
 
 /// Precise trim. Start and End name moments in the recording, so a typed
 /// timestamp from OBS or ShadowPlay always cuts at that footage. The playhead

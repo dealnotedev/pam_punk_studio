@@ -21,13 +21,9 @@ final class PlaybackClock {
   // timeAt rounds to the closest microsecond. Allow that rounding error at
   // any frame rate without mapping the last microsecond of a pass past it.
   int indexAt(Duration position) =>
-      ((position.inMicroseconds + .5) * fps / 1000000).floor().clamp(
-        0,
-        math.max(0, _grid(map.duration) - 1),
-      );
+      frameShown(position, fps).clamp(0, math.max(0, _grid(map.duration) - 1));
 
-  Duration timeAt(int index) =>
-      Duration(microseconds: (index * 1000000 / fps).round());
+  Duration timeAt(int index) => frameTime(index, fps);
 
   ({int index, bool reverse}) sample(int output) {
     final offset = _grid(map.start);
@@ -37,23 +33,36 @@ final class PlaybackClock {
       (p) => _edge(p.end) > output,
       orElse: () => plan.passes.last,
     );
-    final first = _grid(pass.from);
-    if (pass.from == pass.to) {
-      // Like the export filter, hold the last available frame if the
-      // insertion point rounds up to the exclusive end of the clip.
-      final last = math.max(0, _grid(map.end - map.start) - 1);
-      return (index: offset + math.min(first, last), reverse: false);
+    // Like the export filter, hold the last available frame if a pass
+    // reaches the exclusive end of the clip.
+    final last = math.max(0, _grid(map.end - map.start) - 1);
+    final shift = pass.from - pass.start;
+    if (pass.freeze) {
+      // A Pause or Freeze & Skip holds the frame on screen with the
+      // playhead at its start. Before a start between output frames, that
+      // is the frame the footage shows on the output frame before it.
+      final held = footageFrame(frameShown(pass.start, fps), shift, fps);
+      return (index: offset + held.clamp(0, last), reverse: false);
     }
-    final count = math.max(1, _grid(pass.to) - first);
     final start = _edge(pass.start);
+    if (pass.uninterrupted) {
+      // Footage between edits keeps the recording's frames. Like the export
+      // filter, start on the frame on screen at the pass's first output
+      // frame, then show one recording frame per output frame.
+      final first = footageFrame(start, shift, fps);
+      return (
+        index: offset + (first + output - start).clamp(0, last),
+        reverse: false,
+      );
+    }
+    final first = _grid(pass.from);
+    final count = math.max(1, _grid(pass.to) - first);
     final length = math.max(1, _edge(pass.end) - start);
     final t = ((output - start) / length).clamp(0.0, 1.0);
-    final at = pass.freeze
-        ? 0
-        : (pass.sourceFraction(t) * count + .000001).floor().clamp(
-            0,
-            count - 1,
-          );
+    final at = (pass.sourceFraction(t) * count + .000001).floor().clamp(
+      0,
+      count - 1,
+    );
     return (
       index: offset + first + (pass.reverse ? count - 1 - at : at),
       reverse: pass.reverse,

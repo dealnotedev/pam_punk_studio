@@ -14,11 +14,17 @@ final class TimePass {
     this.mute = false,
     this.initial = 1,
     this.finalRate = 1,
+    this.uninterrupted = false,
   });
 
   final Duration from, to, start, end;
   final bool reverse, freeze, mute;
   final double initial, finalRate;
+
+  /// Footage between time edits, played once at normal speed. It keeps the
+  /// recording's own frames: each output frame shows the frame on screen at
+  /// that moment of the recording, so the frames around an edit never shift.
+  final bool uninterrupted;
 
   bool get ramp => initial != finalRate;
   Duration get input => to - from;
