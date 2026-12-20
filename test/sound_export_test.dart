@@ -17,6 +17,34 @@ import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('the falling pipe changes pitch with each impact in the mix', () {
+    final pipe = buildSoundPack().singleWhere((s) => s.id == 'metalpipe');
+    final mix = AudioMix([
+      SoundCue(samples: pipe.samples, start: Duration.zero, end: pipe.duration),
+    ]);
+    final pcm = Int16List(pipe.samples.length);
+    mix.render(pcm, 0);
+    for (final (ms, dominant) in [
+      (210, 1108),
+      (580, 2100),
+      (830, 1610),
+      (946, 2100),
+    ]) {
+      final offset = audioFrame(_ms(ms));
+      for (var ch = 0; ch < 2; ch++) {
+        final level = _amplitude(pcm, offset, ch, dominant);
+        for (final hz in [1108, 1610, 2100]) {
+          if (hz == dominant) continue;
+          expect(
+            level,
+            greaterThan(1.5 * _amplitude(pcm, offset, ch, hz)),
+            reason: '$dominant Hz should lead at $ms ms on channel $ch',
+          );
+        }
+      }
+    }
+  });
+
   test(
     'a muted recording never falls back to source audio outside a cue',
     () async {
@@ -291,7 +319,7 @@ VideoEngine _engine({required bool fast}) {
   );
 }
 
-// Measure 100 ms windows with an integer number of cycles per tone.
+// Measure the amplitude at a single frequency over a 100 ms window.
 double _amplitude(Int16List pcm, int offset, int channel, int hz) {
   const count = 4800;
   double re = 0, im = 0;

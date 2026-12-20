@@ -60,7 +60,7 @@ void main() {
       final loaded = sounds[cue.id]!;
       expect(cue.id, matches(RegExp(r'^[a-z]+$')));
       expect(loaded.imported, isFalse);
-      expect(loaded.duration.inMilliseconds, inInclusiveRange(200, 3200));
+      expect(loaded.duration.inMilliseconds, inInclusiveRange(200, 3700));
       expect(loaded.samples.length, loaded.duration.inMilliseconds * 96);
       expect(loaded.peaks, hasLength(128));
       expect(loaded.peaks, contains(1));
@@ -108,7 +108,10 @@ void main() {
     }
 
     expect(peak(pipe, 700, 1000), greaterThan(.5));
+    expect(peak(pipe, 1600, 1800), greaterThan(peak(pipe, 1520, 1590)));
     expect(peak(pipe, 1600, 2000), inInclusiveRange(.1, .5));
+    expect(peak(pipe, 2800, 3100), inInclusiveRange(.01, .07));
+    expect(peak(pipe, 3300, 3600), lessThan(.01));
     expect(peak(fart, 0, 300), 1);
     expect(peak(fart, 700, 1000), inInclusiveRange(.05, .3));
     expect(peak(fart, 1600, 2000), inInclusiveRange(.001, .05));
