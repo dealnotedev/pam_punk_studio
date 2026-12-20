@@ -108,21 +108,26 @@ final class TimePlan {
         );
         input = 1;
       case PassMode.uninterrupted:
-        // A shift of a whole number of frames may round up by half a
-        // microsecond. Preserve that cadence in preview and in the export
-        // phase. Comparing rounded timestamps would lose a frame here.
-        final shift = (pass.from - pass.start).inMicroseconds + .5;
-        final time = shift + grid.time(start).inMicroseconds;
-        first = (time * rate / 1000000).floor().clamp(0, _lastFrame(rate));
+        // Express the shift once in recording frames. A whole-frame shift
+        // is exact even if its timestamp rounded up and the start rounded
+        // down. Use the same unrounded position for the frame and phase.
+        final shift = pass.from - pass.start;
+        final nearest = roundedFrame(shift, rate);
+        final offset = frameTime(nearest, rate) == shift
+            ? nearest.toDouble()
+            : (shift.inMicroseconds + .5) *
+                  rate /
+                  Duration.microsecondsPerSecond;
+        final ratio = rate / grid.fps;
+        final at = start * ratio + offset;
+        first = at.floor().clamp(0, _lastFrame(rate));
         if (rate == grid.fps) {
           input = math.max(1, output);
         } else {
           // Find the last frame the rate conversion reaches at the exact
           // ratio of the two frame rates.
-          final at = shift + start * 1000000 / grid.fps;
-          phase = (at * rate / 1000000 - first).clamp(0.0, .999999);
-          final shown = (phase + (output - 1 + .000001) * rate / grid.fps)
-              .floor();
+          phase = (at - first).clamp(0.0, .999999);
+          final shown = (phase + (output - 1 + .000001) * ratio).floor();
           input = math.max(1, shown + 1);
         }
       case PassMode.forward || PassMode.reverse:

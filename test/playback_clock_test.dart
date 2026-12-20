@@ -15,8 +15,12 @@ Duration ms(int value) => Duration(milliseconds: value);
 int onScreen(Duration time, double fps) =>
     ((time.inMicroseconds + .5) * fps / 1000000).floor();
 
-/// A three-second recording at 30 fps with a one-second Pause at [at].
-TimeMap pauseAt(Duration at, {Caption? before}) => TimeMap(
+/// A three-second recording with a Pause at [at].
+TimeMap pauseAt(
+  Duration at, {
+  Caption? before,
+  Duration hold = const Duration(seconds: 1),
+}) => TimeMap(
   layers: [
     ?before,
     Caption(
@@ -24,7 +28,7 @@ TimeMap pauseAt(Duration at, {Caption? before}) => TimeMap(
       text: 'Pause',
       start: at,
       end: at + TimeKind.pause.duration,
-      timing: TimeEdit.defaults(TimeKind.pause),
+      timing: TimeEdit(kind: TimeKind.pause, hold: hold),
     ),
   ],
   start: Duration.zero,
@@ -52,6 +56,30 @@ PlaybackClock clock(TimeEdit edit, {double fps = 30}) {
 }
 
 void main() {
+  test('a whole-frame hold shifts every resumed frame by its frame count', () {
+    for (final fps in [30.0, 60.0, 120.0, 128.0, 48000 / 1001, 240000 / 1001]) {
+      for (var n = 12; n <= 40; n++) {
+        final hold = frameTime(n, fps);
+        for (final at in [ms(1), ms(10), ms(17), ms(250)]) {
+          final plan = pauseAt(at, hold: hold).plan!;
+          for (final divisor in [1, 2, 4]) {
+            final grid = FrameGrid(Duration.zero, plan.duration, fps / divisor);
+            final span = plan.frames(
+              plan.passes.length - 1,
+              grid,
+              sourceFps: fps,
+            );
+            expect(
+              span.first,
+              span.start * divisor - n,
+              reason: '$n frames at $fps fps, pause at $at, divisor $divisor',
+            );
+          }
+        }
+      }
+    }
+  });
+
   test('a rate edit keeps the frame at the playhead while the remaining length changes', () {
     final slow = clock(const TimeEdit(kind: TimeKind.slowMotion, speed: .5));
     for (final next in [

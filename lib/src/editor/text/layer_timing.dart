@@ -122,6 +122,8 @@ final class LayerTiming {
 
   /// [delta] is always measured on the ruler from the original bar.
   Caption adjust(LayerHandle handle, Duration delta) {
+    // Several recording edges can round to the same video timestamp.
+    if (delta == Duration.zero) return original;
     if (handle.moves) {
       return moveTo(
         roll?.sourceAt(bar.start + delta) ??

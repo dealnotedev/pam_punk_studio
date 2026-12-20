@@ -470,6 +470,30 @@ void main() {
     );
   }
 
+  testWidgets('returning a Speed Up edge preserves its exact recording end', (
+    tester,
+  ) async {
+    await show(tester);
+    controller.addTime(
+      timing: const TimeEdit(kind: TimeKind.speedUp, speed: 4),
+      start: const Duration(seconds: 1),
+      end: const Duration(seconds: 5),
+    );
+    await tester.pumpAndSettle();
+    final before = controller.historyRevision;
+    final origin = at(tester, 2, row: 'Speed Up');
+    final drag = await tester.startGesture(origin);
+    await drag.moveTo(at(tester, 2.5, row: 'Speed Up'));
+    await tester.pump();
+    expect(controller.selected!.end, greaterThan(const Duration(seconds: 5)));
+    await drag.moveTo(origin);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(controller.selected!.end, const Duration(seconds: 5));
+    expect(controller.historyRevision, before);
+    await controller.flush();
+  });
+
   testWidgets('a group step announces the shortened slow motion across '
       'the trim edge', (tester) async {
     await show(tester, height: 240);

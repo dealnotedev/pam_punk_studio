@@ -709,11 +709,14 @@ void _cases() {
   }
 
   for (final (source, rate, output, at, hold, frames) in [
+    ('60', 60.0, 30.0, 10000, 66667, 4),
+    ('120', 120.0, 60.0, 10000, 66667, 8),
     ('128', 128.0, 60.0, 1000, 54688, 7),
+    ('240000/1001', 240000 / 1001, 60000 / 1001, 1000, 87588, 21),
     ('240000/1001', 240000 / 1001, 60000 / 1001, 10000, 87588, 21),
   ]) {
     test(
-      'a whole-frame Pause at $source fps keeps preview and export in step',
+      'a whole-frame Pause at $at us and $source fps keeps preview and export in step',
       () async {
         final start = Duration(microseconds: at);
         final edit = Caption(
@@ -749,7 +752,7 @@ void _cases() {
           [edit],
           expected,
           fps: output,
-          name: 'pause-$hold',
+          name: 'pause-$at-$hold',
           chosenRate: true,
         );
       },
