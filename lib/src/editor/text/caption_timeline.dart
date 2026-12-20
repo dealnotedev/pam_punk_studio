@@ -1390,18 +1390,15 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final decreased = timing.step(part, -1);
     // A step that cannot move the layer, such as Right on a cut sound at the
     // end of the video, is not offered.
-    bool changes(Caption next) => row.isGroup
-        ? timing.interval(next).start != original.start
-        : next.unmoved(original) != original;
-    final increases = changes(increased);
-    final decreases = changes(decreased);
+    final up = timing.stepInterval(widget.controller, increased);
+    final down = timing.stepInterval(widget.controller, decreased);
     void apply(Caption next) {
       if (_activate(row, part)) _apply(timing, next, part);
     }
 
-    String value(Caption change) {
+    String value(TimelineWindow interval) {
       final clock = VideoClock.of(widget.controller);
-      final (:start, :end) = timing.interval(change);
+      final (:start, :end) = interval;
       if (!span) return clock.format(part == LayerHandle.start ? start : end);
       return l10n.layerInterval(
         clock.format(start),
@@ -1417,7 +1414,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         l10n.layerPlay(row.index + 1, row.spans.length),
       ?row.off(context)?.label,
     ];
-    String spoken(Caption change) => [value(change), ...states].join(', ');
+    String spoken(TimelineWindow interval) =>
+        [value(interval), ...states].join(', ');
+    final current = spoken((start: timing.bar.start, end: timing.bar.end));
 
     return Positioned(
       key: ValueKey((part, row.index)),
@@ -1513,12 +1512,14 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               focused: focus.hasFocus,
               onFocus: enabled ? focus.requestFocus : null,
               label: label,
-              value: spoken(original),
+              value: current,
               hint: row.isGroup ? null : labels.hint,
-              increasedValue: increases ? spoken(increased) : null,
-              decreasedValue: decreases ? spoken(decreased) : null,
-              onIncrease: enabled && increases ? () => apply(increased) : null,
-              onDecrease: enabled && decreases ? () => apply(decreased) : null,
+              increasedValue: up == null ? null : spoken(up),
+              decreasedValue: down == null ? null : spoken(down),
+              onIncrease: enabled && up != null ? () => apply(increased) : null,
+              onDecrease: enabled && down != null
+                  ? () => apply(decreased)
+                  : null,
               child: MouseRegion(
                 cursor: !enabled
                     ? MouseCursor.defer
@@ -1578,7 +1579,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                         ? null
                         : (event) => _menu(row, part, event.globalPosition),
                     child: Tooltip(
-                      message: '$label · ${spoken(original)}',
+                      message: '$label · $current',
                       excludeFromSemantics: true,
                       child: row.isGroup && !hidden
                           ? _bar(row, part, width, accent, focus.hasFocus)

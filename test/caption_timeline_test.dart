@@ -429,30 +429,76 @@ void main() {
     },
   );
 
-  testWidgets('a blocked key step keeps a title on the recording', (
-    tester,
-  ) async {
-    await show(tester);
-    controller.update(
-      controller.selected!.copyWith(
-        start: Duration.zero,
-        end: const Duration(seconds: 1),
-      ),
+  for (final drag in [false, true]) {
+    testWidgets(
+      '${drag ? "Returning a drag to its start" : "A blocked key step"} keeps a title on the recording',
+      (tester) async {
+        await show(tester);
+        controller.update(
+          controller.selected!.copyWith(
+            start: Duration.zero,
+            end: const Duration(seconds: 1),
+          ),
+        );
+        final title = controller.selected!;
+        addTiming(3, 4);
+        controller.select(title.id);
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('Move text interval · Hello'));
+        await tester.pump();
+        final before = controller.historyRevision;
+        if (drag) {
+          final origin = at(tester, .5);
+          final gesture = await tester.startGesture(origin);
+          await gesture.moveTo(at(tester, 1));
+          await tester.pump();
+          expect(controller.selected!.start, const Duration(milliseconds: 500));
+          await gesture.moveTo(origin);
+          await tester.pump();
+          await gesture.up();
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        }
+        await tester.pump();
+        expect(controller.selected, title);
+        expect(controller.historyRevision, before);
+        addTiming(0, 1, kind: TimeKind.replay);
+        final layer = controller.layers.singleWhere((l) => l.id == title.id);
+        expect(controller.timeMap.timelineSpans(layer), hasLength(2));
+        await controller.flush();
+      },
+    );
+  }
+
+  testWidgets('a group step announces the shortened slow motion across '
+      'the trim edge', (tester) async {
+    await show(tester, height: 240);
+    controller.setFraming(
+      start: Duration.zero,
+      end: const Duration(seconds: 6),
+      crop: null,
     );
     final title = controller.selected!;
-    addTiming(3, 4);
-    controller.select(title.id);
+    expect(
+      controller.addPreset('Slow', [
+        title.copyWith(
+          text: 'Slow Motion',
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+        ),
+        title.copyWith(text: 'Inside', end: const Duration(seconds: 3)),
+      ]),
+      isTrue,
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Move text interval · Hello'));
-    await tester.pump();
-    final before = controller.historyRevision;
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-    await tester.pump();
-    expect(controller.selected, title);
-    expect(controller.historyRevision, before);
-    addTiming(0, 1, kind: TimeKind.replay);
-    final layer = controller.layers.singleWhere((l) => l.id == title.id);
-    expect(controller.timeMap.timelineSpans(layer), hasLength(2));
+    final bar = find.bySemanticsLabel('Move group · Slow');
+    await tester.tap(bar);
+    await tester.pumpAndSettle();
+    final next = tester.getSemantics(bar).increasedValue;
+    expect(next, isNotEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(controller.timelineGroupBounds!.end, const Duration(seconds: 10));
+    expect(tester.getSemantics(bar).value, next);
     await controller.flush();
   });
 

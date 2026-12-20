@@ -23,11 +23,9 @@ part 'pause_roll.dart';
 
 typedef ProjectFraming = ({Duration start, Duration end, VideoCrop? crop});
 
-typedef GroupRoom = ({
-  Duration min,
-  Duration max,
-  Caption? before,
-  Caption? after,
+typedef _GroupMove = ({
+  List<Caption> layers,
+  Map<(int, int), Duration>? offsets,
 });
 
 /// The selected layer [id], the play of it that was picked as [span], and
@@ -292,26 +290,27 @@ final class CaptionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Iterable<Caption> get _groupMembers {
-    final id = selected?.groupId;
+  Iterable<Caption> _groupMembers(int? id) {
     if (id == null) return const [];
     return layers.where((layer) => layer.groupId == id);
   }
 
-  List<Caption> get selectedGroup => _groupMembers.toList()
-    ..sort((a, b) {
-      final order = a.start.compareTo(b.start);
-      return order == 0 ? a.id.compareTo(b.id) : order;
-    });
+  List<Caption> get selectedGroup => _orderedGroup(selected?.groupId);
+
+  List<Caption> _orderedGroup(int? id) =>
+      _groupMembers(id).toList()..sort((a, b) {
+        final order = a.start.compareTo(b.start);
+        return order == 0 ? a.id.compareTo(b.id) : order;
+      });
 
   /// A group of recording layers can move in recording time. A mixed group
   /// only has a common range on the timeline.
   ({Duration start, Duration end})? get groupBounds =>
-      _groupBounds(_groupMembers, timeline: false);
+      _groupBounds(_groupMembers(selected?.groupId), timeline: false);
 
   /// Every play of every member, even when just one member is selected.
   ({Duration start, Duration end})? get timelineGroupBounds =>
-      _groupBounds(_groupMembers, timeline: true);
+      _groupBounds(_groupMembers(selected?.groupId), timeline: true);
 
   /// The selected bar. The Fun inspector previews the whole group even
   /// when it is open through a member.
@@ -328,9 +327,10 @@ final class CaptionController extends ChangeNotifier {
   ({Duration start, Duration end})? _groupBounds(
     Iterable<Caption> members, {
     required bool timeline,
+    TimeMap? map,
   }) {
     final spans = timeline || members.any((l) => l.outputTime)
-        ? members.expand(timeMap.timelineSpans)
+        ? members.expand((map ?? timeMap).timelineSpans)
         : members;
     Duration? start, end;
     for (final span in spans) {
@@ -1278,9 +1278,9 @@ final class CaptionController extends ChangeNotifier {
   /// How far the time edits of a group can move before one of them would
   /// touch a time edit outside the group or leave the recording.
   /// Only the outside edges of consecutive members can hit a neighbor.
-  /// Between them and that neighbor the recording plays at normal speed,
-  /// so the limits apply to steps on the ruler as well.
-  GroupRoom? groupRoom(int group) {
+  ({Duration min, Duration max, Caption? before, Caption? after})? _groupRoom(
+    int group,
+  ) {
     Duration? min, max;
     Caption? before, after;
     final edits = timeMap.edits;
@@ -1319,14 +1319,54 @@ final class CaptionController extends ChangeNotifier {
   }) {
     final group = selected?.groupId;
     if (group == null) return false;
-    final members = selectedGroup;
+    final move = _groupMove(
+      group,
+      start,
+      timeline: timeline,
+      stopAtEdits: stopAtEdits,
+      onConflict: onConflict,
+    );
+    if (move == null) return false;
+    if (identical(move.layers, layers)) return true;
+    _change(
+      move.layers,
+      _current.selection.id,
+      coalesceKey: coalesceKey,
+      change: _LayerChange.moveGroup,
+      beepOffsets: move.offsets,
+    );
+    return true;
+  }
+
+  /// A step can stop at a neighbor, change the length of the group at
+  /// a cut or skip a hold for a beep. Project the same move we would commit.
+  ({Duration start, Duration end})? groupStepBounds(int group, Duration start) {
+    final move = _groupMove(group, start, timeline: true, stopAtEdits: true);
+    if (move == null || identical(move.layers, layers)) return null;
+    return _groupBounds(
+      move.layers.where((l) => l.groupId == group),
+      timeline: true,
+      map: timeMap.withLayers(move.layers),
+    );
+  }
+
+  _GroupMove? _groupMove(
+    int group,
+    Duration start, {
+    required bool timeline,
+    required bool stopAtEdits,
+    ValueChanged<Caption>? onConflict,
+  }) {
+    final members = _orderedGroup(group);
+    if (members.isEmpty) return null;
+    final unchanged = (layers: layers, offsets: null);
     final onResult = timeline || members.any((l) => l.outputTime);
     final bounds = _groupBounds(members, timeline: onResult)!;
     final limit = onResult ? timelineDuration : duration;
     final latest = limit - (bounds.end - bounds.start);
     final target = clampTimelinePosition(start, Duration.zero, latest);
     var delta = target - bounds.start;
-    if (delta == Duration.zero) return true;
+    if (delta == Duration.zero) return unchanged;
     final hasTime = members.any((l) => l.isTime);
     // A time edit cannot be used to invert its own new position: moving
     // through its pause would otherwise keep mapping back to the same frame.
@@ -1344,7 +1384,7 @@ final class CaptionController extends ChangeNotifier {
       if (onResult) {
         sourceDelta = others.timeEditSource(anchor + delta) - origin;
       }
-      final room = stopAtEdits ? groupRoom(group) : null;
+      final room = stopAtEdits ? _groupRoom(group) : null;
       if (room != null && (sourceDelta < room.min || sourceDelta > room.max)) {
         final early = sourceDelta < room.min;
         sourceDelta = early ? room.min : room.max;
@@ -1355,7 +1395,7 @@ final class CaptionController extends ChangeNotifier {
         if (early ? room.before : room.after case final other?) {
           onConflict?.call(other);
         }
-        if (sourceDelta == Duration.zero) return true;
+        if (sourceDelta == Duration.zero) return unchanged;
       }
     }
     Caption move(Caption layer, Duration by) =>
@@ -1402,7 +1442,7 @@ final class CaptionController extends ChangeNotifier {
       // The group moves no further than the recording has footage for a
       // beep.
       final shifted = _shiftedBeeps(beeps, delta);
-      if (shifted == null) return false;
+      if (shifted == null) return null;
       placed.addAll(shifted);
     } else if (beeps.isNotEmpty) {
       final edits = [
@@ -1422,7 +1462,7 @@ final class CaptionController extends ChangeNotifier {
           map: hasTime ? timeMap.withLayers(edits) : null,
         );
         if (settled == null || hasTime && settled.delta != delta) {
-          return false;
+          return null;
         }
         delta = settled.delta;
         placed.addAll(settled.placed);
@@ -1449,7 +1489,7 @@ final class CaptionController extends ChangeNotifier {
         else
           move(layer, layer.outputTime ? delta : sourceDelta),
     ];
-    if (listEquals(next, layers)) return true;
+    if (listEquals(next, layers)) return unchanged;
     if (!Caption.validTimeTrack(next)) {
       for (final member in next) {
         if (!member.isTime || member.groupId != group) continue;
@@ -1463,17 +1503,10 @@ final class CaptionController extends ChangeNotifier {
           break;
         }
       }
-      return false;
+      return null;
     }
-    if (!_groupFits(next, group)) return false;
-    _change(
-      Caption.ordered(next),
-      _current.selection.id,
-      coalesceKey: coalesceKey,
-      change: _LayerChange.moveGroup,
-      beepOffsets: offsets,
-    );
-    return true;
+    if (!_groupFits(next, group)) return null;
+    return (layers: Caption.ordered(next), offsets: offsets);
   }
 
   /// Footage rounding moves a bar at most a few microseconds beyond where
@@ -2628,6 +2661,15 @@ final class CaptionController extends ChangeNotifier {
     if (!ready) return;
     _coalesce = null;
     _gesture ??= _current;
+  }
+
+  /// Returning the pointer to the picked bar restores even the bindings
+  /// that its visible interval cannot express. The pointer can move again.
+  void restoreGestureOrigin() {
+    final before = _gesture;
+    if (before == null || identical(before, _current)) return;
+    _install(before);
+    notifyListeners();
   }
 
   void endGesture() {

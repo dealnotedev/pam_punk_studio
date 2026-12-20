@@ -35,7 +35,6 @@ final class LayerTiming {
     this.group = false,
   }) : original = !group && source.isTime ? source : bar,
        map = controller.timeMap,
-       _room = group ? controller.groupRoom(source.groupId!) : null,
        gap = !group && source.isTime
            ? controller.timeBounds(source)
            : (min: Duration.zero, max: duration),
@@ -47,7 +46,6 @@ final class LayerTiming {
   final TimeMap map;
   final double? frameRate;
   final bool group;
-  final GroupRoom? _room;
   final ({Duration min, Duration max}) gap;
   final PauseRoll? roll;
 
@@ -166,15 +164,13 @@ final class LayerTiming {
 
   /// Where a proposed step will appear on the ruler. A screen reader
   /// announces the same cut that will be drawn when the step is applied.
-  ({Duration start, Duration end}) interval(Caption next) {
-    if (identical(next, original)) return (start: bar.start, end: bar.end);
-    if (_room case final room?) {
-      final delta = clampTimelinePosition(
-        next.start - bar.start,
-        room.min,
-        room.max,
-      );
-      return (start: bar.start + delta, end: bar.end + delta);
+  ({Duration start, Duration end})? stepInterval(
+    CaptionController controller,
+    Caption next,
+  ) {
+    if (next.unmoved(original) == original) return null;
+    if (group && map.edits.isNotEmpty) {
+      return controller.groupStepBounds(original.groupId!, next.start);
     }
     final start =
         roll?.position(next.start) ?? bar.start + (next.start - original.start);
@@ -203,6 +199,10 @@ final class LayerTiming {
     Object? coalesceKey,
     void Function(Caption)? onConflict,
   }) {
+    if (controller.gestureActive && next.unmoved(original) == original) {
+      controller.restoreGestureOrigin();
+      return handle.preview(bar, map, frameRate);
+    }
     if (group) {
       final moved = controller.moveGroup(
         next.start,
