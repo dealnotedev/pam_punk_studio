@@ -139,6 +139,49 @@ void main() {
     },
   );
 
+  for (final cancel in [false, true]) {
+    testWidgets(
+      'dragging hides hover tips across rows until ${cancel ? 'Escape' : 'release'}',
+      (tester) async {
+        await show(tester, position: const Duration(seconds: 4));
+        controller.add(
+          text: 'Other',
+          start: const Duration(seconds: 1),
+          end: const Duration(seconds: 4),
+        );
+        await tester.pumpAndSettle();
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        final edge = at(tester, 6);
+        final other = at(tester, 4, row: 'Other');
+        await mouse.addPointer(location: edge);
+        addTearDown(mouse.removePointer);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Text end · Hello ·'), findsOneWidget);
+
+        await mouse.down(edge);
+        await mouse.moveTo(at(tester, 4));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Text end · Hello ·'), findsNothing);
+        await mouse.moveTo(other);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('00:02.000 – 00:04.000'), findsOneWidget);
+        expect(find.text('Snapped to the playhead'), findsOneWidget);
+        expect(find.textContaining('Text end ·'), findsNothing);
+
+        if (cancel) await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await mouse.up();
+        await tester.pumpAndSettle();
+        expect(controller.selected!.end, Duration(seconds: cancel ? 6 : 4));
+        expect(find.text('Snapped to the playhead'), findsNothing);
+        await mouse.moveTo(at(tester, 8, row: 'Other'));
+        await mouse.moveTo(other);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Text end · Other ·'), findsOneWidget);
+        await controller.flush();
+      },
+    );
+  }
+
   testWidgets('a dragged edge snaps to the playhead and shows a guide', (
     tester,
   ) async {

@@ -256,7 +256,12 @@ class _LayerTracksState extends State<_LayerTracks> {
         double x(Duration time) => inset + width * window.fraction(time);
         return Stack(
           children: [
-            _list ??= _viewport(width, x),
+            // A drag can cross other rows. Keep their hover tips out of
+            // the way of the time readout and snap label.
+            TooltipVisibility(
+              visible: widget.readout == null && TooltipVisibility.of(context),
+              child: _list ??= _viewport(width, x),
+            ),
             if (window.containsTime(_timeline.position))
               Positioned(
                 left: _labelWidth + x(_timeline.position) - 1,
