@@ -1,3 +1,5 @@
+import '../media/frame_grid.dart';
+
 enum TimelineTarget { start, playhead, end }
 
 /// The shortest cut is measured on the recording, regardless of playback
@@ -31,16 +33,25 @@ Duration clampTimelinePosition(Duration position, Duration min, Duration max) {
   return position;
 }
 
+/// The ruler uses the nominal recording rate even above the preview limit.
+double timelineFrameRate(double? rate) =>
+    rate != null && rate.isFinite && rate > 0 ? rate : 30.0;
+
+// The player can truncate timestamps by up to one microsecond.
+int? _playerFrame(Duration position, double rate) {
+  final frame = roundedFrame(position, rate);
+  final distance = frameMicroseconds(frame, rate) - position.inMicroseconds;
+  return distance.abs() <= 1 ? frame : null;
+}
+
 /// Restore frame timestamps truncated by the player without snapping seeks
 /// or variable-rate samples that are between nominal frames.
 Duration playerFramePosition(Duration position, double? frameRate) {
   if (frameRate == null || !frameRate.isFinite || frameRate <= 0) {
     return position;
   }
-  final period = Duration.microsecondsPerSecond / frameRate;
-  final exact = (position.inMicroseconds / period).round() * period;
-  if ((exact - position.inMicroseconds).abs() > 1) return position;
-  return Duration(microseconds: exact.round());
+  final frame = _playerFrame(position, frameRate);
+  return frame == null ? position : frameTime(frame, frameRate);
 }
 
 /// Moves to the adjacent timestamp on the source's nominal frame grid.
@@ -49,16 +60,10 @@ Duration stepTimelineFrame(
   double? frameRate,
   int direction,
 ) {
-  final rate = frameRate != null && frameRate.isFinite && frameRate > 0
-      ? frameRate
-      : 30.0;
-  final period = Duration.microsecondsPerSecond / rate;
-  final frame = position.inMicroseconds / period;
-  final nearest = frame.round();
-  // Frame timestamps reported by the player may be truncated to microseconds.
-  final onFrame = (nearest * period - position.inMicroseconds).abs() <= 1;
+  final rate = timelineFrameRate(frameRate);
+  final frame = _playerFrame(position, rate);
   final next = direction > 0
-      ? (onFrame ? nearest : frame.floor()) + 1
-      : (onFrame ? nearest : frame.ceil()) - 1;
-  return Duration(microseconds: (next * period).round());
+      ? (frame ?? frameShown(position, rate)) + 1
+      : (frame ?? outputFrame(position, rate)) - 1;
+  return frameTime(next, rate);
 }

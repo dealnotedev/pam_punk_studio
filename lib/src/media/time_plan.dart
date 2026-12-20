@@ -116,8 +116,8 @@ final class TimePlan {
         if (rate == grid.fps) {
           input = math.max(1, output);
         } else {
-          // Use unrounded output times, allowing the same half microsecond
-          // as frameShown. Find the last frame the rate conversion reaches.
+          // Use unrounded output times with half a microsecond of rounding
+          // tolerance. Find the last frame the rate conversion reaches.
           final time = shift.inMicroseconds + start * 1000000 / grid.fps + .5;
           phase = (time * rate / 1000000 - first).clamp(0.0, .999999);
           final shown = (phase + (output - 1 + .000001) * rate / grid.fps)
@@ -140,10 +140,11 @@ final class TimePlan {
   /// The recording frame shown at [output] on the preview grid, relative
   /// to the cut. Find the first pass whose exclusive end is past the frame.
   ({int index, bool reverse}) sample(int output, FrameGrid grid) {
+    final at = grid.time(output);
     var low = 0, high = passes.length - 1;
     while (low < high) {
       final mid = (low + high) ~/ 2;
-      if (outputFrame(passes[mid].end, grid.fps) <= output) {
+      if (passes[mid].end <= at) {
         low = mid + 1;
       } else {
         high = mid;

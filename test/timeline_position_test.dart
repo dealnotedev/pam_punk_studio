@@ -4,6 +4,26 @@ import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 
 void main() {
   test(
+    'stepping and restoring a truncated seek agree at half a microsecond',
+    () {
+      const rate = 48000 / 1001;
+      const ninth = Duration(microseconds: 187688);
+      expect(
+        stepTimelineFrame(const Duration(microseconds: 166833), rate, 1),
+        ninth,
+      );
+      expect(
+        stepTimelineFrame(const Duration(microseconds: 208542), rate, -1),
+        ninth,
+      );
+      expect(
+        playerFramePosition(const Duration(microseconds: 187687), rate),
+        ninth,
+      );
+    },
+  );
+
+  test(
     'restore a truncated fractional frame without snapping off-grid samples',
     () {
       const rate = 30000 / 1001;
