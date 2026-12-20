@@ -615,12 +615,92 @@ void _cases() {
         for (final i in [143, 229, 12, 78, 50, 200, 199, 159, 56]) {
           await _verifyFrame(decoder, i);
         }
-        final cpu = await decoder.render(213, reverse: false, software: true);
+        final still = await decoder.render(
+          213,
+          reverse: false,
+          output: FrameOutput.still,
+        );
+        expect(still.surface, initial.surface);
+        expect(still.pixels, isNull);
+        await _verifyFrame(decoder, 213);
+        final cpu = await decoder.render(
+          213,
+          reverse: false,
+          output: FrameOutput.software,
+        );
         expect(cpu.surface, 0);
         await _verifyFrame(decoder, 213);
         expect((await decoder.render(55, reverse: false)).surface, 0);
       },
     );
+
+    test('stopping on a GPU frame and returning during fallback keeps the latest seek', () async {
+      const channel = MethodChannel('pam_punk_studio/preview');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var paints = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return switch (call.method) {
+          'adapter' => 0,
+          'register' => 5,
+          'present' => ++paints <= 2,
+          'unregister' => null,
+          _ => throw StateError(call.method),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      const start = Duration(seconds: 1);
+      final returning = Completer<void>();
+      late final TimePreview preview;
+      preview = TimePreview(
+        onChanged: () {},
+        onError: () => fail('Playback failed'),
+        onAudioError: () => fail('Unexpected audio'),
+        decodeImage: (format, bytes) {
+          if (paints == 3 && !returning.isCompleted) {
+            // The rejected presentation already overwrote the shared texture.
+            preview.seek(start);
+            returning.complete();
+          }
+          return previewImage(format, TransferableTypedData.fromList([bytes]));
+        },
+      );
+      addTearDown(preview.dispose);
+      void show({required bool play}) => preview.show(
+        video: source,
+        ffmpeg: _ffmpeg,
+        map: TimeMap(
+          layers: const [],
+          start: Duration.zero,
+          end: source.duration,
+          sourceFrame: testSourceFrame,
+        ),
+        layers: const [],
+        sources: const {},
+        position: start,
+        rate: 1,
+        volume: 0,
+        play: play,
+      );
+
+      final first = Completer<void>();
+      void ready() => first.complete();
+      preview.revision.addListener(ready);
+      show(play: true);
+      await first.future.timeout(const Duration(seconds: 5));
+      preview.revision.removeListener(ready);
+      show(play: false);
+      expect(await preview.screenshot(), isNotEmpty);
+      expect(paints, 2);
+
+      preview.seek(const Duration(seconds: 3));
+      await returning.future.timeout(const Duration(seconds: 5));
+      expect(await preview.screenshot(), isNotEmpty);
+      expect(preview.backend, 'software');
+      expect(preview.position, start);
+      expect(_stripeNumber((await preview.image.value!.toByteData())!), 30);
+    });
 
     test(
       'presentation failure continues playback at the same source frame',

@@ -126,6 +126,10 @@ final class _Decoder {
       .lookupFunction<_Slot, int Function(Pointer<Void>, int)>('pam_store');
   late final _present = _lib
       .lookupFunction<_Slot, int Function(Pointer<Void>, int)>('pam_present');
+  late final _presentStill = _lib
+      .lookupFunction<_Slot, int Function(Pointer<Void>, int)>(
+        'pam_present_still',
+      );
   late final _read = _lib
       .lookupFunction<_Read, int Function(Pointer<Void>, int, Pointer<Uint8>)>(
         'pam_read',
@@ -170,9 +174,10 @@ final class _Decoder {
     }
   }
 
-  DecodedFrame output(int slot, {required bool copy}) {
-    if (surface != 0 && !copy) {
-      if (_present(_handle, slot) != 0) {
+  DecodedFrame output(int slot, FrameOutput mode) {
+    if (surface != 0 && mode != FrameOutput.pixels) {
+      final present = mode == FrameOutput.still ? _presentStill : _present;
+      if (present(_handle, slot) != 0) {
         throw PreviewDecodeFailure.device;
       }
       return (surface: surface, pixels: null);
@@ -334,7 +339,8 @@ final class _FrameCache {
     return _cache.firstKeyAfter(index);
   }
 
-  DecodedFrame frame(int index, bool reverse, {required bool copy}) {
+  DecodedFrame frame(_Request request) {
+    final (frame: index, :reverse, :output) = request;
     _focus = reverse ? math.max(0, index - _window) : index;
     if (index < _from || index > _until) _next = _until;
     var key = _cached(index);
@@ -361,7 +367,7 @@ final class _FrameCache {
       key = _cached(index) ?? _recover(index);
     }
     if (key == null) throw StateError('Empty video stream');
-    final output = decoder.output(_cache[key]!, copy: copy);
+    final result = decoder.output(_cache[key]!, output);
     if (reverse && _window > 1) {
       final goal = math.max(0, index - _window);
       if (_cached(goal) == null &&
@@ -369,7 +375,7 @@ final class _FrameCache {
         preload(math.max(0, goal - _window + 2), index);
       }
     }
-    return output;
+    return result;
   }
 
   void warm(int index) {
@@ -429,6 +435,11 @@ final class _FrameCache {
 /// A normal accelerated frame carries only the shared handle. Pixel data
 /// is transferred for software playback and for explicit copies.
 typedef DecodedFrame = ({int surface, TransferableTypedData? pixels});
+
+/// Playback can pipeline GPU copies. A still must be ready for a single paint.
+/// Pixels are a one-off readback. Software switches the decoder permanently.
+enum FrameOutput { playback, still, pixels, software }
+
 typedef _Config = ({
   SendPort reply,
   String dll,
@@ -436,7 +447,7 @@ typedef _Config = ({
   PreviewFormat format,
   int? adapter,
 });
-typedef _Request = ({int frame, bool reverse, bool copy, bool software});
+typedef _Request = ({int frame, bool reverse, FrameOutput output});
 
 void _worker(_Config config) {
   final port = ReceivePort();
@@ -463,12 +474,8 @@ void _worker(_Config config) {
   }
 
   void render(_Request request) {
-    if (request.software && adapter != null) software();
-    final frame = cache!.frame(
-      request.frame,
-      request.reverse,
-      copy: request.copy,
-    );
+    if (request.output == FrameOutput.software && adapter != null) software();
+    final frame = cache!.frame(request);
     config.reply.send(frame);
     pending = null;
   }
@@ -633,20 +640,23 @@ final class FrameDecoder {
   Future<TransferableTypedData> frame(
     int frame, {
     required bool reverse,
-  }) async => (await render(frame, reverse: reverse, copy: true)).pixels!;
+  }) async => (await render(
+    frame,
+    reverse: reverse,
+    output: FrameOutput.pixels,
+  )).pixels!;
 
   Future<DecodedFrame> render(
     int frame, {
     required bool reverse,
-    bool copy = false,
-    bool software = false,
+    FrameOutput output = FrameOutput.playback,
   }) {
     if (_closing || _error != null) {
       return Future.error(_error ?? StateError('Decoder closing'));
     }
     if (_result != null) throw StateError('Concurrent frame request');
     final result = _result = Completer<DecodedFrame>();
-    _request = (frame: frame, reverse: reverse, copy: copy, software: software);
+    _request = (frame: frame, reverse: reverse, output: output);
     _send?.send(_request);
     return result.future;
   }

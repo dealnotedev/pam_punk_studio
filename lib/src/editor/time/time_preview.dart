@@ -247,6 +247,14 @@ final class TimePreview {
     _sync();
   }
 
+  void _resetTicker({required bool play}) {
+    if (_ticker.isActive) _ticker.stop();
+    // The last playback copy may still be in flight. A stop needs a ready
+    // texture even if both the sample and the preview resolution stay put.
+    if (_running && !play && texture.value != null) _displayed = -1;
+    _running = play;
+  }
+
   void _start(Duration from, {required bool play, bool waitForFrame = true}) {
     final duration = clock!.duration;
     _anchor = from.isNegative
@@ -261,14 +269,13 @@ final class TimePreview {
         play = false;
       }
     }
-    if (_ticker.isActive) _ticker.stop();
+    _resetTicker(play: play);
     _watch
       ..stop()
       ..reset();
     if (waitForFrame) _revision++;
     _output = -1;
     _first = waitForFrame;
-    _running = play;
     _resize(redraw: false);
     _resetSamples();
     _playing.add(play);
@@ -324,7 +331,6 @@ final class TimePreview {
   }
 
   void _pause({bool redraw = true}) {
-    if (_ticker.isActive) _ticker.stop();
     // A ticker may land partway through a frame. Anchor stepping, overlays
     // and copying to the image's timestamp, preserving explicit paused seeks.
     if (redraw && _watch.isRunning && !completed && _output >= 0) {
@@ -333,9 +339,12 @@ final class TimePreview {
     }
     _watch.stop();
     if (_running) _playing.add(false);
-    _running = false;
+    _resetTicker(play: false);
     _audio.reset();
-    if (redraw) _resize();
+    if (redraw) {
+      _resize(redraw: false);
+      if (_target != null) _request();
+    }
   }
 
   Duration get _elapsed => _anchor + _watch.elapsed * _rate;
@@ -417,14 +426,17 @@ final class TimePreview {
     int generation,
   ) async {
     bool stale() => _disposed || generation != _revision;
+    final playback = _running;
+    bool staleTexture() => stale() || (playback && !_running);
     try {
       var frame = await decoder.render(
         target.index,
-        reverse: _running && target.reverse,
+        reverse: playback && target.reverse,
+        output: playback ? FrameOutput.playback : FrameOutput.still,
       );
-      if (stale()) {
-        // Presentation can already have changed the shared image.
-        if (frame.surface != 0) _displayed = -1;
+      if (frame.surface != 0 ? staleTexture() : stale()) {
+        // Even a software retry can follow a write to the shared image.
+        if (texture.value != null) _displayed = -1;
         return;
       }
       if (frame.surface != 0) {
@@ -432,9 +444,9 @@ final class TimePreview {
         final id = await surface.present(
           frame.surface,
           decoder.format,
-          stale: stale,
+          stale: staleTexture,
         );
-        if (stale()) {
+        if (staleTexture()) {
           _displayed = -1;
           return;
         }
@@ -447,10 +459,11 @@ final class TimePreview {
         }
         // The engine may be running on a software renderer or have lost
         // its graphics device. Retry this exact frame on the CPU.
+        _displayed = -1;
         frame = await decoder.render(
           target.index,
           reverse: target.reverse,
-          software: true,
+          output: FrameOutput.software,
         );
         if (stale()) return;
       }

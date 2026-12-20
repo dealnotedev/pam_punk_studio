@@ -9,6 +9,7 @@
 #ifndef PAM_SURFACE_H
 #define PAM_SURFACE_H
 
+#include <d3d11_3.h>
 #include <string.h>
 
 #define PAM_SURFACE_SLOTS 180
@@ -21,6 +22,8 @@ typedef struct PamSlot {
 typedef struct PamSurface {
     ID3D11Device *device;
     ID3D11DeviceContext *context;
+    ID3D11DeviceContext3 *submit;
+    HANDLE ready;
     ID3D11VideoDevice *video;
     ID3D11VideoContext *commands;
     ID3D11VideoProcessorEnumerator *formats;
@@ -59,6 +62,9 @@ static void pam_surface_free(PamSurface *s)
     PAM_RELEASE(s->shared);
     PAM_RELEASE(s->staging);
     PAM_RELEASE(s->commands);
+    PAM_RELEASE(s->submit);
+    if (s->ready)
+        CloseHandle(s->ready);
     PAM_RELEASE(s->video);
     PAM_RELEASE(s->context);
     PAM_RELEASE(s->device);
@@ -98,7 +104,10 @@ static PamSurface *pam_surface_create(ID3D11Device *device, int width,
     s->device = device;
     ID3D11Device_AddRef(device);
     ID3D11Device_GetImmediateContext(device, &s->context);
-    if (!s->context ||
+    s->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!s->context || !s->ready ||
+        FAILED(ID3D11DeviceContext_QueryInterface(s->context, &IID_ID3D11DeviceContext3,
+                                                   (void **)&s->submit)) ||
         FAILED(ID3D11Device_QueryInterface(device, &IID_ID3D11VideoDevice,
                                             (void **)&s->video)) ||
         FAILED(ID3D11DeviceContext_QueryInterface(s->context, &IID_ID3D11VideoContext,
@@ -234,14 +243,22 @@ static int pam_surface_scale(PamSurface *s, AVFrame *frame, int slot)
     return FAILED(hr) ? -1 : 0;
 }
 
-static int pam_surface_present(PamSurface *s, int slot)
+static int pam_surface_present(PamSurface *s, int slot, int still)
 {
     if (!s || slot < 0 || slot >= PAM_SURFACE_SLOTS || !s->slots[slot].texture)
         return -1;
     ID3D11DeviceContext_CopyResource(s->context, (ID3D11Resource *)s->shared,
                                     (ID3D11Resource *)s->slots[slot].texture);
-    /* Submit for consumption on Flutter's device without waiting on the CPU. */
-    ID3D11DeviceContext_Flush(s->context);
+    if (still) {
+        /* Flutter samples this texture on another device. A paused seek may
+         * get just one paint. Wait on the decoder worker before notifying
+         * Flutter and let the worker retry in software if the GPU stalls. */
+        ID3D11DeviceContext3_Flush1(s->submit, D3D11_CONTEXT_TYPE_ALL, s->ready);
+        if (WaitForSingleObject(s->ready, 1000) != WAIT_OBJECT_0)
+            return -1;
+    } else {
+        ID3D11DeviceContext_Flush(s->context);
+    }
     return FAILED(ID3D11Device_GetDeviceRemovedReason(s->device)) ? -1 : 0;
 }
 

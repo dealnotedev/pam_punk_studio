@@ -276,7 +276,12 @@ PAM_EXPORT int pam_store(PamDecoder *s, int slot)
 
 PAM_EXPORT int pam_present(PamDecoder *s, int slot)
 {
-    return s ? pam_surface_present(s->surface, slot) : -1;
+    return s ? pam_surface_present(s->surface, slot, 0) : -1;
+}
+
+PAM_EXPORT int pam_present_still(PamDecoder *s, int slot)
+{
+    return s ? pam_surface_present(s->surface, slot, 1) : -1;
 }
 
 PAM_EXPORT int pam_read(PamDecoder *s, int slot, uint8_t *out)
