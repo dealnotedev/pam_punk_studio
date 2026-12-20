@@ -2790,6 +2790,77 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test(
+      'a beep in the leading margin seeks to the start of the cut',
+      () async {
+        final c = controller();
+        await c.open(first);
+        c.setFraming(start: ms(2000), end: ms(9000), crop: null);
+        final added = c.addSoundAt(
+          id: censor.id,
+          label: censor.label,
+          duration: ms(1000),
+          at: ms(1500),
+        );
+        expect(added, (start: ms(2000), added: true));
+        expect(range(c.selected!), (start: ms(2000), end: ms(3000)));
+        await c.flush();
+      },
+    );
+
+    test('a beep moved back into Reverse masks the word after it', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(timing: reverse, start: ms(8000), end: ms(9500)),
+        isTrue,
+      );
+      final added = c.addSoundAt(
+        id: censor.id,
+        label: censor.label,
+        duration: ms(1000),
+        at: ms(9750),
+      );
+      // The last second of the recording plays in two pieces. The
+      // reversed half starts at 8 s. The other half covers the cursor.
+      expect(added, (start: ms(8000), added: true));
+      expect(range(c.selected!), (start: ms(9000), end: ms(10000)));
+      expect(beeps(c), [
+        (start: ms(8000), end: ms(8500)),
+        (start: ms(9500), end: ms(10000)),
+      ]);
+      final mix = soundTrack(c.timeMap.project(c.layers), {censor.id: censor});
+      expect(mix.background(9.75 * 48000), 0);
+      expect(mix.background(8.9 * 48000), 1);
+      await c.flush();
+    });
+
+    test('a beep on the last frames of a fully reversed recording needs '
+        'enough earlier footage for the whole tone', () async {
+      final c = controller();
+      await c.open(first);
+      expect(
+        c.addTime(
+          timing: TimeEdit.defaults(TimeKind.reverse),
+          start: Duration.zero,
+          end: first.duration,
+        ),
+        isTrue,
+      );
+      final before = c.layers;
+      for (final at in [ms(9900), ms(9950), ms(9999), first.duration]) {
+        final beep = c.addSoundAt(
+          id: censor.id,
+          label: censor.label,
+          duration: ms(1000),
+          at: at,
+        );
+        expect(beep.added, isFalse, reason: 'At $at');
+        expect(c.layers, same(before));
+      }
+      await c.flush();
+    });
+
     test('a beep near the end keeps its length and ends with the cut, also '
         'where the video plays the footage faster', () async {
       const frame = Duration(microseconds: 33333);

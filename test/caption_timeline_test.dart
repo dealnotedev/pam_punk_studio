@@ -2374,6 +2374,20 @@ void main() {
       });
     }
 
+    for (final offset in [-1, 0, 1]) {
+      testWidgets('a Pause ending $offset µs from frame 60 previews its '
+          'last included frame', (tester) async {
+        await show(tester);
+        controller.setFraming(start: cut, end: ms(9000), crop: null);
+        pause(cut + ms(1000) + Duration(microseconds: offset));
+        await tester.pumpAndSettle();
+        await focus(tester, 'Time edit end · Pause');
+        final clock = PlaybackClock(controller.timeMap, 30);
+        expect(clock.indexAt(seeks.last - cut), offset > 0 ? 60 : 59);
+        await controller.flush();
+      });
+    }
+
     testWidgets('a typed end previews the last frame inside it', (
       tester,
     ) async {
@@ -2439,6 +2453,30 @@ void main() {
       await tester.pumpAndSettle();
       await focus(tester, 'Text end · Title');
       expect(seeks.last, ms(2000));
+    });
+
+    testWidgets('one microsecond includes a recording frame in either margin', (
+      tester,
+    ) async {
+      await show(tester);
+      controller.setFraming(start: ms(1015), end: ms(7015), crop: null);
+      pause(ms(5000), hold: ms(1005));
+      final shift = controller.timeMap.timelineEnd - ms(7015);
+      for (final (label, frame) in [
+        ('Early', ms(500)),
+        ('Late', shift + ms(8700)),
+      ]) {
+        controller.add(
+          text: label,
+          outputTime: true,
+          start: frame - ms(300),
+          end: frame + const Duration(microseconds: 1),
+        );
+        await tester.pumpAndSettle();
+        await focus(tester, 'Text end · $label');
+        expect(seeks.last, frame);
+      }
+      await controller.flush();
     });
 
     testWidgets('a cut on a recording frame keeps the same frames', (

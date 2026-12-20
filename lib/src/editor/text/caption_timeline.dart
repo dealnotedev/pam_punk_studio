@@ -73,7 +73,7 @@ Duration _previewTime(
   TimeMap map,
 ) {
   if (start) return layer.start;
-  final last = map.stepFrame(layer.end, frameRate, -1);
+  final last = map.frameBefore(layer.end, frameRate);
   return last < layer.start ? layer.start : last;
 }
 

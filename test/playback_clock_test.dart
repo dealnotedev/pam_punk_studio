@@ -16,8 +16,9 @@ int onScreen(Duration time, double fps) =>
     ((time.inMicroseconds + .5) * fps / 1000000).floor();
 
 /// A three-second recording at 30 fps with a one-second Pause at [at].
-TimeMap pauseAt(Duration at) => TimeMap(
+TimeMap pauseAt(Duration at, {Caption? before}) => TimeMap(
   layers: [
+    ?before,
     Caption(
       id: 1,
       text: 'Pause',
@@ -187,6 +188,38 @@ void main() {
     final clock = PlaybackClock(pauseAt(ms(1020)), 30);
     expect(clock.sample(clock.indexAt(ms(1020))).index, 30);
     expect(clock.sample(clock.indexAt(ms(1520))).index, 30);
+  });
+
+  test('a Pause holds the picture on screen at the end of another edit', () {
+    for (final (kind, from, to, pause, video, held) in [
+      // Between frames the last picture still belongs to the earlier edit.
+      (TimeKind.reverse, 1000, 2010, 2010, 2010, 30),
+      (TimeKind.slowMotion, 1015, 2010, 2010, 3005, 59),
+      (TimeKind.freezeFrame, 1007, 1507, 1507, 2007, 30),
+      // No frame of normal footage fits between these two edits.
+      (TimeKind.reverse, 1000, 2010, 2020, 2020, 30),
+      // Exactly on a frame the hold starts on the new footage.
+      (TimeKind.reverse, 1000, 2000, 2000, 2000, 60),
+    ]) {
+      final map = pauseAt(
+        ms(pause),
+        before: Caption(
+          id: 2,
+          text: kind.label,
+          start: ms(from),
+          end: ms(to),
+          timing: TimeEdit.defaults(kind),
+        ),
+      );
+      final clock = PlaybackClock(map, 30);
+      for (final at in [video, video + 500]) {
+        expect(
+          clock.sample(clock.indexAt(ms(at))).index,
+          held,
+          reason: 'Pause after ${kind.label} at $at ms',
+        );
+      }
+    }
   });
 
   test(

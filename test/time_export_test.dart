@@ -575,6 +575,51 @@ void _cases() {
     },
   );
 
+  test(
+    'a Pause holds the last picture of a Reverse ending between frames',
+    () async {
+      await verifyTiming(
+        silent,
+        [
+          _edit(TimeEdit.defaults(TimeKind.reverse), to: 2010),
+          _edit(TimeEdit.defaults(TimeKind.pause), from: 2010, to: 2011),
+        ],
+        [
+          ..._range(0, 30),
+          59,
+          ..._range(30, 60).reversed,
+          ...List.filled(30, 30),
+          ..._range(61, 90),
+        ],
+        fps: 30,
+        endMs: 3000,
+        name: 'reverse-pause',
+      );
+    },
+  );
+
+  test(
+    'a Pause after Reverse uses the preview frame at the recording rate',
+    () async {
+      // Reverse shows frames 61 to 0 at 120 fps. The export drops every
+      // second frame but still holds frame 0, as seen at 516 ms in preview.
+      await verifyTiming(
+        await _numberedVideo(engine, work, '120'),
+        [
+          _edit(TimeEdit.defaults(TimeKind.reverse), from: 0, to: 516),
+          _edit(TimeEdit.defaults(TimeKind.pause), from: 516, to: 517),
+        ],
+        [
+          for (var i = 61; i >= 1; i -= 2) i,
+          ...List.filled(60, 0),
+          for (var i = 62; i < 120; i += 2) i,
+        ],
+        fps: 60,
+        name: 'reverse-pause-half-rate',
+      );
+    },
+  );
+
   // A pause between frames. Each output frame shows the recording frame on
   // screen at its time, so a recording at twice the export rate keeps its
   // even frames before, during and after the hold.

@@ -66,11 +66,7 @@ final class TimeFilters {
         // A hold shows the frame on screen at its start, on the recording's
         // own frames like the preview, also when the export has fewer.
         first = pass.freeze
-            ? footageFrame(
-                frameShown(pass.start, sourceRate),
-                shift,
-                sourceRate,
-              ).clamp(0, input - 1)
+            ? plan.heldFrame(i, sourceRate)
             : math.min(input - 1, source(pass.from));
         last = math.max(first + 1, source(pass.to));
       }

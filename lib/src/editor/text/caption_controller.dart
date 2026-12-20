@@ -544,11 +544,8 @@ final class CaptionController extends ChangeNotifier {
     _insert(layer);
   }
 
-  /// Adds sound [id] from the library for the playhead at [at] on the video
-  /// of [map], by default the current one, where
-  /// [TimeMap.insertionRange] puts it. A censor beep is decided by the
-  /// frame at the playhead and keeps its length, see [_newOnFootage].
-  /// Returns where its bar starts and whether it was added.
+  /// Adds a library sound at [at] on the video of [map]. Returns where to
+  /// seek on the video and whether the sound was added.
   ({Duration start, bool added}) addSoundAt({
     required String id,
     required String label,
@@ -556,11 +553,29 @@ final class CaptionController extends ChangeNotifier {
     required Duration at,
     TimeMap? map,
   }) {
-    final range = (map ?? timeMap).insertionRange(
-      at,
-      duration,
-      footage: id == SoundSource.censorId,
-    );
+    final clock = map ?? timeMap;
+    if (id == SoundSource.censorId) {
+      final footage = clock.footageInsertionRange(
+        at,
+        duration,
+        frame: framePeriod,
+      );
+      if (footage == null) return (start: at, added: false);
+      final added = addSound(
+        id: id,
+        label: label,
+        start: footage.start,
+        end: footage.end,
+        duration: duration,
+      );
+      // Keep the chosen play of a repeat. Only a beep moved back from
+      // the end needs a new seek, to the first bar of the actual footage.
+      final seek = added && footage.movedBack
+          ? clock.timelineSpans(selected!).first.start
+          : clampTimelinePosition(at, clock.start, clock.timelineEnd);
+      return (start: seek, added: added);
+    }
+    final range = clock.insertionRange(at, duration);
     final added = addSound(
       id: id,
       label: label,

@@ -438,10 +438,7 @@ final class TimeMap {
       : 30.0;
 
   Duration _frameTime(int frame, double rate) =>
-      frameOrigin +
-      Duration(
-        microseconds: (frame * (Duration.microsecondsPerSecond / rate)).round(),
-      );
+      frameOrigin + frameTime(frame, rate);
 
   /// The frame boundary of the ruler nearest [position], counted from
   /// [frameOrigin].
@@ -462,6 +459,22 @@ final class TimeMap {
   Duration edgeFrame(Duration position, double? frameRate) {
     final rate = _frameRate(frameRate);
     return _frameTime(outputFrame(position - frameOrigin, rate), rate);
+  }
+
+  /// The last frame inside an exclusive layer end. A single microsecond
+  /// includes a frame, so use the exact edge instead of the player tolerance
+  /// in [stepFrame]. The margins use the recording's frames on either side
+  /// of the edited cut.
+  Duration frameBefore(Duration position, double? frameRate) {
+    final rate = _frameRate(frameRate);
+    Duration last(Duration origin, Duration lowerBound) {
+      final frame = outputFrame(position - origin, rate) - 1;
+      return _max(lowerBound, origin + frameTime(frame, rate));
+    }
+
+    if (position <= start) return last(Duration.zero, Duration.zero);
+    if (position > timelineEnd) return last(timelineEnd - end, timelineEnd);
+    return last(frameOrigin, start);
   }
 
   /// One frame from [position], counted from [frameOrigin]. Unlike
@@ -520,48 +533,45 @@ final class TimeMap {
     ];
   }
 
+  /// A censor beep covers [length] on the recording, even when the video
+  /// plays it faster. Keep the interval on that clock: converting its start
+  /// back through a Reverse can select a different word.
+  ({Duration start, Duration end, bool movedBack})? footageInsertionRange(
+    Duration at,
+    Duration length, {
+    required Duration frame,
+  }) {
+    if (length <= Duration.zero || duration <= Duration.zero) return null;
+    // After playback, sample just inside the cut, clear of rounding at its
+    // end. Snap to the next edit only if there is another frame to play.
+    const last = Duration(milliseconds: 1);
+    final cursor = _max(start, at < timelineEnd ? at : timelineEnd - last);
+    final shown = footageAt(
+      cursor,
+      length,
+      frame: timelineEnd - cursor <= frame ? Duration.zero : frame,
+    );
+    // A final hold has no following footage. A backward play can need
+    // audio before the recording starts. Neither can accept this beep.
+    if (shown.start >= end || shown.start.isNegative) return null;
+    if (shown.end > end) {
+      return (start: _max(start, end - length), end: end, movedBack: true);
+    }
+    return (start: shown.start, end: shown.end, movedBack: false);
+  }
+
   /// Sounds keep their full length across time edits, up to the cut. Near
   /// the end, for example on the last frame after playback, a new layer
   /// moves back so it keeps its length.
-  ///
-  /// A layer that follows the [footage], such as a censor beep, keeps
-  /// [length] on the recording, so the range can reach past the end of the
-  /// video where footage plays faster. It is decided by the frame on screen
-  /// at [at], before any move. At the end of the video that is its last
-  /// frame, taken a millisecond before the end, clear of the rounding of
-  /// footage that ends there. The layer goes onto the footage shown there,
-  /// see [footageAt]. When that footage lies past the cut, as on a still
-  /// frame that ends the video, nothing plays after [at] and the range is
-  /// empty. When less of it plays before the end of the cut than [length],
-  /// for example near the end of the clip or on a Pause that ends the video,
-  /// the layer moves back like a sound at the end of a plain clip: the range
-  /// starts where the video first shows the footage that ends with the cut.
   ({Duration start, Duration end}) insertionRange(
     Duration at,
-    Duration length, {
-    bool footage = false,
-  }) {
-    if (footage) {
-      const last = Duration(milliseconds: 1);
-      final shown = footageAt(
-        at < timelineEnd ? at : timelineEnd - last,
-        length,
-      );
-      if (shown.start >= end) return (start: at, end: at);
-      if (end - shown.start < length) {
-        final from = _max(start, end - length);
-        final bar = timelinePosition(from);
-        return (start: bar, end: bar + (end - from));
-      }
-    }
+    Duration length,
+  ) {
     final room = timelineEnd - at;
     final from = room < length && room < insertionMinimum
         ? _max(start, timelineEnd - length)
         : _max(start, at);
-    return (
-      start: from,
-      end: footage ? from + length : _min(timelineEnd, from + length),
-    );
+    return (start: from, end: _min(timelineEnd, from + length));
   }
 
   /// A visual added during a hold initially ends with the still image. Near
