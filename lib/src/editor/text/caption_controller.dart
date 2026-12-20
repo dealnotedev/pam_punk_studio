@@ -23,6 +23,13 @@ part 'pause_roll.dart';
 
 typedef ProjectFraming = ({Duration start, Duration end, VideoCrop? crop});
 
+typedef GroupRoom = ({
+  Duration min,
+  Duration max,
+  Caption? before,
+  Caption? after,
+});
+
 /// The selected layer [id], the play of it that was picked as [span], and
 /// whether its whole [group] was picked through the group header.
 typedef LayerSelection = ({int? id, int span, bool group});
@@ -231,6 +238,16 @@ final class CaptionController extends ChangeNotifier {
     return layer.id == selection.id
         ? spans.elementAtOrNull(selection.span) ?? spans.first
         : spans.first;
+  }
+
+  /// Keep a playhead already in the selection. A handle that is about
+  /// to seek its own edge takes priority over the selection seek.
+  Duration? selectionPosition(Duration playhead) {
+    final layer = selected;
+    if (layer == null || timelineSeekPending) return null;
+    if (!groupSelected) return timelineSpan(layer).selectionPosition(playhead);
+    final (:start, :end) = timelineGroupBounds!;
+    return playhead >= start && playhead < end ? playhead : start;
   }
 
   /// The whole group is selected through its header row or bar, not one
@@ -1260,31 +1277,34 @@ final class CaptionController extends ChangeNotifier {
 
   /// How far the time edits of a group can move before one of them would
   /// touch a time edit outside the group or leave the recording.
-  ({Duration min, Duration max, Caption? before, Caption? after}) _groupRoom(
-    int group,
-  ) {
+  /// Only the outside edges of consecutive members can hit a neighbor.
+  /// Between them and that neighbor the recording plays at normal speed,
+  /// so the limits apply to steps on the ruler as well.
+  GroupRoom? groupRoom(int group) {
     Duration? min, max;
     Caption? before, after;
-    for (final member in timeMap.edits) {
+    final edits = timeMap.edits;
+    for (final (i, member) in edits.indexed) {
       if (member.groupId != group) continue;
-      final gap = timeMap.neighbors(member.start, exceptGroup: group);
-      final low = (gap.before?.end ?? Duration.zero) - member.start;
-      final high = (gap.after?.start ?? duration) - member.end;
-      if (min == null || low > min) {
-        min = low;
-        before = gap.before;
+      final left = i == 0 ? null : edits[i - 1];
+      final right = edits.elementAtOrNull(i + 1);
+      if (left?.groupId != group) {
+        final low = (left?.end ?? Duration.zero) - member.start;
+        if (min == null || low > min) {
+          min = low;
+          before = left;
+        }
       }
-      if (max == null || high < max) {
-        max = high;
-        after = gap.after;
+      if (right?.groupId != group) {
+        final high = (right?.start ?? duration) - member.end;
+        if (max == null || high < max) {
+          max = high;
+          after = right;
+        }
       }
     }
-    return (
-      min: min ?? Duration.zero,
-      max: max ?? Duration.zero,
-      before: before,
-      after: after,
-    );
+    if (min == null || max == null) return null;
+    return (min: min, max: max, before: before, after: after);
   }
 
   /// [stopAtEdits] stops a group with time edits flush against the nearest
@@ -1324,7 +1344,7 @@ final class CaptionController extends ChangeNotifier {
       if (onResult) {
         sourceDelta = others.timeEditSource(anchor + delta) - origin;
       }
-      final room = stopAtEdits ? _groupRoom(group) : null;
+      final room = stopAtEdits ? groupRoom(group) : null;
       if (room != null && (sourceDelta < room.min || sourceDelta > room.max)) {
         final early = sourceDelta < room.min;
         sourceDelta = early ? room.min : room.max;
@@ -2225,14 +2245,18 @@ final class CaptionController extends ChangeNotifier {
     // timeline. Store it on the video clock, unless the layer must keep
     // following the recording. Then map the edited bar back to it.
     if (!current.outputTime && layer.outputTime && !layer.isTime) {
-      // Measure a drag from where it started, like the bar itself.
-      final base =
-          _gesture?.layers
-              .where((l) => l.id == current.id && !l.outputTime)
-              .firstOrNull ??
-          current;
+      // A repeat can disappear during the drag. Measure both the layer
+      // and the picked occurrence from the same starting snapshot.
+      final origin = _gesture?.selection.id == current.id
+          ? _gesture!
+          : _current;
+      final base = origin.selected!;
       if (_keepsRecordingClock(base)) {
-        final mapped = _recordingEdit(base, layer, spanIndex ?? selection.span);
+        final mapped = _recordingEdit(
+          base,
+          layer,
+          spanIndex ?? origin.visibleSelection.span,
+        );
         if (mapped == null || mapped == current) return;
         layer = mapped;
       }
@@ -2609,10 +2633,13 @@ final class CaptionController extends ChangeNotifier {
   void endGesture() {
     final before = _gesture;
     _gesture = null;
-    if (before == null ||
-        (before.framing == framing &&
-            before.sourceMuted == sourceMuted &&
-            listEquals(before.layers, layers))) {
+    if (before == null || identical(before, _current)) return;
+    if (before.framing == framing &&
+        before.sourceMuted == sourceMuted &&
+        listEquals(before.layers, layers)) {
+      // Returning to the starting point also restores the previous trial
+      // and beep offsets. No project change enters history.
+      _install(before);
       return;
     }
     _commit(before);

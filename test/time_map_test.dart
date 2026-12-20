@@ -91,13 +91,10 @@ void main() {
         // before the handle, so the edit stays whole or leaves the cut.
         final expected = i * 2 < 20 ? _ms(2000) : _ms(4000);
         for (final end in [false, true]) {
+          final source = clock.trimSource(at, end: end);
+          expect(source, expected, reason: '$kind at $at');
           expect(
-            clock.trimSource(at, end: end),
-            expected,
-            reason: '$kind at $at',
-          );
-          expect(
-            clock.trimPosition(at, end: end),
+            clock.timelinePosition(source),
             expected == _ms(2000) ? section.start : section.end,
             reason: '$kind at $at',
           );
@@ -132,15 +129,12 @@ void main() {
           hold.end + (kind == TimeKind.pause ? end - layer.start : _ms(0)),
           reason: '$kind at $at',
         );
-        expect(
-          clock.trimPosition(at, end: true),
-          greaterThanOrEqualTo(hold.end),
-        );
+        expect(clock.timelinePosition(end), greaterThanOrEqualTo(hold.end));
       }
       // Ending exactly where the hold starts leaves it out.
       final before = clock.trimSource(hold.start, end: true);
       expect(layer.intersectsTrim(_ms(1000), before), isFalse);
-      expect(clock.trimPosition(hold.start, end: true), hold.start);
+      expect(clock.timelinePosition(before), hold.start);
     }
   });
 
@@ -156,7 +150,9 @@ void main() {
       for (var i = 0; i <= 10; i++) {
         final at = span.start + (span.end - span.start) * (i / 10);
         for (final end in [false, true]) {
-          final position = clock.trimPosition(at, end: end);
+          final position = clock.timelinePosition(
+            clock.trimSource(at, end: end),
+          );
           expect(
             (position - at).inMicroseconds.abs(),
             lessThanOrEqualTo(2),
@@ -211,7 +207,9 @@ void main() {
           final reason = '${speed.name} then ${kind.name} at $pointer';
           // The end handle shows where the cut ends. A cut inside a Speed
           // Ramp ramps over what remains, so only check it from the edge.
-          final end = clock.trimPosition(pointer, end: true);
+          final end = clock.timelinePosition(
+            clock.trimSource(pointer, end: true),
+          );
           final source = clock.trimSource(end, end: true);
           final cut = TimeMap(
             layers: layers,
@@ -227,7 +225,7 @@ void main() {
             );
           }
           // The start handle shows where the cut starts.
-          final start = clock.trimPosition(pointer);
+          final start = clock.timelinePosition(clock.trimSource(pointer));
           expect(
             (clock.timelinePosition(clock.trimSource(start)) - start)
                 .inMicroseconds
@@ -1646,7 +1644,7 @@ void main() {
     // The start dragged far right snaps to the end of the Replay, which the
     // shortest clip does not allow. It stops at the Replay's start instead
     // of inside it, on the ruler and in the cut.
-    expect(map.trimPosition(_ms(8300)), _ms(8400));
+    expect(map.timelinePosition(map.trimSource(_ms(8300))), _ms(8400));
     expect(
       map.timelinePosition(
         trimEdgeAt(

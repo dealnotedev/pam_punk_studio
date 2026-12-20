@@ -122,9 +122,12 @@ final class _OutputRipple {
     }
     final at = position - before.start;
     final index = span.passes.indexWhere((p) => end ? at <= p.end : at < p.end);
-    final source = before.start + span.passes[index].edgeAt(at);
+    final pass = span.passes[index];
+    final source = before.start + pass.edgeAt(at);
     final range = target.source;
-    final inside = end
+    // A backward play starts at the exclusive end of the footage and
+    // finishes at its inclusive start.
+    final inside = end != pass.reverse
         ? source > range.start && source <= range.end
         : source >= range.start && source < range.end;
     if (!inside) return frame(source);

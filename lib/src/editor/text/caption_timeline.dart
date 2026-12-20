@@ -347,9 +347,7 @@ final class _BarDrag {
        x = down.position.dx {
     // The playhead can be on the edge or one frame before an exclusive
     // end after a click. Never pull that edge back to its own preview.
-    final rate = timing.frameRate;
-    final fps = rate != null && rate.isFinite && rate > 0 ? rate : 30.0;
-    final frame = framePeriod(fps);
+    final frame = framePeriod(timelineFrameRate(timing.frameRate));
     // Both shared cuts move with Pause. Its resumed edit may start one
     // recording timestamp later. Even a short hold must release both.
     if (timing.pause) {
@@ -409,8 +407,8 @@ final class _BarDrag {
 
   /// Snap first, then keep a grip on the bar inside a zoomed viewport.
   /// The right edge of a hold can grow the ruler itself.
-  Caption change(double dx, TimeMap map, {required bool alt}) {
-    final requested = _snap(window.span * (dx / trackWidth), map, alt: alt);
+  Caption change(double dx, {required bool alt}) {
+    final requested = _snap(window.span * (dx / trackWidth), alt: alt);
     const us = Duration(microseconds: 1);
     final lower = part == LayerHandle.start
         ? window.start - row.layer.start
@@ -429,7 +427,7 @@ final class _BarDrag {
     return timing.adjust(part, delta);
   }
 
-  Duration _snap(Duration requested, TimeMap map, {required bool alt}) {
+  Duration _snap(Duration requested, {required bool alt}) {
     snapped = null;
     if (timing.pause && requested == Duration.zero) return Duration.zero;
     if (!alt && trackWidth > 0) {
@@ -450,7 +448,7 @@ final class _BarDrag {
     // Alt skips snap targets. Only sounds may land between frames.
     if (!row.isGroup && row.source.isSound) return requested;
     final edge = part == LayerHandle.end ? row.end : row.layer.start;
-    return map.nearestFrame(edge + requested, timing.frameRate) - edge;
+    return timing.map.nearestFrame(edge + requested, timing.frameRate) - edge;
   }
 
   /// A sound may run out or another edit may stop this one short.
@@ -883,11 +881,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     if (!drag.moved && dx.abs() < 3) return;
     _followPointer(drag, event);
     final snapped = drag.snapped;
-    final next = drag.change(
-      dx,
-      widget.controller.timeMap,
-      alt: HardwareKeyboard.instance.isAltPressed,
-    );
+    final next = drag.change(dx, alt: HardwareKeyboard.instance.isAltPressed);
     // An edge at a limit, such as the end of a cut sound, must keep the
     // original layer intact. Its guide can still change when Alt is pressed.
     final original = drag.timing.original;
@@ -1312,25 +1306,21 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       select(layer);
     } else {
       widget.controller.select(layer.id);
-      if (widget.controller.timelineSeekPending) return;
-      widget.onSeek(
-        widget.controller
-            .timelineSpan(layer)
-            .selectionPosition(widget.position),
-      );
+      _seekSelection();
     }
   }
 
   void _selectGroup(Caption leader) {
     if (!widget.enabled || _drag != null) return;
     if (widget.onSelectGroup case final select?) return select(leader);
-    final controller = widget.controller;
-    controller.selectGroup(leader.id);
-    final bounds = controller.timelineGroupBounds;
-    if (bounds == null || controller.timelineSeekPending) return;
-    final (:start, :end) = bounds;
-    final position = widget.position;
-    widget.onSeek(position >= start && position < end ? position : start);
+    widget.controller.selectGroup(leader.id);
+    _seekSelection();
+  }
+
+  void _seekSelection() {
+    if (widget.controller.selectionPosition(widget.position) case final at?) {
+      widget.onSeek(at);
+    }
   }
 
   bool _selected(_TrackRow row) {
@@ -1400,8 +1390,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final decreased = timing.step(part, -1);
     // A step that cannot move the layer, such as Right on a cut sound at the
     // end of the video, is not offered.
-    final increases = increased.unmoved(original) != original;
-    final decreases = decreased.unmoved(original) != original;
+    bool changes(Caption next) => row.isGroup
+        ? timing.interval(next).start != original.start
+        : next.unmoved(original) != original;
+    final increases = changes(increased);
+    final decreases = changes(decreased);
     void apply(Caption next) {
       if (_activate(row, part)) _apply(timing, next, part);
     }
@@ -1458,13 +1451,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
           };
           if (direction == 0 || _drag != null) return KeyEventResult.ignored;
           if (_owns(key)) {
-            _nudge(
-              row,
-              timing,
-              part,
-              direction > 0 ? increased : decreased,
-              direction,
-            );
+            // A group reaching its neighbor still reports the conflict.
+            final next = direction > 0 ? increased : decreased;
+            if (next.unmoved(original) != original) {
+              _nudge(row, timing, part, next, direction);
+            }
           } else {
             // Tab can focus a bar that is not selected. The first press
             // selects it, so a key never edits a layer the user left.

@@ -95,56 +95,63 @@ void main() {
   Duration seconds(int value) => Duration(seconds: value);
   const reverse = TimeEdit(kind: TimeKind.reverse);
 
-  test(
-    'cancelling another drag preserves a title inside a shortened hold',
-    () async {
-      final c = controller();
-      await c.open(first);
-      expect(
-        c.addTime(timing: reverse, start: seconds(6), end: seconds(8)),
-        isTrue,
-      );
-      final other = c.selected!;
-      expect(
-        c.addTime(
-          timing: TimeEdit(kind: TimeKind.pause, hold: seconds(3)),
-          start: seconds(1),
-          end: seconds(1) + TimeKind.pause.duration,
-        ),
-        isTrue,
-      );
-      final pause = c.selected!;
-      c.add(
-        start: seconds(3),
-        end: const Duration(milliseconds: 3500),
-        text: 'Reveal',
-        outputTime: true,
-      );
-      final title = c.selected!;
-      c.select(pause.id);
-      c.update(
-        pause.copyWith(timing: pause.timing!.copyWith(hold: seconds(1))),
-      );
-      final shortened = c.layers;
-      expect(shortened.last, isNot(title));
+  for (final cancel in [false, true]) {
+    test(
+      '${cancel ? "Cancelling" : "Returning from"} another drag preserves a title inside a shortened hold',
+      () async {
+        final c = controller();
+        await c.open(first);
+        expect(
+          c.addTime(timing: reverse, start: seconds(6), end: seconds(8)),
+          isTrue,
+        );
+        final other = c.selected!;
+        expect(
+          c.addTime(
+            timing: TimeEdit(kind: TimeKind.pause, hold: seconds(3)),
+            start: seconds(1),
+            end: seconds(1) + TimeKind.pause.duration,
+          ),
+          isTrue,
+        );
+        final pause = c.selected!;
+        c.add(
+          start: seconds(3),
+          end: const Duration(milliseconds: 3500),
+          text: 'Reveal',
+          outputTime: true,
+        );
+        final title = c.selected!;
+        c.select(pause.id);
+        c.update(
+          pause.copyWith(timing: pause.timing!.copyWith(hold: seconds(1))),
+        );
+        final shortened = c.layers;
+        expect(shortened.last, isNot(title));
 
-      c.select(other.id);
-      c.beginGesture();
-      c.update(other.copyWith(start: seconds(5)));
-      c.cancelGesture();
-      expect(c.layers, shortened);
+        c.select(other.id);
+        c.beginGesture();
+        c.update(other.copyWith(start: seconds(5)));
+        if (cancel) {
+          c.cancelGesture();
+        } else {
+          c.update(other);
+          c.endGesture();
+        }
+        expect(c.layers, shortened);
 
-      c.select(pause.id);
-      c.update(pause);
-      expect(c.layers.last, title);
-      c.undo();
-      expect(c.layers, shortened);
-      c.redo();
-      expect(c.layers.last, title);
-      await c.flush();
-      expect(errors, isEmpty);
-    },
-  );
+        c.select(pause.id);
+        c.update(pause);
+        expect(c.layers.last, title);
+        c.undo();
+        expect(c.layers, shortened);
+        c.redo();
+        expect(c.layers.last, title);
+        await c.flush();
+        expect(errors, isEmpty);
+      },
+    );
+  }
 
   /// What the preview and export show and play, whatever the layer IDs.
   List<(String, Duration, Duration)> played(CaptionController c) => [
@@ -649,6 +656,38 @@ void main() {
       ]);
       await c.flush();
       expect(errors, isEmpty);
+    });
+
+    test('releasing a dragged beep after its second play disappears keeps '
+        'the same words masked', () async {
+      final c = controller();
+      await c.open(first);
+      final beep = placeBeep(c, ms(1800), ms(2200));
+      c.addTime(
+        timing: const TimeEdit(kind: TimeKind.replay, repeats: 2),
+        start: ms(2000),
+        end: ms(4000),
+      );
+      c.select(beep.id, spanIndex: 1);
+      final bar = c.timelineSpan(beep);
+      expect(range(bar), (start: ms(4000), end: ms(4200)));
+      final dropped = bar.copyWith(
+        start: ms(6500),
+        end: ms(6700),
+        outputTime: true,
+      );
+      c.beginGesture();
+      c.update(dropped);
+      expect(c.selection.span, 0);
+      expect(range(c.selected!), (start: ms(4500), end: ms(4900)));
+      c.update(dropped);
+      c.endGesture();
+      expect(range(c.selected!), (start: ms(4500), end: ms(4900)));
+      expect(beeps(c), [(start: ms(6500), end: ms(6900))]);
+      c.undo();
+      expect(c.selected, beep);
+      expect(c.selection.span, 1);
+      await c.flush();
     });
 
     test('Instant Replay over the beep repeats it', () async {

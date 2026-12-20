@@ -1568,6 +1568,20 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('a title touching either end of a backward play stays on that '
+        'play when the opposite side is trimmed', () async {
+      final c = await open();
+      addTime(c, TimeEdit.defaults(TimeKind.boomerang), ms(4000), ms(5000));
+      c.add(start: ms(5000), end: ms(5500), text: 'Back', outputTime: true);
+      c.setFraming(start: ms(4100), end: c.duration, crop: null);
+      expect(range(text(c)), (start: ms(5000), end: ms(5500)));
+      c.undo();
+      c.update(text(c).copyWith(start: ms(5500), end: ms(6000)));
+      c.setFraming(start: Duration.zero, end: ms(4900), crop: null);
+      expect(range(text(c)), (start: ms(5300), end: ms(5800)));
+      await c.flush();
+    });
+
     test('trimming both sides of Boomerang keeps the exact edges of a '
         'title on the backward play', () async {
       final c = await open();

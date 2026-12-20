@@ -9,6 +9,14 @@ import 'time_edit.dart';
 Duration _min(Duration a, Duration b) => a < b ? a : b;
 Duration _max(Duration a, Duration b) => a > b ? a : b;
 
+Duration _passLength(TimeEdit edit, Duration input) =>
+    edit.kind == TimeKind.pause
+    ? edit.hold
+    : _max(
+        const Duration(microseconds: 1),
+        edit.outputDuration(input) ~/ edit.passCount,
+      );
+
 /// A pause plays a hold without consuming footage. Every other edit
 /// replaces its source range with one or more passes of equal length.
 List<TimePass> _editPasses(
@@ -20,12 +28,7 @@ List<TimePass> _editPasses(
   final kind = edit.kind;
   final pause = kind == TimeKind.pause;
   final count = edit.passCount;
-  final length = pause
-      ? edit.hold
-      : _max(
-          const Duration(microseconds: 1),
-          edit.outputDuration(to - from) ~/ count,
-        );
+  final length = _passLength(edit, to - from);
   final speed = kind.isSpeedChange ? edit.speed : 1.0;
   return List.unmodifiable([
     for (var i = 0; i < count; i++)
@@ -456,20 +459,11 @@ final class TimeMap {
   /// Leftover time shorter than this is not a useful place for a new layer.
   static const insertionMinimum = Duration(milliseconds: 100);
 
-  /// Where a trim handle dropped at [position] ends up on the ruler.
-  Duration trimPosition(Duration position, {bool end = false}) =>
-      timelinePosition(trimSource(position, end: end));
-
   /// Where the ruler counts its frames from. With time edits the ruler shows
   /// the edited video, whose frames start at the cut. Without them it shows
   /// the recording on its own frame grid. Layer bar drags, key steps and
   /// edge previews all use this one rule.
   Duration get frameOrigin => plan != null ? start : Duration.zero;
-
-  static double _frameRate(double? frameRate) =>
-      frameRate != null && frameRate.isFinite && frameRate > 0
-      ? frameRate
-      : 30.0;
 
   Duration _frameTime(int frame, double rate) =>
       frameOrigin + frameTime(frame, rate);
@@ -477,12 +471,8 @@ final class TimeMap {
   /// The frame boundary of the ruler nearest [position], counted from
   /// [frameOrigin].
   Duration nearestFrame(Duration position, double? frameRate) {
-    final rate = _frameRate(frameRate);
-    final period = Duration.microsecondsPerSecond / rate;
-    return _frameTime(
-      ((position - frameOrigin).inMicroseconds / period).round(),
-      rate,
-    );
+    final rate = timelineFrameRate(frameRate);
+    return _frameTime(roundedFrame(position - frameOrigin, rate), rate);
   }
 
   /// The frame boundary of the ruler where an edge at [position] switches
@@ -491,7 +481,7 @@ final class TimeMap {
   /// at a slow speed or in a repeat can be a few microseconds of video
   /// before that boundary.
   Duration edgeFrame(Duration position, double? frameRate) {
-    final rate = _frameRate(frameRate);
+    final rate = timelineFrameRate(frameRate);
     return _frameTime(outputFrame(position - frameOrigin, rate), rate);
   }
 
@@ -500,7 +490,7 @@ final class TimeMap {
   /// in [stepFrame]. The margins use the recording's frames on either side
   /// of the edited cut.
   Duration frameBefore(Duration position, double? frameRate) {
-    final rate = _frameRate(frameRate);
+    final rate = timelineFrameRate(frameRate);
     Duration last(Duration origin, Duration lowerBound) {
       final frame = outputFrame(position - origin, rate) - 1;
       return _max(lowerBound, origin + frameTime(frame, rate));
@@ -618,6 +608,20 @@ final class TimeMap {
     return (start: _max(holdStart, holdEnd - length), end: holdEnd);
   }
 
+  /// Project a time edit or a proposed change to it. The parts on either
+  /// side of the cut stay at normal speed. A Pause shows just its hold.
+  Duration editBarLength(Caption layer) {
+    final length = layer.end - layer.start;
+    if (layer.bypassed || !layer.intersectsTrim(start, end)) return length;
+    final edit = layer.timing!;
+    final input = _min(layer.end, end) - _max(layer.start, start);
+    final output = switch (section(layer.id)) {
+      final active? when active.layer == layer => active.end - active.start,
+      _ => _passLength(edit, input) * edit.passCount,
+    };
+    return edit.kind == TimeKind.pause ? output : length - input + output;
+  }
+
   /// A time edit occupies its complete output span, including all passes.
   /// Independent source layers can appear once per pass. Keep excluded
   /// layers reachable on the ruler so they can be dragged back into the cut.
@@ -633,10 +637,8 @@ final class TimeMap {
       }
     }
     final left = timelinePosition(layer.start);
-    if (layer.timing?.kind == TimeKind.pause &&
-        !layer.bypassed &&
-        layer.intersectsTrim(start, end)) {
-      return [layer.copyWith(start: left, end: left + layer.timing!.hold)];
+    if (layer.isTime) {
+      return [layer.copyWith(start: left, end: left + editBarLength(layer))];
     }
     final right = timelinePosition(layer.end);
     return [

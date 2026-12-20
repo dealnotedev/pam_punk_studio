@@ -35,6 +35,7 @@ final class LayerTiming {
     this.group = false,
   }) : original = !group && source.isTime ? source : bar,
        map = controller.timeMap,
+       _room = group ? controller.groupRoom(source.groupId!) : null,
        gap = !group && source.isTime
            ? controller.timeBounds(source)
            : (min: Duration.zero, max: duration),
@@ -46,6 +47,7 @@ final class LayerTiming {
   final TimeMap map;
   final double? frameRate;
   final bool group;
+  final GroupRoom? _room;
   final ({Duration min, Duration max}) gap;
   final PauseRoll? roll;
 
@@ -166,20 +168,19 @@ final class LayerTiming {
   /// announces the same cut that will be drawn when the step is applied.
   ({Duration start, Duration end}) interval(Caption next) {
     if (identical(next, original)) return (start: bar.start, end: bar.end);
+    if (_room case final room?) {
+      final delta = clampTimelinePosition(
+        next.start - bar.start,
+        room.min,
+        room.max,
+      );
+      return (start: bar.start + delta, end: bar.end + delta);
+    }
     final start =
         roll?.position(next.start) ?? bar.start + (next.start - original.start);
-    var length = next.end - next.start;
-    if (!group &&
-        next.isTime &&
-        !next.bypassed &&
-        next.intersectsTrim(map.start, map.end)) {
-      final from = next.start < map.start ? map.start : next.start;
-      final to = next.end > map.end ? map.end : next.end;
-      final input = to - from;
-      length = pause
-          ? next.timing!.hold
-          : length - input + next.timing!.outputDuration(input);
-    }
+    final length = !group && next.isTime
+        ? map.editBarLength(next)
+        : next.end - next.start;
     return (start: start, end: start + length);
   }
 

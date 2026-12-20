@@ -1418,7 +1418,7 @@ class _ClipEditorState extends State<ClipEditor> {
       length: end - start,
       start: bar.start,
       cursor: cursor,
-      frame: framePeriod(_captions.frameRate ?? 30),
+      frame: framePeriod(timelineFrameRate(_captions.frameRate)),
       clock: VideoClock.of(_captions),
     );
     if (notice.moved) _seekLayer(bar.start);
@@ -1774,23 +1774,20 @@ class _ClipEditorState extends State<ClipEditor> {
     _framing.apply();
     if (_tool != null && !_inspecting) _dismissTool();
     _captions.select(layer.id);
-    final selected = _captions.selected;
-    if (selected != null && !_captions.timelineSeekPending) {
-      _seekLayer(
-        _captions.timelineSpan(selected).selectionPosition(_timelinePosition),
-      );
-    }
+    _seekSelection();
   }
 
   void _selectGroup(Caption leader) {
     _framing.apply();
     if (_tool != null && !_inspecting) _dismissTool();
     _captions.selectGroup(leader.id);
-    final bounds = _captions.timelineGroupBounds;
-    if (bounds == null || _captions.timelineSeekPending) return;
-    final (:start, :end) = bounds;
-    final position = _timelinePosition;
-    _seekLayer(position >= start && position < end ? position : start);
+    _seekSelection();
+  }
+
+  void _seekSelection() {
+    if (_captions.selectionPosition(_timelinePosition) case final at?) {
+      _seekLayer(at);
+    }
   }
 
   /// **Save as preset** opens the Fun Presets editor with the checked

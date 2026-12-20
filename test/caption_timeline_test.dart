@@ -429,6 +429,58 @@ void main() {
     },
   );
 
+  testWidgets('a blocked key step keeps a title on the recording', (
+    tester,
+  ) async {
+    await show(tester);
+    controller.update(
+      controller.selected!.copyWith(
+        start: Duration.zero,
+        end: const Duration(seconds: 1),
+      ),
+    );
+    final title = controller.selected!;
+    addTiming(3, 4);
+    controller.select(title.id);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Move text interval · Hello'));
+    await tester.pump();
+    final before = controller.historyRevision;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(controller.selected, title);
+    expect(controller.historyRevision, before);
+    addTiming(0, 1, kind: TimeKind.replay);
+    final layer = controller.layers.singleWhere((l) => l.id == title.id);
+    expect(controller.timeMap.timelineSpans(layer), hasLength(2));
+    await controller.flush();
+  });
+
+  testWidgets('dragging the only time edit out of the cut keeps the '
+      'original frame grid through release', (tester) async {
+    await show(tester);
+    Duration ms(int value) => Duration(milliseconds: value);
+    controller.setFraming(start: ms(1017), end: _duration, crop: null);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.reverse),
+      start: ms(2000),
+      end: ms(2500),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    final drag = await tester.startGesture(at(tester, 2.25, row: 'Reverse'));
+    await drag.moveTo(at(tester, .77, row: 'Reverse'));
+    await tester.pump();
+    expect(controller.selected!.end, ms(1017));
+    expect(controller.timeMap.plan, isNull);
+    await drag.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.end, ms(1017));
+    expect(controller.timeMap.plan, isNull);
+    await controller.flush();
+  });
+
   testWidgets('a group drag stops at a pause and identifies its interval', (
     tester,
   ) async {
@@ -572,6 +624,8 @@ void main() {
       await drag.up();
       await tester.pump();
       expect(reverse().end, slow.start, reason: 'Reverse starts: $starts');
+      final bar = find.bySemanticsLabel('Move group · Combo');
+      expect(tester.getSemantics(bar).increasedValue, isEmpty);
       for (final (i, value) in starts.indexed.skip(1)) {
         expect(value, greaterThanOrEqualTo(starts[i - 1]));
       }
