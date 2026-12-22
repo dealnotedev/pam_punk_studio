@@ -30,6 +30,13 @@ class CaptionStore {
   final _projects = ValueNotifier<Map<ClipFileKey, ProjectSummary>>(const {});
   ValueListenable<Map<ClipFileKey, ProjectSummary>> get projects => _projects;
 
+  // Editing a layer changes the card date but needn't recheck every file.
+  final _projectSources = ValueNotifier<Map<ClipFileKey, CatalogClip>>(
+    const {},
+  );
+  ValueListenable<Map<ClipFileKey, CatalogClip>> get projectSources =>
+      _projectSources;
+
   // Other windows have their own connections. Never replace a newer autosave
   // with an edit based on a stale revision, even when the project ID matches.
   final _lastSeen = <String, int>{};
@@ -40,23 +47,21 @@ class CaptionStore {
   Future<T> _transaction<T>(Future<T> Function(Transaction) action) =>
       _database.use((db) => db.transaction(action));
 
-  Future<void> refreshProjects() => _refreshProjects();
-
   // Load only the metadata needed by the gallery. Autosave refreshes one
   // recording, while startup and manual refresh include all saved projects.
-  Future<void> _refreshProjects([ClipFileKey? key]) async {
+  Future<void> refreshProjects([ClipFileKey? key]) async {
     try {
       await _database.use((db) async {
         final rows = await db.rawQuery('''
           SELECT p.path_key, p.size_bytes, p.modified_at_us,
                  COALESCE(c.path, p.path_key) AS path, p.updated_at_us,
+                 c.id, c.created_at_us, c.recycled_at_us,
                  COUNT(*) AS layer_count
           FROM projects p
           JOIN layers l ON l.project_id = p.project_id
           LEFT JOIN clips c USING (path_key, size_bytes, modified_at_us)
           ${key == null ? '' : 'WHERE p.path_key = ? AND p.size_bytes = ? AND p.modified_at_us = ?'}
           GROUP BY p.project_id
-          HAVING COUNT(*) >= 2
         ''', key == null ? [] : [key.pathKey, key.sizeBytes, key.modifiedAtUs]);
         if (key != null && rows.isEmpty && !_projects.value.containsKey(key)) {
           return;
@@ -64,19 +69,23 @@ class CaptionStore {
         final next = key == null
             ? <ClipFileKey, ProjectSummary>{}
             : (Map.of(_projects.value)..remove(key));
+        final sources = key == null
+            ? <ClipFileKey, CatalogClip>{}
+            : (Map.of(_projectSources.value)..remove(key));
         for (final row in rows) {
-          next[(
-            pathKey: row['path_key'] as String,
-            sizeBytes: row['size_bytes'] as int,
-            modifiedAtUs: row['modified_at_us'] as int,
-          )] = (
-            path: row['path'] as String,
+          final source = ClipRatingStore.clipFromRow(row);
+          sources[source.key] = source;
+          next[source.key] = (
+            path: source.path,
             updatedAtUs: row['updated_at_us'] as int,
             layerCount: row['layer_count'] as int,
           );
         }
         if (!mapEquals(next, _projects.value)) {
           _projects.value = Map.unmodifiable(next);
+        }
+        if (!mapEquals(sources, _projectSources.value)) {
+          _projectSources.value = Map.unmodifiable(sources);
         }
       });
     } catch (error) {
@@ -143,19 +152,20 @@ class CaptionStore {
       return stamp;
     });
     _lastSeen[id] = updated;
-    await _refreshProjects(key);
+    await refreshProjects(key);
   }
 
   /// Keep the project ID and every layer in place when a recording moves.
-  Future<void> relink(
+  /// Returns false if the original recording no longer has a project.
+  Future<bool> relink(
     Transaction txn,
     ClipFileKey from,
     ClipFileKey to, {
     required VideoInfo video,
   }) async {
-    if (from == to) return;
     final header = await _header(txn, from);
-    if (header == null) return;
+    if (header == null) return false;
+    if (from == to) return true;
     if (await _header(txn, to) != null) throw const ProjectConflictException();
     final project = await _load(txn, header);
     if (!project.fits(video)) {
@@ -167,6 +177,7 @@ class CaptionStore {
       where: 'project_id = ?',
       whereArgs: [project.projectId],
     );
+    return true;
   }
 
   /// Recheck inside the transaction in case another window fixed the project
@@ -187,6 +198,6 @@ class CaptionStore {
         whereArgs: [header['project_id']],
       );
     });
-    await _refreshProjects(key);
+    await refreshProjects(key);
   }
 }

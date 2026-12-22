@@ -559,7 +559,7 @@
   "libraryYesterday": "Yesterday",
   "libraryNoNew": "You’ve opened all your recordings.",
   "libraryNoRated": "Rate a recording to see it here.",
-  "libraryNoProjects": "Projects with two or more layers appear here.",
+  "libraryNoProjects": "Add a layer to a video to see it here.",
   "libraryProjectMetadata": "{layers} · Edited {date}",
   "@libraryProjectMetadata": {
     "placeholders": {

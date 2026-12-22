@@ -659,7 +659,7 @@ void main() {
     tester,
   ) async {
     final projects = ValueNotifier({
-      key(first): project(first.path),
+      key(first): project(first.path, layers: 1),
       key(yesterday): project(yesterday.path, minutes: 5, layers: 3),
       clipFileKey(second.path, second.size + 1, second.modified): project(
         second.path,
@@ -678,6 +678,7 @@ void main() {
       tester.getTopLeft(find.text(yesterday.name)).dx,
       lessThan(tester.getTopLeft(find.text(first.name)).dx),
     );
+    expect(find.textContaining('1 layer · Edited'), findsOneWidget);
     expect(find.textContaining('3 layers · Edited'), findsOneWidget);
     projects.value = {
       ...projects.value,
@@ -699,10 +700,7 @@ void main() {
     selection.value = null;
     await tester.pumpAndSettle();
     expect(tester.getSemantics(button).value, '0');
-    expect(
-      find.text('Projects with two or more layers appear here.'),
-      findsOneWidget,
-    );
+    expect(find.text('Add a layer to a video to see it here.'), findsOneWidget);
   });
 
   testWidgets('Projects include recordings opened outside the source folders', (

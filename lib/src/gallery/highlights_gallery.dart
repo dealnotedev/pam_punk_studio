@@ -62,7 +62,7 @@ class HighlightsGallery extends StatefulWidget {
     this.onLocateMissingClip,
     this.onSearchMissingClip,
     this.onRemoveMissingClip,
-    this.busyMissingClipId,
+    this.busyMissingClipKey,
     this.onPickVideo,
     this.homeNotice,
     this.enabled = true,
@@ -100,7 +100,7 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<CatalogClip>? onLocateMissingClip;
   final ValueChanged<CatalogClip>? onSearchMissingClip;
   final ValueChanged<CatalogClip>? onRemoveMissingClip;
-  final int? busyMissingClipId;
+  final ClipFileKey? busyMissingClipKey;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
   final bool enabled;
@@ -1034,6 +1034,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         clips: !queue && _section == LibrarySection.all
                             ? missingClips.value
                             : const [],
+                        projects: _projects,
                         cachedCover: _cachedMissingCover,
                         onLocate: widget.enabled
                             ? widget.onLocateMissingClip
@@ -1044,7 +1045,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         onRemove: widget.enabled
                             ? widget.onRemoveMissingClip
                             : null,
-                        busyClipId: widget.busyMissingClipId,
+                        busyClipKey: widget.busyMissingClipKey,
                       ),
                     if (_filter.active)
                       SliverToBoxAdapter(child: _buildFilterBar()),

@@ -39,10 +39,10 @@ void main() {
     store = CaptionStore(database: catalog.database);
   });
 
-  test('Projects includes two saved layers, even if one is hidden', () async {
+  test('Projects needs one added layer and includes hidden layers', () async {
     final single = CaptionProject(layers: [layer], crop: VideoCrop.vertical);
     await store.writeProject(key, single);
-    expect(store.projects.value, isEmpty);
+    expect(store.projects.value[key]?.layerCount, 1);
 
     final project = CaptionProject(
       projectId: single.projectId,
@@ -58,6 +58,15 @@ void main() {
     await reopened.refreshProjects();
     expect(reopened.projects.value[key], saved);
     await store.writeProject(key, single);
+    expect(store.projects.value[key]?.layerCount, 1);
+    await store.writeProject(
+      key,
+      CaptionProject(
+        projectId: single.projectId,
+        layers: [],
+        crop: VideoCrop.vertical,
+      ),
+    );
     expect(store.projects.value, isEmpty);
   });
 
@@ -192,6 +201,38 @@ void main() {
       expect((await store.readProject(original.key))!.layers, [layer]);
       expect(catalog.ratings.value, {original.key: 5});
     });
+
+    test('relinks a project without a clip row to a viewed file', () async {
+      final project = CaptionProject(layers: [layer]);
+      await store.writeProject(key, project);
+      original = store.projectSources.value[key]!;
+      expect(original.id, isNull);
+      await catalog.markViewed(destination);
+
+      await move();
+      await store.refreshProjects();
+      expect(store.projects.value.keys, [destination.fileKey]);
+      expect(await store.readProject(key), isNull);
+      final saved = (await store.readProject(destination.fileKey))!;
+      expect(saved.projectId, project.projectId);
+      expect(saved.layers, [layer]);
+      expect(await catalog.readViewed([destination.fileKey]), {
+        destination.fileKey,
+      });
+      expect(catalog.annotatedClips.value.single.rating, 5);
+    });
+
+    test(
+      'a missing project cannot be relinked twice from a stale card',
+      () async {
+        await store.writeProject(key, CaptionProject(layers: [layer]));
+        original = store.projectSources.value[key]!;
+        await move();
+        destination = source('another.mp4');
+        await expectLater(move(), throwsStateError);
+        expect(await store.readProject(destination.fileKey), isNull);
+      },
+    );
 
     test('refuses an incompatible replacement', () async {
       await store.writeProject(original.key, CaptionProject(layers: [layer]));

@@ -12,7 +12,7 @@ Future<
     Map<CatalogClip, int> creationTimes,
   })
 >
-checkMissingClipFiles(List<CatalogClip> clips) async {
+checkMissingClipFiles(Iterable<CatalogClip> clips) async {
   final missing = <CatalogClip>[];
   final restored = <CatalogClip>[];
   final creationTimes = <CatalogClip, int>{};
@@ -25,7 +25,7 @@ checkMissingClipFiles(List<CatalogClip> clips) async {
         stat.type == FileSystemEntityType.file &&
         clipFileKey(file.path, stat.size, stat.modified) == clip.key;
     if (matches) {
-      if (clip.createdAtUs == null) {
+      if (clip.id != null && clip.createdAtUs == null) {
         creationTimes[clip] = stat.changed.microsecondsSinceEpoch;
       }
       if (clip.recycledAt != null) restored.add(clip);

@@ -10,6 +10,7 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/catalog/project_summary.dart';
 import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_section_header.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
@@ -71,9 +72,9 @@ void main() {
     addTearDown(selection.dispose);
     addTearDown(ratings.dispose);
     addTearDown(recordings.dispose);
-    final located = <int>[];
-    final searched = <int>[];
-    final removed = <int>[];
+    final located = <ClipFileKey>[];
+    final searched = <ClipFileKey>[];
+    final removed = <ClipFileKey>[];
     final clipboard = <String>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -103,10 +104,10 @@ void main() {
                   missingClips: missingClips,
                   selectedPath: path,
                   onOpen: (path) => selection.value = path,
-                  onLocateMissingClip: (clip) => located.add(clip.id),
-                  onSearchMissingClip: (clip) => searched.add(clip.id),
+                  onLocateMissingClip: (clip) => located.add(clip.key),
+                  onSearchMissingClip: (clip) => searched.add(clip.key),
                   onRemoveMissingClip: (clip) {
-                    removed.add(clip.id);
+                    removed.add(clip.key);
                     missingClips.value = [];
                   },
                 ),
@@ -134,7 +135,7 @@ void main() {
       final content = find
           .descendant(of: header, matching: find.byType(Column))
           .first;
-      final card = inMissingSection(find.byKey(ValueKey(missing.id)));
+      final card = inMissingSection(find.byKey(ValueKey(missing.key)));
       expect(
         tester.getTopLeft(card).dy - tester.getBottomLeft(content).dy,
         closeTo(12, .01),
@@ -252,17 +253,96 @@ void main() {
       expect(locateRect.bottom, findRect.bottom);
       expect(findRect.left - locateRect.right, inInclusiveRange(0, 2));
       await tester.tapAt(locateRect.centerLeft + const Offset(4, 0));
-      expect(located, [missing.id]);
+      expect(located, [missing.key]);
       await tester.tapAt(findRect.centerRight - const Offset(4, 0));
-      expect(searched, [missing.id]);
+      expect(searched, [missing.key]);
       await tester.tap(removeButton);
       await tester.pump();
-      expect(removed, [missing.id]);
+      expect(removed, [missing.key]);
       expect(missingTitle, findsNothing);
       expect(recording, findsOneWidget);
     } finally {
       semantics.dispose();
     }
+  });
+
+  testWidgets('missing projects can be relinked without ratings or tags', (
+    tester,
+  ) async {
+    CatalogClip missing(String name) {
+      final path = File(name).absolute.path;
+      return (
+        id: null,
+        path: path,
+        key: clipFileKey(path, 100, DateTime(2026, 8, 1)),
+        createdAtUs: null,
+        rating: null,
+        tags: const [],
+        recycledAt: null,
+      );
+    }
+
+    final first = missing('Intro.mp4');
+    final second = missing('Outro.mp4');
+    final missingClips = ValueNotifier([first, second]);
+    final projects = ValueNotifier(<ClipFileKey, ProjectSummary>{
+      for (final (index, clip) in missingClips.value.indexed)
+        clip.key: (path: clip.path, updatedAtUs: 1, layerCount: index + 1),
+    });
+    final recordings = _StaticGalleryController()
+      ..value = const GameplayRecordingScan(
+        hasUnreadableFolders: false,
+        folders: [],
+      );
+    addTearDown(recordings.dispose);
+    addTearDown(missingClips.dispose);
+    addTearDown(projects.dispose);
+    final located = <ClipFileKey>[];
+    final searched = <ClipFileKey>[];
+    Future<void> show({ClipFileKey? busy}) => tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: HighlightsGallery(
+            controller: recordings,
+            projects: projects,
+            missingClips: missingClips,
+            busyMissingClipKey: busy,
+            onOpen: (_) => fail('A missing recording cannot be opened'),
+            onLocateMissingClip: (clip) => located.add(clip.key),
+            onSearchMissingClip: (clip) => searched.add(clip.key),
+            onRemoveMissingClip: (_) => fail('There is no rating or tag'),
+          ),
+        ),
+      ),
+    );
+
+    await show();
+    Finder inCard(CatalogClip clip, Finder matching) =>
+        find.descendant(of: find.byKey(ValueKey(clip.key)), matching: matching);
+    expect(inCard(first, find.text('1 layer')), findsOneWidget);
+    expect(inCard(second, find.text('2 layers')), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove from catalog'), findsNothing);
+    final updating = find.byType(CircularProgressIndicator);
+    expect(updating, findsNothing);
+    await tester.tap(inCard(first, find.text('Locate file')));
+    await tester.tap(inCard(second, find.text('Find in…')));
+    expect(located, [first.key]);
+    expect(searched, [second.key]);
+
+    await show(busy: second.key);
+    missingClips.value = [second, first];
+    await tester.pump();
+    expect(inCard(first, updating), findsNothing);
+    expect(
+      tester.getSemantics(inCard(second, updating)).label,
+      contains('Updating catalog entry'),
+    );
+    await show();
+    await selectLibrarySection(tester, 'Projects');
+    expect(find.text('Add a layer to a video to see it here.'), findsOneWidget);
   });
 
   testWidgets('a fresh gallery shows an existing cover for a missing clip', (

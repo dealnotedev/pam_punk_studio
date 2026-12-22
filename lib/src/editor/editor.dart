@@ -158,8 +158,12 @@ class _ClipEditorState extends State<ClipEditor> {
   );
   late final _missingClips = MissingClipsController(
     annotatedClips: _catalogStore.annotatedClips,
+    projectSources: _projectStore.projectSources,
     scanUpdates: _recordingGallery.scanUpdates,
-    clearRecycled: _catalogStore.clearRecycled,
+    clearRecycled: (clip) async {
+      await _catalogStore.clearRecycled(clip);
+      await _projectStore.refreshProjects(clip.key);
+    },
     backfillCreationTimes: _catalogStore.backfillCreationTimes,
   );
   late final SourcePlayer _player;
@@ -222,7 +226,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _exiting = false;
   bool _dragging = false;
   Future<bool>? _pendingRecycle;
-  int? _busyMissingClipId;
+  ClipFileKey? _busyMissingClipKey;
 
   bool get _exporting => _exportSession != null;
   bool get _busy =>
@@ -231,7 +235,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _exporting ||
       _sendingSavedExport ||
       _startingExport ||
-      _busyMissingClipId != null ||
+      _busyMissingClipKey != null ||
       _exiting;
   bool get _canEdit =>
       _viewModel.state.current.video != null && !_busy && !_captions.loading;
@@ -625,7 +629,7 @@ class _ClipEditorState extends State<ClipEditor> {
         clip,
         source,
         relinkProject: (txn) async {
-          await _projectStore.relink(
+          final hadProject = await _projectStore.relink(
             txn,
             clip.key,
             source.fileKey,
@@ -637,9 +641,10 @@ class _ClipEditorState extends State<ClipEditor> {
               source.path,
             );
           }
+          return hadProject;
         },
       );
-      unawaited(_projectStore.refreshProjects());
+      await _projectStore.refreshProjects();
       if (!mounted || _exiting) return;
       if (_captions.sourceKey == source.fileKey &&
           _captions.loadState == ProjectLoadState.newProject) {
@@ -675,6 +680,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!confirmed || !mounted || _exiting) return;
     try {
       await _catalogStore.removeFromCatalog(clip);
+      await _projectStore.refreshProjects(clip.key);
       if (!mounted || _exiting) return;
       await _reloadSelectedCatalog({clip.key.pathKey});
       if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoved);
@@ -689,11 +695,11 @@ class _ClipEditorState extends State<ClipEditor> {
     Future<void> Function() update,
   ) async {
     if (_busy) return;
-    setState(() => _busyMissingClipId = clip.id);
+    setState(() => _busyMissingClipKey = clip.key);
     try {
       await update();
     } finally {
-      if (mounted) setState(() => _busyMissingClipId = null);
+      if (mounted) setState(() => _busyMissingClipKey = null);
     }
   }
 
@@ -713,6 +719,10 @@ class _ClipEditorState extends State<ClipEditor> {
               ClipRatingSource.fromVideo(video));
       if (mounted && source.fileKey == key) {
         await _libraryHistory.markViewed(source);
+        final projectSource = _projectStore.projectSources.value[key];
+        if (projectSource != null && projectSource.id == null) {
+          await _projectStore.refreshProjects(key);
+        }
       }
     } catch (error) {
       debugPrint('Could not identify the viewed recording: $error');
@@ -852,6 +862,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     try {
       await _catalogStore.markRecycled(key);
+      await _projectStore.refreshProjects(key);
       return true;
     } catch (error) {
       debugPrint('Could not mark the recycled clip in the catalog: $error');
@@ -2446,7 +2457,7 @@ class _ClipEditorState extends State<ClipEditor> {
                         unawaited(_searchMissingClip(clip)),
                     onRemoveMissingClip: (clip) =>
                         unawaited(_removeMissingClip(clip)),
-                    busyMissingClipId: _busyMissingClipId,
+                    busyMissingClipKey: _busyMissingClipKey,
                     controller: _recordingGallery,
                     history: _libraryHistory,
                     onExportPreviewStart: () => unawaited(_player.pause()),

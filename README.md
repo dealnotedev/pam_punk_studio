@@ -33,13 +33,13 @@ The gallery looks for your recording folders at startup. In wide windows, openin
 - **New recordings** groups unopened files by creation date. New arrivals appear automatically. When the editor shows the first frame, the badge disappears and the clip stays in the list until you leave **New recordings** and select it again. Hover previews don't count. Existing catalog entries count as opened.
 - **Rated** lets you sort scored clips by rating, date or name. Open a clip to give it a score from 1 to 10 and add tags like `comeback` or `duo`.
 - **Sessions** groups recordings of the same game with gaps of up to 30 minutes. When the game is unknown, Studio groups by folder.
-- **Projects** lists recordings with at least two saved layers, most recently edited first. Each title counts as a layer, including hidden titles. Trimming and cropping don't add layers. Exporting keeps the project in the list and preserves its edit date.
+- **Projects** lists available videos with at least one added layer, most recently edited first. A single title counts, even when hidden. Trimming and cropping don't add layers. Exporting keeps the project in the list and preserves its edit date.
 - **Exports** lists the MP4s in your export folder. Click a row to watch the file in the same dialog you see after export. Press **Esc** to return to the list. You can also show the file in File Explorer or [send it to your phone](#send-to-phone) if eligible.
 - **Sources** lists recording folders. Choose **Add clips folder** to keep a folder here even when it's empty. The storage bar shows usage and free space on the drive where Studio saves exports.
 - **Preview a recording.** Hover over a thumbnail in the gallery or beside the open video. Drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
 - **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag. **Search** opens across the whole library, whichever section you started in. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one.
 - **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
-- **Reconnect a moved clip.** In **All recordings**, open **Missing clips** and choose **Locate file** or **Find in…** to reconnect a rated or tagged recording with its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
+- **Reconnect a moved clip.** In **All recordings**, **Missing clips** lists missing videos with saved layers, a rating or tags. Choose **Locate file** or **Find in…** to reconnect a video. The project returns to **Projects** with its layers intact. If both recordings already have edits, the editor keeps them separate.
 
 ## Share a highlight
 
@@ -168,7 +168,7 @@ Near the end of a selection, review the proposed earlier start to keep the whole
 
 ### Save and reopen an edit
 
-Pam Punk Studio saves the trim, crop, original audio mute setting and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a rated or tagged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
+Pam Punk Studio saves the trim, crop, original audio mute setting and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a recording with layers, a rating or tags, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
 
 - If loading fails, open **Project load error** above the timeline and choose **Retry**. You can cancel and leave the saved edits untouched.
 - For a damaged project, **Start fresh** asks you to confirm **Delete saved edits**. This permanently deletes the trim, crop, original audio mute setting and layers for that recording. The original video stays intact.

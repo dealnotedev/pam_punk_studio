@@ -10,8 +10,9 @@ import 'clip_tags.dart';
 
 typedef ClipCatalogMetadata = ({int? rating, List<String> tags});
 
+/// A saved project can predate the corresponding row in the clips table.
 typedef CatalogClip = ({
-  int id,
+  int? id,
   String path,
   ClipFileKey key,
   int? createdAtUs,
@@ -257,14 +258,16 @@ class ClipRatingStore {
           final annotations = <CatalogClip>[];
           for (final MapEntry(key: clip, value: createdAtUs)
               in creationTimes.entries) {
+            final id = clip.id;
+            if (id == null) continue;
             final count = await txn.update(
               'clips',
               {'created_at_us': createdAtUs},
               where: 'id = ? AND $_keyMatch AND created_at_us IS NULL',
-              whereArgs: [clip.id, ..._keyArguments(clip.key)],
+              whereArgs: [id, ..._keyArguments(clip.key)],
             );
             if (count == 0) continue;
-            if (await _readAnnotation(txn, clip.id) case final saved?) {
+            if (await _readAnnotation(txn, id) case final saved?) {
               annotations.add(saved);
             }
           }
@@ -278,7 +281,8 @@ class ClipRatingStore {
 
   /// Clears the marker observed before verifying that the file was restored.
   Future<void> clearRecycled(CatalogClip clip) => _useDatabase((db) async {
-    if (clip.recycledAt == null) return;
+    final id = clip.id;
+    if (id == null || clip.recycledAt == null) return;
     final restored = await db.transaction((txn) async {
       final count = await txn.update(
         'clips',
@@ -286,21 +290,31 @@ class ClipRatingStore {
         where: _clipMatch(clip),
         whereArgs: _clipArguments(clip),
       );
-      return count == 0 ? null : _readAnnotation(txn, clip.id);
+      return count == 0 ? null : _readAnnotation(txn, id);
     });
     if (restored != null) _replaceAnnotation(clip.key, restored);
   });
 
   /// Attaches this clip's annotations to a replacement file version.
-  /// [relinkProject] moves any edits in the same transaction as the tags.
+  /// [relinkProject] moves any edits in the same transaction as the tags
+  /// and reports whether the original recording had a project.
   Future<void> relink(
     CatalogClip clip,
     ClipRatingSource source, {
-    Future<void> Function(Transaction txn)? relinkProject,
+    Future<bool> Function(Transaction txn)? relinkProject,
   }) => _useDatabase((db) async {
     final relinked = await db.transaction((txn) async {
+      final clipId = clip.id;
+      if (clipId == null) {
+        // Only the project moves. Keep any existing destination clip intact.
+        if (await _findClip(txn, clip.key) != null ||
+            await relinkProject?.call(txn) != true) {
+          throw StateError('The catalog entry has changed.');
+        }
+        return null;
+      }
       final destination = await _findClip(txn, source.fileKey);
-      if (destination case {'id': final int id} when id != clip.id) {
+      if (destination case {'id': final int id} when id != clipId) {
         if (await _readAnnotation(txn, id) != null) {
           throw CatalogRelinkConflict(source.path);
         }
@@ -314,7 +328,7 @@ class ClipRatingStore {
         whereArgs: _clipArguments(clip),
       );
       if (count == 0) throw StateError('The catalog entry has changed.');
-      return _readAnnotation(txn, clip.id);
+      return _readAnnotation(txn, clipId);
     });
     _replaceAnnotation(clip.key, relinked);
   });
@@ -402,19 +416,24 @@ class ClipRatingStore {
     for (final row in rows) {
       byClip.putIfAbsent(row['id'] as int, () => []).add(row);
     }
-    return [for (final group in byClip.values) _annotationFromRows(group)];
+    return [
+      for (final group in byClip.values)
+        clipFromRow(group.first, tags: _tagNames(group)),
+    ];
   }
 
-  static CatalogClip _annotationFromRows(List<Map<String, Object?>> rows) {
-    final first = rows.first;
+  static CatalogClip clipFromRow(
+    Map<String, Object?> first, {
+    List<String> tags = const [],
+  }) {
     final recycledAtUs = first['recycled_at_us'] as int?;
     return (
-      id: first['id'] as int,
+      id: first['id'] as int?,
       path: first['path'] as String,
       key: _fileKeyFromRow(first),
       createdAtUs: first['created_at_us'] as int?,
       rating: first['rating'] as int?,
-      tags: _tagNames(rows),
+      tags: tags,
       recycledAt: recycledAtUs == null
           ? null
           : DateTime.fromMicrosecondsSinceEpoch(recycledAtUs, isUtc: true),
@@ -437,7 +456,7 @@ class ClipRatingStore {
     key.modifiedAtUs,
   ];
 
-  static List<Object> _clipArguments(CatalogClip clip) => [
+  static List<Object?> _clipArguments(CatalogClip clip) => [
     clip.id,
     ..._keyArguments(clip.key),
     ?clip.recycledAt?.microsecondsSinceEpoch,
