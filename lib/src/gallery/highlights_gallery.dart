@@ -22,7 +22,10 @@ import '../app/ui/video_recycle_drag.dart';
 import '../app/ui/workspace_toolbar.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
+import '../export/export_result_sheet.dart';
 import '../media/video_engine.dart';
+import '../phone_transfer/phone_transfer_error.dart';
+import '../phone_transfer/phone_transfer_snapshot.dart' show TransferFailure;
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
 import 'clip_cover_badge.dart';
@@ -114,7 +117,11 @@ class HighlightsGallery extends StatefulWidget {
   final bool showRatedSort;
   final HighlightsGalleryController? controller;
   final LibraryHistory? history;
-  final Future<void> Function(GameplayRecordingClip clip)? onSendExportToPhone;
+  final Future<TransferFailure?> Function(
+    BuildContext context,
+    GameplayRecordingClip clip,
+  )?
+  onSendExportToPhone;
   final Future<VideoInfo> Function(String path)? probeExport;
   final GalleryPreviewAudio? previewAudio;
   @visibleForTesting
@@ -961,7 +968,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (recycle == null || _recyclingPath != null || !widget.enabled) return;
     final (grid: grid, path: path) = card;
     _recyclingPath = path;
-    final replacementPath = _replacementFor(card);
+    final replacementPath = _section == LibrarySection.exports
+        ? null
+        : _replacementFor(card);
     if (replacementPath != null && _samePath(path, _lastLayout?.selection)) {
       _openedCard = (grid: grid, path: replacementPath);
     }
@@ -1197,7 +1206,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                               : _buildSectionEmpty(context),
                         ),
                     ] else if (_section == LibrarySection.exports)
-                      _buildExports()
+                      _buildExports(gridWidth)
                     else ...[
                       if (!queue && _section == LibrarySection.rated)
                         SliverToBoxAdapter(
@@ -1305,51 +1314,66 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  Widget _buildExports() {
+  void _previewExport(GameplayRecordingClip clip) {
+    if (!widget.enabled || !_routeIsCurrent) return;
+    final send = widget.onSendExportToPhone;
+    unawaited(
+      showSavedExportSheet(
+        context,
+        output: File(clip.path),
+        sizeBytes: clip.size,
+        sendToPhone: send == null ? null : (sheet, _) => send(sheet, clip),
+      ),
+    );
+  }
+
+  Future<void> _sendExport(GameplayRecordingClip clip) async {
+    final failure = await widget.onSendExportToPhone?.call(context, clip);
+    if (mounted && failure != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(failure.message(context.l10n))));
+    }
+  }
+
+  Widget _buildExports(double width) {
     final files = _exports;
+    final canRecycle = widget.enabled && widget.onRecycleClip != null;
+    final hoverScale = _cardHoverScale(width);
     Widget item(BuildContext context, int index) {
       final clip = files[index];
       final cover = _buildCover(context, clip);
       final card = (grid: _libraryGrid, path: clip.path);
-      final preview = ExportRecordingCard(
+      final row = ExportRecordingCard(
         clip: clip,
         cover: cover,
-        selected: _samePath(clip.path, _lastLayout?.selection),
-        onPreview: widget.enabled ? () => widget.onOpen(clip.path) : null,
-        onSendToPhone: widget.onSendExportToPhone,
+        canRecycle: canRecycle,
+        onPreview: widget.enabled ? () => _previewExport(clip) : null,
+        onSendToPhone: widget.onSendExportToPhone == null ? null : _sendExport,
         probe: widget.probeExport,
       );
-      return KeyedSubtree(
+      return _HoverHighlightCard(
         key: ValueKey(clip.path),
-        child: widget.enabled && widget.onRecycleClip != null
+        enabled: _hoverAllowed,
+        scale: hoverScale,
+        onHover: () => !_scrolling && _recyclingPath == null,
+        builder: (_) => canRecycle
             ? VideoRecycleSource(
                 name: clip.name,
                 preview: cover,
                 onRecycle: () => _recycleClip(card),
-                child: preview,
+                child: row,
               )
-            : preview,
+            : row,
       );
     }
 
     return SliverPadding(
       padding: _cardPadding,
-      sliver: _inEditor
-          ? SliverGrid.builder(
-              key: _libraryGrid,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 1,
-                mainAxisExtent: 108,
-                mainAxisSpacing: _cardGap,
-              ),
-              itemCount: files.length,
-              itemBuilder: item,
-            )
-          : SliverList.separated(
-              itemCount: files.length,
-              itemBuilder: item,
-              separatorBuilder: (_, _) => const Gap(_homeCardGap),
-            ),
+      sliver: SliverList.separated(
+        itemCount: files.length,
+        itemBuilder: item,
+        separatorBuilder: (_, _) => Gap(_cardGap),
+      ),
     );
   }
 
@@ -1436,7 +1460,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return WorkspaceToolbar(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final pickVideo = widget.onPickVideo;
+          final pickVideo = exports ? null : widget.onPickVideo;
           final openVideo = widget.enabled && pickVideo != null
               ? () {
                   _clearHover();
@@ -1801,6 +1825,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   double get _cardGap => _inEditor ? 8 : _homeCardGap;
 
+  // Neighboring cards can animate together, so each uses less than half a gap.
+  double _cardHoverScale(double longestSide) =>
+      math.min(1.02, 1 + (_cardGap - 2) / longestSide);
+
   Widget _buildClipSliver(
     BuildContext context,
     List<GameplayRecordingClip> clips,
@@ -1825,11 +1853,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
     final width = (available - (columns - 1) * _cardGap) / columns;
     final height = width / _coverAspectRatio + captionHeight;
-    // Adjacent cards can both be animating, so each uses less than half a gap.
-    final hoverScale = math.min(
-      1.02,
-      1 + (_cardGap - 2) / math.max(width, height),
-    );
+    final hoverScale = _cardHoverScale(math.max(width, height));
     Widget card(BuildContext context, GameplayRecordingClip clip) => _buildClip(
       context,
       clip,
@@ -2115,17 +2139,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       }
     }
 
-    final tapSurface = Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: RecordingCardFrame.radius,
-        onTap: open,
-        mouseCursor: canRecycle ? SystemMouseCursors.grab : null,
-        canRequestFocus: widget.enabled,
-        excludeFromSemantics: true,
-        focusColor: theme.colorScheme.secondary.withValues(alpha: 0.23),
-        hoverColor: Colors.transparent,
-      ),
+    final tapSurface = RecordingCardTapSurface(
+      onTap: open,
+      canRecycle: canRecycle,
     );
     Widget decorate(String? path, Widget child, Listenable pointerActivity) {
       final selected = _samePath(clip.path, path);
@@ -2135,8 +2151,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         selected: selected,
         onTap: open,
         child: RecordingCardFrame(
-          selected: selected,
-          captionHeight: captionHeight,
+          selectedCaptionHeight: selected ? captionHeight : null,
           child: Stack(
             children: [
               child,
@@ -2321,19 +2336,20 @@ class _HighlightEventBadge extends StatelessWidget {
 
 class _HoverHighlightCard extends StatefulWidget {
   const _HoverHighlightCard({
+    super.key,
     required this.enabled,
     required this.scale,
     required this.onHover,
-    required this.onExit,
-    required this.isAdjustingPreview,
+    this.onExit,
+    this.isAdjustingPreview,
     required this.builder,
   });
 
   final bool enabled;
   final double scale;
   final bool Function() onHover;
-  final VoidCallback onExit;
-  final bool Function() isAdjustingPreview;
+  final VoidCallback? onExit;
+  final bool Function()? isAdjustingPreview;
   final Widget Function(Listenable pointerActivity) builder;
 
   @override
@@ -2366,7 +2382,7 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
 
   void _endHover() {
     if (_hovering) setState(() => _hovering = false);
-    widget.onExit();
+    widget.onExit?.call();
   }
 
   @override
@@ -2377,14 +2393,16 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
       onHover: (_) => _hover(),
       onExit: (_) {
         _pointerInside = false;
-        if (!widget.isAdjustingPreview()) _endHover();
+        if (widget.isAdjustingPreview?.call() != true) _endHover();
       },
       child: NotificationListener<_PreviewAdjustmentEnded>(
         onNotification: (_) {
           if (!_pointerInside) {
             // Let the slider apply its final value before leaving the card.
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !_pointerInside && !widget.isAdjustingPreview()) {
+              if (mounted &&
+                  !_pointerInside &&
+                  widget.isAdjustingPreview?.call() != true) {
                 _endHover();
               }
             });

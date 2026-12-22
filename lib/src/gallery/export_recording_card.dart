@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:gap/gap.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
@@ -12,6 +11,7 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../export/encoding_plan.dart';
+import '../export/export_details.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/windows_explorer.dart';
 import 'gameplay_recording_library.dart';
@@ -24,8 +24,8 @@ class ExportRecordingCard extends StatefulWidget {
     super.key,
     required this.clip,
     required this.cover,
-    required this.selected,
     required this.onPreview,
+    this.canRecycle = false,
     this.onSendToPhone,
     this.probe,
     this.reveal = WindowsExplorer.revealFile,
@@ -33,8 +33,8 @@ class ExportRecordingCard extends StatefulWidget {
 
   final GameplayRecordingClip clip;
   final Widget cover;
-  final bool selected;
   final VoidCallback? onPreview;
+  final bool canRecycle;
   final Future<void> Function(GameplayRecordingClip clip)? onSendToPhone;
   final Future<VideoInfo> Function(String path)? probe;
   final Future<void> Function(String path) reveal;
@@ -121,106 +121,118 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
 
   @override
   Widget build(BuildContext context) {
-    return RecordingCardFrame(
-      selected: widget.selected,
-      child: LayoutBuilder(builder: _layout),
-    );
+    return RecordingCardFrame(child: LayoutBuilder(builder: _layout));
   }
 
   Widget _layout(BuildContext context, BoxConstraints constraints) {
     final clip = widget.clip;
     final width = constraints.maxWidth;
-    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-    if (width < 156) {
-      return _previewTarget(
-        clip.name,
-        Padding(
-          padding: const EdgeInsets.all(3),
-          child: AspectRatio(
-            aspectRatio: 16 / 9,
-            child: _thumbnail(showTime: false),
-          ),
-        ),
-      );
-    }
-    final narrow = width < 440;
-    final wide = width >= 760 && scale <= 1.3;
     final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final video = _video;
-    final format = NumberFormat('0.##', l10n.localeName);
-    final size = clip.size >= 1000000
-        ? '${format.format(clip.size / 1000000)} MB'
-        : '${format.format(clip.size / 1000)} kB';
-    final details = [
-      size,
-      if (video?.frameSize case final frame?)
-        l10n.sourceFrameSize(frame.width, frame.height),
-      if (video?.averageFrameRate case final rate?)
-        l10n.sourceFrameRate(format.format(rate)),
-    ].join(' · ');
+    final details = formatExportDetails(l10n, clip.size, _video);
     final stamp = clip.modified.toLocal();
     final date = l10n.highlightsRecordedAt(
       MaterialLocalizations.of(context).formatShortDate(stamp),
       TimeOfDay.fromDateTime(stamp).format(context),
     );
+    // Only the actions intercept taps above the full-width card surface.
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Semantics(
+            container: true,
+            button: true,
+            enabled: widget.onPreview != null,
+            label: '${clip.name}\n$details\n$date',
+            hint: l10n.libraryPreview,
+            onTap: widget.onPreview,
+            child: RecordingCardTapSurface(
+              onTap: widget.onPreview,
+              canRecycle: widget.canRecycle,
+            ),
+          ),
+        ),
+        if (width < 156)
+          Padding(
+            padding: const EdgeInsets.all(3),
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: _thumbnail(showTime: false),
+                ),
+              ),
+            ),
+          )
+        else
+          _row(width, details, date),
+      ],
+    );
+  }
+
+  Widget _row(double width, String details, String date) {
+    final theme = Theme.of(context);
+    final clip = widget.clip;
+    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final narrow = width < 440;
+    final wide = width >= 760 && scale <= 1.3;
     final thumbnailWidth = narrow
         ? (width < 220 ? 60.0 : 84.0)
         : wide
         ? 140.0
         : 108.0;
-    final preview = _previewTarget(
-      '${clip.name}\n$details\n$date',
-      Row(
-        children: [
-          SizedBox(
-            width: thumbnailWidth,
-            height: thumbnailWidth * 9 / 16,
-            child: _thumbnail(showTime: scale < 1.5),
-          ),
-          Gap(narrow ? 8 : 16),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  clip.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: narrow ? 13 : 16,
-                  ),
-                ),
-                if (!narrow || scale <= 1.35) ...[
-                  Gap(narrow ? 2 : 6),
-                  Text(
-                    details,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.textColorSecondary,
-                      fontSize: narrow ? 11 : 12,
-                    ),
-                  ),
-                ],
-                if (!narrow || scale <= 1.05) ...[
-                  const Gap(2),
-                  Text(
-                    date,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.textColorSecondary,
-                      fontSize: narrow ? 11 : 12,
-                    ),
-                  ),
-                ],
-              ],
+    final info = IgnorePointer(
+      child: ExcludeSemantics(
+        child: Row(
+          children: [
+            SizedBox(
+              width: thumbnailWidth,
+              height: thumbnailWidth * 9 / 16,
+              child: _thumbnail(showTime: scale < 1.5),
             ),
-          ),
-        ],
+            Gap(narrow ? 8 : 16),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    clip.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: narrow ? 13 : 16,
+                    ),
+                  ),
+                  if (!narrow || scale <= 1.35) ...[
+                    Gap(narrow ? 2 : 6),
+                    Text(
+                      details,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.textColorSecondary,
+                        fontSize: narrow ? 11 : 12,
+                      ),
+                    ),
+                  ],
+                  if (!narrow || scale <= 1.05) ...[
+                    const Gap(2),
+                    Text(
+                      date,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.textColorSecondary,
+                        fontSize: narrow ? 11 : 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
     final actions = _actions(wide);
@@ -231,32 +243,20 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                SizedBox(height: 54, child: preview),
+                SizedBox(height: 54, child: info),
                 const Gap(6),
                 actions,
               ],
             )
           : Row(
               children: [
-                Expanded(child: preview),
+                Expanded(child: info),
                 const Gap(12),
                 actions,
               ],
             ),
     );
   }
-
-  Widget _previewTarget(String label, Widget child) => Semantics(
-    button: true,
-    selected: widget.selected,
-    label: label,
-    enabled: widget.onPreview != null,
-    child: InkWell(
-      onTap: widget.onPreview,
-      borderRadius: BorderRadius.circular(5),
-      child: ExcludeSemantics(child: child),
-    ),
-  );
 
   Widget _thumbnail({required bool showTime}) => ClipRRect(
     borderRadius: BorderRadius.circular(5),
@@ -299,26 +299,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (wide)
-          CustomButton(
-            text: l10n.libraryPreview,
-            style: CustomButtonStyle.secondary,
-            prefixIcon: PunkGlyph.play,
-            onTap: widget.onPreview,
-          )
-        else
-          RippleIcon(
-            iconWidget: PunkIcon(
-              PunkGlyph.play,
-              size: 16,
-              color: theme.accentColor,
-            ),
-            size: 16,
-            tooltip: l10n.libraryPreview,
-            onTap: widget.onPreview,
-          ),
         if (widget.onSendToPhone != null) ...[
-          const Gap(8),
           if (wide)
             SizedBox(
               width: 160,
@@ -354,8 +335,8 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
               disabledReason: tooLarge ? l10n.phoneTooLarge : null,
               onTap: send,
             ),
+          const Gap(8),
         ],
-        const Gap(8),
         RippleIcon(
           iconWidget: PunkIcon(
             PunkGlyph.folderOpen,

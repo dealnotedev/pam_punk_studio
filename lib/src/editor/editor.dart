@@ -43,7 +43,6 @@ import '../gallery/missing_clips_controller.dart';
 import '../media/frame_grid.dart';
 import '../media/video_engine.dart';
 import '../phone_transfer/phone_transfer_dialog.dart';
-import '../phone_transfer/phone_transfer_error.dart';
 import '../phone_transfer/phone_transfer_session.dart';
 import '../platform/windows/windows_image_clipboard.dart';
 import '../platform/windows/windows_recycle_bin.dart';
@@ -2314,40 +2313,42 @@ class _ClipEditorState extends State<ClipEditor> {
     return _transferFile(sheet, output);
   }
 
-  Future<void> _sendExportToPhone(GameplayRecordingClip clip) async {
-    if (_busy || _phoneTransfer != null || !phoneTransferEnabled) return;
+  Future<TransferFailure?> _sendExportToPhone(
+    BuildContext origin,
+    GameplayRecordingClip clip,
+  ) async {
+    if (_busy || _phoneTransfer != null || !phoneTransferEnabled) return null;
     setState(() => _sendingSavedExport = true);
     try {
       final file = File(clip.path);
       final current = await readGameplayRecordingClip(file);
-      if (!mounted || _exiting || ModalRoute.isCurrentOf(context) != true) {
-        return;
+      if (!mounted ||
+          _exiting ||
+          !origin.mounted ||
+          ModalRoute.isCurrentOf(origin) != true) {
+        return null;
       }
-      if (current == null || current != clip) {
-        _notify(
-          current == null
-              ? context.l10n.phoneFileMissing
-              : context.l10n.phoneFileChanged,
-        );
+      if (current != clip) {
         unawaited(_libraryHistory.refresh());
-        return;
+        return current == null
+            ? TransferFailure.fileMissing
+            : TransferFailure.fileChanged;
       }
-      if (current.size > ExportProfile.phone.limitBytes) {
-        _notify(context.l10n.phoneTooLarge);
-        return;
+      if (clip.size > ExportProfile.phone.limitBytes) {
+        return TransferFailure.tooLarge;
       }
       await _viewModel.prepareForExport();
-      if (!mounted || _exiting || ModalRoute.isCurrentOf(context) != true) {
-        return;
+      if (!mounted ||
+          _exiting ||
+          !origin.mounted ||
+          ModalRoute.isCurrentOf(origin) != true) {
+        return null;
       }
-      final failure = await _transferFile(context, file);
-      if (mounted && !_exiting && failure != null) {
-        _notify(failure.message(context.l10n));
-      }
+      return await _transferFile(origin, file);
     } on FileSystemException {
-      if (mounted && !_exiting) _notify(context.l10n.phoneFileMissing);
+      return TransferFailure.fileMissing;
     } catch (_) {
-      if (mounted && !_exiting) _notify(context.l10n.phoneFailed);
+      return TransferFailure.interrupted;
     } finally {
       if (mounted) setState(() => _sendingSavedExport = false);
     }

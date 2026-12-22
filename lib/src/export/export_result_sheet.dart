@@ -15,12 +15,13 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../editor/source_player.dart';
 import '../media/video_engine.dart'
-    show EncodeStage, VideoFailure, VideoEncodingFailure;
+    show EncodeStage, VideoFailure, VideoEncodingFailure, VideoInfo;
 import '../phone_transfer/phone_transfer_error.dart';
 import '../phone_transfer/phone_transfer_snapshot.dart' show TransferFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'encoding_effect.dart';
 import 'encoding_plan.dart';
+import 'export_details.dart';
 import 'export_media_frame.dart';
 import 'export_plan_summary.dart';
 import 'export_preview.dart';
@@ -39,6 +40,35 @@ Future<bool?> showExportSheet(
   SendToPhone? sendToPhone,
 }) {
   assert(session.plan.isTikTok == (postBuilder != null));
+  return _showExportDialog(
+    context,
+    _ExportSheet(
+      session: session,
+      postBuilder: postBuilder,
+      sendToPhone: sendToPhone,
+    ),
+  );
+}
+
+/// A saved MP4 has no encoding session or reliable record of its export plan.
+Future<void> showSavedExportSheet(
+  BuildContext context, {
+  required File output,
+  required int sizeBytes,
+  SendToPhone? sendToPhone,
+}) async {
+  await _showExportDialog(
+    context,
+    _ExportSheet.saved(
+      file: (output: output, sizeBytes: sizeBytes),
+      sendToPhone: sizeBytes <= ExportProfile.phone.limitBytes
+          ? sendToPhone
+          : null,
+    ),
+  );
+}
+
+Future<bool?> _showExportDialog(BuildContext context, _ExportSheet sheet) {
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
@@ -47,12 +77,7 @@ Future<bool?> showExportSheet(
         ? AnimationStyle.noAnimation
         : null,
     builder: (context) {
-      final sheet = _ExportSheet(
-        session: session,
-        postBuilder: postBuilder,
-        sendToPhone: sendToPhone,
-      );
-      if (sendToPhone == null) return sheet;
+      if (sheet.sendToPhone == null) return sheet;
       // A snackbar on the editor's scaffold would sit behind the modal barrier.
       // In short windows, float over the preview to keep export actions usable.
       final size = MediaQuery.sizeOf(context);
@@ -74,12 +99,19 @@ Future<bool?> showExportSheet(
 
 class _ExportSheet extends StatefulWidget {
   const _ExportSheet({
-    required this.session,
+    required ExportSession this.session,
     required this.postBuilder,
     required this.sendToPhone,
-  });
+  }) : file = null;
 
-  final ExportSession session;
+  const _ExportSheet.saved({
+    required ({File output, int sizeBytes}) this.file,
+    required this.sendToPhone,
+  }) : session = null,
+       postBuilder = null;
+
+  final ExportSession? session;
+  final ({File output, int sizeBytes})? file;
   final PostBuilder? postBuilder;
   final SendToPhone? sendToPhone;
 
@@ -96,23 +128,30 @@ class _ExportSheetState extends State<_ExportSheet> {
   bool _phoneOpened = false;
   bool _showDetails = false;
   Object? _revealError;
+  VideoInfo? _savedVideo;
 
-  ExportSession get _session => widget.session;
-  bool get _encoding => switch (_session.status) {
-    ExportStatus.succeeded || ExportStatus.failed => false,
+  File? get _output => widget.file?.output ?? widget.session?.output;
+  bool get _encoding => switch (widget.session?.status) {
+    null || ExportStatus.succeeded || ExportStatus.failed => false,
     _ => true,
   };
-  bool get _cancelling => switch (_session.status) {
+  bool get _cancelling => switch (widget.session?.status) {
     ExportStatus.cancelling || ExportStatus.cancelled => true,
     _ => false,
   };
-  ExportPlan get _plan => _session.progress?.plan ?? _session.plan;
-  double get _aspectRatio => _plan.width / _plan.height;
+  ExportPlan? get _plan =>
+      widget.session?.progress?.plan ?? widget.session?.plan;
+  double get _aspectRatio {
+    final frame = _savedVideo?.frameSize;
+    if (frame != null) return frame.width / frame.height;
+    final plan = _plan;
+    return plan == null ? 16 / 9 : plan.width / plan.height;
+  }
 
   @override
   void initState() {
     super.initState();
-    _session.addListener(_onSessionChanged);
+    widget.session?.addListener(_onSessionChanged);
   }
 
   @override
@@ -124,16 +163,16 @@ class _ExportSheetState extends State<_ExportSheet> {
   @override
   void didUpdateWidget(_ExportSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.session == _session) return;
-    oldWidget.session.removeListener(_onSessionChanged);
-    _session.addListener(_onSessionChanged);
+    if (oldWidget.session == widget.session) return;
+    oldWidget.session?.removeListener(_onSessionChanged);
+    widget.session?.addListener(_onSessionChanged);
     _phoneOpened = false;
     _handleResult();
   }
 
   @override
   void dispose() {
-    _session.removeListener(_onSessionChanged);
+    widget.session?.removeListener(_onSessionChanged);
     super.dispose();
   }
 
@@ -143,7 +182,8 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   void _handleResult() {
-    final session = _session;
+    final session = widget.session;
+    if (session == null) return;
     final cancelled = session.status == ExportStatus.cancelled;
     final send =
         session.status == ExportStatus.succeeded &&
@@ -153,7 +193,7 @@ class _ExportSheetState extends State<_ExportSheet> {
     if (!cancelled && !send) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          _session != session ||
+          widget.session != session ||
           ModalRoute.isCurrentOf(context) != true) {
         return;
       }
@@ -173,7 +213,7 @@ class _ExportSheetState extends State<_ExportSheet> {
       return;
     }
     if (_cancelling) return;
-    unawaited(_session.cancel());
+    unawaited(widget.session?.cancel());
   }
 
   Future<void> _reveal(File output) async {
@@ -191,7 +231,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   bool _showingExport(File output) =>
-      _session.output == output && ModalRoute.of(context)?.isCurrent == true;
+      _output == output && ModalRoute.of(context)?.isCurrent == true;
 
   Future<void> _send(File output) async {
     if (!mounted || _sending || !_showingExport(output)) return;
@@ -225,11 +265,11 @@ class _ExportSheetState extends State<_ExportSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final output = _session.output;
+    final output = _output;
     final post = output == null
         ? null
         : widget.postBuilder?.call(output, _close);
-    final error = _session.error;
+    final error = widget.session?.error;
     final frameColor = post != null
         ? theme.accentColor
         : output != null
@@ -241,14 +281,21 @@ class _ExportSheetState extends State<_ExportSheet> {
     if (post != null) {
       media = post;
     } else if (output != null) {
-      media = _ExportPlayer(output: output, aspectRatio: _aspectRatio);
+      media = _ExportPlayer(
+        output: output,
+        aspectRatio: _aspectRatio,
+        onFirstFrame: widget.file == null
+            ? null
+            : (video) => setState(() => _savedVideo = video),
+      );
     } else if (error != null) {
       final message = switch (error) {
         VideoFailure.fileSizeLimit || VideoFailure.segmentTooLong
-            when _plan.isPhone =>
+            when _plan?.isPhone == true =>
           l10n.phoneExportSizeLimit,
-        VideoFailure.fileSizeLimit ||
-        VideoFailure.segmentTooLong when _plan.isTikTok => l10n.tiktokSizeLimit,
+        VideoFailure.fileSizeLimit || VideoFailure.segmentTooLong
+            when _plan?.isTikTok == true =>
+          l10n.tiktokSizeLimit,
         FileSystemException(:final osError)
             when Platform.isWindows
                 ? const {39, 112, 1295}.contains(osError?.errorCode)
@@ -303,7 +350,7 @@ class _ExportSheetState extends State<_ExportSheet> {
         ),
       );
     } else {
-      media = _encodingProgress(l10n);
+      media = _encodingProgress(l10n, widget.session!);
     }
 
     final content = SingleChildScrollView(
@@ -363,8 +410,11 @@ class _ExportSheetState extends State<_ExportSheet> {
 
   Widget _header(AppLocalizations l10n, File? output) {
     final theme = Theme.of(context);
-    final filename = output?.uri.pathSegments.last ?? _session.sourceName;
-    final (title, icon, color) = _encoding
+    final filename =
+        output?.uri.pathSegments.last ?? widget.session!.sourceName;
+    final (title, icon, color) = widget.file != null
+        ? (l10n.libraryPreview, PunkGlyph.play, theme.positiveColor)
+        : _encoding
         ? (l10n.encodingVideo, PunkGlyph.lightning, theme.accentColor)
         : output != null && widget.postBuilder != null
         ? (l10n.exportTikTok, PunkGlyph.musicNote, theme.accentColor)
@@ -435,13 +485,13 @@ class _ExportSheetState extends State<_ExportSheet> {
     );
   }
 
-  Widget _encodingProgress(AppLocalizations l10n) {
-    final progress = _session.progress;
+  Widget _encodingProgress(AppLocalizations l10n, ExportSession session) {
+    final progress = session.progress;
     String status;
     if (_cancelling) {
       status = l10n.exportStopping;
-    } else if (progress == null || _session.stage != EncodeStage.encoding) {
-      status = switch (_session.stage) {
+    } else if (progress == null || session.stage != EncodeStage.encoding) {
+      status = switch (session.stage) {
         EncodeStage.preparing => l10n.exportPreparing,
         EncodeStage.detectingHardware => l10n.exportCheckingGpu,
         EncodeStage.checkingStorage => l10n.exportCheckingStorage,
@@ -461,8 +511,8 @@ class _ExportSheetState extends State<_ExportSheet> {
     return EncodingEffect(
       key: const ValueKey('progress'),
       aspectRatio: _aspectRatio,
-      readFrame: _session.readFrame,
-      attempt: _session.frameAttempt,
+      readFrame: session.readFrame,
+      attempt: session.frameAttempt,
       attemptProgress: progress?.attemptFraction ?? 0,
       progress: progress?.overallFraction,
       percentage: progress == null
@@ -480,7 +530,8 @@ class _ExportSheetState extends State<_ExportSheet> {
     final theme = Theme.of(context);
     final revealError = _revealError;
     final usesCpuFallback =
-        _session.plan.encoder.isHardware && !_plan.encoder.isHardware;
+        widget.session?.plan.encoder.isHardware == true &&
+        _plan?.encoder.isHardware == false;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -533,7 +584,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             spacing: 12,
             overflowSpacing: 8,
             children: [
-              ExportPlanSummary(plan: _plan),
+              ExportPlanSummary(plan: _plan!),
               if (_encoding)
                 CustomButton(
                   style: CustomButtonStyle.secondary,
@@ -547,7 +598,13 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   Widget _completedActions(AppLocalizations l10n, File output) {
-    final summary = ExportPlanSummary(plan: _plan);
+    final file = widget.file;
+    final summary = file == null
+        ? ExportPlanSummary(plan: _plan!)
+        : Text(
+            formatExportDetails(l10n, file.sizeBytes, _savedVideo),
+            style: Theme.of(context).textTheme.bodySmall,
+          );
     final explorer = CustomButton(
       style: CustomButtonStyle.primary,
       prefixIcon: PunkGlyph.folderOpen,
@@ -555,10 +612,7 @@ class _ExportSheetState extends State<_ExportSheet> {
       loading: _revealing,
       onTap: _revealing ? null : () => _reveal(output),
     );
-    final canSend =
-        widget.sendToPhone != null &&
-        !_plan.isTikTok &&
-        _session.status == ExportStatus.succeeded;
+    final canSend = widget.sendToPhone != null && _plan?.isTikTok != true;
     return LayoutBuilder(
       builder: (context, box) {
         final narrow = box.maxWidth < ExportPreview.minOverlayWidth;
@@ -619,10 +673,15 @@ class _ExportSheetState extends State<_ExportSheet> {
 }
 
 class _ExportPlayer extends StatefulWidget {
-  const _ExportPlayer({required this.output, required this.aspectRatio});
+  const _ExportPlayer({
+    required this.output,
+    required this.aspectRatio,
+    this.onFirstFrame,
+  });
 
   final File output;
   final double aspectRatio;
+  final ValueChanged<VideoInfo>? onFirstFrame;
 
   @override
   State<_ExportPlayer> createState() => _ExportPlayerState();
@@ -630,8 +689,10 @@ class _ExportPlayer extends StatefulWidget {
 
 class _ExportPlayerState extends State<_ExportPlayer> {
   final _focus = FocusNode(skipTraversal: true);
-  final _player = SourcePlayer(refineOnPause: false)
-    ..configure(longEdge: 1280, cacheBytes: 64 << 20);
+  late final _player = SourcePlayer(
+    refineOnPause: false,
+    onFirstFrame: widget.onFirstFrame,
+  )..configure(longEdge: 1280, cacheBytes: 64 << 20);
   late final _video = _player.buildVideo();
   late final List<StreamSubscription<Object>> _updates;
   double _lastAudibleVolume = 100;

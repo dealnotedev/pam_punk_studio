@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/ripple_icon.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/gallery/export_recording_card.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
@@ -53,7 +54,6 @@ void main() {
                 height: height,
                 child: ExportRecordingCard(
                   clip: file ?? clip(),
-                  selected: false,
                   cover: const ColoredBox(key: cover, color: Colors.black),
                   onPreview: onPreview ?? () {},
                   onSendToPhone: onSend,
@@ -69,12 +69,20 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets(
-    'a wide row shows file metadata and only runs the chosen action',
-    (tester) async {
+  for (final width in [790.0, 440.0, 216.0]) {
+    final send = width >= 760
+        ? find.text('Send to Phone')
+        : find.byWidgetPredicate(
+            (widget) =>
+                widget is RippleIcon && widget.tooltip == 'Send to Phone',
+          );
+    testWidgets('the entire row previews except its actions at width $width', (
+      tester,
+    ) async {
       final actions = <String>[];
       await mount(
         tester,
+        width: width,
         onPreview: () => actions.add('play'),
         onSend: (file) async => actions.add('send ${file.path}'),
         reveal: (path) async => actions.add('show $path'),
@@ -82,17 +90,51 @@ void main() {
       expect(find.text('Final checkpoint.mp4'), findsOneWidget);
       expect(find.text('00:25'), findsOneWidget);
       expect(find.text('18.3 MB · 1920 × 1080 · 60 fps'), findsOneWidget);
-      expect(actions, isEmpty);
-      await tester.tap(find.text('Preview'));
-      await tester.tap(find.text('Send to Phone'));
+      expect(find.text('Preview'), findsNothing);
+      expect(find.byTooltip('Preview'), findsNothing);
+      final row = tester.getRect(find.byType(ExportRecordingCard));
+      for (final point in [
+        tester.getCenter(find.byKey(cover)),
+        tester.getCenter(find.text(clip().name)),
+        tester.getCenter(find.text('00:25')),
+        row.topCenter + const Offset(0, 4),
+      ]) {
+        await tester.tapAt(point);
+        expect(actions, ['play']);
+        actions.clear();
+      }
+      await tester.tap(send);
       await tester.pump();
+      expect(actions, ['send ${clip().path}']);
       await tester.tap(find.byTooltip('Show in File Explorer'));
       await tester.pump();
-      expect(actions, ['play', 'send ${clip().path}', 'show ${clip().path}']);
-    },
-  );
+      expect(actions, ['send ${clip().path}', 'show ${clip().path}']);
+    });
 
-  testWidgets('actions and metadata fit the editor list and larger text', (
+    testWidgets(
+      'disabled send never previews an oversized video at width $width',
+      (tester) async {
+        var previews = 0;
+        await mount(
+          tester,
+          width: width,
+          file: clip(size: (48 << 20) + 1),
+          onPreview: () => previews++,
+          onSend: (_) async => fail('An oversized file cannot be sent'),
+          probe: (_) async => throw StateError('unavailable'),
+        );
+        expect(find.text(clip().name), findsOneWidget);
+        expect(find.text('00:25'), findsNothing);
+        await tester.tapAt(tester.getCenter(send));
+        await tester.pump();
+        expect(previews, 0);
+        await tester.tapAt(tester.getCenter(find.byKey(cover)));
+        expect(previews, 1);
+      },
+    );
+  }
+
+  testWidgets('actions and metadata fit narrow rows and larger text', (
     tester,
   ) async {
     for (final width in [216.0, 228.0, 248.0, 440.0, 690.0, 760.0]) {
@@ -107,35 +149,24 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byKey(cover), findsOneWidget);
         expect(find.byTooltip('Show in File Explorer'), findsOneWidget);
+        expect(find.text('Preview'), findsNothing);
+        expect(find.byTooltip('Preview'), findsNothing);
       }
     }
   });
 
-  testWidgets('an export still opens when only its cover fits', (tester) async {
+  testWidgets('the cover still opens Preview when only the thumbnail fits', (
+    tester,
+  ) async {
     var previews = 0;
     await mount(tester, width: 144, onPreview: () => previews++);
     expect(find.text(clip().name), findsNothing);
     expect(find.byTooltip('Show in File Explorer'), findsNothing);
-    await tester.tap(find.byKey(cover));
+    expect(find.text('Preview'), findsNothing);
+    expect(find.byTooltip('Preview'), findsNothing);
+    await tester.tapAt(tester.getCenter(find.byKey(cover)));
     expect(previews, 1);
   });
-
-  testWidgets(
-    'an oversized export cannot be sent and a failed probe leaves the file available',
-    (tester) async {
-      var sends = 0;
-      await mount(
-        tester,
-        file: clip(size: (48 << 20) + 1),
-        onSend: (_) async => sends++,
-        probe: (_) async => throw StateError('unavailable'),
-      );
-      expect(find.text(clip().name), findsOneWidget);
-      expect(find.text('00:25'), findsNothing);
-      await tester.tap(find.text('Send to Phone'));
-      expect(sends, 0);
-    },
-  );
 
   testWidgets(
     'late metadata for another file never appears on the current row',

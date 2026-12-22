@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -8,9 +10,12 @@ import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
+import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
+import 'package:pam_punk_studio/src/export/export_preview.dart';
 import 'package:pam_punk_studio/src/gallery/clip_cover_badge.dart';
 import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
 import 'package:pam_punk_studio/src/gallery/export_recording_card.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_section_header.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
@@ -29,6 +34,13 @@ class _Scan extends HighlightsGalleryController {
   _Scan() : super(library: RecordingLibrary());
   @override
   void start() {}
+}
+
+class _HoverPlayback extends GalleryHoverPlayback {
+  final entered = <String>[];
+
+  @override
+  void enter(String path) => entered.add(path);
 }
 
 class _Catalog extends ClipRatingStore {
@@ -101,6 +113,7 @@ void main() {
     WidgetTester tester,
     double width, {
     LibraryHistory? history,
+    GalleryHoverPlayback? hover,
     List<GameplayRecordingClip> extra = const [],
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -147,6 +160,7 @@ void main() {
               gallery: HighlightsGallery(
                 controller: controller,
                 history: history,
+                createHoverPlayback: hover == null ? null : () => hover,
                 selection: selection,
                 onOpen: (path) => selection.value = path,
                 onPickVideo: () {},
@@ -215,26 +229,6 @@ void main() {
     checkBadge();
   });
 
-  void expectMarker(WidgetTester tester, Finder frame, double? centerY) {
-    final left = tester.getTopLeft(frame).dx;
-    final plays = find.descendant(
-      of: frame,
-      matching: findPunkGlyph(PunkGlyph.play),
-    );
-    // Export rows also have a preview action inside the card.
-    final markers = List.generate(
-      plays.evaluate().length,
-      (index) => tester.getCenter(plays.at(index)),
-    ).where((center) => center.dx < left);
-    if (centerY == null) {
-      expect(markers, isEmpty);
-      return;
-    }
-    expect(markers, hasLength(1));
-    expect(markers.single.dx, closeTo(left - 8, .01));
-    expect(markers.single.dy, closeTo(centerY, .01));
-  }
-
   testWidgets('sidebar selection moves the marker without moving clips', (
     tester,
   ) async {
@@ -274,9 +268,17 @@ void main() {
         surface.color,
         selected ? selectedColor : theme.galleryCardSurface,
       );
+      final marker = find.descendant(
+        of: frame,
+        matching: findPunkGlyph(PunkGlyph.play),
+      );
+      expect(marker, selected ? findsOneWidget : findsNothing);
+      if (!selected) return;
+      final bounds = tester.getRect(frame);
       final coverBottom = tester.getBottomLeft(find.byKey(ValueKey(clip))).dy;
-      final captionCenter = (coverBottom + tester.getBottomLeft(frame).dy) / 2;
-      expectMarker(tester, frame, selected ? captionCenter : null);
+      final center = tester.getCenter(marker);
+      expect(center.dx, closeTo(bounds.left - 8, .01));
+      expect(center.dy, closeTo((coverBottom + bounds.bottom) / 2, .01));
     }
 
     checkCard(first, selected: true);
@@ -552,8 +554,6 @@ void main() {
         catalog: catalog,
         exportDirectory: directory,
       );
-      final output = File.fromUri(directory.uri.resolve('published.mp4'))
-        ..writeAsBytesSync([1]);
       addTearDown(() => directory.delete(recursive: true));
       await tester.runAsync(history.refresh);
       final selection = await mount(tester, 1200, history: history);
@@ -606,29 +606,88 @@ void main() {
       expect(find.text(second.name), findsNothing);
       expect(find.text(first.name), findsNothing);
       expectNewMark(added, findsOneWidget);
-      await select(tester, 'Exports');
-      expect(find.byType(ExportRecordingCard), findsOneWidget);
-      final exportFrame = find.descendant(
-        of: find.byType(ExportRecordingCard),
-        matching: find.byType(RecordingCardFrame),
-      );
-      expectMarker(tester, exportFrame, null);
-      await tester.tap(find.byKey(ValueKey(output.path)));
-      await tester.pumpAndSettle();
-      expect(selection.value, output.path);
-      expect(find.byType(ExportRecordingCard), findsOneWidget);
-      expectMarker(tester, exportFrame, tester.getCenter(exportFrame).dy);
-      final exportTitle = find.descendant(
-        of: find.text('published.mp4'),
-        matching: find.byType(RichText),
-      );
-      expect(
-        tester.widget<RichText>(exportTitle).text.style?.color,
-        Theme.of(tester.element(gallery)).accentColor,
-      );
       await tester.pumpWidget(const SizedBox.shrink());
       history.dispose();
       await catalog.close();
     },
   );
+
+  testWidgets('exports scale on hover and open the player only on click', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('pam-punk-exports-');
+    addTearDown(() => directory.delete(recursive: true));
+    final catalog = _Catalog();
+    final history = LibraryHistory(
+      catalog: catalog,
+      exportDirectory: directory,
+    );
+    const filename = 'published.mp4';
+    final output = File.fromUri(directory.uri.resolve(filename))
+      ..writeAsBytesSync([1]);
+    await tester.runAsync(history.refresh);
+    final hover = _HoverPlayback();
+    final selection = await mount(tester, 1200, history: history, hover: hover);
+    await select(tester, 'Exports');
+    expect(find.byTooltip('Open video (Ctrl+O)'), findsNothing);
+    final row = find.byType(ExportRecordingCard);
+    final dialog = find.byType(Dialog);
+    expect(find.text('Preview'), findsNothing);
+    expect(find.byTooltip('Preview'), findsNothing);
+    final original = tester.getRect(row);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.text(filename)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    final enlarged = tester.getRect(row);
+    expect(enlarged.width, greaterThan(original.width));
+    expect(enlarged.center.dx, closeTo(original.center.dx, .01));
+    expect(hover.entered, isEmpty);
+    await mouse.moveTo(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(row), original);
+    await mouse.removePointer();
+    expect(selection.value, isNull);
+    expect(find.byKey(player), findsNothing);
+    expect(dialog, findsNothing);
+
+    await tester.tapAt(tester.getCenter(find.text(filename)));
+    // Check the preview's first frame without starting the native decoder.
+    await IOOverrides.runZoned(
+      () async {
+        await tester.pump();
+        expect(
+          find.descendant(of: dialog, matching: find.byType(ExportPreview)),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+      },
+      createFile: (path) => path == output.path
+          ? output
+          : throw FileSystemException('Unavailable', path),
+    );
+    expect(selection.value, isNull);
+    expect(find.byKey(player), findsNothing);
+    for (final label in ['Preview', filename, 'Show in File Explorer']) {
+      expect(
+        find.descendant(of: dialog, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
+    expect(find.byType(ExportPlanSummary), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(selection.value, isNull);
+    expect(
+      tester.widget<LibrarySidebar>(menu).selected,
+      LibrarySection.exports,
+    );
+    expect(row.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    history.dispose();
+    await catalog.close();
+  });
 }

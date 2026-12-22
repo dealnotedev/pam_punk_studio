@@ -414,6 +414,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('saved exports can be sent manually from the preview dialog', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_hostWithoutAnimations());
+    final home = tester.element(find.byType(Scaffold));
+    final output = File('saved.mp4');
+    final transfers = <File>[];
+
+    Future<void> open(int sizeBytes) async {
+      unawaited(
+        showSavedExportSheet(
+          home,
+          output: output,
+          sizeBytes: sizeBytes,
+          sendToPhone: (sheet, file) async {
+            expect(ModalRoute.isCurrentOf(sheet), isTrue);
+            expect(ModalRoute.isCurrentOf(home), isFalse);
+            transfers.add(file);
+            return TransferFailure.fileChanged;
+          },
+        ),
+      );
+      await IOOverrides.runZoned(
+        () => tester.pumpAndSettle(),
+        createFile: (path) => throw FileSystemException('Unavailable', path),
+      );
+      expect(find.text('saved.mp4'), findsOneWidget);
+      expect(find.text('Show in File Explorer'), findsOneWidget);
+      expect(find.byType(ExportPlanSummary), findsNothing);
+    }
+
+    await open(12700000);
+    expect(find.text('12.7 MB'), findsOneWidget);
+    expect(transfers, isEmpty);
+    await tester.tap(find.text('Send to Phone'));
+    await tester.pumpAndSettle();
+    expect(transfers, [output]);
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await open(ExportProfile.phone.limitBytes + 1);
+    expect(find.text('Send to Phone'), findsNothing);
+    expect(transfers, [output]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+  });
+
   final phonePlan = ExportPlan.forPhone(
     duration: const Duration(seconds: 16),
     frameSize: (width: 720, height: 1280),
