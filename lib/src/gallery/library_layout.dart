@@ -1,23 +1,10 @@
-import 'package:material_ui/material_ui.dart';
+/// The full menu and the editor's recording list share the same width.
+enum LibraryLayout {
+  compact(96),
+  wide(248);
 
-/// The compact menu is only shown on the library screen.
-class LibraryLayout extends InheritedWidget {
-  const LibraryLayout({
-    super.key,
-    required double workspaceWidth,
-    required this.videoOpen,
-    required super.child,
-  }) : compact = workspaceWidth < 1000;
+  const LibraryLayout(this.paneWidth);
+  final double paneWidth;
 
-  final bool compact;
-  final bool videoOpen;
-  double get paneWidth => compact ? 96 : 248;
-  bool get showQueue => videoOpen && !compact;
-
-  static LibraryLayout? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<LibraryLayout>();
-
-  @override
-  bool updateShouldNotify(LibraryLayout oldWidget) =>
-      videoOpen != oldWidget.videoOpen || compact != oldWidget.compact;
+  static LibraryLayout forWidth(double width) => width < 1000 ? compact : wide;
 }

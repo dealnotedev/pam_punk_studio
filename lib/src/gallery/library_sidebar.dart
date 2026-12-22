@@ -104,21 +104,14 @@ class LibrarySidebar extends StatelessWidget {
         border: Border(right: BorderSide(color: theme.border)),
       ),
       child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Keep Sources pinned unless the window is too short for all rows.
-          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-          final minHeight = compact
-              ? 360
-              : 430 * scale.clamp(1, double.infinity);
-          if (constraints.maxHeight >= minHeight) return content;
-          return SingleChildScrollView(
-            primary: false,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: content,
-            ),
-          );
-        },
+        builder: (context, constraints) => SingleChildScrollView(
+          primary: false,
+          // Pin Sources to the bottom until the menu outgrows the window.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: content,
+          ),
+        ),
       ),
     );
   }
@@ -306,7 +299,9 @@ class _StorageState extends State<_Storage> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(
-      onResume: () => setState(() => _space = _readSpace(widget.path)),
+      onResume: () => setState(() {
+        _space = _readSpace(widget.path);
+      }),
     );
   }
 

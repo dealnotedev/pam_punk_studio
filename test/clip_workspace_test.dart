@@ -335,7 +335,7 @@ void main() {
               builder: (context, path, _) => ClipWorkspace(
                 gallery: HighlightsGallery(
                   controller: controller,
-                  selection: selection,
+                  selectedPath: path,
                   onOpen: (path) => selection.value = path,
                   onPickVideo: () => pickerRequests++,
                 ),
@@ -374,7 +374,10 @@ void main() {
 
       final gallery = find.byType(HighlightsGallery);
       final galleryState = tester.state(gallery);
-      final scrollable = find.byType(Scrollable);
+      final scrollable = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      );
       final scrollPosition = tester.state<ScrollableState>(scrollable).position;
       final openVideo = find.byTooltip('Open video (Ctrl+O)');
       final dismiss = find.byKey(const ValueKey('dismiss-editor'));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -52,7 +53,7 @@ void main() {
       history.addListener(() => updates++);
       final read = history.loadViewed([clip.fileKey]);
       final write = history.markViewed(clip);
-      expect(history.viewed, contains(clip.fileKey));
+      expect(history.isUnseen(clip.fileKey), isFalse);
       await Future.wait([read, write]);
       await history.markViewed(clip);
       expect(updates, 1);
@@ -60,14 +61,31 @@ void main() {
       await catalog.close();
 
       final reopened = openHistory(openCatalog());
-      await reopened.loadViewed([
-        clip.fileKey,
-        clipFileKey(clip.path, 51, clip.modifiedAt),
-        clipFileKey(clip.path, 50, DateTime(2026, 3, 26)),
-      ]);
-      expect(reopened.viewed, {clip.fileKey});
+      final resized = clipFileKey(clip.path, 51, clip.modifiedAt);
+      final modified = clipFileKey(clip.path, 50, DateTime(2026, 3, 26));
+      await reopened.loadViewed([clip.fileKey, resized, modified]);
+      expect(reopened.isUnseen(clip.fileKey), isFalse);
+      expect(reopened.isUnseen(resized), isTrue);
+      expect(reopened.isUnseen(modified), isTrue);
     },
   );
+
+  test('an open during a scan supersedes only that file without rereading the library', () async {
+    final catalog = _DelayedCatalog();
+    addTearDown(catalog.close);
+    final history = openHistory(catalog);
+    final first = source('first.mp4');
+    final second = source('second.mp4');
+    final read = history.loadViewed([first.fileKey, second.fileKey]);
+    await history.markViewed(first);
+    catalog.result.complete({});
+    await read;
+    expect(catalog.reads, 1);
+    expect(history.isUnseen(first.fileKey), isFalse);
+    expect(history.isUnseen(second.fileKey), isTrue);
+    await history.refreshExports();
+    expect(catalog.reads, 1);
+  });
 
   test(
     'scans read existing clip rows without inserting unseen files',
@@ -94,14 +112,14 @@ void main() {
       ];
       await history.loadViewed(keys);
       await history.refresh();
-      expect(history.viewed, {tagged.fileKey, rated.fileKey, cleared.fileKey});
+      expect(keys.where(history.isUnseen), [edited.fileKey]);
       expect(
         await catalog.database.use((db) => db.query('clips')),
         hasLength(3),
       );
       await history.markViewed(edited);
       await history.refresh();
-      expect(history.viewed, keys.toSet());
+      expect(keys.where(history.isUnseen), isEmpty);
       expect(
         await catalog.database.use((db) => db.query('clips')),
         hasLength(4),
@@ -121,11 +139,11 @@ void main() {
       var updates = 0;
       history.addListener(() => updates++);
       await history.loadViewed(keys.take(1000));
-      expect(history.viewed, {keys.first});
+      expect(keys.take(1000).where(history.isUnseen), keys.skip(1).take(999));
       await history.loadViewed(keys);
       await history.loadViewed(keys);
       await history.refresh();
-      expect(history.viewed, {keys.first, keys.last});
+      expect(keys.where(history.isUnseen), keys.skip(1).take(1198));
       expect(updates, 2);
 
       final plan = await catalog.database.use(
@@ -181,7 +199,7 @@ void main() {
     await first.markViewed(source('one.mp4'));
     await second.markViewed(source('two.mp4'));
     await first.refresh();
-    expect(first.viewed, {one, two});
+    expect([one, two].where(first.isUnseen), isEmpty);
   });
 
   test('relinks and removals update the viewed keys', () async {
@@ -190,16 +208,17 @@ void main() {
     final next = source('replacement.mp4');
     await catalog.toggleRating(first, 8);
     final history = openHistory(catalog);
-    await history.loadViewed([first.fileKey, next.fileKey]);
-    expect(history.viewed, {first.fileKey});
+    final keys = [first.fileKey, next.fileKey];
+    await history.loadViewed(keys);
+    expect(keys.where(history.isUnseen), [next.fileKey]);
     await catalog.relink(catalog.annotatedClips.value.single, next);
     await catalog.pendingWrite;
     await pumpEventQueue();
-    expect(history.viewed, {next.fileKey});
+    expect(keys.where(history.isUnseen), [first.fileKey]);
     await catalog.removeFromCatalog(catalog.annotatedClips.value.single);
     await catalog.pendingWrite;
     await pumpEventQueue();
-    expect(history.viewed, isEmpty);
+    expect(keys.where(history.isUnseen), keys);
   });
 
   test(
@@ -207,7 +226,10 @@ void main() {
     () async {
       final history = openHistory(openCatalog());
       await history.refresh();
-      expect(history.exports, isEmpty);
+      await history.loadViewed([source('clip.mp4').fileKey]);
+      var historyChanges = 0;
+      history.addListener(() => historyChanges++);
+      expect(history.exports.value, isEmpty);
       expect(await exports.exists(), isFalse);
       await exports.create();
       final work = await exports.createTemp('.pam-punk-studio-encode-');
@@ -219,18 +241,33 @@ void main() {
       await old.setLastModified(DateTime(2020));
       final recent = await File.fromUri(exports.uri.resolve('second.mp4'))
           .writeAsBytes([1, 2]);
-      await history.refresh();
-      expect(history.exports.map((clip) => clip.name), [
+      await history.refreshExports();
+      expect(historyChanges, 0);
+      expect(history.exports.value.map((clip) => clip.name), [
         'second.mp4',
         'first.MP4',
       ]);
-      expect(history.exports.first.size, 2);
+      expect(history.exports.value.first.size, 2);
       await recent.delete();
       await history.refresh();
-      expect(history.exports.single.path, old.path);
+      expect(history.exports.value.single.path, old.path);
       await exports.delete(recursive: true);
       await history.refresh();
-      expect(history.exports, isEmpty);
+      expect(history.exports.value, isEmpty);
     },
   );
+}
+
+class _DelayedCatalog extends ClipRatingStore {
+  final result = Completer<Set<ClipFileKey>>();
+  int reads = 0;
+
+  @override
+  Future<Set<ClipFileKey>> readViewed(List<ClipFileKey> keys) {
+    reads++;
+    return result.future;
+  }
+
+  @override
+  Future<void> markViewed(ClipRatingSource source) async {}
 }

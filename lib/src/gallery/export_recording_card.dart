@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,12 +11,21 @@ import '../app/ui/localized_failure.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../app/ui/video_recycle_drag.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_details.dart';
+import '../export/export_result_sheet.dart';
 import '../media/video_engine.dart';
+import '../phone_transfer/phone_transfer_error.dart';
+import '../phone_transfer/phone_transfer_snapshot.dart' show TransferFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'gameplay_recording_library.dart';
 import 'recording_card_frame.dart';
+
+typedef SendSavedExport = Future<TransferFailure?> Function(
+  BuildContext context,
+  GameplayRecordingClip clip,
+);
 
 /// One finished file. Its export profile and original recording are unknown
 /// when the file was found by scanning the export folder.
@@ -24,19 +34,21 @@ class ExportRecordingCard extends StatefulWidget {
     super.key,
     required this.clip,
     required this.cover,
-    required this.onPreview,
-    this.canRecycle = false,
+    this.enabled = true,
+    this.onPreviewStart,
+    this.onRecycle,
     this.onSendToPhone,
-    this.probe,
+    this.video,
     this.reveal = WindowsExplorer.revealFile,
   });
 
   final GameplayRecordingClip clip;
   final Widget cover;
-  final VoidCallback? onPreview;
-  final bool canRecycle;
-  final Future<void> Function(GameplayRecordingClip clip)? onSendToPhone;
-  final Future<VideoInfo> Function(String path)? probe;
+  final bool enabled;
+  final VoidCallback? onPreviewStart;
+  final Future<void> Function()? onRecycle;
+  final SendSavedExport? onSendToPhone;
+  final VideoInfo? video;
   final Future<void> Function(String path) reveal;
 
   @override
@@ -44,48 +56,21 @@ class ExportRecordingCard extends StatefulWidget {
 }
 
 class _ExportRecordingCardState extends State<ExportRecordingCard> {
-  // A long list must not start a wave of FFprobe processes during a scroll.
-  static Future<void>? _pending;
-  VideoInfo? _video;
   bool _sending = false;
   bool _revealing = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _requestMetadata();
-  }
-
-  @override
-  void didUpdateWidget(ExportRecordingCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.clip != widget.clip) _video = null;
-    if (oldWidget.clip != widget.clip ||
-        oldWidget.probe == null && widget.probe != null) {
-      _requestMetadata();
-    }
-  }
-
-  void _requestMetadata() {
+  void _preview() {
+    if (!widget.enabled || ModalRoute.isCurrentOf(context) == false) return;
     final clip = widget.clip;
-    if (_video != null || widget.probe == null) return;
-    final pending = _pending = (_pending ?? Future<void>.value()).then((
-      _,
-    ) async {
-      if (!mounted || widget.clip != clip || _video != null) {
-        return;
-      }
-      try {
-        final video = await widget.probe?.call(clip.path);
-        if (mounted && widget.clip == clip) setState(() => _video = video);
-      } catch (_) {
-        // The file may be unavailable. Its name, size and date remain useful.
-      }
-    });
+    final send = widget.onSendToPhone;
+    widget.onPreviewStart?.call();
     unawaited(
-      pending.whenComplete(() {
-        if (identical(_pending, pending)) _pending = null;
-      }),
+      showSavedExportSheet(
+        context,
+        output: File(clip.path),
+        sizeBytes: clip.size,
+        sendToPhone: send == null ? null : (sheet, _) => send(sheet, clip),
+      ),
     );
   }
 
@@ -111,9 +96,16 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
 
   Future<void> _send() async {
     if (_sending) return;
+    // The row may scroll out of the list while the transfer is starting.
+    final origin = Scaffold.of(context).context;
     setState(() => _sending = true);
     try {
-      await widget.onSendToPhone?.call(widget.clip);
+      final failure = await widget.onSendToPhone!(origin, widget.clip);
+      if (origin.mounted && failure != null) {
+        ScaffoldMessenger.of(
+          origin,
+        ).showSnackBar(SnackBar(content: Text(failure.message(origin.l10n))));
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -121,14 +113,23 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
 
   @override
   Widget build(BuildContext context) {
-    return RecordingCardFrame(child: LayoutBuilder(builder: _layout));
+    final card = RecordingCardFrame(child: LayoutBuilder(builder: _layout));
+    final recycle = widget.onRecycle;
+    if (!widget.enabled || recycle == null) return card;
+    return VideoRecycleSource(
+      name: widget.clip.name,
+      preview: widget.cover,
+      onRecycle: recycle,
+      child: card,
+    );
   }
 
   Widget _layout(BuildContext context, BoxConstraints constraints) {
     final clip = widget.clip;
     final width = constraints.maxWidth;
     final l10n = context.l10n;
-    final details = formatExportDetails(l10n, clip.size, _video);
+    final preview = widget.enabled ? _preview : null;
+    final details = formatExportDetails(l10n, clip.size, widget.video);
     final stamp = clip.modified.toLocal();
     final date = l10n.highlightsRecordedAt(
       MaterialLocalizations.of(context).formatShortDate(stamp),
@@ -141,13 +142,13 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
           child: Semantics(
             container: true,
             button: true,
-            enabled: widget.onPreview != null,
+            enabled: widget.enabled,
             label: '${clip.name}\n$details\n$date',
             hint: l10n.libraryPreview,
-            onTap: widget.onPreview,
+            onTap: preview,
             child: RecordingCardTapSurface(
-              onTap: widget.onPreview,
-              canRecycle: widget.canRecycle,
+              onTap: preview,
+              canRecycle: widget.enabled && widget.onRecycle != null,
             ),
           ),
         ),
@@ -175,11 +176,20 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
     final narrow = width < 440;
     final wide = width >= 760 && scale <= 1.3;
-    final thumbnailWidth = narrow
-        ? (width < 220 ? 60.0 : 84.0)
-        : wide
-        ? 140.0
-        : 108.0;
+    final thumbnailWidth = switch (width) {
+      < 220 => 60.0,
+      < 440 => 84.0,
+      _ => wide ? 140.0 : 108.0,
+    };
+    Text subtitle(String text) => Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: theme.textColorSecondary,
+        fontSize: narrow ? 11 : 12,
+      ),
+    );
     final info = IgnorePointer(
       child: ExcludeSemantics(
         child: Row(
@@ -206,27 +216,11 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
                   ),
                   if (!narrow || scale <= 1.35) ...[
                     Gap(narrow ? 2 : 6),
-                    Text(
-                      details,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: theme.textColorSecondary,
-                        fontSize: narrow ? 11 : 12,
-                      ),
-                    ),
+                    subtitle(details),
                   ],
                   if (!narrow || scale <= 1.05) ...[
                     const Gap(2),
-                    Text(
-                      date,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: theme.textColorSecondary,
-                        fontSize: narrow ? 11 : 12,
-                      ),
-                    ),
+                    subtitle(date),
                   ],
                 ],
               ),
@@ -235,26 +229,18 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
         ),
       ),
     );
-    final actions = _actions(wide);
     return Padding(
       padding: EdgeInsets.all(narrow ? 8 : 13),
-      child: narrow
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                SizedBox(height: 54, child: info),
-                const Gap(6),
-                actions,
-              ],
-            )
-          : Row(
-              children: [
-                Expanded(child: info),
-                const Gap(12),
-                actions,
-              ],
-            ),
+      child: Flex(
+        direction: narrow ? Axis.vertical : Axis.horizontal,
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          narrow ? SizedBox(height: 54, child: info) : Expanded(child: info),
+          Gap(narrow ? 6 : 12),
+          _actions(wide),
+        ],
+      ),
     );
   }
 
@@ -264,24 +250,22 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
       fit: StackFit.expand,
       children: [
         widget.cover,
-        if (showTime && _video != null)
+        if (widget.video case final video? when showTime)
           Positioned(
             bottom: 4,
             right: 4,
-            child: DecoratedBox(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
               decoration: BoxDecoration(
                 color: Colors.black.withValues(alpha: .8),
                 borderRadius: BorderRadius.circular(3),
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                child: Text(
-                  timecode(_video!.duration, showMilliseconds: false),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
+              child: Text(
+                timecode(video.duration, showMilliseconds: false),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -294,8 +278,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final tooLarge = widget.clip.size > ExportProfile.phone.limitBytes;
-    final canSend = !_sending && !tooLarge && widget.onPreview != null;
-    final send = canSend ? _send : null;
+    final send = widget.enabled && !_sending && !tooLarge ? _send : null;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -345,7 +328,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
           ),
           size: 16,
           tooltip: l10n.showInExplorer,
-          onTap: !_revealing && widget.onPreview != null ? _reveal : null,
+          onTap: widget.enabled && !_revealing ? _reveal : null,
         ),
       ],
     );

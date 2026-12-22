@@ -7,6 +7,7 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
@@ -14,6 +15,8 @@ import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/gallery/rated_clip_sort_toggle.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+
+import 'gallery_navigation.dart';
 
 const _folder = r'D:\Recordings\OBS';
 
@@ -23,60 +26,44 @@ final _latest = _clip('Charlie.mp4', 3);
 final _folderClips = [_latest, _newer, _older];
 
 void main() {
-  testWidgets('keeps a collapsed rated section above the recording folders', (
+  testWidgets('Rated follows ratings for the current version of each clip', (
     tester,
   ) async {
     final ratings = await _pumpGallery(tester, {
       _fileKey(_older): 9,
       clipFileKey(_latest.path, _latest.size + 1, _latest.modified): 10,
     });
-    final ratedHeading = find.text('Rated clips');
-    final folderHeading = find.text('OBS Studio');
     final older = find.text(_older.name);
     final newer = find.text(_newer.name);
     final unrated = find.text(_latest.name);
 
-    expect(ratedHeading, findsOneWidget);
-    expect(
-      tester.getTopLeft(ratedHeading).dy,
-      lessThan(tester.getTopLeft(folderHeading).dy),
-    );
+    await selectLibrarySection(tester, 'Rated');
     expect(older, findsOneWidget);
-    expect(newer, findsOneWidget);
-    expect(unrated, findsOneWidget);
-    expect(find.text('Rating'), findsNothing);
-
-    await tester.tap(ratedHeading);
-    await tester.pumpAndSettle();
-    expect(older, findsOneWidget);
-    expect(find.text('Rating'), findsNothing);
-
-    await tester.tap(find.bySemanticsLabel('Expand section'));
-    await tester.pumpAndSettle();
-    expect(older, findsNWidgets(2));
-    expect(newer, findsOneWidget);
-    expect(unrated, findsOneWidget);
+    expect(newer, findsNothing);
+    expect(unrated, findsNothing);
+    expect(find.byType(RatedClipSortToggle), findsOneWidget);
 
     ratings.value = {_fileKey(_newer): 8};
     await tester.pumpAndSettle();
-    expect(older, findsOneWidget);
-    expect(newer, findsNWidgets(2));
-    expect(unrated, findsOneWidget);
+    expect(older, findsNothing);
+    expect(newer, findsOneWidget);
+    expect(unrated, findsNothing);
 
     ratings.value = {};
     await tester.pumpAndSettle();
-    expect(ratedHeading, findsNothing);
-    expect(newer, findsOneWidget);
-    expect(find.text('Rating'), findsNothing);
+    expect(find.text('Rate a recording to see it here.'), findsOneWidget);
+    expect(newer, findsNothing);
+    expect(find.byType(RatedClipSortToggle), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('hides the rated section when the scan finds no matching clips', (
+  testWidgets('Rated is empty when the scan finds no matching clips', (
     tester,
   ) async {
     await _pumpGallery(tester, {_fileKey(_older): 9}, hasFolders: false);
-    expect(find.text('Rated clips'), findsNothing);
+    await selectLibrarySection(tester, 'Rated');
+    expect(find.text('Rate a recording to see it here.'), findsOneWidget);
     expect(find.text(_older.name), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -184,18 +171,15 @@ void main() {
       await tester.pumpAndSettle();
 
       final rated = find.text('Rated recording.mp4');
-      final ratedHeading = find.text('Rated clips');
       final unrated = find.text('Unrated recording.mp4');
       final folderHeading = find.text('OBS Studio');
-      final expand = find.bySemanticsLabel('Expand section');
       final remove = find.bySemanticsLabel('Remove folder from gallery');
       final badge = find.descendant(
         of: find.byType(ClipRatingBadge),
         matching: find.text('9'),
       );
-      await tester.tap(expand);
-      await tester.pumpAndSettle();
-      expect(rated, findsNWidgets(2));
+      await selectLibrarySection(tester, 'Sources');
+      expect(rated, findsOneWidget);
       expect(unrated, findsOneWidget);
 
       await tester.runAsync(() async {
@@ -204,6 +188,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(folderHeading, findsNothing);
+      await selectLibrarySection(tester, 'Rated');
       expect(unrated, findsNothing);
       expect(rated, findsOneWidget);
       expect(badge, findsOneWidget);
@@ -217,12 +202,10 @@ void main() {
         await reopenedStore.ensureOpen();
         await reopenedController.refresh();
         await mount(reopenedController, reopenedStore);
-        await pumpUntil(() => ratedHeading.evaluate().isNotEmpty);
       });
       await tester.pumpAndSettle();
-      expect(ratedHeading, findsOneWidget);
-      await tester.tap(expand);
-      await tester.pumpAndSettle();
+      await selectLibrarySection(tester, 'Rated');
+      await tester.runAsync(() => pumpUntil(() => rated.evaluate().isNotEmpty));
 
       expect(folderHeading, findsNothing);
       expect(unrated, findsNothing);
@@ -243,9 +226,10 @@ void main() {
       clip.writeAsBytesSync([5, 6, 7, 8]);
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip('Refresh clips'));
-        await pumpUntil(() => ratedHeading.evaluate().isEmpty);
+        await pumpUntil(() => rated.evaluate().isEmpty);
       });
-      expect(ratedHeading, findsNothing);
+      expect(rated, findsNothing);
+      expect(find.text('Rate a recording to see it here.'), findsOneWidget);
       expect(reopenedStore.ratings.value.values, [9]);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -259,28 +243,15 @@ void main() {
       _fileKey(_newer): 7,
       _fileKey(_latest): 8,
     });
-    await tester.tap(find.bySemanticsLabel('Expand section'));
-    await tester.pumpAndSettle();
+    await selectLibrarySection(tester, 'Rated');
 
-    List<String> displayedNames({required bool ratedSection}) {
-      final positions = <(String, double)>[];
-      for (final clip in _folderClips) {
-        final titles = find.text(clip.name);
-        expect(titles, findsNWidgets(2));
-        final title = ratedSection ? titles.first : titles.last;
-        positions.add((clip.name, tester.getTopLeft(title).dx));
+    void expectOrder(List<GameplayRecordingClip> clips) {
+      var previous = 0.0;
+      for (final clip in clips) {
+        final left = tester.getTopLeft(find.text(clip.name)).dx;
+        expect(left, greaterThan(previous), reason: clip.name);
+        previous = left;
       }
-      positions.sort((a, b) => a.$2.compareTo(b.$2));
-      return [for (final (name, _) in positions) name];
-    }
-
-    void expectOrder(List<GameplayRecordingClip> ratedOrder) {
-      expect(displayedNames(ratedSection: true), [
-        for (final clip in ratedOrder) clip.name,
-      ]);
-      expect(displayedNames(ratedSection: false), [
-        for (final clip in _folderClips) clip.name,
-      ]);
     }
 
     Future<void> sortBy(String label) async {
@@ -306,6 +277,9 @@ void main() {
     expectOrder([_newer, _older, _latest]);
     await sortBy('Rating');
     expectOrder([_older, _latest, _newer]);
+    await selectLibrarySection(tester, 'Sources');
+    expectOrder(_folderClips);
+    expect(find.byType(RatedClipSortToggle), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -317,13 +291,12 @@ void main() {
     await _pumpGallery(
       tester,
       {_fileKey(_older): 9, _fileKey(_newer): 8},
-      size: const Size(300, 1000),
+      size: const Size(396, 1000),
       textScaler: const TextScaler.linear(1.5),
       onPlaybackShortcut: () => playbackShortcuts++,
     );
 
-    await tester.tap(find.bySemanticsLabel('Expand section'));
-    await tester.pumpAndSettle();
+    await selectLibrarySection(tester, 'Rated');
 
     for (final label in ['Rating', 'Newest', 'Oldest', 'A–Z']) {
       expect(find.text(label).hitTestable(), findsOneWidget);
@@ -350,8 +323,8 @@ void main() {
       isSemantics(isSelected: true, isFocused: true),
     );
     expect(
-      tester.getTopLeft(find.text(_newer.name).first).dy,
-      lessThan(tester.getTopLeft(find.text(_older.name).first).dy),
+      tester.getTopLeft(find.text(_newer.name)).dy,
+      lessThan(tester.getTopLeft(find.text(_older.name)).dy),
     );
     expect(tester.takeException(), isNull);
 
@@ -361,17 +334,14 @@ void main() {
   testWidgets('shows rated clips without sort controls in the editor pane', (
     tester,
   ) async {
-    await _pumpGallery(
-      tester,
-      {_fileKey(_older): 9},
-      size: const Size(300, 1000),
-      showRatedSort: false,
-    );
-
-    await tester.tap(find.bySemanticsLabel('Expand section'));
+    await _pumpGallery(tester, {_fileKey(_older): 9});
+    await selectLibrarySection(tester, 'Rated');
+    expect(find.byType(RatedClipSortToggle), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey(_older.path)));
     await tester.pumpAndSettle();
 
-    expect(find.text(_older.name), findsNWidgets(2));
+    expect(find.text(_older.name), findsOneWidget);
+    expect(find.text(_newer.name), findsNothing);
     expect(find.byType(RatedClipSortToggle), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -394,7 +364,6 @@ Future<ValueNotifier<Map<ClipFileKey, int>>> _pumpGallery(
   WidgetTester tester,
   Map<ClipFileKey, int> initialRatings, {
   bool hasFolders = true,
-  bool showRatedSort = true,
   Size size = const Size(1500, 1000),
   TextScaler textScaler = TextScaler.noScaling,
   VoidCallback? onPlaybackShortcut,
@@ -416,8 +385,10 @@ Future<ValueNotifier<Map<ClipFileKey, int>>> _pumpGallery(
       hasUnreadableFolders: false,
     );
   final ratings = ValueNotifier(initialRatings);
+  final selection = ValueNotifier<String?>(null);
   addTearDown(controller.dispose);
   addTearDown(ratings.dispose);
+  addTearDown(selection.dispose);
   await tester.pumpWidget(
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -432,11 +403,19 @@ Future<ValueNotifier<Map<ClipFileKey, int>>> _pumpGallery(
             const SingleActivator(LogicalKeyboardKey.space):
                 ?onPlaybackShortcut,
           },
-          child: HighlightsGallery(
-            controller: controller,
-            onOpen: (_) {},
-            ratings: ratings,
-            showRatedSort: showRatedSort,
+          child: ValueListenableBuilder(
+            valueListenable: selection,
+            builder: (context, path, _) => ClipWorkspace(
+              gallery: HighlightsGallery(
+                controller: controller,
+                selectedPath: path,
+                onOpen: (path) => selection.value = path,
+                ratings: ratings,
+              ),
+              editorBuilder: path == null
+                  ? null
+                  : (_) => const SizedBox.expand(),
+            ),
           ),
         ),
       ),

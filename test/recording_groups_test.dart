@@ -19,7 +19,7 @@ void main() {
   );
 
   test('an empty scan produces no groups', () {
-    expect(sortedRecordings([]), isEmpty);
+    expect(RecordingGroups([]).all, isEmpty);
     expect(groupRecordingDates([]), isEmpty);
     expect(groupRecordingSessions([]), isEmpty);
   });
@@ -30,8 +30,8 @@ void main() {
     final second = clip('B/clip.mp4', 0);
     final latest = clip('C/clip.mp4', 1);
     final input = [old, second, first, latest, first];
-    expect(sortedRecordings(input), [latest, first, second]);
-    expect(sortedRecordings(input.reversed), [latest, first, second]);
+    expect(RecordingGroups(input).all, [latest, first, second]);
+    expect(RecordingGroups(input.reversed).all, [latest, first, second]);
     expect(input.first, old);
   });
 
@@ -51,7 +51,9 @@ void main() {
     final middle = clip('B/middle.mp4', 0, game: 'RACE');
     final start = clip('A/start.mp4', -30);
     final older = clip('A/older.mp4', -61);
-    expect(groupRecordingSessions([newest, other, middle, start, older]), [
+    final groups = RecordingGroups([newest, other, middle, start, older]);
+    expect(groups.sessionOrder, [newest, middle, start, other, older]);
+    expect(groups.sessions, [
       [newest, middle, start],
       [other],
       [older],

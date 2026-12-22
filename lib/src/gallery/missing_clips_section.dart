@@ -27,7 +27,6 @@ class MissingClipsSection extends StatefulWidget {
     required this.onLocate,
     required this.onSearch,
     required this.onRemove,
-    required this.showActions,
     this.cachedCover,
     this.busyClipId,
   });
@@ -36,7 +35,6 @@ class MissingClipsSection extends StatefulWidget {
   final ValueChanged<CatalogClip>? onLocate;
   final ValueChanged<CatalogClip>? onSearch;
   final ValueChanged<CatalogClip>? onRemove;
-  final bool showActions;
   final Future<File?>? Function(CatalogClip)? cachedCover;
   final int? busyClipId;
 
@@ -92,7 +90,6 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
                   clip: clip,
                   cover: widget.cachedCover?.call(clip),
                   busy: clip.id == widget.busyClipId,
-                  showActions: widget.showActions,
                   onLocate: onLocate == null ? null : () => onLocate(clip),
                   onSearch: onSearch == null ? null : () => onSearch(clip),
                   onRemove: onRemove == null ? null : () => onRemove(clip),
@@ -111,7 +108,6 @@ class _MissingClipCard extends StatelessWidget {
     required this.clip,
     required this.cover,
     required this.busy,
-    required this.showActions,
     required this.onLocate,
     required this.onSearch,
     required this.onRemove,
@@ -120,7 +116,6 @@ class _MissingClipCard extends StatelessWidget {
   final CatalogClip clip;
   final Future<File?>? cover;
   final bool busy;
-  final bool showActions;
   final VoidCallback? onLocate;
   final VoidCallback? onSearch;
   final VoidCallback? onRemove;
@@ -233,7 +228,6 @@ class _MissingClipCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (!showActions) return details;
               final inline =
                   constraints.maxWidth >= 600 &&
                   MediaQuery.textScalerOf(context).scale(12) <= 15;

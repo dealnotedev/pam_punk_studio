@@ -136,7 +136,6 @@ class ClipEditor extends StatefulWidget {
 }
 
 class _ClipEditorState extends State<ClipEditor> {
-  final _selectedClip = ValueNotifier<String?>(null);
   final _catalogStore = ClipRatingStore();
   late final _libraryHistory = LibraryHistory(
     catalog: _catalogStore,
@@ -331,7 +330,6 @@ class _ClipEditorState extends State<ClipEditor> {
       if (!mounted) return;
       final editorState = _viewModel.state.current;
       _syncFraming();
-      _selectedClip.value = editorState.selectedPath;
       _catalog.select(editorState.video);
       setState(() {});
     });
@@ -343,7 +341,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onExitRequested: _requestExit,
     );
     unawaited(_loadCatalogRatings());
-    unawaited(_libraryHistory.refresh());
+    unawaited(_libraryHistory.refreshExports());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -413,7 +411,6 @@ class _ClipEditorState extends State<ClipEditor> {
       // Notify the dialog outside the widget tree's disposal phase.
       scheduleMicrotask(() => unawaited(session.cancel()));
     }
-    _selectedClip.dispose();
     _framing.dispose();
     _textFocus.dispose();
     _audio.dispose();
@@ -552,7 +549,7 @@ class _ClipEditorState extends State<ClipEditor> {
     acceptedTypeGroups: [
       XTypeGroup(
         label: context.l10n.videoFileType,
-        extensions: HighlightsGallery.videoExtensions,
+        extensions: gameplayRecordingVideoExtensions,
       ),
     ],
   );
@@ -848,7 +845,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _recordingGallery.removeRecycledClip(path);
       if (clipPathKey(File(path).parent.path) ==
           clipPathKey(_libraryHistory.exportDirectory.path)) {
-        unawaited(_libraryHistory.refresh());
+        unawaited(_libraryHistory.refreshExports());
       }
     }
     try {
@@ -2288,7 +2285,7 @@ class _ClipEditorState extends State<ClipEditor> {
       await session.cancel();
       if (mounted) {
         if (session.status == ExportStatus.succeeded) {
-          unawaited(_libraryHistory.refresh());
+          unawaited(_libraryHistory.refreshExports());
         }
         setState(() {
           _exportSession = null;
@@ -2329,7 +2326,7 @@ class _ClipEditorState extends State<ClipEditor> {
         return null;
       }
       if (current != clip) {
-        unawaited(_libraryHistory.refresh());
+        unawaited(_libraryHistory.refreshExports());
         return current == null
             ? TransferFailure.fileMissing
             : TransferFailure.fileChanged;
@@ -2408,7 +2405,7 @@ class _ClipEditorState extends State<ClipEditor> {
               setState(() => _dragging = false);
               if (_busy) return;
               final file = details.files
-                  .where((file) => HighlightsGallery.accepts(file.path))
+                  .where((file) => acceptsGameplayRecordingVideo(file.path))
                   .firstOrNull;
               if (file == null) {
                 _notify(context.l10n.dropSupportedVideo);
@@ -2430,13 +2427,11 @@ class _ClipEditorState extends State<ClipEditor> {
                         ),
                   gallery: HighlightsGallery(
                     enabled: !_busy,
-                    showRatedSort: !showEditor,
-                    showMissingClipActions: !showEditor,
                     previewAudio: _galleryPreviewAudio,
                     homeNotice: !showEditor && error != null
                         ? _errorPanel(error)
                         : null,
-                    selection: _selectedClip,
+                    selectedPath: state.selectedPath,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
                     catalogClipPaths: _catalogStore.catalogClipPaths,
@@ -2451,7 +2446,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     busyMissingClipId: _busyMissingClipId,
                     controller: _recordingGallery,
                     history: _libraryHistory,
-                    probeExport: _engine?.probe,
+                    onExportPreviewStart: () => unawaited(_player.pause()),
                     onSendExportToPhone: phoneTransferEnabled
                         ? _sendExportToPhone
                         : null,

@@ -16,7 +16,7 @@ void main() {
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(300, 800);
+    tester.view.physicalSize = const Size(396, 800);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     const folderPath = r'D:\Recordings\OBS';

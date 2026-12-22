@@ -3,18 +3,39 @@ import 'dart:io';
 import '../catalog/clip_file_key.dart';
 import 'gameplay_recording_library.dart';
 
-/// Combines sources, keeping the latest version of each recording path.
-List<GameplayRecordingClip> sortedRecordings(
-  Iterable<GameplayRecordingClip> clips,
-) {
-  final sorted = clips.toList()
+/// One scan, keyed by file version. Build the alternative orders only when
+/// needed and reuse them when the editor or window size changes.
+final class RecordingGroups {
+  RecordingGroups(Iterable<GameplayRecordingClip> recordings) {
+    // Preserve scan order for tag suggestions. Sort only the display lists.
+    final latest = <String, MapEntry<ClipFileKey, GameplayRecordingClip>>{};
+    for (final clip in recordings) {
+      final key = clip.fileKey;
+      final previous = latest[key.pathKey]?.value;
+      if (previous == null ||
+          compareRecordingsNewestFirst(clip, previous) < 0) {
+        latest[key.pathKey] = MapEntry(key, clip);
+      }
+    }
+    byFile = Map.fromEntries(latest.values);
+  }
+
+  late final Map<ClipFileKey, GameplayRecordingClip> byFile;
+  late final all = byFile.values.toList()..sort(compareRecordingsNewestFirst);
+  late final dates = groupRecordingDates(all);
+  late final sessions = groupRecordingSessions(all);
+  late final sessionOrder = sessions.expand((group) => group).toList();
+
+  late final _byCreation = byFile.entries.toList()
     ..sort((a, b) {
-      final order = b.modified.compareTo(a.modified);
-      return order != 0 ? order : a.path.compareTo(b.path);
+      final order = b.value.created.compareTo(a.value.created);
+      return order == 0 ? a.value.path.compareTo(b.value.path) : order;
     });
-  final paths = <String>{};
-  sorted.removeWhere((clip) => !paths.add(clipPathKey(clip.path)));
-  return sorted;
+
+  List<GameplayRecordingClip> byCreation(Set<ClipFileKey> keys) => [
+    for (final entry in _byCreation)
+      if (keys.contains(entry.key)) entry.value,
+  ];
 }
 
 /// Groups newest-first recordings by their local calendar day.

@@ -7,6 +7,7 @@ import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import 'gallery_section_header.dart';
 import 'gameplay_recording_library.dart';
+import 'library_section.dart';
 
 /// Keep a single lazy list, even for libraries with hundreds of dates.
 /// Separate SliverGrids would build at least one cover for every group.
@@ -17,8 +18,7 @@ class GroupedRecordingGrid extends StatefulWidget {
     required this.contentWidth,
     required this.groups,
     required this.narrow,
-    required this.sessions,
-    required this.byCreation,
+    required this.section,
     required this.columns,
     required this.gap,
     required this.rowHeight,
@@ -30,25 +30,12 @@ class GroupedRecordingGrid extends StatefulWidget {
   final double contentWidth;
   final bool narrow;
   final List<List<GameplayRecordingClip>> groups;
-  final bool sessions;
-  final bool byCreation;
+  final LibrarySection section;
   final int columns;
   final double gap;
   final double rowHeight;
   final EdgeInsets padding;
   final Widget Function(BuildContext, GameplayRecordingClip) buildCard;
-
-  // The editor has one clip per row, with a header before each group.
-  int rowForClip(int index) {
-    var row = 0;
-    for (final group in groups) {
-      row++;
-      if (index < group.length) return row + index ~/ columns;
-      row += (group.length + columns - 1) ~/ columns;
-      index -= group.length;
-    }
-    return -1;
-  }
 
   @override
   State<GroupedRecordingGrid> createState() => _GroupedRecordingGridState();
@@ -90,7 +77,8 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
 
   @override
   Widget build(BuildContext context) {
-    final GroupedRecordingGrid(:narrow, :sessions, :gap, :columns) = widget;
+    final GroupedRecordingGrid(:narrow, :gap, :columns) = widget;
+    final sessions = widget.section == LibrarySection.sessions;
     final theme = Theme.of(context);
     final headingSize = narrow ? 14.0 : 18.0;
     final titleStyle = TextStyle(
@@ -108,10 +96,12 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
         (MediaQuery.textScalerOf(context).scale(headingSize) * _titleHeight)
             .ceilToDouble();
     String count(int length) => context.l10n.clipTagFilterCount(length);
-    final rows = <({List<GameplayRecordingClip> group, int start})>[];
+    final rows =
+        <({List<GameplayRecordingClip> group, int start, int offset})>[];
+    var clipOffset = 0;
     final offsets = <double>[0];
     for (final group in widget.groups) {
-      rows.add((group: group, start: -1));
+      rows.add((group: group, start: -1, offset: clipOffset));
       var height = lineHeight;
       if (sessions) {
         final countWidth = narrow
@@ -124,9 +114,10 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
       }
       offsets.add(offsets.last + height + headingPadding.vertical);
       for (int i = 0; i < group.length; i += columns) {
-        rows.add((group: group, start: i));
+        rows.add((group: group, start: i, offset: clipOffset));
         offsets.add(offsets.last + widget.rowHeight + gap);
       }
+      clipOffset += group.length;
     }
     return SliverPadding(
       padding: widget.padding,
@@ -136,7 +127,7 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
         addSemanticIndexes: false,
         itemCount: rows.length,
         itemBuilder: (context, index) {
-          final (:group, :start) = rows[index];
+          final (:group, :start, :offset) = rows[index];
           if (start < 0) {
             return Padding(
               padding: headingPadding,
@@ -166,21 +157,21 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
           }
           return Padding(
             padding: EdgeInsets.only(bottom: gap),
-            child: SizedBox(
-              height: widget.rowHeight,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < columns; i++) ...[
-                    if (i > 0) Gap(gap),
-                    Expanded(
-                      child: start + i < group.length
-                          ? widget.buildCard(context, group[start + i])
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < columns; i++) ...[
+                  if (i > 0) Gap(gap),
+                  Expanded(
+                    child: start + i < group.length
+                        ? IndexedSemantics(
+                            index: offset + start + i,
+                            child: widget.buildCard(context, group[start + i]),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 ],
-              ),
+              ],
             ),
           );
         },
@@ -189,7 +180,7 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
   }
 
   String _title(List<GameplayRecordingClip> group) {
-    final byCreation = widget.byCreation;
+    final byCreation = widget.section == LibrarySection.unseen;
     final l10n = context.l10n;
     final last = (byCreation ? group.first.created : group.first.modified)
         .toLocal();
@@ -205,7 +196,7 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
 
     String time(DateTime value) =>
         TimeOfDay.fromDateTime(value).format(context);
-    return widget.sessions
+    return widget.section == LibrarySection.sessions
         ? [
             if (group.first.game.isNotEmpty) group.first.game,
             date(first),

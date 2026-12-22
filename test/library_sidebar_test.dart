@@ -22,7 +22,8 @@ void main() {
     expect(find.text('New recordings'), findsOneWidget);
     expect(find.text('4'), findsOneWidget);
     expect(find.byType(Tooltip), findsNothing);
-    expect(find.byType(Scrollable), findsNothing);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scroll.position.maxScrollExtent, 0);
     expect(tester.getCenter(find.text('Sources')).dy, greaterThan(550));
     await tester.tap(find.text('New recordings'));
     await tester.tap(find.text('Sources'));
@@ -135,11 +136,39 @@ void main() {
   ) async {
     final selections = <LibrarySection>[];
     await tester.pumpWidget(_sidebar(selections.add, height: 240, scale: 2));
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
     await tester.ensureVisible(find.text('Sources'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sources'));
     expect(selections, [LibrarySection.sources]);
   });
+
+  testWidgets('The sidebar stops scrolling as soon as the text fits', (
+    tester,
+  ) async {
+    final selections = <LibrarySection>[];
+    await tester.pumpWidget(_sidebar(selections.add, height: 380, scale: 3));
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    await tester.ensureVisible(find.text('Sources'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(_sidebar(selections.add, height: 380));
+    await tester.pumpAndSettle();
+    expect(scroll.position.maxScrollExtent, 0);
+    expect(scroll.position.pixels, 0);
+    expect(find.text('Sources').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('Storage refreshes when the window resumes', (tester) async {
+    await tester.pumpWidget(
+      _sidebar((_) {}, storagePath: Directory.current.path),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  }, skip: !Platform.isWindows);
 
   test('Windows reports available space for the current directory', () {
     final space = diskSpace(Directory.current);
@@ -157,6 +186,7 @@ Widget _sidebar(
   bool compact = false,
   double height = 600,
   double scale = 1,
+  String? storagePath,
   int total = 12,
   LibrarySection selected = LibrarySection.all,
 }) => MaterialApp(
@@ -180,7 +210,7 @@ Widget _sidebar(
             LibrarySection.exports: 3,
             LibrarySection.sources: 2,
           },
-          storagePath: null,
+          storagePath: storagePath,
           compact: compact,
         ),
       ),

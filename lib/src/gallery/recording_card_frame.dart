@@ -1,8 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../app/ui/themes.dart';
-import '../app/ui/workspace_toolbar.dart';
 
 /// The card handles activation separately from any controls above it.
 class RecordingCardTapSurface extends StatelessWidget {
@@ -33,52 +31,49 @@ class RecordingCardTapSurface extends StatelessWidget {
   }
 }
 
-/// The current recording is marked in the gutter without moving the card.
+/// The selection marker sits in the gutter and never changes the card bounds.
 class RecordingCardFrame extends StatelessWidget {
   const RecordingCardFrame({
     super.key,
-    this.selectedCaptionHeight,
+    this.selected = false,
     required this.child,
   });
 
   static const radius = BorderRadius.all(Radius.circular(8));
-  static const _pointerSize = 18.0;
+  static const _markerWidth = 5.0;
+  static const _markerInset = 4.0;
 
-  /// Set only for the open recording to center its pointer beside the caption.
-  final double? selectedCaptionHeight;
+  final bool selected;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final selected = selectedCaptionHeight != null;
     return Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
         Material(
-          color: selected
-              ? Color.alphaBlend(
-                  theme.accentColor.withValues(alpha: theme.dark ? .21 : .16),
-                  theme.galleryCardSurface,
-                )
-              : theme.galleryCardSurface,
+          color: theme.galleryCardSurface,
           textStyle: theme.textTheme.bodyMedium!.copyWith(
-            color: selected ? theme.accentColor : theme.textColorPrimary,
+            color: theme.textColorPrimary,
           ),
           shape: const RoundedRectangleBorder(borderRadius: radius),
           clipBehavior: Clip.antiAlias,
           child: child,
         ),
-        if (selectedCaptionHeight case final captionHeight?)
+        if (selected)
           Positioned(
-            left: -(WorkspaceToolbar.startPadding + _pointerSize) / 2,
-            bottom: (captionHeight - _pointerSize) / 2,
+            left: -(_markerWidth + _markerInset),
+            top: _markerInset,
+            bottom: _markerInset,
+            width: _markerWidth,
             child: IgnorePointer(
-              child: PunkIcon(
-                PunkGlyph.play,
-                size: _pointerSize,
-                color: theme.accentColor,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.accentColor,
+                  borderRadius: BorderRadius.circular(3),
+                ),
               ),
             ),
           ),

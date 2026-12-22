@@ -32,19 +32,18 @@ class ClipWorkspace extends StatelessWidget {
       builder: (context, constraints) {
         final buildEditor = editorBuilder;
         final width = constraints.maxWidth;
-        final library = LibraryLayout(
-          workspaceWidth: width,
-          videoOpen: buildEditor != null,
-          child: gallery,
-        );
-        final sideBySide = library.showQueue && !editing;
+        final sideBySide =
+            buildEditor != null &&
+            !editing &&
+            LibraryLayout.forWidth(width) == LibraryLayout.wide;
+        final paneWidth = LibraryLayout.wide.paneWidth;
         final showGallery = buildEditor == null || sideBySide;
         final panelWidth = math.min(width, _exportPaneWidth);
         final overlay = width < _minimumEditorPaneWidth + panelWidth;
         final hideGallery =
             sideBySide &&
             !overlay &&
-            width < library.paneWidth + _minimumEditorPaneWidth + panelWidth;
+            width < paneWidth + _minimumEditorPaneWidth + panelWidth;
         final open = !editing && exportOpen && exportPanel != null;
         final split = sideBySide && !(open && hideGallery);
         return TweenAnimationBuilder<double>(
@@ -78,10 +77,8 @@ class ClipWorkspace extends StatelessWidget {
                               widthFactor: hideGallery ? 1 - fraction : 1,
                               alignment: Alignment.centerRight,
                               child: SizedBox(
-                                width: library.showQueue
-                                    ? library.paneWidth
-                                    : width,
-                                child: library,
+                                width: buildEditor == null ? width : paneWidth,
+                                child: gallery,
                               ),
                             ),
                           ),

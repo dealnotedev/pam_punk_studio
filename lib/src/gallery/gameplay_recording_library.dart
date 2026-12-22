@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../app/app_settings.dart';
+import '../catalog/clip_file_key.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 
 const gameplayRecordingVideoExtensions = [
@@ -38,6 +39,10 @@ typedef GameplayRecordingClip = ({
   DateTime modified,
   int size,
 });
+
+extension RecordingFileKey on GameplayRecordingClip {
+  ClipFileKey get fileKey => clipFileKey(path, size, modified);
+}
 
 class GameplayRecordingFolder {
   const GameplayRecordingFolder({
@@ -394,7 +399,9 @@ final class _IndexedRecordingFolder {
       kinds: List.unmodifiable(
         GameplayRecordingSourceKind.values.where(root.kinds.contains),
       ),
-      clips: List.unmodifiable(_ready.values.toList()..sort(_compareClips)),
+      clips: List.unmodifiable(
+        _ready.values.toList()..sort(compareRecordingsNewestFirst),
+      ),
     );
   }
 
@@ -626,7 +633,10 @@ String _gameName(_IndexedRecordingFolder folder, Directory directory) =>
 bool _isWithinDirectory(String path, String directory) =>
     path == directory || path.startsWith(directory + Platform.pathSeparator);
 
-int _compareClips(GameplayRecordingClip a, GameplayRecordingClip b) {
+int compareRecordingsNewestFirst(
+  GameplayRecordingClip a,
+  GameplayRecordingClip b,
+) {
   final timeOrder = b.modified.compareTo(a.modified);
   return timeOrder == 0 ? a.path.compareTo(b.path) : timeOrder;
 }

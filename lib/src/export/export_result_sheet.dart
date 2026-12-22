@@ -45,7 +45,7 @@ Future<bool?> showExportSheet(
     _ExportSheet(
       session: session,
       postBuilder: postBuilder,
-      sendToPhone: sendToPhone,
+      sendToPhone: session.plan.isTikTok ? null : sendToPhone,
     ),
   );
 }
@@ -131,10 +131,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   VideoInfo? _savedVideo;
 
   File? get _output => widget.file?.output ?? widget.session?.output;
-  bool get _encoding => switch (widget.session?.status) {
-    null || ExportStatus.succeeded || ExportStatus.failed => false,
-    _ => true,
-  };
+  bool get _encoding => _output == null && widget.session?.error == null;
   bool get _cancelling => switch (widget.session?.status) {
     ExportStatus.cancelling || ExportStatus.cancelled => true,
     _ => false,
@@ -157,17 +154,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.isCurrentOf(context) == true) _handleResult();
-  }
-
-  @override
-  void didUpdateWidget(_ExportSheet oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.session == widget.session) return;
-    oldWidget.session?.removeListener(_onSessionChanged);
-    widget.session?.addListener(_onSessionChanged);
-    _phoneOpened = false;
-    _handleResult();
+    if (_current) _handleResult();
   }
 
   @override
@@ -192,14 +179,10 @@ class _ExportSheetState extends State<_ExportSheet> {
         !_phoneOpened;
     if (!cancelled && !send) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          widget.session != session ||
-          ModalRoute.isCurrentOf(context) != true) {
-        return;
-      }
+      if (!mounted || !_current) return;
       if (cancelled) {
         Navigator.of(context).pop(true);
-      } else if (!_phoneOpened && widget.sendToPhone != null) {
+      } else if (!_phoneOpened) {
         // Only the explicit Export and send action opens the first QR.
         // The completed preview stays underneath for later manual sends.
         unawaited(_send(session.output!));
@@ -230,18 +213,17 @@ class _ExportSheetState extends State<_ExportSheet> {
     }
   }
 
-  bool _showingExport(File output) =>
-      _output == output && ModalRoute.of(context)?.isCurrent == true;
+  bool get _current => ModalRoute.isCurrentOf(context) == true;
 
   Future<void> _send(File output) async {
-    if (!mounted || _sending || !_showingExport(output)) return;
+    if (!mounted || _sending || !_current) return;
     final messenger = ScaffoldMessenger.of(context);
     messenger.removeCurrentSnackBar();
     _phoneOpened = true;
     setState(() => _sending = true);
     try {
       final failure = await widget.sendToPhone!(context, output);
-      if (!mounted || failure == null || !_showingExport(output)) return;
+      if (!mounted || failure == null || !_current) return;
       final l10n = context.l10n;
       messenger.showSnackBar(
         SnackBar(
@@ -270,13 +252,25 @@ class _ExportSheetState extends State<_ExportSheet> {
         ? null
         : widget.postBuilder?.call(output, _close);
     final error = widget.session?.error;
-    final frameColor = post != null
-        ? theme.accentColor
-        : output != null
-        ? theme.positiveColor
-        : error != null
-        ? theme.colorScheme.error
-        : theme.accentColor;
+    final (title, icon, color) = switch (widget.session?.status) {
+      null => (l10n.libraryPreview, PunkGlyph.play, theme.positiveColor),
+      ExportStatus.succeeded when post != null => (
+        l10n.exportTikTok,
+        PunkGlyph.musicNote,
+        theme.accentColor,
+      ),
+      ExportStatus.succeeded => (
+        l10n.exportComplete,
+        PunkGlyph.success,
+        theme.positiveColor,
+      ),
+      ExportStatus.failed => (
+        l10n.exportFailed,
+        PunkGlyph.error,
+        theme.colorScheme.error,
+      ),
+      _ => (l10n.encodingVideo, PunkGlyph.lightning, theme.accentColor),
+    };
     final Widget media;
     if (post != null) {
       media = post;
@@ -361,7 +355,7 @@ class _ExportSheetState extends State<_ExportSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: _sectionGap,
         children: [
-          _header(l10n, output),
+          _header(title, icon, color),
           if (post != null)
             media
           else ...[
@@ -398,7 +392,7 @@ class _ExportSheetState extends State<_ExportSheet> {
                 bottomRight: Radius.circular(18),
                 bottomLeft: Radius.circular(6),
               ),
-              side: BorderSide(color: frameColor.withValues(alpha: 0.7)),
+              side: BorderSide(color: color.withValues(alpha: 0.7)),
             ),
             clipBehavior: Clip.antiAlias,
             child: content,
@@ -408,19 +402,10 @@ class _ExportSheetState extends State<_ExportSheet> {
     );
   }
 
-  Widget _header(AppLocalizations l10n, File? output) {
+  Widget _header(String title, PunkGlyph icon, Color color) {
     final theme = Theme.of(context);
     final filename =
-        output?.uri.pathSegments.last ?? widget.session!.sourceName;
-    final (title, icon, color) = widget.file != null
-        ? (l10n.libraryPreview, PunkGlyph.play, theme.positiveColor)
-        : _encoding
-        ? (l10n.encodingVideo, PunkGlyph.lightning, theme.accentColor)
-        : output != null && widget.postBuilder != null
-        ? (l10n.exportTikTok, PunkGlyph.musicNote, theme.accentColor)
-        : output != null
-        ? (l10n.exportComplete, PunkGlyph.success, theme.positiveColor)
-        : (l10n.exportFailed, PunkGlyph.error, theme.colorScheme.error);
+        _output?.uri.pathSegments.last ?? widget.session!.sourceName;
     return Row(
       children: [
         DecoratedBox(
@@ -477,7 +462,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             color: theme.textColorPrimary,
           ),
           tooltip: _encoding
-              ? l10n.cancelExport
+              ? context.l10n.cancelExport
               : MaterialLocalizations.of(context).closeButtonLabel,
           onTap: _encoding && _cancelling ? null : _close,
         ),
@@ -528,10 +513,17 @@ class _ExportSheetState extends State<_ExportSheet> {
 
   Widget _footer(AppLocalizations l10n, File? output) {
     final theme = Theme.of(context);
+    final plan = _plan;
+    final summary = plan != null
+        ? ExportPlanSummary(plan: plan)
+        : Text(
+            formatExportDetails(l10n, widget.file!.sizeBytes, _savedVideo),
+            style: theme.textTheme.bodySmall,
+          );
     final revealError = _revealError;
     final usesCpuFallback =
         widget.session?.plan.encoder.isHardware == true &&
-        _plan?.encoder.isHardware == false;
+        plan?.encoder.isHardware == false;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -576,7 +568,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             ),
           ),
         if (output != null)
-          _completedActions(l10n, output)
+          _completedActions(l10n, output, summary)
         else
           OverflowBar(
             alignment: MainAxisAlignment.spaceBetween,
@@ -584,7 +576,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             spacing: 12,
             overflowSpacing: 8,
             children: [
-              ExportPlanSummary(plan: _plan!),
+              summary,
               if (_encoding)
                 CustomButton(
                   style: CustomButtonStyle.secondary,
@@ -597,14 +589,7 @@ class _ExportSheetState extends State<_ExportSheet> {
     );
   }
 
-  Widget _completedActions(AppLocalizations l10n, File output) {
-    final file = widget.file;
-    final summary = file == null
-        ? ExportPlanSummary(plan: _plan!)
-        : Text(
-            formatExportDetails(l10n, file.sizeBytes, _savedVideo),
-            style: Theme.of(context).textTheme.bodySmall,
-          );
+  Widget _completedActions(AppLocalizations l10n, File output, Widget summary) {
     final explorer = CustomButton(
       style: CustomButtonStyle.primary,
       prefixIcon: PunkGlyph.folderOpen,
@@ -612,13 +597,12 @@ class _ExportSheetState extends State<_ExportSheet> {
       loading: _revealing,
       onTap: _revealing ? null : () => _reveal(output),
     );
-    final canSend = widget.sendToPhone != null && _plan?.isTikTok != true;
     return LayoutBuilder(
       builder: (context, box) {
         final narrow = box.maxWidth < ExportPreview.minOverlayWidth;
         final textSize = MediaQuery.textScalerOf(context)
             .scale(CustomButton.labelSize);
-        if (canSend) {
+        if (widget.sendToPhone != null) {
           const gap = 8.0;
           final buttonWidth =
               CustomButton.beveledMinWidth * textSize / CustomButton.labelSize;

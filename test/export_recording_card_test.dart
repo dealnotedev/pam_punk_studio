@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
@@ -8,6 +10,7 @@ import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/gallery/export_recording_card.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/phone_transfer/phone_transfer_snapshot.dart';
 
 void main() {
   GameplayRecordingClip clip({
@@ -35,10 +38,11 @@ void main() {
     double width = 790,
     double? height,
     double scale = 1,
-    VoidCallback? onPreview,
-    Future<void> Function(GameplayRecordingClip)? onSend,
+    bool enabled = true,
+    VoidCallback? onPreviewStart,
+    SendSavedExport? onSend,
     Future<void> Function(String)? reveal,
-    Future<VideoInfo> Function(String)? probe,
+    bool hasMetadata = true,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -55,9 +59,10 @@ void main() {
                 child: ExportRecordingCard(
                   clip: file ?? clip(),
                   cover: const ColoredBox(key: cover, color: Colors.black),
-                  onPreview: onPreview ?? () {},
+                  enabled: enabled,
+                  onPreviewStart: onPreviewStart,
                   onSendToPhone: onSend,
-                  probe: probe ?? (path) async => info(path),
+                  video: hasMetadata ? info((file ?? clip()).path) : null,
                   reveal: reveal ?? (_) async {},
                 ),
               ),
@@ -67,6 +72,18 @@ void main() {
       ),
     );
     await tester.pump();
+  }
+
+  Future<void> preview(WidgetTester tester, Offset point) async {
+    await tester.tapAt(point);
+    await IOOverrides.runZoned(
+      () => tester.pumpAndSettle(),
+      createFile: (path) => throw FileSystemException('Unavailable', path),
+    );
+    expect(find.text('Preview'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
   }
 
   for (final width in [790.0, 440.0, 216.0]) {
@@ -83,8 +100,11 @@ void main() {
       await mount(
         tester,
         width: width,
-        onPreview: () => actions.add('play'),
-        onSend: (file) async => actions.add('send ${file.path}'),
+        onPreviewStart: () => actions.add('play'),
+        onSend: (_, file) async {
+          actions.add('send ${file.path}');
+          return null;
+        },
         reveal: (path) async => actions.add('show $path'),
       );
       expect(find.text('Final checkpoint.mp4'), findsOneWidget);
@@ -99,7 +119,7 @@ void main() {
         tester.getCenter(find.text('00:25')),
         row.topCenter + const Offset(0, 4),
       ]) {
-        await tester.tapAt(point);
+        await preview(tester, point);
         expect(actions, ['play']);
         actions.clear();
       }
@@ -114,22 +134,19 @@ void main() {
     testWidgets(
       'disabled send never previews an oversized video at width $width',
       (tester) async {
-        var previews = 0;
         await mount(
           tester,
           width: width,
           file: clip(size: (48 << 20) + 1),
-          onPreview: () => previews++,
-          onSend: (_) async => fail('An oversized file cannot be sent'),
-          probe: (_) async => throw StateError('unavailable'),
+          onSend: (_, _) async => fail('An oversized file cannot be sent'),
+          hasMetadata: false,
         );
         expect(find.text(clip().name), findsOneWidget);
         expect(find.text('00:25'), findsNothing);
         await tester.tapAt(tester.getCenter(send));
         await tester.pump();
-        expect(previews, 0);
-        await tester.tapAt(tester.getCenter(find.byKey(cover)));
-        expect(previews, 1);
+        expect(find.byType(Dialog), findsNothing);
+        await preview(tester, tester.getCenter(find.byKey(cover)));
       },
     );
   }
@@ -144,7 +161,7 @@ void main() {
           width: width,
           height: width < 440 ? 108 : null,
           scale: scale,
-          onSend: (_) async {},
+          onSend: (_, _) async => null,
         );
         expect(tester.takeException(), isNull);
         expect(find.byKey(cover), findsOneWidget);
@@ -158,34 +175,60 @@ void main() {
   testWidgets('the cover still opens Preview when only the thumbnail fits', (
     tester,
   ) async {
-    var previews = 0;
-    await mount(tester, width: 144, onPreview: () => previews++);
+    await mount(tester, width: 144);
     expect(find.text(clip().name), findsNothing);
     expect(find.byTooltip('Show in File Explorer'), findsNothing);
     expect(find.text('Preview'), findsNothing);
     expect(find.byTooltip('Preview'), findsNothing);
-    await tester.tapAt(tester.getCenter(find.byKey(cover)));
-    expect(previews, 1);
+    await preview(tester, tester.getCenter(find.byKey(cover)));
   });
 
-  testWidgets(
-    'late metadata for another file never appears on the current row',
-    (tester) async {
-      final pending = Completer<VideoInfo>();
-      await mount(tester, probe: (_) => pending.future);
-      await mount(tester, file: clip(name: 'Replaced.mp4'));
-      pending.complete(
-        const VideoInfo(
-          path: 'old.mp4',
-          duration: Duration(seconds: 55),
-          hasAudio: false,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('00:55'), findsNothing);
-      expect(find.text('00:25'), findsOneWidget);
-      expect(find.text('Replaced.mp4'), findsOneWidget);
-      expect(find.text('Send to Phone'), findsNothing);
-    },
-  );
+  testWidgets('a disabled row blocks preview, phone and Explorer together', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      enabled: false,
+      onPreviewStart: () => fail('Unexpected preview'),
+      onSend: (_, _) async => fail('Unexpected transfer'),
+      reveal: (_) async => fail('Unexpected reveal'),
+    );
+    for (final target in [
+      find.byKey(cover),
+      find.text('Send to Phone'),
+      find.byTooltip('Show in File Explorer'),
+    ]) {
+      await tester.tapAt(tester.getCenter(target));
+      await tester.pump();
+    }
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('a transfer stays on the gallery route when a row disappears', (
+    tester,
+  ) async {
+    final pending = Completer<TransferFailure?>();
+    late BuildContext origin;
+    await mount(
+      tester,
+      onSend: (context, _) {
+        origin = context;
+        return pending.future;
+      },
+    );
+    await tester.tap(find.text('Send to Phone'));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(),
+      ),
+    );
+    expect(find.byType(ExportRecordingCard), findsNothing);
+    expect(ModalRoute.isCurrentOf(origin), isTrue);
+    pending.complete(TransferFailure.fileMissing);
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
 }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
 import 'gameplay_recording_library.dart';
-import 'recording_groups.dart';
 
 /// The editor and the gallery share a view of opened recordings and the
 /// published MP4s that are still present in the app's export directory.
@@ -19,33 +17,33 @@ final class LibraryHistory extends ChangeNotifier {
 
   final Directory exportDirectory;
   final ClipRatingStore _catalog;
-  final _viewed = <ClipFileKey>{};
-  final _pending = <ClipFileKey>{};
-  Set<ClipFileKey> _recordings = const {};
+  // A null entry is a recording awaiting its first catalog lookup.
+  final _opened = <ClipFileKey, bool?>{};
+  final _reads = <ClipFileKey, Object>{};
   late Set<ClipFileKey> _annotations;
-  int _revision = 0;
-  List<GameplayRecordingClip> _exports = const [];
+  final _exports = ValueNotifier<List<GameplayRecordingClip>>(const []);
   int _scan = 0;
   bool _disposed = false;
 
-  late final Set<ClipFileKey> viewed = UnmodifiableSetView(_viewed);
-  List<GameplayRecordingClip> get exports => _exports;
+  ValueListenable<List<GameplayRecordingClip>> get exports => _exports;
 
   /// Do not flash a New marker or retain an old file in New recordings
   /// while its first lookup is still in flight.
-  bool isUnseen(ClipFileKey key) =>
-      !_pending.contains(key) && !_viewed.contains(key);
+  bool isUnseen(ClipFileKey key) => _opened[key] == false;
 
   Future<void> markViewed(ClipRatingSource source) async {
     final key = source.fileKey;
-    if (_disposed || !_viewed.add(key)) return;
-    _pending.remove(key);
-    _revision++;
+    if (_disposed || _opened[key] == true) return;
+    _reads.remove(key);
+    _opened[key] = true;
     notifyListeners();
     try {
       await _catalog.markViewed(source);
     } catch (error) {
-      if (!_disposed && _viewed.remove(key)) notifyListeners();
+      if (!_disposed && _opened.containsKey(key)) {
+        _opened[key] = false;
+        notifyListeners();
+      }
       debugPrint('Could not save recording history: $error');
     }
   }
@@ -62,62 +60,59 @@ final class LibraryHistory extends ChangeNotifier {
     _annotations = updated;
     // Relinking or deleting a catalog entry can change its viewed status.
     // Clearing the last tag or rating leaves the original row intact.
-    if (changes.isNotEmpty) {
-      _revision++;
-      unawaited(
-        _readViewed(
-          changes.where(
-            (key) => _recordings.contains(key) || _viewed.contains(key),
-          ),
-        ),
-      );
-    }
+    unawaited(_readViewed(changes.where(_opened.containsKey)));
   }
 
   Future<void> refresh() async {
     if (_disposed) return;
-    await Future.wait([_readViewed(_recordings), _refreshExports()]);
+    await Future.wait([_readViewed(_opened.keys), refreshExports()]);
   }
 
   /// A folder scan only needs lookups for new or replaced files. Resume
   /// and manual refresh also check for opens made in another window.
   Future<void> loadViewed(Iterable<ClipFileKey> keys) async {
     if (_disposed) return;
-    final previous = _recordings;
-    _recordings = keys.toSet();
-    final added = _recordings.difference(previous);
-    _pending.addAll(added);
+    final current = keys.toSet();
+    _opened.removeWhere((key, _) => !current.contains(key));
+    _reads.removeWhere((key, _) => !current.contains(key));
+    final added = current.where((key) => !_opened.containsKey(key)).toList();
+    for (final key in added) {
+      _opened[key] = null;
+    }
     await _readViewed(added);
   }
 
   Future<void> _readViewed(Iterable<ClipFileKey> keys) async {
     final requested = keys.toList();
     if (requested.isEmpty) return;
-    final revision = _revision;
+    // A new lookup or a local open supersedes just that file. Never restart
+    // a full library read because one recording changed mid-scan.
+    final request = Object();
+    for (final key in requested) {
+      _reads[key] = request;
+    }
+    Set<ClipFileKey>? saved;
     try {
-      final saved = await _catalog.readViewed(requested);
-      if (_disposed) return;
-      if (revision != _revision) {
-        await _readViewed(requested);
-        return;
-      }
-      var changed = false;
-      for (final key in requested) {
-        if (_pending.remove(key)) changed = true;
-        if (saved.contains(key) ? _viewed.add(key) : _viewed.remove(key)) {
-          changed = true;
-        }
-      }
-      if (changed) notifyListeners();
+      saved = await _catalog.readViewed(requested);
     } catch (error) {
       debugPrint('Could not read recording history: $error');
-      final before = _pending.length;
-      _pending.removeAll(requested);
-      if (!_disposed && _pending.length != before) notifyListeners();
     }
+    if (_disposed) return;
+    var changed = false;
+    for (final key in requested) {
+      if (_reads[key] != request) continue;
+      _reads.remove(key);
+      final opened = saved?.contains(key) ?? _opened[key] ?? false;
+      if (_opened[key] != opened) {
+        _opened[key] = opened;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
   }
 
-  Future<void> _refreshExports() async {
+  Future<void> refreshExports() async {
+    if (_disposed) return;
     final revision = ++_scan;
     final files = <GameplayRecordingClip>[];
     try {
@@ -142,15 +137,16 @@ final class LibraryHistory extends ChangeNotifier {
       return;
     }
     if (_disposed || revision != _scan) return;
-    final sorted = sortedRecordings(files);
-    if (listEquals(_exports, sorted)) return;
-    _exports = List.unmodifiable(sorted);
-    notifyListeners();
+    files.sort(compareRecordingsNewestFirst);
+    if (!listEquals(_exports.value, files)) {
+      _exports.value = List.unmodifiable(files);
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _exports.dispose();
     _catalog.annotatedClips.removeListener(_annotationsChanged);
     super.dispose();
   }
