@@ -37,21 +37,23 @@ void main() {
     await tester.pumpWidget(_sidebar(selections.add, compact: true));
     expect(find.text('New recordings'), findsNothing);
     expect(find.byType(Tooltip), findsNothing);
-    for (final count in ['12', '4', '8', '5', '3']) {
+    for (final count in ['12', '4', '8', '5', '6', '3']) {
       expect(find.text(count).hitTestable(), findsOneWidget);
     }
     expect(find.text('2'), findsNothing);
-    expect(find.byType(PunkIcon), findsNWidgets(6));
+    expect(find.byType(PunkIcon), findsNWidgets(7));
     expect(find.bySemanticsLabel('New recordings'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.tap(find.text('4'));
+    await tester.tap(find.bySemanticsLabel('Projects'));
     await tester.tap(findPunkGlyph(PunkGlyph.upload));
     await tester.tap(findPunkGlyph(PunkGlyph.folderOpen));
     expect(selections, [
       LibrarySection.all,
       LibrarySection.unseen,
+      LibrarySection.projects,
       LibrarySection.exports,
       LibrarySection.sources,
     ]);
@@ -77,6 +79,7 @@ void main() {
         (PunkGlyph.recent, '4'),
         (PunkGlyph.favorite, '8'),
         (PunkGlyph.speedTime, '5'),
+        (PunkGlyph.layers, '6'),
         (PunkGlyph.upload, '3'),
       ]) {
         final icon = tester.getRect(findPunkGlyph(glyph));
@@ -148,12 +151,12 @@ void main() {
     tester,
   ) async {
     final selections = <LibrarySection>[];
-    await tester.pumpWidget(_sidebar(selections.add, height: 380, scale: 3));
+    await tester.pumpWidget(_sidebar(selections.add, height: 400, scale: 3));
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
     expect(scroll.position.maxScrollExtent, greaterThan(0));
     await tester.ensureVisible(find.text('Sources'));
     await tester.pumpAndSettle();
-    await tester.pumpWidget(_sidebar(selections.add, height: 380));
+    await tester.pumpWidget(_sidebar(selections.add, height: 400));
     await tester.pumpAndSettle();
     expect(scroll.position.maxScrollExtent, 0);
     expect(scroll.position.pixels, 0);
@@ -207,6 +210,7 @@ Widget _sidebar(
             LibrarySection.unseen: 4,
             LibrarySection.sessions: 5,
             LibrarySection.rated: 8,
+            LibrarySection.projects: 6,
             LibrarySection.exports: 3,
             LibrarySection.sources: 2,
           },

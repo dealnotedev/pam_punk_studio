@@ -140,6 +140,7 @@ class _ClipEditorState extends State<ClipEditor> {
   late final _libraryHistory = LibraryHistory(
     catalog: _catalogStore,
     exportDirectory: VideoEngine.exportDirectory,
+    refreshProjects: _projectStore.refreshProjects,
   );
   late final _catalog = ClipCatalogController(
     prepare: ClipRatingSource.fromVideo,
@@ -341,7 +342,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onExitRequested: _requestExit,
     );
     unawaited(_loadCatalogRatings());
-    unawaited(_libraryHistory.refreshExports());
+    unawaited(_libraryHistory.refresh());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -638,6 +639,7 @@ class _ClipEditorState extends State<ClipEditor> {
           }
         },
       );
+      unawaited(_projectStore.refreshProjects());
       if (!mounted || _exiting) return;
       if (_captions.sourceKey == source.fileKey &&
           _captions.loadState == ProjectLoadState.newProject) {
@@ -2434,6 +2436,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     selectedPath: state.selectedPath,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
+                    projects: _projectStore.projects,
                     catalogClipPaths: _catalogStore.catalogClipPaths,
                     tags: _catalogStore.tags,
                     missingClips: _missingClips,

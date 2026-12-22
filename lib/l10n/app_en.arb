@@ -549,6 +549,7 @@
   "libraryNew": "New recordings",
   "libraryRated": "Rated",
   "librarySessions": "Sessions",
+  "libraryProjects": "Projects",
   "libraryExports": "Exports",
   "librarySources": "Sources",
   "librarySearch": "Search",
@@ -558,6 +559,14 @@
   "libraryYesterday": "Yesterday",
   "libraryNoNew": "You’ve opened all your recordings.",
   "libraryNoRated": "Rate a recording to see it here.",
+  "libraryNoProjects": "Projects with two or more layers appear here.",
+  "libraryProjectMetadata": "{layers} · Edited {date}",
+  "@libraryProjectMetadata": {
+    "placeholders": {
+      "layers": { "type": "String" },
+      "date": { "type": "String" }
+    }
+  },
   "libraryNoExports": "Your exported videos will appear here.",
   "libraryOpenExports": "Open export folder",
   "highlightsKillBadge": "KILL",

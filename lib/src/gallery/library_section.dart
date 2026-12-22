@@ -7,6 +7,7 @@ enum LibrarySection {
   unseen,
   rated,
   sessions,
+  projects,
   exports,
   sources,
   search;
@@ -18,6 +19,7 @@ enum LibrarySection {
       unseen => l10n.libraryNew,
       rated => l10n.libraryRated,
       sessions => l10n.librarySessions,
+      projects => l10n.libraryProjects,
       exports => l10n.libraryExports,
       sources => l10n.librarySources,
       search => l10n.librarySearch,

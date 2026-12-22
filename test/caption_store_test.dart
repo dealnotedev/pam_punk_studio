@@ -39,6 +39,49 @@ void main() {
     store = CaptionStore(database: catalog.database);
   });
 
+  test('Projects includes two saved layers, even if one is hidden', () async {
+    final single = CaptionProject(layers: [layer], crop: VideoCrop.vertical);
+    await store.writeProject(key, single);
+    expect(store.projects.value, isEmpty);
+
+    final project = CaptionProject(
+      projectId: single.projectId,
+      layers: [
+        layer,
+        layer.copyWith(id: 2, text: 'Outro', bypassed: true),
+      ],
+    );
+    await store.writeProject(key, project);
+    final saved = store.projects.value[key]!;
+    expect(saved.layerCount, 2);
+    final reopened = CaptionStore(database: catalog.database);
+    await reopened.refreshProjects();
+    expect(reopened.projects.value[key], saved);
+    await store.writeProject(key, single);
+    expect(store.projects.value, isEmpty);
+  });
+
+  test(
+    'a restored recording keeps its project without ratings or tags',
+    () async {
+      final file = File.fromUri(folder.uri.resolve('restored.mp4'));
+      await file.writeAsBytes([1, 2, 3]);
+      final source = await ClipRatingSource.fromVideo(
+        VideoInfo(path: file.path, duration: video.duration, hasAudio: false),
+      );
+      await catalog.markViewed(source);
+      await store.writeProject(
+        source.fileKey,
+        CaptionProject(layers: [layer, layer.copyWith(id: 2)]),
+      );
+      final moved = await file.rename('${file.path}.old');
+      await catalog.markRecycled(source.fileKey);
+      await moved.rename(file.path);
+      await store.refreshProjects();
+      expect(store.projects.value[source.fileKey]?.path, file.path);
+    },
+  );
+
   test(
     'autosave uses the catalog and ignores standalone JSON projects',
     () async {

@@ -10,13 +10,18 @@ import 'gameplay_recording_library.dart';
 /// The editor and the gallery share a view of opened recordings and the
 /// published MP4s that are still present in the app's export directory.
 final class LibraryHistory extends ChangeNotifier {
-  LibraryHistory({required this._catalog, required this.exportDirectory}) {
+  LibraryHistory({
+    required this._catalog,
+    required this.exportDirectory,
+    this._refreshProjects,
+  }) {
     _annotations = _annotationKeys();
     _catalog.annotatedClips.addListener(_annotationsChanged);
   }
 
   final Directory exportDirectory;
   final ClipRatingStore _catalog;
+  final Future<void> Function()? _refreshProjects;
   // A null entry is a recording awaiting its first catalog lookup.
   final _opened = <ClipFileKey, bool?>{};
   final _reads = <ClipFileKey, Object>{};
@@ -65,7 +70,11 @@ final class LibraryHistory extends ChangeNotifier {
 
   Future<void> refresh() async {
     if (_disposed) return;
-    await Future.wait([_readViewed(_opened.keys), refreshExports()]);
+    await Future.wait([
+      _readViewed(_opened.keys),
+      refreshExports(),
+      ?_refreshProjects?.call(),
+    ]);
   }
 
   /// A folder scan only needs lookups for new or replaced files. Resume

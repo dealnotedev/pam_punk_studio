@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../catalog/catalog_database.dart';
 import '../../catalog/clip_file_key.dart';
 import '../../catalog/clip_rating_store.dart';
+import '../../catalog/project_summary.dart';
 import '../../export/encoding_plan.dart';
 import '../../media/video_engine.dart';
 import '../time/time_map.dart';
@@ -25,6 +27,9 @@ class CaptionStore {
     : _database = database ?? CatalogDatabase();
 
   final CatalogDatabase _database;
+  final _projects = ValueNotifier<Map<ClipFileKey, ProjectSummary>>(const {});
+  ValueListenable<Map<ClipFileKey, ProjectSummary>> get projects => _projects;
+
   // Other windows have their own connections. Never replace a newer autosave
   // with an edit based on a stale revision, even when the project ID matches.
   final _lastSeen = <String, int>{};
@@ -34,6 +39,51 @@ class CaptionStore {
 
   Future<T> _transaction<T>(Future<T> Function(Transaction) action) =>
       _database.use((db) => db.transaction(action));
+
+  Future<void> refreshProjects() => _refreshProjects();
+
+  // Load only the metadata needed by the gallery. Autosave refreshes one
+  // recording, while startup and manual refresh include all saved projects.
+  Future<void> _refreshProjects([ClipFileKey? key]) async {
+    try {
+      await _database.use((db) async {
+        final rows = await db.rawQuery('''
+          SELECT p.path_key, p.size_bytes, p.modified_at_us,
+                 COALESCE(c.path, p.path_key) AS path, p.updated_at_us,
+                 COUNT(*) AS layer_count
+          FROM projects p
+          JOIN layers l ON l.project_id = p.project_id
+          LEFT JOIN clips c USING (path_key, size_bytes, modified_at_us)
+          ${key == null ? '' : 'WHERE p.path_key = ? AND p.size_bytes = ? AND p.modified_at_us = ?'}
+          GROUP BY p.project_id
+          HAVING COUNT(*) >= 2
+        ''', key == null ? [] : [key.pathKey, key.sizeBytes, key.modifiedAtUs]);
+        if (key != null && rows.isEmpty && !_projects.value.containsKey(key)) {
+          return;
+        }
+        final next = key == null
+            ? <ClipFileKey, ProjectSummary>{}
+            : (Map.of(_projects.value)..remove(key));
+        for (final row in rows) {
+          next[(
+            pathKey: row['path_key'] as String,
+            sizeBytes: row['size_bytes'] as int,
+            modifiedAtUs: row['modified_at_us'] as int,
+          )] = (
+            path: row['path'] as String,
+            updatedAtUs: row['updated_at_us'] as int,
+            layerCount: row['layer_count'] as int,
+          );
+        }
+        if (!mapEquals(next, _projects.value)) {
+          _projects.value = Map.unmodifiable(next);
+        }
+      });
+    } catch (error) {
+      // A failed gallery refresh must not turn a committed edit into a failed save.
+      debugPrint('Could not load projects: $error');
+    }
+  }
 
   static Future<_Row?> _header(Transaction txn, ClipFileKey key) async {
     final rows = await txn.query(
@@ -93,6 +143,7 @@ class CaptionStore {
       return stamp;
     });
     _lastSeen[id] = updated;
+    await _refreshProjects(key);
   }
 
   /// Keep the project ID and every layer in place when a recording moves.
@@ -120,20 +171,22 @@ class CaptionStore {
 
   /// Recheck inside the transaction in case another window fixed the project
   /// while the confirmation dialog was open.
-  Future<void> startFresh(ClipFileKey key, {required VideoInfo video}) =>
-      _transaction((txn) async {
-        final header = await _header(txn, key);
-        if (header == null) throw const ProjectConflictException();
-        try {
-          final project = await _load(txn, header);
-          if (project.fits(video)) throw const ProjectConflictException();
-        } on FormatException {
-          // Only malformed data or incompatible framing permits a reset.
-        }
-        await txn.delete(
-          'projects',
-          where: 'project_id = ?',
-          whereArgs: [header['project_id']],
-        );
-      });
+  Future<void> startFresh(ClipFileKey key, {required VideoInfo video}) async {
+    await _transaction((txn) async {
+      final header = await _header(txn, key);
+      if (header == null) throw const ProjectConflictException();
+      try {
+        final project = await _load(txn, header);
+        if (project.fits(video)) throw const ProjectConflictException();
+      } on FormatException {
+        // Only malformed data or incompatible framing permits a reset.
+      }
+      await txn.delete(
+        'projects',
+        where: 'project_id = ?',
+        whereArgs: [header['project_id']],
+      );
+    });
+    await _refreshProjects(key);
+  }
 }

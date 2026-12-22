@@ -9,6 +9,7 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/catalog/project_summary.dart';
 import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
 import 'package:pam_punk_studio/src/export/export_preview.dart';
@@ -77,6 +78,11 @@ void main() {
   final yesterday = clip('Earlier', -1440);
   ClipFileKey key(GameplayRecordingClip clip) =>
       clipFileKey(clip.path, clip.size, clip.modified);
+  ProjectSummary project(String path, {int minutes = 0, int layers = 2}) => (
+    path: path,
+    updatedAtUs: today.add(Duration(minutes: minutes)).microsecondsSinceEpoch,
+    layerCount: layers,
+  );
   ClipRatingSource source(GameplayRecordingClip clip) => ClipRatingSource(
     video: VideoInfo(
       path: clip.path,
@@ -113,6 +119,7 @@ void main() {
     WidgetTester tester,
     double width, {
     LibraryHistory? history,
+    ValueNotifier<Map<ClipFileKey, ProjectSummary>>? projects,
     GalleryHoverPlayback? hover,
     Future<HighlightCover?> Function(String, {required bool includeMetadata})?
     loadCover,
@@ -162,6 +169,7 @@ void main() {
               gallery: HighlightsGallery(
                 controller: controller,
                 history: history,
+                projects: projects,
                 loadCover: loadCover,
                 createHoverPlayback: hover == null ? null : () => hover,
                 selectedPath: path,
@@ -646,6 +654,83 @@ void main() {
       await catalog.close();
     },
   );
+
+  testWidgets('Projects are sorted by the most recent edit to each recording', (
+    tester,
+  ) async {
+    final projects = ValueNotifier({
+      key(first): project(first.path),
+      key(yesterday): project(yesterday.path, minutes: 5, layers: 3),
+      clipFileKey(second.path, second.size + 1, second.modified): project(
+        second.path,
+      ),
+    });
+    addTearDown(projects.dispose);
+    final selection = await mount(tester, 1200, projects: projects);
+    await selectLibrarySection(tester, 'Projects');
+    final button = find.descendant(
+      of: menu,
+      matching: find.bySemanticsLabel('Projects'),
+    );
+    expect(tester.getSemantics(button).value, '2');
+    expect(find.text(second.name), findsNothing);
+    expect(
+      tester.getTopLeft(find.text(yesterday.name)).dx,
+      lessThan(tester.getTopLeft(find.text(first.name)).dx),
+    );
+    expect(find.textContaining('3 layers · Edited'), findsOneWidget);
+    projects.value = {
+      ...projects.value,
+      key(first): project(first.path, minutes: 10, layers: 4),
+    };
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text(first.name)).dx,
+      lessThan(tester.getTopLeft(find.text(yesterday.name)).dx),
+    );
+    expect(find.textContaining('4 layers · Edited'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey(yesterday.path)));
+    await tester.pumpAndSettle();
+    expect(selection.value, yesterday.path);
+    projects.value = {};
+    await tester.pumpAndSettle();
+    expect(find.byKey(player), findsOneWidget);
+    expect(find.text(yesterday.name), findsNothing);
+    selection.value = null;
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(button).value, '0');
+    expect(
+      find.text('Projects with two or more layers appear here.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Projects include recordings opened outside the source folders', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('pam-punk-projects-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File.fromUri(directory.uri.resolve('Direct.mp4'))
+      ..writeAsBytesSync([1, 2, 3]);
+    final stat = file.statSync();
+    final projects = ValueNotifier(<ClipFileKey, ProjectSummary>{});
+    addTearDown(projects.dispose);
+    final selection = await mount(tester, 1200, projects: projects);
+    await selectLibrarySection(tester, 'Projects');
+    final card = find.byKey(ValueKey(file.path));
+    await tester.runAsync(() async {
+      projects.value = {
+        clipFileKey(file.path, stat.size, stat.modified): project(file.path),
+      };
+      for (var i = 0; i < 50 && card.evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(selection.value, file.path);
+  });
 
   testWidgets('a replaced export ignores late metadata for the previous file', (
     tester,

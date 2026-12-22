@@ -22,6 +22,7 @@ import '../app/ui/video_recycle_drag.dart';
 import '../app/ui/workspace_toolbar.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
+import '../catalog/project_summary.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
@@ -54,6 +55,7 @@ class HighlightsGallery extends StatefulWidget {
     this.selectedPath,
     this.loadCover,
     this.ratings,
+    this.projects,
     this.catalogClipPaths,
     this.tags,
     this.missingClips,
@@ -88,6 +90,7 @@ class HighlightsGallery extends StatefulWidget {
   })?
   loadCover;
   final ValueListenable<Map<ClipFileKey, int>>? ratings;
+  final ValueListenable<Map<ClipFileKey, ProjectSummary>>? projects;
 
   /// Supplies original paths from the same snapshot as [ratings] and [tags].
   final Map<ClipFileKey, String> Function()? catalogClipPaths;
@@ -158,6 +161,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   GameplayRecordingScan? _visibleScan;
   Set<String> _collapsedFolders = const {};
   List<GameplayRecordingClip> _ratedClips = const [];
+  List<GameplayRecordingClip> _projectClips = const [];
+  Map<ClipFileKey, ProjectSummary> get _projects =>
+      widget.projects?.value ?? const {};
   LibrarySection _selected = LibrarySection.all;
   LibrarySection get _section =>
       _filter.active ? LibrarySection.search : _selected;
@@ -227,6 +233,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     }
     if (oldWidget.loadCover != widget.loadCover) _covers.clear();
     if (oldWidget.ratings != widget.ratings ||
+        oldWidget.projects != widget.projects ||
         oldWidget.tags != widget.tags ||
         oldWidget.missingClips != widget.missingClips ||
         oldWidget.catalogClipPaths != widget.catalogClipPaths) {
@@ -388,13 +395,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   void _listenToCatalog() {
     _catalogUpdates = Listenable.merge([
       widget.ratings,
+      widget.projects,
       widget.tags,
       widget.missingClips,
     ])..addListener(_onCatalogChanged);
   }
 
+  bool get _showingCatalogClips =>
+      _filter.active ||
+      _section == LibrarySection.rated ||
+      _section == LibrarySection.projects;
+
   void _onCatalogChanged() {
-    if (_filter.active || _section == LibrarySection.rated) _clearHover();
+    if (_showingCatalogClips) _clearHover();
     setState(_updateCatalogClips);
   }
 
@@ -402,13 +415,16 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final revision = ++_catalogRevision;
     final scores = widget.ratings?.value ?? const <ClipFileKey, int>{};
     final tags = widget.tags?.value ?? const <ClipFileKey, List<String>>{};
-    if (scores.isEmpty && widget.tags == null) {
+    final projects = _projects;
+    if (scores.isEmpty && widget.tags == null && projects.isEmpty) {
       _applyCatalogClips(const {});
       return;
     }
 
-    final paths =
-        widget.catalogClipPaths?.call() ?? const <ClipFileKey, String>{};
+    final paths = {
+      for (final entry in projects.entries) entry.key: entry.value.path,
+      ...?widget.catalogClipPaths?.call(),
+    };
     final missing = {
       for (final clip in widget.missingClips?.value ?? const <CatalogClip>[])
         clip.key,
@@ -419,7 +435,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       if (_samePath(clip.path, recycledPath)) continue;
       if (missing.contains(key)) continue;
       // Untagged also includes files that have never been opened or rated.
-      if (widget.tags != null || scores.containsKey(key)) scanned[key] = clip;
+      if (widget.tags != null ||
+          scores.containsKey(key) ||
+          projects.containsKey(key)) {
+        scanned[key] = clip;
+      }
       if (paths.isNotEmpty) scannedPaths.add(key.pathKey);
     }
 
@@ -427,7 +447,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       for (final entry in paths.entries)
         if (!scannedPaths.contains(entry.key.pathKey) &&
             !missing.contains(entry.key) &&
-            (scores.containsKey(entry.key) || tags.containsKey(entry.key)) &&
+            (scores.containsKey(entry.key) ||
+                tags.containsKey(entry.key) ||
+                projects.containsKey(entry.key)) &&
             !_samePath(entry.value, recycledPath))
           entry.key: entry.value,
     };
@@ -446,6 +468,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   void _applyCatalogClips(Map<ClipFileKey, GameplayRecordingClip> available) {
     _available = available;
     _ratedClips = _sortRatedClips();
+    _projectClips = _sortProjectClips();
     final tags = widget.tags;
     if (tags != null) _filter.update(available, tags.value);
   }
@@ -508,6 +531,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     LibrarySection.unseen => _unseen,
     LibrarySection.rated => _ratedClips,
     LibrarySection.sessions => _recordings.sessionOrder,
+    LibrarySection.projects => _projectClips,
     LibrarySection.exports => _exports,
     LibrarySection.sources =>
       (_visibleScan?.folders ?? const <GameplayRecordingFolder>[])
@@ -531,7 +555,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       scanned[key] = _available[key] ?? clip;
     }
     if (mapEquals(scanned, _available)) return;
-    if (_filter.active || _section == LibrarySection.rated) _clearHover();
+    if (_showingCatalogClips) _clearHover();
     setState(() => _applyCatalogClips(scanned));
   }
 
@@ -548,6 +572,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       // The original file may be offline.
     }
     return null;
+  }
+
+  List<GameplayRecordingClip> _sortProjectClips() {
+    final projects = [
+      for (final entry in _projects.entries)
+        if (_available[entry.key] case final clip?)
+          (clip: clip, updated: entry.value.updatedAtUs),
+    ];
+    projects.sort((a, b) {
+      final order = b.updated.compareTo(a.updated);
+      return order != 0 ? order : compareRecordingsNewestFirst(a.clip, b.clip);
+    });
+    return [for (final project in projects) project.clip];
   }
 
   List<GameplayRecordingClip> _sortRatedClips() {
@@ -925,6 +962,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       LibrarySection.unseen: _unseenCount,
       LibrarySection.rated: _ratedClips.length,
       LibrarySection.sessions: _recordings.sessions.length,
+      LibrarySection.projects: _projectClips.length,
       LibrarySection.exports: _exports.length,
       LibrarySection.sources: folders.length,
     };
@@ -1086,7 +1124,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     }
     if (clipCount == 0) {
       return [
-        if (!_inEditor || _filter.active)
+        if (!_inEditor || _filter.active || _section == LibrarySection.projects)
           SliverFillRemaining(
             hasScrollBody: false,
             child: _filter.active
@@ -1119,6 +1157,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final message = switch (_section) {
       LibrarySection.unseen when _recordings.byFile.isNotEmpty =>
         l10n.libraryNoNew,
+      LibrarySection.projects => l10n.libraryNoProjects,
       LibrarySection.exports => l10n.libraryNoExports,
       LibrarySection.rated => l10n.libraryNoRated,
       _ => null,
@@ -1715,6 +1754,40 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
+  String _clipSubtitle(
+    BuildContext context,
+    GameplayRecordingClip clip,
+    ProjectSummary? project,
+  ) {
+    final l10n = context.l10n;
+    final localizations = MaterialLocalizations.of(context);
+    if (project != null) {
+      final edited = DateTime.fromMicrosecondsSinceEpoch(project.updatedAtUs);
+      return l10n.libraryProjectMetadata(
+        l10n.editLayerCount(project.layerCount),
+        localizations.formatShortDate(edited),
+      );
+    }
+    final stamp = _section == LibrarySection.unseen
+        ? clip.created
+        : clip.modified;
+    final date = localizations.formatShortDate(stamp);
+    final time = TimeOfDay.fromDateTime(stamp).format(context);
+    final recordedAt = l10n.highlightsRecordedAt(date, time);
+    final source = _section == LibrarySection.search
+        ? _fileName(
+            _folderPathSpan(
+              File(clip.path).parent.path,
+              l10n.highlightsPathUser,
+              Theme.of(context),
+            ).toPlainText(),
+          )
+        : clip.game;
+    return source.isEmpty
+        ? recordedAt
+        : l10n.highlightsClipMetadata(source, recordedAt);
+  }
+
   Widget _buildClip(
     BuildContext context,
     GameplayRecordingClip clip, {
@@ -1727,26 +1800,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final l10n = context.l10n;
     final hover = _hoverPlayback;
     final allowHover = _hoverAllowed;
-    final localizations = MaterialLocalizations.of(context);
-    final stamp = _section == LibrarySection.unseen
-        ? clip.created
-        : clip.modified;
-    final date = localizations.formatShortDate(stamp);
-    final time = TimeOfDay.fromDateTime(stamp).format(context);
-    final recordedAt = l10n.highlightsRecordedAt(date, time);
-    final source = _section == LibrarySection.search
-        ? _fileName(
-            _folderPathSpan(
-              File(clip.path).parent.path,
-              l10n.highlightsPathUser,
-              theme,
-            ).toPlainText(),
-          )
-        : clip.game;
-    final subtitle = source.isEmpty
-        ? recordedAt
-        : l10n.highlightsClipMetadata(source, recordedAt);
     final key = clip.fileKey;
+    final project = _section == LibrarySection.projects ? _projects[key] : null;
+    final subtitle = _clipSubtitle(context, clip, project);
     final isNew =
         _recordings.byFile.containsKey(key) &&
         (widget.history?.isUnseen(key) ?? true);

@@ -32,6 +32,7 @@ class LibrarySidebar extends StatelessWidget {
     LibrarySection.unseen: PunkGlyph.recent,
     LibrarySection.rated: PunkGlyph.favorite,
     LibrarySection.sessions: PunkGlyph.speedTime,
+    LibrarySection.projects: PunkGlyph.layers,
     LibrarySection.exports: PunkGlyph.upload,
   };
 
