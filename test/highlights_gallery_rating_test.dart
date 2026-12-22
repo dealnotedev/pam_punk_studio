@@ -44,6 +44,7 @@ void main() {
               path: clipPath,
               name: clipName,
               game: '',
+              created: date,
               modified: date,
               size: size,
             ),

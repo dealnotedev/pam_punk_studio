@@ -27,13 +27,18 @@ Upgrading from 1.5.x? Close the app and back up `%LOCALAPPDATA%\Pam Punk Studio`
 
 ## Find the moment
 
-The gallery looks for your recording folders at startup. Choose **Add clips folder** to include another folder and keep it in the gallery across launches.
+The gallery looks for your recording folders at startup. In wide windows, opening a video replaces the sidebar with your current gallery at the same width. In narrow windows, the library menu shows icons and counts, and videos open across the full window. Use the back arrow to return to the same section, filters and scroll position.
 
-- **Preview a recording.** Hover over a thumbnail and drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
-- **Mark a favorite.** Open a clip, give it a score from 1 to 10 and add tags like `comeback` or `duo`. Expand **Rated clips** to sort by rating, date or name across folders.
-- **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag from the suggestions. Each matching clip appears once, newest first. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one. In a narrow panel, change this setting beside the clip count and open the tag picker for **Clear all**.
+- **All recordings** combines your folders by date, newest first. A **NEW** badge before the title marks recordings you haven't opened.
+- **New recordings** groups unopened files by creation date. New arrivals appear automatically. When the editor shows the first frame, the badge disappears and the clip stays in the list until you leave **New recordings** and select it again. Hover previews don't count. Existing catalog entries count as opened.
+- **Rated** lets you sort scored clips by rating, date or name. Open a clip to give it a score from 1 to 10 and add tags like `comeback` or `duo`.
+- **Sessions** groups recordings of the same game with gaps of up to 30 minutes. When the game is unknown, Studio groups by folder.
+- **Exports** lists the MP4s in your export folder. Each row lets you preview the file, show it in File Explorer or [send it to your phone](#send-to-phone) if eligible.
+- **Sources** lists recording folders. Choose **Add clips folder** to keep a folder here even when it's empty. The storage bar shows usage and free space on the drive where Studio saves exports.
+- **Preview a recording.** Hover over a thumbnail in the gallery or beside the open video. Drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
+- **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag. **Search** opens across the whole library, whichever section you started in. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one.
 - **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
-- **Reconnect a moved clip.** For a rated or tagged recording, open **Missing clips** and choose **Locate file** or **Find in…** to reconnect its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
+- **Reconnect a moved clip.** In **All recordings**, open **Missing clips** and choose **Locate file** or **Find in…** to reconnect a rated or tagged recording with its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
 
 ## Share a highlight
 
@@ -200,9 +205,9 @@ You can also drag a video into the window or choose **Open video**.
 <details>
 <summary>What stays on your PC</summary>
 
-The gallery lists folders with recordings, newest first, and skips the export folder. Click the video count to open a folder in File Explorer.
+**Sources** lists folders with recordings first, followed by empty folders you added. It skips the export folder. Click the video count to open a folder in File Explorer.
 
-Pam Punk Studio stores ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 7. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+Pam Punk Studio stores opened clips, ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. An entry in `clips` identifies an opened file by its path, size and modification time. Folder scans only read these entries. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 7. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
 
 | Table | What it stores |
 | --- | --- |

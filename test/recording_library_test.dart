@@ -25,6 +25,17 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('scans creation time separately from last modification', () async {
+    _clip(root, 'clip.mp4', DateTime.utc(2001));
+    final stat = await _file(root, 'clip.mp4').stat();
+    final library = RecordingLibrary(initialFolder: root.path, now: () => now);
+
+    final clip = (await library.scan()).folders.single.clips.single;
+    expect(clip.created, stat.changed);
+    expect(clip.modified, stat.modified);
+    expect(clip.created, isNot(clip.modified));
+  });
+
   test(
     'merges recording sources and excludes active clips and exports',
     () async {
@@ -126,14 +137,15 @@ void main() {
         initialFolder: recordings.path,
         now: () => clock,
       );
-      expect((await library.scan()).folders, isEmpty);
+      final initial = await library.scan();
+      expect(initial.folders.single.clips, isEmpty);
 
       _clip(recordings, 'active.mp4', now);
       final active = _file(recordings, 'active.mp4');
       final pending = await library.scanChanges({
         recordings.path: {active.path},
       });
-      expect(pending.folders, isEmpty);
+      expect(pending, same(initial));
       expect(
         library.nextRecordingCheck?.toUtc(),
         now.add(const Duration(seconds: 4)),
@@ -142,7 +154,7 @@ void main() {
       active.setLastModifiedSync(now.add(const Duration(seconds: 2)));
       clock = now.add(const Duration(seconds: 4));
       final rechecked = await library.scanChanges({});
-      expect(rechecked.folders, isEmpty);
+      expect(rechecked, same(initial));
       expect(
         library.nextRecordingCheck?.toUtc(),
         now.add(const Duration(seconds: 6)),
@@ -154,6 +166,52 @@ void main() {
       expect(library.nextRecordingCheck, isNull);
     },
   );
+
+  test('empty manual sources persist behind populated folders', () async {
+    final first = _directory(root, 'First');
+    final second = _directory(root, 'Second');
+    final recordings = _directory(root, 'Recordings');
+    final auto = _directory(root, 'Auto');
+    _clip(recordings, 'clip.mp4', now.subtract(const Duration(minutes: 1)));
+    _usePreferences(InMemorySharedPreferencesAsync.empty());
+    Future<RecordingLibrary> openLibrary() async => RecordingLibrary(
+      settings: await AppSettings.load(),
+      discoverSources: () async => [
+        _source(first, GameplayRecordingSourceKind.obs),
+        _source(auto, GameplayRecordingSourceKind.nvidiaGallery),
+        _source(recordings, GameplayRecordingSourceKind.medal),
+      ],
+      now: () => now,
+    );
+
+    final library = await openLibrary();
+    await library.addFolder(second.path);
+    await library.addFolder(first.path);
+    final restarted = await openLibrary();
+    final scan = await restarted.scan();
+    expect(scan.hasUnreadableFolders, isFalse);
+    expect(scan.folders.map((folder) => folder.path), [
+      recordings.path,
+      first.path,
+      second.path,
+    ]);
+    expect(scan.folders[1].kinds, [
+      GameplayRecordingSourceKind.obs,
+      GameplayRecordingSourceKind.custom,
+    ]);
+    expect(scan.folders[1].clips, isEmpty);
+    expect(scan.folders[2].clips, isEmpty);
+    expect(restarted.watchRoots, contains(auto.path));
+
+    await first.delete();
+    final delta = await restarted.scanChanges({
+      first.path: {first.path},
+    });
+    expect(delta.folders.map((folder) => folder.path), [
+      recordings.path,
+      second.path,
+    ]);
+  });
 
   test('directory deltas keep clips in their owning recording root', () async {
     final recordings = _directory(root, 'Recordings');

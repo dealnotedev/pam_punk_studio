@@ -23,6 +23,26 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('returning to the same clip uses the current gallery volume', (
+    tester,
+  ) async {
+    final session = _FakeHoverSession();
+    final preview = GalleryHoverPlayback.withSession(() => session);
+    preview.audio.setVolume(48);
+    preview.enter('second.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.playVolumes, [48.0]);
+    preview.clear();
+    preview.audio.setVolume(32);
+    await tester.pump();
+    expect(session.volume, 48);
+    preview.enter('second.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.playVolumes, [48.0, 32.0]);
+    preview.dispose();
+    await tester.pump();
+  });
+
   testWidgets('moving to another clip supersedes an in-flight open', (
     tester,
   ) async {

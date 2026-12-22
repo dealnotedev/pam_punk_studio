@@ -12,6 +12,8 @@ import 'package:pam_punk_studio/src/gallery/clip_tag_filter_bar.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/gallery/library_section.dart';
+import 'package:pam_punk_studio/src/gallery/library_sidebar.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 void main() {
@@ -24,6 +26,9 @@ void main() {
     await _search(tester, 'untag');
     final scroll = find.byType(CustomScrollView);
     final filters = find.byType(ClipTagFilterBar);
+    final filterContent = find
+        .descendant(of: filters, matching: find.byType(Column))
+        .first;
     final clear = find.descendant(
       of: filters,
       matching: find.byType(CustomButton),
@@ -48,7 +53,10 @@ void main() {
       } else {
         expect(tester.getTopRight(clear).dx, closeTo(right, .01));
       }
-      expect(first.dy, greaterThan(bar.bottom));
+      expect(
+        first.dy - tester.getBottomLeft(filterContent).dy,
+        closeTo(12, .01),
+      );
       expect(
         tester.getTopLeft(find.text('Untagged')).dx,
         tester.getTopLeft(find.text('30 clips')).dx,
@@ -70,7 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(card(0));
     await tester.pumpAndSettle();
-    expect(find.text('Recordings'), findsOneWidget);
+    expect(find.text('Search'), findsOneWidget);
     expect(
       tester.getTopLeft(card(0)).dy,
       greaterThanOrEqualTo(tester.getTopLeft(scroll).dy),
@@ -79,6 +87,10 @@ void main() {
     expect(clear, findsNothing);
     controller.jumpTo(0);
     await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(card(29)).dy - tester.getBottomLeft(filterContent).dy,
+      closeTo(12, .01),
+    );
     await tester.tap(find.text('Untagged'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear all'));
@@ -89,6 +101,77 @@ void main() {
     expect(controller.offset, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('Back restores a scrolled search in a narrow window', (
+    tester,
+  ) async {
+    final selection = ValueNotifier<String?>(null);
+    addTearDown(selection.dispose);
+    await _showGallery(tester, extra: 30, selection: selection);
+    tester.view.physicalSize = const Size(760, 740);
+    await tester.pumpAndSettle();
+    await _search(tester, 'untag');
+    final results = find.byType(CustomScrollView);
+    final scroll = tester.widget<CustomScrollView>(results).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    expect(offset, greaterThan(0));
+    const path = r'D:\Videos\Other 0.mp4';
+    final card = find.byKey(const ValueKey(path));
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(selection.value, path);
+    expect(results, findsNothing);
+    selection.value = null;
+    await tester.pumpAndSettle();
+    expect(find.text('Search'), findsOneWidget);
+    expect(scroll.offset, closeTo(offset, .01));
+    expect(card.hitTestable(), findsOneWidget);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.text('Untagged'), findsOneWidget);
+    expect(find.text('30 clips'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Search spans the whole library and restores its originating section',
+    (tester) async {
+      final selection = ValueNotifier<String?>(null);
+      addTearDown(selection.dispose);
+      await _showGallery(tester, selection: selection);
+      final sidebar = find.byType(LibrarySidebar);
+      LibrarySection selected() =>
+          tester.widget<LibrarySidebar>(sidebar).selected;
+      await tester.tap(
+        find.descendant(of: sidebar, matching: find.text('Rated')),
+      );
+      await tester.pumpAndSettle();
+      expect(selected(), LibrarySection.rated);
+      expect(find.text(_duo.name), findsNothing);
+      await _search(tester, 'duo');
+      expect(selected(), LibrarySection.search);
+      expect(find.text('Search'), findsOneWidget);
+      expect(
+        find.descendant(of: sidebar, matching: find.text('Search')),
+        findsNothing,
+      );
+      expect(find.text(_duo.name), findsOneWidget);
+      expect(find.text(_both.name), findsOneWidget);
+      await tester.tap(find.text('Clear all'));
+      await tester.pumpAndSettle();
+      expect(selected(), LibrarySection.rated);
+      expect(find.text(_duo.name), findsNothing);
+      await _search(tester, 'duo');
+      await tester.tap(
+        find.descendant(of: sidebar, matching: find.text('Sources')),
+      );
+      await tester.pumpAndSettle();
+      expect(selected(), LibrarySection.sources);
+      expect(find.byType(ClipTagFilterBar), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('Untagged finds every recording in an unannotated library', (
     tester,
@@ -159,7 +242,7 @@ void main() {
       await tester.tap(find.byKey(ValueKey(_both.path)));
       await tester.pumpAndSettle();
       expect(selection.value, _both.path);
-      expect(find.text('Recordings'), findsOneWidget);
+      expect(find.text('Search'), findsOneWidget);
 
       tags.value = {
         ...tags.value,
@@ -343,7 +426,7 @@ void main() {
       await tester.tap(card);
       await tester.pumpAndSettle();
       expect(selection.value, last.path);
-      expect(find.text('Recordings'), findsOneWidget);
+      expect(find.text('Search'), findsOneWidget);
       expect(find.text('1 clip'), findsOneWidget);
       await tester.tap(
         find.descendant(
@@ -383,6 +466,7 @@ GameplayRecordingClip _clip(String folder, String name, int day) => (
   name: name,
   path: 'D:\\$folder\\$name',
   game: '',
+  created: DateTime(2026, 10, day),
   modified: DateTime(2026, 10, day),
   size: 123,
 );

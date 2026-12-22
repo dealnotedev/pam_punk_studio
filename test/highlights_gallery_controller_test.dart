@@ -124,6 +124,42 @@ void main() {
     },
   );
 
+  test('a manual source survives recycling, removal and undo', () async {
+    final folder = Directory.fromUri(root.uri.resolve('manual/'))..createSync();
+    final controller = HighlightsGalleryController(
+      library: RecordingLibrary(
+        discoverSources: () async => [],
+        now: () => now,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    await controller.addFolder(folder.path);
+    final empty = controller.value!;
+    expect(empty.folders.single.path, folder.path);
+    expect(empty.folders.single.clips, isEmpty);
+    await controller.refresh();
+    expect(controller.value, same(empty));
+
+    final file = File.fromUri(folder.uri.resolve('clip.mp4'))
+      ..writeAsBytesSync([1])
+      ..setLastModifiedSync(now.subtract(const Duration(minutes: 1)));
+    await controller.refresh();
+    expect(controller.value!.folders.single.clips.single.path, file.path);
+    await file.delete();
+    controller.removeRecycledClip(file.path);
+    final recycled = controller.value!;
+    expect(recycled.folders.single.clips, isEmpty);
+    await controller.refresh();
+    expect(controller.value, same(recycled));
+
+    final removal = (await controller.removeFolder(folder.path))!;
+    expect(controller.value!.folders, isEmpty);
+    await controller.restoreFolder(removal);
+    expect(controller.value!.folders.single.path, folder.path);
+    expect(controller.value!.folders.single.clips, isEmpty);
+  });
+
   test('recycled clips are removed before the next scan completes', () async {
     final folder = createRecordings('recordings');
     final controller = HighlightsGalleryController(

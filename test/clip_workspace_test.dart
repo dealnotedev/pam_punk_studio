@@ -12,6 +12,7 @@ import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/gallery/library_sidebar.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 import 'punk_glyph_finder.dart';
@@ -83,6 +84,15 @@ void main() {
       expect(windowCalls, isEmpty);
       expect(tester.element(find.text('Gallery')), same(gallery));
       expect(find.text('Export'), findsOneWidget);
+      expect(tester.element(player), same(element));
+
+      // A narrow export overlay leaves the editor at the full window width.
+      tester.view.physicalSize = const Size(760, 740);
+      await tester.pumpAndSettle();
+      expect(find.text('Gallery'), findsNothing);
+      expect(find.text('Full'), findsOneWidget);
+      expect(find.text('Export'), findsOneWidget);
+      expect(tester.getSize(player).width, 760);
       expect(tester.element(player), same(element));
     },
   );
@@ -179,14 +189,15 @@ void main() {
     await tester.pumpAndSettle();
     expectSplitToolbars(104);
 
-    tester.view.physicalSize = const Size(760, 640);
+    tester.view.physicalSize = const Size(999, 640);
     await tester.pumpAndSettle();
     expect(find.byKey(galleryToolbar), findsNothing);
-    expect(paintedToolbar(editorToolbar).height, 68);
+    expect(paintedToolbar(editorToolbar), const Rect.fromLTWH(0, 0, 999, 68));
 
-    tester.view.physicalSize = const Size(1200, 640);
+    tester.view.physicalSize = const Size(1000, 640);
     await tester.pumpAndSettle();
     expectSplitToolbars(104);
+    expect(paintedToolbar(galleryToolbar).width, 248);
 
     galleryContentHeight.value = 32;
     await tester.pumpAndSettle();
@@ -286,6 +297,7 @@ void main() {
                   path: '$obs\\Archived clip.mp4',
                   name: 'Archived clip.mp4',
                   game: '',
+                  created: modified,
                   modified: modified,
                   size: 1,
                 ),
@@ -300,6 +312,7 @@ void main() {
                     path: '$highlights\\Clip $index.mp4',
                     name: 'Clip $index.mp4',
                     game: '',
+                    created: modified,
                     modified: modified,
                     size: 1,
                   ),
@@ -367,12 +380,15 @@ void main() {
       final dismiss = find.byKey(const ValueKey('dismiss-editor'));
       final close = find.text('Close editor');
       final back = find.text('Back to the gallery');
-      final fullTitle = find.text('Gameplay recordings');
-      final compactTitle = find.text('Recordings');
+      final fullTitle = find.text('Sources');
       final selectedPath = '$highlights\\Clip 22.mp4';
       final card = find.byKey(ValueKey(selectedPath));
       expect(tester.getSize(gallery).width, 1200);
-      expect(fullTitle, findsOneWidget);
+      final sidebar = find.byType(LibrarySidebar);
+      final homeWidth = tester.getSize(sidebar).width;
+      await tester.tap(find.descendant(of: sidebar, matching: fullTitle));
+      await tester.pumpAndSettle();
+      expect(fullTitle, findsNWidgets(2));
       expect(find.text('Archived clip.mp4'), findsOneWidget);
       await tester.tap(findPunkGlyph(PunkGlyph.chevronDown).first);
       await tester.pumpAndSettle();
@@ -391,20 +407,19 @@ void main() {
         tester.state<ScrollableState>(scrollable).position,
         same(scrollPosition),
       );
-      expect(tester.getSize(gallery).width, lessThan(1200 / 3));
+      expect(tester.getSize(gallery).width, homeWidth);
       expect(
         tester.getTopRight(gallery).dx,
         lessThan(tester.getTopLeft(dismiss).dx),
       );
       expect(close, findsOneWidget);
       expect(back, findsNothing);
-      expect(fullTitle, findsNothing);
-      expect(compactTitle, findsOneWidget);
-      final title = tester.renderObject<RenderParagraph>(compactTitle);
+      expect(fullTitle, findsOneWidget);
+      final title = tester.renderObject<RenderParagraph>(fullTitle);
       expect(title.maxLines, 1);
       expect(title.didExceedMaxLines, isFalse);
-      expect(find.byTooltip('Add clips folder').hitTestable(), findsOneWidget);
-      expect(find.byTooltip('Refresh clips').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Add clips folder'), findsNothing);
+      expect(find.byTooltip('Refresh clips'), findsNothing);
 
       final toolbars = find.byType(WorkspaceToolbar);
       final galleryToolbar = tester.getRect(toolbars.first);
@@ -431,30 +446,33 @@ void main() {
         ),
       );
       expect(highlighted, findsOneWidget);
-      await tester.tap(openVideo);
-      expect(pickerRequests, 1);
+      expect(openVideo, findsNothing);
+      expect(pickerRequests, 0);
 
       scrollPosition.jumpTo(0);
       await tester.pumpAndSettle();
       expect(card.hitTestable(), findsNothing);
-      final splitOffset = scrollPosition.pixels;
       final editorElement = tester.element(dismiss);
-      tester.view.physicalSize = const Size(760, 640);
+      tester.view.physicalSize = const Size(999, 640);
       await tester.pumpAndSettle();
       expect(gallery, findsNothing);
       expect(controller.activity, [true, false]);
-      expect(openVideo, findsNothing);
       expect(close, findsNothing);
       expect(back, findsOneWidget);
+      expect(toolbars, findsOneWidget);
+      expect(tester.getSize(toolbars).width, 999);
       expect(tester.element(dismiss), same(editorElement));
-      expect(scrollPosition.pixels, splitOffset);
+      expect(selection.value, selectedPath);
 
       tester.view.physicalSize = const Size(1200, 640);
       await tester.pumpAndSettle();
       expect(tester.state(gallery), same(galleryState));
       expect(controller.activity, [true, false, true]);
-      expect(card.hitTestable(), findsNothing);
-      expect(scrollPosition.pixels, splitOffset);
+      expect(close, findsOneWidget);
+      expect(back, findsNothing);
+      expect(tester.element(dismiss), same(editorElement));
+      expect(card.hitTestable(), findsOneWidget);
+      expect(tester.getSize(gallery).width, homeWidth);
 
       await tester.tap(close);
       await tester.pumpAndSettle();
@@ -463,7 +481,28 @@ void main() {
       expect(highlighted, findsNothing);
       scrollPosition.jumpTo(0);
       await tester.pumpAndSettle();
-      expect(findPunkGlyph(PunkGlyph.chevronRight), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: findPunkGlyph(PunkGlyph.chevronRight),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Archived clip.mp4'), findsNothing);
+
+      tester.view.physicalSize = const Size(760, 640);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(sidebar).width, 96);
+      await tester.tap(find.byKey(ValueKey('$highlights\\Clip 1.mp4')));
+      await tester.pumpAndSettle();
+      expect(gallery, findsNothing);
+      expect(close, findsNothing);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(selection.value, isNull);
+      expect(tester.state(gallery), same(galleryState));
+      expect(tester.getSize(sidebar).width, 96);
+      expect(fullTitle, findsOneWidget);
       expect(find.text('Archived clip.mp4'), findsNothing);
     },
   );

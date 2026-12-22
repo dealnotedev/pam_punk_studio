@@ -34,6 +34,7 @@ typedef GameplayRecordingClip = ({
   String path,
   String name,
   String game,
+  DateTime created,
   DateTime modified,
   int size,
 });
@@ -47,6 +48,8 @@ class GameplayRecordingFolder {
 
   final String path;
   final List<GameplayRecordingSourceKind> kinds;
+
+  /// Manually added folders remain visible even without a playable recording.
   final List<GameplayRecordingClip> clips;
 }
 
@@ -78,7 +81,10 @@ class GameplayRecordingScan {
     final remaining = <GameplayRecordingFolder>[];
     for (final folder in folders) {
       final clips = folder.clips.where((clip) => clip.path != path).toList();
-      if (clips.isEmpty) continue;
+      if (clips.isEmpty &&
+          !folder.kinds.contains(GameplayRecordingSourceKind.custom)) {
+        continue;
+      }
       remaining.add(
         clips.length == folder.clips.length
             ? folder
@@ -378,7 +384,11 @@ final class _IndexedRecordingFolder {
   GameplayRecordingFolder? _snapshot;
 
   GameplayRecordingFolder? get snapshot {
-    if (_ready.isEmpty) return null;
+    if (_ready.isEmpty &&
+        (!root.kinds.contains(GameplayRecordingSourceKind.custom) ||
+            !directories.contains(root.canonicalKey))) {
+      return null;
+    }
     return _snapshot ??= GameplayRecordingFolder(
       path: root.directory.path,
       kinds: List.unmodifiable(
@@ -602,6 +612,7 @@ Future<GameplayRecordingClip?> readGameplayRecordingClip(
     path: path,
     name: _fileName(path),
     game: game,
+    created: stat.changed,
     modified: stat.modified,
     size: stat.size,
   );
@@ -621,10 +632,12 @@ int _compareClips(GameplayRecordingClip a, GameplayRecordingClip b) {
 }
 
 int _compareFolders(GameplayRecordingFolder a, GameplayRecordingFolder b) {
-  final timeOrder = b.clips.first.modified.compareTo(a.clips.first.modified);
-  return timeOrder == 0
-      ? _directoryKey(a.path).compareTo(_directoryKey(b.path))
-      : timeOrder;
+  if (a.clips.isEmpty != b.clips.isEmpty) return a.clips.isEmpty ? 1 : -1;
+  if (a.clips.isNotEmpty) {
+    final order = b.clips.first.modified.compareTo(a.clips.first.modified);
+    if (order != 0) return order;
+  }
+  return _directoryKey(a.path).compareTo(_directoryKey(b.path));
 }
 
 String _fileName(String path) {

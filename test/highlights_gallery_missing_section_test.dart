@@ -10,6 +10,7 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_section_header.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
@@ -56,6 +57,7 @@ void main() {
                 path: ratedPath,
                 name: 'Rated.mp4',
                 game: '',
+                created: modified,
                 modified: modified,
                 size: 100,
               ),
@@ -121,6 +123,15 @@ void main() {
         lessThan(tester.getTopLeft(ratedTitle).dy),
       );
       expect(find.text('Lost recording.mp4'), findsOneWidget);
+      final header = inMissingSection(find.byType(GallerySectionHeader));
+      final content = find
+          .descendant(of: header, matching: find.byType(Column))
+          .first;
+      final card = inMissingSection(find.byKey(ValueKey(missing.id)));
+      expect(
+        tester.getTopLeft(card).dy - tester.getBottomLeft(content).dy,
+        closeTo(12, .01),
+      );
       final originalFolder = inMissingSection(find.text(folderPath));
       expect(originalFolder, findsOneWidget);
       expect(find.text(missingPath), findsNothing);

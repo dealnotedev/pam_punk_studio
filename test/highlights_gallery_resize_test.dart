@@ -12,19 +12,115 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/clip_cover_badge.dart';
 import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
 import 'punk_glyph_finder.dart';
 
 void main() {
   final binding = _GallerySemanticsBinding();
+
+  for (final width in [1200.0, 1000.0]) {
+    testWidgets('editor sidebar hover previews another clip at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final date = DateTime(2026, 1, 2);
+      GameplayRecordingClip clip(String name) => (
+        path: 'Videos/$name.mp4',
+        name: '$name.mp4',
+        game: '',
+        created: date,
+        modified: date,
+        size: 10,
+      );
+      final first = clip('First');
+      final second = clip('Second');
+      final scan = _StaticGalleryController()
+        ..value = GameplayRecordingScan(
+          folders: [
+            GameplayRecordingFolder(
+              path: 'Videos',
+              kinds: const [GameplayRecordingSourceKind.obs],
+              clips: [first, second],
+            ),
+          ],
+          hasUnreadableFolders: false,
+        );
+      final selection = ValueNotifier<String?>(first.path);
+      addTearDown(scan.dispose);
+      addTearDown(selection.dispose);
+      final preview = _FakeGalleryHoverPlayback();
+      const player = ValueKey('editor-player');
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ClipWorkspace(
+              editorBuilder: (_) => const SizedBox.expand(key: player),
+              gallery: HighlightsGallery(
+                controller: scan,
+                selection: selection,
+                onOpen: (path) => selection.value = path,
+                createHoverPlayback: () => preview,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final card = find.byKey(ValueKey(second.path));
+      final frame = find.byKey(_FakeGalleryHoverPlayback.frameKey);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(find.byKey(player)));
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(preview.visiblePath.value, second.path);
+      expect(find.descendant(of: card, matching: frame), findsOneWidget);
+      final initialFrame = find.byKey(
+        ValueKey(preview.progress.value.position),
+      );
+      expect(initialFrame, findsOneWidget);
+      const next = Duration(seconds: 3);
+      preview.progress.value = (
+        position: next,
+        duration: preview.progress.value.duration,
+      );
+      await tester.pump();
+      expect(initialFrame, findsNothing);
+      expect(find.byKey(const ValueKey(next)), findsOneWidget);
+      expect(find.byType(PreviewVolumeControl), findsOneWidget);
+      expect(_findPreviewSeek(), findsOneWidget);
+      expect(selection.value, first.path);
+      if (width == 1000) {
+        tester.view.physicalSize = const Size(999, 720);
+      } else {
+        await mouse.moveTo(tester.getCenter(find.byKey(player)));
+      }
+      await tester.pumpAndSettle();
+      expect(preview.visiblePath.value, isNull);
+      expect(frame, findsNothing);
+      expect(find.byType(PreviewVolumeControl), findsNothing);
+      expect(_findPreviewSeek(), findsNothing);
+      expect(selection.value, first.path);
+      expect(tester.takeException(), isNull);
+      await mouse.removePointer();
+    });
+  }
 
   testWidgets('hover preview updates keep controls in the semantics tree', (
     tester,
@@ -115,7 +211,12 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HighlightsGallery(
-              initialFolder: folder.path,
+              discoverSources: () async => [
+                GameplayRecordingSource(
+                  path: folder.path,
+                  kind: GameplayRecordingSourceKind.obs,
+                ),
+              ],
               onOpen: (_) {},
               onPickVideo: () {},
             ),
@@ -623,27 +724,24 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
       (widget) => widget is Material && widget.shape is RoundedRectangleBorder,
     ),
   );
-  final selectionStripe = find.descendant(
+  final theme = Theme.of(tester.element(cardShell));
+  final pointer = find.descendant(
     of: card,
-    matching: find.byWidgetPredicate(
-      (widget) =>
-          widget is Positioned &&
-          widget.left == 0 &&
-          widget.top == 0 &&
-          widget.bottom == 0 &&
-          widget.width != null &&
-          widget.child is IgnorePointer,
-    ),
+    matching: findPunkGlyph(PunkGlyph.play),
   );
-  expect(selectionStripe, findsOneWidget);
+  final bounds = tester.getRect(cardShell);
+  expect(tester.getCenter(pointer).dx, lessThan(bounds.left));
+  expect(tester.widget<PunkIcon>(pointer).color, theme.accentColor);
   final selectedShell = tester.widget<Material>(cardShell);
   expect((selectedShell.shape as RoundedRectangleBorder).side, BorderSide.none);
   selection.value = null;
   await tester.pump();
-  expect(selectionStripe, findsNothing);
+  expect(pointer, findsNothing);
+  expect(tester.getRect(cardShell), bounds);
   final restingShell = tester.widget<Material>(cardShell);
   expect(restingShell.shape, selectedShell.shape);
-  expect(restingShell.color, selectedShell.color);
+  expect(restingShell.color, theme.galleryCardSurface);
+  expect(selectedShell.color, isNot(restingShell.color));
 
   for (final width in [
     801.0,
@@ -960,6 +1058,13 @@ class _TraversalUpdateBuilder extends Fake
   }
 }
 
+class _StaticGalleryController extends HighlightsGalleryController {
+  _StaticGalleryController() : super(library: RecordingLibrary());
+
+  @override
+  void start() {}
+}
+
 class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   _FakeGalleryHoverPlayback({this.showOnEnter = true});
 
@@ -1008,7 +1113,12 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   }
 
   @override
-  Widget buildVideo() => const SizedBox.expand(key: frameKey);
+  Widget buildVideo() => ValueListenableBuilder(
+    key: frameKey,
+    valueListenable: progress,
+    builder: (context, frame, _) =>
+        SizedBox.expand(key: ValueKey(frame.position)),
+  );
 
   @override
   void dispose() {

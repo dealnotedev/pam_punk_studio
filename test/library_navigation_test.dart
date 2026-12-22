@@ -1,0 +1,634 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
+import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
+import 'package:pam_punk_studio/src/gallery/clip_cover_badge.dart';
+import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
+import 'package:pam_punk_studio/src/gallery/export_recording_card.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_section_header.dart';
+import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
+import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/gallery/library_history.dart';
+import 'package:pam_punk_studio/src/gallery/library_sidebar.dart';
+import 'package:pam_punk_studio/src/gallery/library_section.dart';
+import 'package:pam_punk_studio/src/gallery/rated_clip_sort_toggle.dart';
+import 'package:pam_punk_studio/src/gallery/recording_card_frame.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
+
+import 'punk_glyph_finder.dart';
+
+class _Scan extends HighlightsGalleryController {
+  _Scan() : super(library: RecordingLibrary());
+  @override
+  void start() {}
+}
+
+class _Catalog extends ClipRatingStore {
+  final viewed = <ClipFileKey>{};
+
+  @override
+  Future<Set<ClipFileKey>> readViewed(List<ClipFileKey> keys) async =>
+      viewed.intersection(keys.toSet());
+
+  @override
+  Future<void> markViewed(ClipRatingSource source) async {
+    viewed.add(source.fileKey);
+  }
+}
+
+void main() {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day, 12);
+  GameplayRecordingClip clip(
+    String name,
+    int minutes, {
+    int? created,
+    String game = 'Race',
+  }) => (
+    path: 'Videos/$name.mp4',
+    name: '$name.mp4',
+    game: game,
+    created: today.add(Duration(minutes: created ?? minutes)),
+    modified: today.add(Duration(minutes: minutes)),
+    size: 20,
+  );
+  final first = clip('First', 0);
+  final second = clip('Second', -15, created: 5);
+  final yesterday = clip('Earlier', -1440);
+  ClipFileKey key(GameplayRecordingClip clip) =>
+      clipFileKey(clip.path, clip.size, clip.modified);
+  ClipRatingSource source(GameplayRecordingClip clip) => ClipRatingSource(
+    video: VideoInfo(
+      path: clip.path,
+      duration: const Duration(seconds: 10),
+      hasAudio: false,
+    ),
+    sizeBytes: clip.size,
+    modifiedAt: clip.modified,
+    createdAt: clip.created,
+  );
+  const player = ValueKey('player');
+  final menu = find.byType(LibrarySidebar);
+  final gallery = find.byType(HighlightsGallery);
+  final list = find.byType(CustomScrollView);
+  Finder newBadge(GameplayRecordingClip clip) => find.descendant(
+    of: find.byKey(ValueKey(clip.path)),
+    matching: find.text('NEW'),
+  );
+
+  void expectNewMark(GameplayRecordingClip clip, Matcher matcher) {
+    expect(newBadge(clip), matcher);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey(clip.path)),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == 'New',
+        ),
+      ),
+      matcher,
+    );
+  }
+
+  Future<ValueNotifier<String?>> mount(
+    WidgetTester tester,
+    double width, {
+    LibraryHistory? history,
+    List<GameplayRecordingClip> extra = const [],
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = Size(width, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final controller = _Scan()
+      ..value = GameplayRecordingScan(
+        folders: [
+          GameplayRecordingFolder(
+            path: 'Videos',
+            kinds: const [GameplayRecordingSourceKind.obs],
+            clips: [first, yesterday, ...extra],
+          ),
+          GameplayRecordingFolder(
+            path: 'Other',
+            kinds: const [GameplayRecordingSourceKind.custom],
+            clips: [second],
+          ),
+          GameplayRecordingFolder(
+            path: 'Videos/Empty',
+            kinds: const [GameplayRecordingSourceKind.custom],
+            clips: const [],
+          ),
+        ],
+        hasUnreadableFolders: false,
+      );
+    final selection = ValueNotifier<String?>(null);
+    final tags = ValueNotifier(<ClipFileKey, List<String>>{});
+    final ratings = ValueNotifier({key(first): 8});
+    addTearDown(controller.dispose);
+    addTearDown(selection.dispose);
+    addTearDown(ratings.dispose);
+    addTearDown(tags.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: selection,
+            builder: (context, path, _) => ClipWorkspace(
+              gallery: HighlightsGallery(
+                controller: controller,
+                history: history,
+                selection: selection,
+                onOpen: (path) => selection.value = path,
+                onPickVideo: () {},
+                ratings: ratings,
+                tags: tags,
+              ),
+              editorBuilder: path == null
+                  ? null
+                  : (_) => const SizedBox.expand(key: player),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return selection;
+  }
+
+  Future<void> select(WidgetTester tester, String name) async {
+    await tester.tap(
+      find.descendant(of: menu, matching: find.bySemanticsLabel(name)),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('NEW precedes the title and leaves metadata at full width', (
+    tester,
+  ) async {
+    final recording = clip(
+      'A highlight with a filename that is longer than the available width',
+      15,
+      game: 'A game with a name that exceeds the available metadata width',
+    );
+    await mount(tester, 480, extra: [recording]);
+    final card = find.byKey(ValueKey(recording.path));
+    final metadata = find.descendant(
+      of: card,
+      matching: find.textContaining(recording.game),
+    );
+    void checkBadge() {
+      expectNewMark(recording, findsOneWidget);
+      final bounds = tester.getRect(card);
+      final title = tester.getRect(find.text(recording.name));
+      final label = tester.getRect(metadata);
+      final badge = tester.getRect(
+        find.ancestor(
+          of: newBadge(recording),
+          matching: find.byType(ClipCoverBadge),
+        ),
+      );
+      expect(badge.center.dy, closeTo(title.center.dy, 1));
+      expect(badge.left, greaterThanOrEqualTo(bounds.left));
+      expect(badge.right, lessThan(title.left));
+      expect(label.top, greaterThanOrEqualTo(title.bottom));
+      expect(label.left, closeTo(bounds.left + 10, .01));
+      expect(label.right, closeTo(bounds.right - 10, .01));
+      expect(tester.takeException(), isNull);
+    }
+
+    checkBadge();
+    tester.view.physicalSize = const Size(1000, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey(first.path)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(player), findsOneWidget);
+    checkBadge();
+  });
+
+  void expectMarker(WidgetTester tester, Finder frame, double? centerY) {
+    final left = tester.getTopLeft(frame).dx;
+    final plays = find.descendant(
+      of: frame,
+      matching: findPunkGlyph(PunkGlyph.play),
+    );
+    // Export rows also have a preview action inside the card.
+    final markers = List.generate(
+      plays.evaluate().length,
+      (index) => tester.getCenter(plays.at(index)),
+    ).where((center) => center.dx < left);
+    if (centerY == null) {
+      expect(markers, isEmpty);
+      return;
+    }
+    expect(markers, hasLength(1));
+    expect(markers.single.dx, closeTo(left - 8, .01));
+    expect(markers.single.dy, closeTo(centerY, .01));
+  }
+
+  testWidgets('sidebar selection moves the marker without moving clips', (
+    tester,
+  ) async {
+    final selection = await mount(tester, 1200);
+    Finder card(GameplayRecordingClip clip) => find.byKey(ValueKey(clip.path));
+    await tester.tap(card(first));
+    await tester.pumpAndSettle();
+    expect(find.byKey(player), findsOneWidget);
+    final theme = Theme.of(tester.element(gallery));
+    final selectedColor = Color.alphaBlend(
+      theme.accentColor.withValues(alpha: theme.dark ? .21 : .16),
+      theme.galleryCardSurface,
+    );
+    final firstBounds = tester.getRect(card(first));
+    final secondBounds = tester.getRect(card(second));
+
+    void checkCard(GameplayRecordingClip clip, {required bool selected}) {
+      final frame = find.descendant(
+        of: card(clip),
+        matching: find.byType(RecordingCardFrame),
+      );
+      final title = find.descendant(
+        of: frame,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is RichText && widget.text.toPlainText() == clip.name,
+        ),
+      );
+      final surface = tester
+          .element(title)
+          .findAncestorWidgetOfExactType<Material>()!;
+      expect(
+        tester.widget<RichText>(title).text.style?.color,
+        selected ? theme.accentColor : theme.textColorPrimary,
+      );
+      expect(
+        surface.color,
+        selected ? selectedColor : theme.galleryCardSurface,
+      );
+      final coverBottom = tester.getBottomLeft(find.byKey(ValueKey(clip))).dy;
+      final captionCenter = (coverBottom + tester.getBottomLeft(frame).dy) / 2;
+      expectMarker(tester, frame, selected ? captionCenter : null);
+    }
+
+    checkCard(first, selected: true);
+    checkCard(second, selected: false);
+    await tester.tap(card(second));
+    await tester.pumpAndSettle();
+    expect(selection.value, second.path);
+    checkCard(first, selected: false);
+    checkCard(second, selected: true);
+    expect(tester.getRect(card(first)), firstBounds);
+    expect(tester.getRect(card(second)), secondBounds);
+  });
+
+  for (final width in [999.0, 760.0, 480.0]) {
+    testWidgets('narrow playback replaces the entire library at width $width', (
+      tester,
+    ) async {
+      final selection = await mount(tester, width);
+      final state = tester.state(gallery);
+      expect(tester.getSize(menu).width, 96);
+      await select(tester, 'New recordings');
+      await tester.tap(find.byKey(ValueKey(second.path)));
+      await tester.pumpAndSettle();
+      expect(selection.value, second.path);
+      expect(menu, findsNothing);
+      expect(gallery, findsNothing);
+      expect(list, findsNothing);
+      expect(
+        tester.getRect(find.byKey(player)),
+        Rect.fromLTWH(0, 0, width, 800),
+      );
+      selection.value = null;
+      await tester.pumpAndSettle();
+      expect(tester.state(gallery), same(state));
+      expect(
+        tester.widget<LibrarySidebar>(menu).selected,
+        LibrarySection.unseen,
+      );
+      expect(tester.getSize(menu).width, 96);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final width in [1440.0, 1000.0]) {
+    testWidgets('menu and clip list share a boundary at width $width', (
+      tester,
+    ) async {
+      final selection = await mount(tester, width);
+      final boundary = tester.getTopRight(menu).dx;
+      expect(boundary, 248);
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('Yesterday'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey(first.path)));
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(tester.getTopRight(gallery).dx, boundary);
+      expect(tester.getTopLeft(find.byKey(player)).dx, boundary);
+      expect(list, findsOneWidget);
+      expect(find.byType(ClipRatingBadge), findsOneWidget);
+      expect(
+        find.descendant(of: list, matching: find.byType(Tooltip)),
+        findsNothing,
+      );
+      expect(find.text('All recordings'), findsOneWidget);
+      final card = tester.getRect(find.byKey(ValueKey(first.path)));
+      final cardLeft = card.left;
+      final scrollbar = ScrollbarTheme.of(tester.element(list));
+      final thickness = scrollbar.thickness!.resolve({WidgetState.hovered})!;
+      final thumbLeft = boundary - thickness - scrollbar.crossAxisMargin!;
+      expect(thumbLeft - card.right, greaterThanOrEqualTo(7));
+      final titleLeft = tester.getTopLeft(find.text('All recordings')).dx;
+      expect(cardLeft, titleLeft);
+      expect(tester.getTopLeft(find.text('Yesterday')).dx, titleLeft);
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.byTooltip('Open video (Ctrl+O)'), findsNothing);
+      expect(
+        find.descendant(of: list, matching: find.byType(Text)),
+        findsWidgets,
+      );
+      await tester.tap(find.byKey(ValueKey(second.path)));
+      await tester.pumpAndSettle();
+      expect(selection.value, second.path);
+      expect(tester.getTopLeft(find.byKey(player)).dx, boundary);
+      selection.value = null;
+      await tester.pumpAndSettle();
+      expect(tester.getTopRight(menu).dx, boundary);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final editor in [false, true]) {
+    final view = editor ? 'editor' : 'home';
+    testWidgets('date and session title gaps match in the $view gallery', (
+      tester,
+    ) async {
+      final short = clip('Short', 60, game: '');
+      const game =
+          'International endurance championship qualifying round with a '
+          'second stage and an extended sprint to the finish line';
+      final long = clip('Long', 50, game: game, created: 70);
+      final selection = await mount(tester, 1000, extra: [short, long]);
+      Finder card(GameplayRecordingClip clip) =>
+          find.byKey(ValueKey(clip.path));
+      double gap(Finder title, GameplayRecordingClip clip) =>
+          tester.getTopLeft(card(clip)).dy - tester.getBottomLeft(title).dy;
+
+      Future<void> show(String section, GameplayRecordingClip firstClip) async {
+        if (selection.value != null) {
+          selection.value = null;
+          await tester.pumpAndSettle();
+        }
+        await select(tester, section);
+        if (editor) {
+          await tester.tap(card(firstClip));
+          await tester.pumpAndSettle();
+          expect(find.byKey(player), findsOneWidget);
+        }
+      }
+
+      await show('All recordings', short);
+      final dateGap = gap(find.text('Today'), short);
+      final firstRowTop = tester.getTopLeft(card(short)).dy;
+      await show('New recordings', long);
+      final newGap = gap(find.text('Today'), long);
+      await show('Sessions', short);
+      final singleLine = find.textContaining(RegExp(r'^Today ·'));
+      final wrapped = find.textContaining('$game · Today');
+      expect(tester.getTopLeft(card(short)).dy, closeTo(firstRowTop, .01));
+      expect(
+        tester.getSize(wrapped).height,
+        greaterThan(tester.getSize(singleLine).height),
+      );
+      expect([
+        dateGap,
+        newGap,
+        gap(singleLine, short),
+        gap(wrapped, long),
+      ], everyElement(closeTo(12, 0.01)));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('returning from a later date restores the same row', (
+    tester,
+  ) async {
+    final older = [for (var i = 2; i < 50; i++) clip('Older $i', -1440 * i)];
+    final selection = await mount(tester, 1200, extra: older);
+    final target = find.byKey(ValueKey(older[13].path));
+    await tester.scrollUntilVisible(
+      target,
+      290,
+      scrollable: find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester.getTopLeft(target);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(selection.value, older[13].path);
+    expect(target.hitTestable(), findsOneWidget);
+    selection.value = null;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(target).dy, closeTo(position.dy, .1));
+  });
+
+  testWidgets('a long New list updates away from the top in both views', (
+    tester,
+  ) async {
+    final older = [for (var i = 2; i < 155; i++) clip('Old $i', -1440 * i)];
+    final selection = await mount(tester, 1200, extra: older);
+    await select(tester, 'New recordings');
+    final scan = tester.widget<HighlightsGallery>(gallery).controller!;
+    final scroll = tester.widget<CustomScrollView>(list).controller!;
+    final last = find.byKey(ValueKey(older.last.path));
+    final arrival = clip('Latest', 21);
+    final incoming = GameplayRecordingFolder(
+      path: 'Added',
+      kinds: const [GameplayRecordingSourceKind.custom],
+      clips: [arrival],
+    );
+    final original = scan.value!;
+    void publish() {
+      scan.value = GameplayRecordingScan(
+        folders: [...original.folders, incoming],
+        hasUnreadableFolders: false,
+      );
+    }
+
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+    publish();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<LibrarySidebar>(menu).counts[LibrarySection.unseen],
+      older.length + 4,
+    );
+    expect(scroll.offset, greaterThan(0));
+    scan.value = original;
+    await tester.pumpAndSettle();
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+    final before = scroll.position.maxScrollExtent;
+    publish();
+    await tester.pumpAndSettle();
+    expect(scroll.position.maxScrollExtent, greaterThan(before));
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.text(arrival.name), findsOneWidget);
+    expect(find.text(older.last.name), findsNothing);
+    selection.value = null;
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sections use the same scan and preserve the source tree', (
+    tester,
+  ) async {
+    await mount(tester, 1300);
+    await select(tester, 'Rated');
+    expect(find.text(first.name), findsOneWidget);
+    expect(find.text(second.name), findsNothing);
+    expect(find.text('Newest'), findsOneWidget);
+    final card = find.byKey(ValueKey(first.path));
+    expect(
+      tester.getTopLeft(card).dy -
+          tester.getBottomLeft(find.byType(RatedClipSortToggle)).dy,
+      closeTo(12, .01),
+    );
+    await select(tester, 'Sessions');
+    expect(find.textContaining('Race · Today'), findsOneWidget);
+    expect(find.textContaining('Race · Yesterday'), findsOneWidget);
+    await select(tester, 'Exports');
+    expect(find.text('Your exported videos will appear here.'), findsOneWidget);
+    await select(tester, 'Sources');
+    expect(find.text('OBS Studio'), findsOneWidget);
+    final folder = find.ancestor(
+      of: find.text('OBS Studio'),
+      matching: find.byType(GallerySectionHeader),
+    );
+    final folderContent = find
+        .descendant(of: folder, matching: find.byType(Column))
+        .first;
+    expect(
+      tester.getTopLeft(card).dy - tester.getBottomLeft(folderContent).dy,
+      closeTo(12, .01),
+    );
+    expect(find.text('Rated clips'), findsNothing);
+    expect(find.text('Empty'), findsOneWidget);
+    expect(find.text('0 videos'), findsOneWidget);
+    expect(find.text('Add clips folder'), findsOneWidget);
+    await select(tester, 'New recordings');
+    expect(
+      tester.getTopLeft(find.text(second.name)).dx,
+      lessThan(tester.getTopLeft(find.text(first.name)).dx),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'New retains opened files and admits arrivals until section reentry',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync(
+        'pam-punk-library-',
+      );
+      final catalog = _Catalog()..viewed.add(key(yesterday));
+      final history = LibraryHistory(
+        catalog: catalog,
+        exportDirectory: directory,
+      );
+      final output = File.fromUri(directory.uri.resolve('published.mp4'))
+        ..writeAsBytesSync([1]);
+      addTearDown(() => directory.delete(recursive: true));
+      await tester.runAsync(history.refresh);
+      final selection = await mount(tester, 1200, history: history);
+      expectNewMark(first, findsOneWidget);
+      expectNewMark(yesterday, findsNothing);
+      await select(tester, 'New recordings');
+      expect(find.text(yesterday.name), findsNothing);
+      await tester.tap(find.byKey(ValueKey(first.path)));
+      await tester.pumpAndSettle();
+      await history.markViewed(source(first));
+      await tester.pumpAndSettle();
+      expect(find.text(first.name), findsOneWidget);
+      expectNewMark(first, findsNothing);
+      expectNewMark(second, findsOneWidget);
+      final scan = tester.widget<HighlightsGallery>(gallery).controller!;
+      final added = clip('Arrived', 10);
+      scan.value = GameplayRecordingScan(
+        folders: [
+          ...scan.value!.folders,
+          GameplayRecordingFolder(
+            path: 'Added',
+            kinds: const [GameplayRecordingSourceKind.custom],
+            clips: [added],
+          ),
+        ],
+        hasUnreadableFolders: false,
+      );
+      await tester.pumpAndSettle();
+      expectNewMark(added, findsOneWidget);
+      expect(find.text(first.name), findsOneWidget);
+      selection.value = null;
+      await tester.pumpAndSettle();
+      expect(find.text(first.name), findsOneWidget);
+      expect(find.text(second.name), findsOneWidget);
+      expectNewMark(first, findsNothing);
+      expectNewMark(added, findsOneWidget);
+      expect(
+        tester.widget<LibrarySidebar>(menu).counts[LibrarySection.unseen],
+        2,
+      );
+      // A successful open in another window also clears the marker in place.
+      catalog.viewed.add(key(second));
+      await tester.runAsync(history.refresh);
+      await tester.pumpAndSettle();
+      expect(find.text(second.name), findsOneWidget);
+      expectNewMark(second, findsNothing);
+      expectNewMark(added, findsOneWidget);
+      await select(tester, 'Rated');
+      await select(tester, 'New recordings');
+      expect(find.text(second.name), findsNothing);
+      expect(find.text(first.name), findsNothing);
+      expectNewMark(added, findsOneWidget);
+      await select(tester, 'Exports');
+      expect(find.byType(ExportRecordingCard), findsOneWidget);
+      final exportFrame = find.descendant(
+        of: find.byType(ExportRecordingCard),
+        matching: find.byType(RecordingCardFrame),
+      );
+      expectMarker(tester, exportFrame, null);
+      await tester.tap(find.byKey(ValueKey(output.path)));
+      await tester.pumpAndSettle();
+      expect(selection.value, output.path);
+      expect(find.byType(ExportRecordingCard), findsOneWidget);
+      expectMarker(tester, exportFrame, tester.getCenter(exportFrame).dy);
+      final exportTitle = find.descendant(
+        of: find.text('published.mp4'),
+        matching: find.byType(RichText),
+      );
+      expect(
+        tester.widget<RichText>(exportTitle).text.style?.color,
+        Theme.of(tester.element(gallery)).accentColor,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      history.dispose();
+      await catalog.close();
+    },
+  );
+}

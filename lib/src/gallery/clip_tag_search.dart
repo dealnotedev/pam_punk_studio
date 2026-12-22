@@ -25,9 +25,13 @@ class ClipTagSearch extends StatefulWidget {
     required this.onToggleUntagged,
     required this.onToggle,
     this.onClear,
+    this.anchor,
   });
 
   final bool compact;
+
+  /// A passive anchor keeps Ctrl+F available in the title-only editor toolbar.
+  final Widget? anchor;
   final FocusNode focusNode;
   final List<ClipTagSuggestion> suggestions;
   final Set<String> selectedKeys;
@@ -205,6 +209,7 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
         onClose: _reset,
         overlayBuilder: _popup,
         builder: (context, menu, _) {
+          if (widget.anchor case final anchor?) return anchor;
           if (!widget.compact) {
             // Keep Left and Right editing the query inside the menu anchor.
             return DefaultTextEditingShortcuts(child: _field(context));

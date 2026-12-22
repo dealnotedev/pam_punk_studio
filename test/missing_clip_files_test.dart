@@ -158,7 +158,8 @@ void main() {
         annotated: (await file.stat()).changed.microsecondsSinceEpoch,
       });
       final originalScan = recordings.value;
-      expect(originalScan!.folders, isEmpty);
+      expect(originalScan!.folders.single.path, recordingFolder.path);
+      expect(originalScan.folders.single.clips, isEmpty);
       expect(missing.value, isEmpty);
 
       final detected = Completer<List<CatalogClip>>();

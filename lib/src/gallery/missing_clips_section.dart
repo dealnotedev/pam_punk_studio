@@ -70,7 +70,12 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
         ),
         if (_expanded)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            padding: const EdgeInsets.fromLTRB(
+              14,
+              GallerySectionHeader.gridTop,
+              14,
+              8,
+            ),
             sliver: SliverList.separated(
               itemCount: clips.length,
               addSemanticIndexes: false,

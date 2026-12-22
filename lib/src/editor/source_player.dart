@@ -22,6 +22,7 @@ export 'time/live_audio.dart' show AudioFailure;
 final class SourcePlayer implements EditorPlayback {
   SourcePlayer({
     this._loadEngine = VideoEngine.discover,
+    this._onFirstFrame,
     VoidCallback? onAudioError,
     VoidCallback? onChanged,
     ValueChanged<bool>? onPressure,
@@ -40,6 +41,7 @@ final class SourcePlayer implements EditorPlayback {
   }
 
   final Future<VideoEngine> Function() _loadEngine;
+  final ValueChanged<VideoInfo>? _onFirstFrame;
   late final TimePreview _preview;
   final _duration = ObservableValue(current: Duration.zero);
   final _volume = ObservableValue(current: 100.0);
@@ -94,7 +96,10 @@ final class SourcePlayer implements EditorPlayback {
 
   void _ready() {
     final pending = _first;
-    if (pending != null && !pending.isCompleted) pending.complete();
+    if (pending == null || pending.isCompleted) return;
+    pending.complete();
+    final video = _video;
+    if (video != null) _onFirstFrame?.call(video);
   }
 
   void _failed() {

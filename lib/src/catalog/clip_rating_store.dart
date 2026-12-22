@@ -60,7 +60,7 @@ class ClipRatingSource {
   }
 }
 
-/// Stores ratings, tags and the probed properties of annotated clips.
+/// Stores opened clips and their optional ratings and tags.
 class ClipRatingStore {
   ClipRatingStore({DatabaseFactory? factory, String? databasePath})
     : database = CatalogDatabase(factory: factory, databasePath: databasePath);
@@ -89,6 +89,46 @@ class ClipRatingStore {
   Future<void> get pendingWrite => database.pendingWrite;
 
   Future<void> ensureOpen() => _useDatabase((_) async {});
+
+  // Keep candidates on the outside of the join. Each one has a direct
+  // lookup in the covering (path_key, size_bytes, modified_at_us) index.
+  @visibleForTesting
+  static String viewedSql(int count) =>
+      '''
+    WITH candidates(path_key, size_bytes, modified_at_us) AS (
+      VALUES ${List.filled(count, '(?, ?, ?)').join(', ')}
+    )
+    SELECT path_key, size_bytes, modified_at_us
+    FROM candidates CROSS JOIN clips
+    USING (path_key, size_bytes, modified_at_us)
+  ''';
+
+  Future<Set<ClipFileKey>> readViewed(List<ClipFileKey> keys) async {
+    // Three parameters per key. Yield the shared connection between batches.
+    const batchSize = 300;
+    final matches = <ClipFileKey>{};
+    for (var start = 0; start < keys.length; start += batchSize) {
+      final batch = keys.skip(start).take(batchSize);
+      final rows = await database.use(
+        (db) => db.rawQuery(
+          viewedSql(batch.length),
+          batch.expand(_keyArguments).toList(),
+        ),
+      );
+      matches.addAll(rows.map(_fileKeyFromRow));
+    }
+    return matches;
+  }
+
+  /// A first successful open records the file version and video properties.
+  /// A rating, tag or another window may already have created its row.
+  Future<void> markViewed(ClipRatingSource source) => database.use((db) async {
+    await db.insert(
+      'clips',
+      _videoProperties(source),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  });
 
   Future<ClipCatalogMetadata> readMetadata(ClipRatingSource source) =>
       _useDatabase((db) async {

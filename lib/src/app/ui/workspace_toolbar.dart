@@ -42,6 +42,8 @@ class _WorkspaceToolbarScope extends InheritedNotifier<_ToolbarAlignment> {
 class WorkspaceToolbar extends StatelessWidget {
   const WorkspaceToolbar({super.key, required this.child});
 
+  static const startPadding = 16.0;
+
   final Widget child;
 
   @override
@@ -69,7 +71,12 @@ class WorkspaceToolbar extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 64),
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 12, 8),
+                padding: const EdgeInsetsDirectional.fromSTEB(
+                  startPadding,
+                  8,
+                  12,
+                  8,
+                ),
                 child: child,
               ),
             ),

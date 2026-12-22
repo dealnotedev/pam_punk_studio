@@ -35,6 +35,7 @@ import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
+import '../gallery/library_history.dart';
 import '../gallery/missing_clip_removal_dialog.dart';
 import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
@@ -42,6 +43,7 @@ import '../gallery/missing_clips_controller.dart';
 import '../media/frame_grid.dart';
 import '../media/video_engine.dart';
 import '../phone_transfer/phone_transfer_dialog.dart';
+import '../phone_transfer/phone_transfer_error.dart';
 import '../phone_transfer/phone_transfer_session.dart';
 import '../platform/windows/windows_image_clipboard.dart';
 import '../platform/windows/windows_recycle_bin.dart';
@@ -137,6 +139,10 @@ class ClipEditor extends StatefulWidget {
 class _ClipEditorState extends State<ClipEditor> {
   final _selectedClip = ValueNotifier<String?>(null);
   final _catalogStore = ClipRatingStore();
+  late final _libraryHistory = LibraryHistory(
+    catalog: _catalogStore,
+    exportDirectory: VideoEngine.exportDirectory,
+  );
   late final _catalog = ClipCatalogController(
     prepare: ClipRatingSource.fromVideo,
     readMetadata: _catalogStore.readMetadata,
@@ -167,6 +173,7 @@ class _ClipEditorState extends State<ClipEditor> {
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
   PhoneTransferSession? _phoneTransfer;
+  bool _sendingSavedExport = false;
   final _stickers = StickerLibrary(builtIns: stickerPack);
   final _fun = FunLibrary();
   SoundLibrary? _sounds;
@@ -223,6 +230,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _viewModel.state.current.loading ||
       _importing ||
       _exporting ||
+      _sendingSavedExport ||
       _startingExport ||
       _busyMissingClipId != null ||
       _exiting;
@@ -282,6 +290,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _settings.exportSpeed.addListener(_onExportSpeedChanged);
     _player = SourcePlayer(
       loadEngine: _loadEngine,
+      onFirstFrame: (video) => unawaited(_recordView(video)),
       onPressure: (slow) => _monitor.sample(slow),
       onChanged: () {
         if (mounted && !_exiting) setState(() {});
@@ -328,10 +337,14 @@ class _ClipEditorState extends State<ClipEditor> {
       setState(() {});
     });
     _lifecycle = AppLifecycleListener(
-      onResume: _missingClips.refresh,
+      onResume: () {
+        _missingClips.refresh();
+        unawaited(_libraryHistory.refresh());
+      },
       onExitRequested: _requestExit,
     );
     unawaited(_loadCatalogRatings());
+    unawaited(_libraryHistory.refresh());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -350,7 +363,7 @@ class _ClipEditorState extends State<ClipEditor> {
     try {
       final l10n = context.l10n;
       final transferring = _phoneTransfer?.value.active ?? false;
-      if (_exporting &&
+      if ((_exporting || transferring) &&
           !await confirmPunkAction(
             context,
             title: l10n.projectCancelJob,
@@ -411,6 +424,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _draft.dispose();
     _catalog.dispose();
     _missingClips.dispose();
+    _libraryHistory.dispose();
     unawaited(_closeCatalogStore());
     _galleryPreviewAudio.dispose();
     _recordingGallery.dispose();
@@ -692,6 +706,21 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  Future<void> _recordView(VideoInfo video) async {
+    final key = _captions.sourceKey;
+    if (!mounted || key == null || !identical(video, _captions.source)) return;
+    try {
+      final source =
+          await (_catalog.preparedSource(video) ??
+              ClipRatingSource.fromVideo(video));
+      if (mounted && source.fileKey == key) {
+        await _libraryHistory.markViewed(source);
+      }
+    } catch (error) {
+      debugPrint('Could not identify the viewed recording: $error');
+    }
+  }
+
   Future<void> _load(String path) async {
     if (_busy) return;
     _dragging = false;
@@ -816,7 +845,13 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<bool> _moveClipToRecycleBin(String path, ClipFileKey key) async {
     await recycleVideoFile(path);
-    if (mounted) _recordingGallery.removeRecycledClip(path);
+    if (mounted) {
+      _recordingGallery.removeRecycledClip(path);
+      if (clipPathKey(File(path).parent.path) ==
+          clipPathKey(_libraryHistory.exportDirectory.path)) {
+        unawaited(_libraryHistory.refresh());
+      }
+    }
     try {
       await _catalogStore.markRecycled(key);
       return true;
@@ -2253,6 +2288,9 @@ class _ClipEditorState extends State<ClipEditor> {
       await _phoneTransfer?.cancel();
       await session.cancel();
       if (mounted) {
+        if (session.status == ExportStatus.succeeded) {
+          unawaited(_libraryHistory.refresh());
+        }
         setState(() {
           _exportSession = null;
           if (submission != null) _postRevision++;
@@ -2273,6 +2311,52 @@ class _ClipEditorState extends State<ClipEditor> {
         export.output != output) {
       return null;
     }
+    return _transferFile(sheet, output);
+  }
+
+  Future<void> _sendExportToPhone(GameplayRecordingClip clip) async {
+    if (_busy || _phoneTransfer != null || !phoneTransferEnabled) return;
+    setState(() => _sendingSavedExport = true);
+    try {
+      final file = File(clip.path);
+      final current = await readGameplayRecordingClip(file);
+      if (!mounted || _exiting || ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      if (current == null || current != clip) {
+        _notify(
+          current == null
+              ? context.l10n.phoneFileMissing
+              : context.l10n.phoneFileChanged,
+        );
+        unawaited(_libraryHistory.refresh());
+        return;
+      }
+      if (current.size > ExportProfile.phone.limitBytes) {
+        _notify(context.l10n.phoneTooLarge);
+        return;
+      }
+      await _viewModel.prepareForExport();
+      if (!mounted || _exiting || ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      final failure = await _transferFile(context, file);
+      if (mounted && !_exiting && failure != null) {
+        _notify(failure.message(context.l10n));
+      }
+    } on FileSystemException {
+      if (mounted && !_exiting) _notify(context.l10n.phoneFileMissing);
+    } catch (_) {
+      if (mounted && !_exiting) _notify(context.l10n.phoneFailed);
+    } finally {
+      if (mounted) setState(() => _sendingSavedExport = false);
+    }
+  }
+
+  Future<TransferFailure?> _transferFile(
+    BuildContext sheet,
+    File output,
+  ) async {
     final transfer = _phoneTransfer = PhoneTransferSession(output);
     try {
       return await showPhoneTransferDialog(sheet, transfer);
@@ -2365,6 +2449,11 @@ class _ClipEditorState extends State<ClipEditor> {
                         unawaited(_removeMissingClip(clip)),
                     busyMissingClipId: _busyMissingClipId,
                     controller: _recordingGallery,
+                    history: _libraryHistory,
+                    probeExport: _engine?.probe,
+                    onSendExportToPhone: phoneTransferEnabled
+                        ? _sendExportToPhone
+                        : null,
                     onRecycleClip: Platform.isWindows && !_busy
                         ? _recycleVideo
                         : null,

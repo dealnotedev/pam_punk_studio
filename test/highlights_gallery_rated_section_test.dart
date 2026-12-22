@@ -382,6 +382,7 @@ GameplayRecordingClip _clip(String name, int day) => (
   path: '$_folder\\$name',
   name: name,
   game: 'Arena',
+  created: DateTime(2026, 1, day),
   modified: DateTime(2026, 1, day),
   size: 100,
 );

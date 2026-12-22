@@ -36,6 +36,7 @@ final class ClipCatalogController extends ValueNotifier<ClipCatalogState> {
   final Future<List<String>> Function(ClipRatingSource, List<String>) _saveTags;
   final _writes = <String, Future<void>>{};
   VideoInfo? _video;
+  Future<ClipRatingSource>? _preparing;
   ClipRatingSource? _source;
   int _selection = 0;
   bool _disposed = false;
@@ -44,11 +45,17 @@ final class ClipCatalogController extends ValueNotifier<ClipCatalogState> {
     await Future.wait(_writes.values.toList(growable: false));
   }
 
+  /// The first decoded frame can arrive before the metadata query finishes.
+  /// Reuse the file version already being prepared for this selection.
+  Future<ClipRatingSource>? preparedSource(VideoInfo video) =>
+      identical(video, _video) ? _preparing : null;
+
   void select(VideoInfo? video) {
     if (_disposed || identical(_video, video)) return;
     _video = video;
     if (video == null) {
       _selection++;
+      _preparing = null;
       _source = null;
       value = const ClipCatalogState();
       return;
@@ -69,9 +76,12 @@ final class ClipCatalogController extends ValueNotifier<ClipCatalogState> {
   Future<void> _load(VideoInfo video) async {
     final selection = ++_selection;
     _source = null;
+    _preparing = null;
     value = const ClipCatalogState(loading: true);
     try {
-      final source = await _prepare(video);
+      final preparing = _prepare(video);
+      _preparing = preparing;
+      final source = await preparing;
       if (!_isActive(selection)) return;
       // The same file may be reopened before its previous write finishes.
       await _writes[source.pathKey];
