@@ -114,6 +114,25 @@ void main() {
   });
 
   test(
+    'an unsafe ZIP reports the rejected entry before closing Studio',
+    () async {
+      payload = ZipEncoder().encode(
+        Archive()
+          ..addFile(ArchiveFile.string(studioExecutable, 'new'))
+          ..addFile(ArchiveFile.string('data/../outside.dll', 'unsafe')),
+      );
+      final model = await start();
+      await model.activate();
+      expect(model.state.value.error, UpdateIssue.unsafePath);
+      expect(model.state.value.rejectedPath, 'data/../outside.dll');
+      expect(host.calls, ['initialize', 'version']);
+      expect(executable.readAsStringSync(), 'old');
+      await model.activate();
+      expect(model.state.value.rejectedPath, isNull);
+    },
+  );
+
+  test(
     'a staged version mismatch leaves the running installation in place',
     () async {
       host.staged = const AppVersion(0, 3, 0);

@@ -257,6 +257,32 @@ void main() {
     expect(retries, 1);
   });
 
+  testWidgets('rejected ZIP paths are readable and fit the error footer', (
+    tester,
+  ) async {
+    _resize(tester, _minimumSize);
+    for (final path in ['data/../bad.dll', 'data/\n\u202e${'x' * 512}.dll']) {
+      await tester.pumpWidget(
+        _app(
+          UpdateState(
+            phase: UpdatePhase.error,
+            error: UpdateIssue.unsafePath,
+            rejectedPath: path,
+            release: _release,
+            installedVersion: _installed,
+          ),
+          textScale: 2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('data/'), findsOneWidget);
+      expect(find.textContaining('\u202e'), findsNothing);
+      expect(find.textContaining('Release.zip'), findsOneWidget);
+      expect(find.text('Try again').hitTestable(), findsOneWidget);
+    }
+  });
+
   testWidgets('preview updater states in both Studio themes', (tester) async {
     _resize(tester, _defaultSize);
     final progress = ValueNotifier(

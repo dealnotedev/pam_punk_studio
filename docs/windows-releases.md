@@ -21,6 +21,10 @@ Both archives include the [Pion and WebRTC dependency notices](../packages/pam_p
 
 Updates replace the contents of the installation folder with the paths in `update.zip` and preserve the `updater` and `highlights-thumbnails` folders. Keep personal files outside the installation folder. The clip editor saves its exports to `%USERPROFILE%\Videos\Pam Punk Studio` by default.
 
+The updater records the top-level names from the verified ZIP. It ignores unrelated top-level entries that appear in staging and stops before replacing files if an expected entry is missing. Existing top-level names that cannot be safely moved on Windows stay in place. The same names in the ZIP still block extraction.
+
+If an older updater reports a path outside the installation area, close Studio and the updater. Extract the full `Release.zip` into a new, empty, writable folder outside any synced folders. Run `pam_punk_studio.exe` there and keep the old folder until you verify the new installation. An in-app update preserves the installed updater, so it cannot deliver an updater fix.
+
 If an update is interrupted, run `updater\pam_punk_studio_updater.exe` from the installation folder to recover it.
 
 The [packaging script](../tools/build_release.ps1) reads the current CMake install manifest. Both archives include `ffmpeg/bin/ffmpeg.exe`, `ffmpeg/bin/ffprobe.exe`, `ffmpeg/bin/pam_preview.dll`, their shared libraries, `ffmpeg/BUILD-MANIFEST.txt` and `ffmpeg/licenses/`. See the [FFmpeg build notes](ffmpeg-build-research.md) for distribution requirements.

@@ -28,8 +28,10 @@ enum UpdateIssue {
 }
 
 final class UpdateFailure extends FormatException {
-  const UpdateFailure(this.issue) : super('Update validation failed');
+  const UpdateFailure(this.issue, {this.rejectedPath})
+    : super('Update validation failed');
   final UpdateIssue issue;
+  final String? rejectedPath;
 }
 
 final class UpdateFileFailure extends FileSystemException {

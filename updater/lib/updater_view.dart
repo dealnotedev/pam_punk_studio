@@ -91,7 +91,11 @@ final class UpdatePresentation {
       UpdatePhase.opening => (strings.openingStudio, '', null),
       UpdatePhase.error => (
         cancelled ? strings.cancelledTitle : strings.errorTitle,
-        failureMessage(strings, state.error ?? UpdateIssue.unexpected),
+        failureMessage(
+          strings,
+          state.error ?? UpdateIssue.unexpected,
+          rejectedPath: state.rejectedPath,
+        ),
         strings.retry,
       ),
     };

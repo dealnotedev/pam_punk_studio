@@ -45,7 +45,13 @@
   "invalidMetadata": "The update package has no valid size or SHA-256 checksum.",
   "downloadSizeMismatch": "The download size does not match the release.",
   "checksumMismatch": "The archive is damaged. SHA-256 verification failed.",
-  "unsafePath": "The package contains a path outside the allowed installation area.",
+  "unsafePath": "Unsafe update path. Extract Release.zip into a new folder.",
+  "unsafeEntry": "Blocked unsafe path “{path}”. Extract Release.zip into a new folder.",
+  "@unsafeEntry": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
   "linksUnsupported": "The update contains a symbolic link, or the installation folder uses one.",
   "invalidPackage": "The package is invalid or is for a different application.",
   "tooManyFiles": "The update archive contains too many files.",

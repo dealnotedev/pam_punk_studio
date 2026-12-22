@@ -39,12 +39,12 @@ bool isReplaceableRoot(String name) =>
 String safePath(String root, String relative) {
   final parts = relative.replaceAll(r'\', '/').split('/');
   if (parts.any((part) => !_safePart(part))) {
-    throw const UpdateFailure(UpdateIssue.unsafePath);
+    throw UpdateFailure(UpdateIssue.unsafePath, rejectedPath: relative);
   }
   final directory = p.absolute(root);
   final result = p.normalize(p.joinAll([directory, ...parts]));
   if (!p.isWithin(directory, result)) {
-    throw const UpdateFailure(UpdateIssue.unsafePath);
+    throw UpdateFailure(UpdateIssue.unsafePath, rejectedPath: relative);
   }
   return result;
 }
@@ -71,9 +71,9 @@ void ensureStudioExecutable(String directory) {
   }
 }
 
-/// Stages every payload entry with no release-specific list of runtime files.
+/// Stages the payload and returns its case-insensitive top-level names.
 /// The two preserved folders are skipped even if supplied by the archive.
-void extractPackage(String zipPath, String stage) {
+Set<String> extractPackage(String zipPath, String stage) {
   rejectLinks(stage);
   final staging = Directory(stage)..createSync(recursive: true);
   if (staging.listSync(followLinks: false).isNotEmpty) {
@@ -95,6 +95,7 @@ void extractPackage(String zipPath, String stage) {
 
     final entries = <(String, bool, ZipFileHeader)>[];
     final names = <String>{};
+    final roots = <String>{};
     var expandedSize = 0;
     for (final entry in zip.fileHeaders) {
       final path = entry.filename.replaceAll(r'\', '/');
@@ -107,8 +108,9 @@ void extractPackage(String zipPath, String stage) {
       }
       if (isProtectedRoot(root)) continue;
       if (!isReplaceableRoot(root)) {
-        throw const UpdateFailure(UpdateIssue.unsafePath);
+        throw UpdateFailure(UpdateIssue.unsafePath, rejectedPath: relative);
       }
+      roots.add(root.toLowerCase());
       if (((entry.externalFileAttributes >> 16) & 0xf000) == 0xa000 ||
           (entry.externalFileAttributes & 0x400) != 0) {
         throw const UpdateFailure(UpdateIssue.linksUnsupported);
@@ -141,6 +143,9 @@ void extractPackage(String zipPath, String stage) {
       entries.add((target, directory, entry));
     }
 
+    if (!roots.contains(studioExecutable)) {
+      throw const UpdateFailure(UpdateIssue.missingRuntime);
+    }
     for (final (target, directory, entry) in entries) {
       if (directory) {
         Directory(target).createSync(recursive: true);
@@ -160,6 +165,7 @@ void extractPackage(String zipPath, String stage) {
       }
     }
     ensureStudioExecutable(stage);
+    return roots;
   } on ArchiveException {
     throw const UpdateFailure(UpdateIssue.invalidPackage);
   } on RangeError {

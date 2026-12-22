@@ -50,15 +50,15 @@ final class Installation {
     Directory(work).createSync();
   }
 
-  void apply({void Function(String)? afterInstall}) {
+  void apply(Set<String> packageRoots, {void Function(String)? afterInstall}) {
     if (needsRecovery) {
       throw const UpdateFileFailure(UpdateIssue.recoveryRequired);
     }
     rejectLinks(work);
     ensureStudioExecutable(stage);
 
-    final originals = _roots(root, skipPreserved: true);
-    final payload = _roots(stage);
+    final originals = _roots(root);
+    final payload = _roots(stage, expected: packageRoots);
     for (final name in originals) {
       rejectLinks(safePath(root, name));
     }
@@ -128,19 +128,30 @@ final class Installation {
     Directory(work).deleteSync(recursive: true);
   }
 
-  static List<String> _roots(String directory, {bool skipPreserved = false}) {
+  static List<String> _roots(String directory, {Set<String>? expected}) {
     final names = <String>[];
+    final seen = <String>{};
     for (final entry in Directory(directory).listSync(followLinks: false)) {
       final name = p.basename(entry.path);
-      if (skipPreserved &&
-          (isProtectedRoot(name) ||
-              name.toLowerCase() == updateWorkDirectory)) {
-        continue;
-      }
-      if (!isReplaceableRoot(name)) {
-        throw const UpdateFailure(UpdateIssue.unsafePath);
+      // Never move or journal local names that cannot safely be replaced.
+      if (!isReplaceableRoot(name)) continue;
+      // Another process can add entries while Studio is closing. Only the
+      // verified ZIP determines what gets published from staging.
+      final key = name.toLowerCase();
+      if (expected != null && !expected.contains(key)) continue;
+      // Recovery must be able to distinguish every entry in the journal.
+      if (!seen.add(key)) {
+        throw UpdateFailure(
+          expected == null
+              ? UpdateIssue.invalidInstallation
+              : UpdateIssue.invalidPackage,
+        );
       }
       names.add(name);
+    }
+    if (expected != null &&
+        (seen.length != expected.length || !seen.contains(studioExecutable))) {
+      throw const UpdateFailure(UpdateIssue.invalidPackage);
     }
     return _executableLast(names);
   }

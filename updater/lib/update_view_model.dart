@@ -14,8 +14,9 @@ import 'platform/updater_host.dart';
 void _recover(Installation installation) => installation.recover();
 void _prepare(Installation installation) => installation.prepare();
 void _clean(Installation installation) => installation.cleanWork();
-void _apply(Installation installation) => installation.apply();
-void _extract((String, String) paths) => extractPackage(paths.$1, paths.$2);
+void _apply((Installation, Set<String>) input) => input.$1.apply(input.$2);
+Set<String> _extract(Installation installation) =>
+    extractPackage(installation.archive, installation.stage);
 
 enum UpdatePhase {
   checking,
@@ -37,12 +38,14 @@ final class UpdateState {
     this.installedVersion,
     this.release,
     this.error,
+    this.rejectedPath,
   });
 
   final UpdatePhase phase;
   final AppVersion? installedVersion;
   final Release? release;
   final UpdateIssue? error;
+  final String? rejectedPath;
 
   bool get busy => switch (phase) {
     UpdatePhase.available ||
@@ -166,7 +169,7 @@ final class UpdateViewModel {
       });
       if (_disposed) return;
       _status(UpdatePhase.verifying);
-      await compute(_extract, (installation.archive, installation.stage));
+      final packageRoots = await compute(_extract, installation);
       if (_disposed) return;
       final staged = await host.readVersion(staged: true);
       if (_disposed) return;
@@ -177,7 +180,7 @@ final class UpdateViewModel {
         _status(UpdatePhase.stopping);
         await host.stopStudio();
         _status(UpdatePhase.installing);
-        await compute(_apply, installation);
+        await compute(_apply, (installation, packageRoots));
       });
       _version = staged;
     } catch (error) {
@@ -213,18 +216,20 @@ final class UpdateViewModel {
     }
   }
 
-  void _status(UpdatePhase phase, {UpdateIssue? error}) {
+  void _status(UpdatePhase phase, {UpdateIssue? error, String? rejectedPath}) {
     if (_disposed) return;
     _state.value = UpdateState(
       phase: phase,
       installedVersion: _version,
       release: _release,
       error: error,
+      rejectedPath: rejectedPath,
     );
   }
 
   void _error(Object error) => _status(
     UpdatePhase.error,
+    rejectedPath: error is UpdateFailure ? error.rejectedPath : null,
     error: switch (error) {
       UpdateFailure(:final issue) => issue,
       UpdateFileFailure(:final issue) => issue,
