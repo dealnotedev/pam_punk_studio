@@ -16,16 +16,11 @@ const _source = VideoInfo(
 );
 
 void main() {
-  for (final (crop, size, discordSize, gpuTarget) in [
-    (null, (3840, 2160), (1920, 1080), 80000000),
-    (VideoCrop.square, (2160, 2160), (1080, 1080), 45000000),
-    (
-      VideoCrop.vertical.positioned(.9, 0),
-      (1206, 2144),
-      (1080, 1920),
-      25000000,
-    ),
-    (VideoCrop.wide, (3840, 2160), (1920, 1080), 80000000),
+  for (final (crop, size, gpuTarget) in [
+    (null, (1920, 1080), 20000000),
+    (VideoCrop.square, (1080, 1080), 11000000),
+    (VideoCrop.vertical.positioned(.9, 0), (1080, 1920), 20000000),
+    (VideoCrop.wide, (1920, 1080), 20000000),
   ]) {
     final name = crop?.aspectRatioLabel ?? 'original';
     test('TikTok $name keeps framing across speed changes and retries', () {
@@ -82,7 +77,7 @@ void main() {
         crop: crop,
       )!;
       expect(discord.crop, crop);
-      expect((discord.width, discord.height), discordSize);
+      expect((discord.width, discord.height), size);
       expect(discord.sizeLimitBytes, 20000000);
       expect(discord.crf, 18);
     });
@@ -90,13 +85,13 @@ void main() {
 
   test('vertical TikTok keeps the largest even 9:16 crop before scaling', () {
     for (final (input, crop, output) in [
-      ((3840, 2160), (1206, 2144), (1206, 2144)),
+      ((3840, 2160), (1206, 2144), (1080, 1920)),
       ((2560, 1440), (810, 1440), (810, 1440)),
       ((1920, 1080), (594, 1056), (594, 1056)),
       ((1080, 1920), (1080, 1920), (1080, 1920)),
       ((1080, 2400), (1080, 1920), (1080, 1920)),
       ((640, 360), (198, 352), (360, 640)),
-      ((7680, 4320), (2430, 4320), (2160, 3840)),
+      ((7680, 4320), (2430, 4320), (1080, 1920)),
     ]) {
       final source = (width: input.$1, height: input.$2);
       expect(VideoCrop.vertical.sourceSize(source), (
@@ -110,13 +105,13 @@ void main() {
     }
   });
 
-  test('square TikTok keeps the even short edge up to 2160', () {
+  test('square TikTok keeps the even short edge up to 1080', () {
     for (final (width, height, edge) in [
-      (3840, 2160, 2160),
+      (3840, 2160, 1080),
       (1920, 1080, 1080),
       (1080, 1920, 1080),
       (1081, 1081, 1080),
-      (7680, 4320, 2160),
+      (7680, 4320, 1080),
       (640, 360, 360),
     ]) {
       expect(VideoCrop.square.outputSize((width: width, height: height)), (
@@ -126,7 +121,7 @@ void main() {
     }
   });
 
-  test('TikTok keeps UHD, capped source fps and CRF 14 across trims', () {
+  test('TikTok keeps Full HD, capped source fps and CRF 14 across trims', () {
     for (final duration in [
       const Duration(milliseconds: 200),
       const Duration(seconds: 90),
@@ -138,7 +133,7 @@ void main() {
       )!;
       expect(plan.isTikTok, isTrue);
       expect(plan.sizeLimitBytes, 4_000_000_000);
-      expect((plan.width, plan.height), (3840, 2160));
+      expect((plan.width, plan.height), (1920, 1080));
       expect(plan.frameRateArgument, '60000/1001');
       expect(plan.encoder, HevcEncoder.x265);
       expect(plan.audioBitRate, 256000);
@@ -156,15 +151,18 @@ void main() {
 
   test('TikTok fits the display frame without cropping or upscaling', () {
     for (final (source, output, fps, expectedRate) in [
-      ((1440, 2560), (1440, 2560), 120.0, 60.0),
-      ((2560, 1440), (2560, 1440), 144.0, 60.0),
-      ((7680, 4320), (3840, 2160), 60.0, 60.0),
-      ((4320, 7680), (2160, 3840), 60.0, 60.0),
+      ((1440, 2560), (1080, 1920), 120.0, 60.0),
+      ((2560, 1440), (1920, 1080), 144.0, 60.0),
+      ((7680, 4320), (1920, 1080), 60.0, 60.0),
+      ((4320, 7680), (1080, 1920), 60.0, 60.0),
+      ((1600, 1200), (1440, 1080), 30.0, 30.0),
+      ((1200, 1600), (1080, 1440), 30.0, 30.0),
       ((1280, 720), (1280, 720), 30.0, 30.0),
       ((640, 360), (640, 360), 15.0, 24.0),
       ((360, 641), (360, 640), 25.0, 25.0),
-      ((2560, 1080), (2560, 1080), 59.9998, 60.0),
-      ((7680, 1080), (3840, 540), 60.0, 60.0),
+      ((2560, 1080), (1920, 810), 59.9998, 60.0),
+      ((1080, 2560), (810, 1920), 60.0, 60.0),
+      ((7680, 1440), (1920, 360), 60.0, 60.0),
     ]) {
       final plan = ExportPlan.forTikTok(
         duration: const Duration(minutes: 1),
@@ -178,28 +176,38 @@ void main() {
     }
   });
 
-  test('UHD rate control reserves room for audio, the container and VBV', () {
-    const short = Duration(seconds: 30);
-    const long = Duration(minutes: 10);
-    final clip = VideoEngine.planTikTokExport(video: _source, duration: short)!;
-    final full = VideoEngine.planTikTokExport(video: _source, duration: long)!;
-    expect(clip.qualityRateControl(short)!.maxBitRate, 100000000);
-    expect(
-      clip.withEncoder(HevcEncoder.nvenc).hardwareRateControl.targetBitRate,
-      80000000,
-    );
-    final cpu = full.qualityRateControl(long)!;
-    final gpu = full.withEncoder(HevcEncoder.qsv).hardwareRateControl;
-    for (final (rate, buffer) in [
-      (cpu.maxBitRate, cpu.bufferBits),
-      (gpu.maxBitRate, gpu.bufferBits),
-    ]) {
-      expect(rate, inInclusiveRange(50000000, 51000000));
-      final bits = (rate + 256000 + 24000) * long.inSeconds + buffer;
-      expect(bits, lessThanOrEqualTo(3800000000 * 8));
-    }
-    expect(gpu.targetBitRate, lessThan(gpu.maxBitRate));
-  });
+  test(
+    'TikTok rate control reserves room for audio, the container and VBV',
+    () {
+      const short = Duration(seconds: 30);
+      const long = Duration(minutes: 10);
+      final clip = VideoEngine.planTikTokExport(
+        video: _source,
+        duration: short,
+      )!;
+      final full = VideoEngine.planTikTokExport(
+        video: _source,
+        duration: long,
+      )!;
+      expect(clip.qualityRateControl(short)!.maxBitRate, 100000000);
+      expect(
+        clip.withEncoder(HevcEncoder.nvenc).hardwareRateControl.targetBitRate,
+        20000000,
+      );
+      final cpu = full.qualityRateControl(long)!;
+      final gpu = full.withEncoder(HevcEncoder.qsv).hardwareRateControl;
+      expect(cpu.maxBitRate, inInclusiveRange(50000000, 51000000));
+      expect(gpu.maxBitRate, 40000000);
+      for (final (rate, buffer) in [
+        (cpu.maxBitRate, cpu.bufferBits),
+        (gpu.maxBitRate, gpu.bufferBits),
+      ]) {
+        final bits = (rate + 256000 + 24000) * long.inSeconds + buffer;
+        expect(bits, lessThanOrEqualTo(3800000000 * 8));
+      }
+      expect(gpu.targetBitRate, lessThan(gpu.maxBitRate));
+    },
+  );
 
   test('only TikTok accepts exactly 4 GB and its retries keep the profile', () {
     final duration = _source.duration;
@@ -216,9 +224,9 @@ void main() {
       final retry = plan.retryForSize(4100000000, duration)!;
       expect(retry.isTikTok, isTrue);
       expect(retry.encoder, plan.encoder);
-      expect((retry.width, retry.height), (3840, 2160));
+      expect((retry.width, retry.height), (1920, 1080));
       expect(retry.audioBitRate, 256000);
-      expect(retry.videoBitRate, inExclusiveRange(30000000, plan.videoBitRate));
+      expect(retry.videoBitRate, inExclusiveRange(20000000, plan.videoBitRate));
       if (plan.encoder.isHardware) {
         expect(
           retry.hardwareRateControl.targetBitRate,
@@ -238,7 +246,8 @@ void main() {
     for (final source in [
       null,
       (width: 1280, height: 359),
-      (width: 7680, height: 718),
+      (width: 7680, height: 1438),
+      (width: 1080, height: 7680),
     ]) {
       expect(
         ExportPlan.forTikTok(
@@ -277,6 +286,6 @@ void main() {
       find.text('x265 · CRF 14 · 50.3 Mb/s peak · AAC 256 kb/s'),
       findsOneWidget,
     );
-    expect(find.text('H.265 · MP4 · 3840 × 2160 · 59.94 fps'), findsOneWidget);
+    expect(find.text('H.265 · MP4 · 1920 × 1080 · 59.94 fps'), findsOneWidget);
   });
 }

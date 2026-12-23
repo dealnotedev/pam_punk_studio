@@ -191,10 +191,10 @@ void main() {
   );
 
   for (final (crop, dimensions, x, y) in [
-    (null, '3840:2160', 0, 0),
-    (VideoCrop.vertical, '1206:2144', 1317, 8),
-    (VideoCrop.square.positioned(.75, .5), '2160:2160', 1260, 0),
-    (VideoCrop.wide, '3840:2160', 0, 0),
+    (null, '1920:1080', 0, 0),
+    (VideoCrop.vertical, '1080:1920', 1317, 8),
+    (VideoCrop.square.positioned(.75, .5), '1080:1080', 1260, 0),
+    (VideoCrop.wide, '1920:1080', 0, 0),
   ]) {
     final name = crop?.aspectRatioLabel ?? 'original';
     for (final (speed, encoder) in [
@@ -263,16 +263,19 @@ void main() {
               filter,
               contains(
                 encoder.isHardware
-                    ? 'scale_cuda=w=3840:h=2160'
-                    : 'pad=3840:2160:',
+                    ? 'scale_cuda=w=1920:h=1080'
+                    : 'pad=$dimensions:',
               ),
             );
           }
           if (encoder.isHardware) {
             final rates = plan.hardwareRateControl;
             expect(_argument(arguments, '-rc'), 'vbr');
-            expect(_argument(arguments, '-tier:v'), 'high');
-            expect(_argument(arguments, '-level:v'), '5.1');
+            expect(_argument(arguments, '-tier:v'), 'main');
+            expect(
+              _argument(arguments, '-level:v'),
+              name == '1:1' ? '5' : '5.1',
+            );
             expect(_argument(arguments, '-b:v'), '${rates.targetBitRate}');
             expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
             expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');

@@ -54,8 +54,8 @@ void main() {
   final vertical = plan(inserted.crop, 60);
   final canvas = CanvasBox.fit(vertical, 600, 536);
   check(
-    vertical.width == 1206 &&
-        vertical.height == 2144 &&
+    vertical.width == 1080 &&
+        vertical.height == 1920 &&
         canvas.left == 149.25 &&
         canvas.width == 301.5 &&
         canvas.anchor(300, 268) == (x: .5, y: .5),
@@ -71,8 +71,8 @@ void main() {
   final moved = Scene(at, at + 2000000, shifted, []);
   check(Scene.load(moved.save()).crop == shifted, 'Save crop position');
   check(
-    canvas.sourcePoint(149.25, 0, source, shifted) == (x: 659.0, y: 16.0),
-    'Offset crop maps to rounded display pixels',
+    canvas.sourcePoint(149.25, 0, source, shifted) == (x: 659.0, y: 8.0),
+    'Horizontal panning keeps the vertical rounding margin centered',
   );
   final wide = CanvasBox.fit(plan(null, 60), 600, 536);
   check(
@@ -135,7 +135,12 @@ void main() {
     final output = plan(inserted.crop, fps);
     final ticks = FrameGrid(output.frameRateArgument);
     final screen = Sampler(inserted, canvas, ticks, indexed: true);
-    final export = Sampler(inserted, CanvasBox.fit(output, 1206, 2144), ticks);
+    final export = Sampler(
+      inserted,
+      CanvasBox.fit(output, output.width.toDouble(), output.height.toDouble()),
+      ticks,
+    );
+    final scale = output.width / canvas.width;
     const durationUs = 2000000;
     final count = ticks.frameCount(durationUs);
     check(
@@ -159,9 +164,9 @@ void main() {
         check(
           d.layer == e.layer &&
               d.angle == e.angle &&
-              ((d.x - canvas.left) * 4 - e.x).abs() < 1e-8 &&
-              d.y * 4 == e.y &&
-              d.width * 4 == e.width,
+              ((d.x - canvas.left) * scale - e.x).abs() < 1e-8 &&
+              ((d.y - canvas.top) * scale - e.y).abs() < 1e-8 &&
+              (d.width * scale - e.width).abs() < 1e-8,
           'Transform mismatch',
         );
       }

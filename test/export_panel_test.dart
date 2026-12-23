@@ -161,6 +161,38 @@ void main() {
     expect(exports, 0);
   });
 
+  testWidgets('TikTok explains when a frame is too narrow after scaling', (
+    tester,
+  ) async {
+    final plan = ExportPlan.forTikTok(
+      duration: const Duration(seconds: 5),
+      frameSize: (width: 3840, height: 718),
+      frameRate: 30,
+      hasAudio: false,
+    );
+    await tester.pumpWidget(
+      _app(
+        320,
+        ExportPanel(
+          profile: ExportProfile.tiktok,
+          plan: plan,
+          speed: ExportSpeed.quality,
+          onSpeedChanged: null,
+          onExport: null,
+          postOptionsBuilder: (enabled) {
+            expect(enabled, isFalse);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(
+      find.textContaining('360 pixels per side after scaling'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Try a different crop'), findsOneWidget);
+  });
+
   testWidgets('a phone clip over budget keeps the phone action disabled', (
     tester,
   ) async {

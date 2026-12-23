@@ -134,7 +134,7 @@ class ExportPanel extends StatelessWidget {
           Text(switch (profile) {
             ExportProfile.discord => l10n.errorSegmentTooLong,
             ExportProfile.phone => l10n.phoneExportSizeLimit,
-            ExportProfile.tiktok => l10n.tiktokFrameSize,
+            ExportProfile.tiktok => l10n.tiktokExportFrameSize,
           }, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
         if (starting && postOptionsBuilder != null)
           Text(l10n.exportCheckingGpu, style: secondary),

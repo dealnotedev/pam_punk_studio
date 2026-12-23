@@ -1014,6 +1014,7 @@
   "tiktokFileChanged": "The exported file changed. Check your selection in the editor and export again.",
   "tiktokInvalidClip": "Could not verify the exported MP4. Export the clip again.",
   "tiktokSizeLimit": "Shorten the selection to fit TikTok’s 4 GB upload limit.",
+  "tiktokExportFrameSize": "TikTok needs at least 360 pixels per side after scaling to fit Full HD. Try a different crop or a higher-resolution source.",
   "tiktokFrameSize": "TikTok requires both dimensions to be between 360 and 4096 pixels.",
   "tiktokFrameRate": "TikTok requires a frame rate between 23 and 60 fps.",
   "tiktokDuration": "Choose a shorter clip. This account can post videos up to {seconds} seconds long.",

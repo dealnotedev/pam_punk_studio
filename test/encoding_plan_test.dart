@@ -225,8 +225,8 @@ void main() {
     expect(wide.origin((width: 1904, height: 1071)), (x: 8, y: 5));
     expect(wide.aspectRatioLabel, '16:9');
     expect(wide.outputSize((width: 7680, height: 4320)), (
-      width: 3840,
-      height: 2160,
+      width: 1920,
+      height: 1080,
     ));
     expect(wide.outputSize((width: 360, height: 640)), (
       width: 640,
