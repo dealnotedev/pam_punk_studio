@@ -397,6 +397,7 @@ void main() {
           'second stage and an extended sprint to the finish line';
       final long = clip('Long', 50, game: game, created: 70);
       final selection = await mount(tester, 1000, extra: [short, long]);
+      tester.view.physicalSize = const Size(1000, 1200);
       Finder card(GameplayRecordingClip clip) =>
           find.byKey(ValueKey(clip.path));
       double gap(Finder title, GameplayRecordingClip clip) =>
@@ -417,12 +418,21 @@ void main() {
 
       await show('All recordings', short);
       final dateGap = gap(find.text('Today'), short);
+      final beforeDate =
+          tester.getTopLeft(find.text('Yesterday')).dy -
+          tester.getBottomLeft(card(second)).dy;
       final firstRowTop = tester.getTopLeft(card(short)).dy;
       await show('New recordings', long);
       final newGap = gap(find.text('Today'), long);
       await show('Sessions', short);
       final singleLine = find.textContaining(RegExp(r'^Today ·'));
       final wrapped = find.textContaining('$game · Today');
+      final beforeSession =
+          tester.getTopLeft(wrapped).dy - tester.getBottomLeft(card(short)).dy;
+      expect([
+        beforeDate,
+        beforeSession,
+      ], everyElement(greaterThanOrEqualTo(editor ? 24 : 28)));
       expect(tester.getTopLeft(card(short)).dy, closeTo(firstRowTop, .01));
       expect(
         tester.getSize(wrapped).height,

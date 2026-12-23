@@ -88,8 +88,9 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
       fontWeight: FontWeight.w700,
     );
     final countStyle = TextStyle(color: theme.textColorSecondary, fontSize: 12);
-    final headingPadding = EdgeInsets.only(
-      top: narrow ? 2 : 6,
+    final firstHeadingTop = narrow ? 2.0 : 6.0;
+    EdgeInsets headingPadding(int clipOffset) => EdgeInsets.only(
+      top: clipOffset == 0 ? firstHeadingTop : 16,
       bottom: GallerySectionHeader.cardGap,
     );
     final lineHeight =
@@ -112,7 +113,7 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
           height += lineHeight;
         }
       }
-      offsets.add(offsets.last + height + headingPadding.vertical);
+      offsets.add(offsets.last + height + headingPadding(clipOffset).vertical);
       for (int i = 0; i < group.length; i += columns) {
         rows.add((group: group, start: i, offset: clipOffset));
         offsets.add(offsets.last + widget.rowHeight + gap);
@@ -130,7 +131,7 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
           final (:group, :start, :offset) = rows[index];
           if (start < 0) {
             return Padding(
-              padding: headingPadding,
+              padding: headingPadding(offset),
               child: Align(
                 alignment: AlignmentDirectional.bottomStart,
                 child: Row(
