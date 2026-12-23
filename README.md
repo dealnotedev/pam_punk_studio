@@ -23,7 +23,7 @@ The gallery and editor have two themes, **Light** and **Dark**. The default **Sy
 3. For a quick cut, go straight to [Export](#share-a-highlight). For a replay, choose **Edit video → + Add layer → Fun Presets → Time → Instant Replay**. Adjust the timing of the zoom, sliding caption and sound together or [edit each layer](#edit-video-in-the-current-window).
 4. Choose **Done** to return from the layer editor. Open **Export** to [send the clip to your phone](#send-to-phone), save a local MP4 for Discord or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
 
-Upgrading from 1.5.x? Close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` first if you might roll back. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
+If you might roll back, close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` before upgrading. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
 
 ## Find the moment
 
@@ -208,7 +208,13 @@ You can also drag a video into the window or choose **Open video**.
 
 **Sources** lists folders with recordings first, followed by empty folders you added. It skips the export folder. Click the video count to open a folder in File Explorer.
 
-Pam Punk Studio stores opened clips, ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. An entry in `clips` identifies an opened file by its path, size and modification time. Folder scans only read these entries. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 7. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+Pam Punk Studio stores opened clips, ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. An entry in `clips` identifies an opened file by its path, size and modification time. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 8. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+
+The first time the gallery loads in each session, Pam Punk Studio reads a [catalog snapshot](lib/src/catalog/catalog_snapshot.dart) in one SQLite transaction. It matches opened recordings, ratings, ordered tags and project summaries in memory. The editor loads the full layers when you open a project. Later folder scans use the in-memory indexes. Refreshing the gallery or returning to the app checks for changes from other windows before reloading the catalog.
+
+During that first load, cleanup checks saved paths outside the gallery scan and removes history entries for recordings that have been gone for at least 30 days. The countdown starts when you send a recording to the Recycle Bin from the app. If you remove it elsewhere, the countdown starts when the app first confirms the file is gone. Finding the same file version again cancels the countdown. A recording restored after cleanup appears as **New**.
+
+Cleanup skips unavailable drives, **Missing clips** and any recording with a project, rating or tag. It never deletes files.
 
 | Table | What it stores |
 | --- | --- |

@@ -140,7 +140,7 @@ class _ClipEditorState extends State<ClipEditor> {
   late final _libraryHistory = LibraryHistory(
     catalog: _catalogStore,
     exportDirectory: VideoEngine.exportDirectory,
-    refreshProjects: _projectStore.refreshProjects,
+    applyProjects: _projectStore.applySnapshot,
   );
   late final _catalog = ClipCatalogController(
     prepare: ClipRatingSource.fromVideo,
@@ -151,6 +151,7 @@ class _ClipEditorState extends State<ClipEditor> {
   final _galleryPreviewAudio = GalleryPreviewAudio();
   late final _settings = widget.settings;
   late final _recordingGallery = HighlightsGalleryController(
+    loadInitialHistory: _libraryHistory.loadInitial,
     library: RecordingLibrary(
       exportDirectory: VideoEngine.exportDirectory,
       settings: _settings,
@@ -345,8 +346,7 @@ class _ClipEditorState extends State<ClipEditor> {
       },
       onExitRequested: _requestExit,
     );
-    unawaited(_loadCatalogRatings());
-    unawaited(_libraryHistory.refresh());
+    unawaited(_libraryHistory.refreshExports());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -443,16 +443,6 @@ class _ClipEditorState extends State<ClipEditor> {
       await _catalogStore.close();
     } catch (error) {
       debugPrint('Could not close the clip catalog database: $error');
-    }
-  }
-
-  Future<void> _loadCatalogRatings() async {
-    try {
-      await _catalogStore.ensureOpen();
-    } catch (error) {
-      if (mounted && !_exiting) {
-        debugPrint('Could not load clip catalog ratings: $error');
-      }
     }
   }
 

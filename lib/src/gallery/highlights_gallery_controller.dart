@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../catalog/clip_file_key.dart';
 import 'gameplay_recording_library.dart';
 
 class HighlightsGalleryController
     extends ValueNotifier<GameplayRecordingScan?> {
   HighlightsGalleryController({
     required this._library,
+    this._loadInitialHistory,
     Stream<FileSystemEvent> Function(String path)? watchDirectory,
     DateTime Function()? now,
     this._watchDebounce = const Duration(milliseconds: 300),
@@ -22,6 +24,8 @@ class HighlightsGalleryController
   static const _maxPendingPaths = 1024;
 
   final RecordingLibrary _library;
+  Future<void> Function(Set<ClipFileKey> found, DateTime startedAt)?
+  _loadInitialHistory;
   final Stream<FileSystemEvent> Function(String path) _watchDirectory;
   final DateTime Function() _now;
   final Duration _watchDebounce;
@@ -133,18 +137,33 @@ class HighlightsGalleryController
           _watchRetryTimer?.cancel();
         }
         bool isCancelled() => _disposed || _fullRequested;
+        final startedAt = _now();
         final next = full
             ? await _library.scan(discover: discover, isCancelled: isCancelled)
             : await _library.scanChanges(changes, isCancelled: isCancelled);
-        _scanningFull = false;
         if (_disposed) return;
         if (_fullRequested || revision != _recycleRevision) continue;
         if (full) {
-          _lastFullAttempt = _now();
+          // Buffer any filesystem changes while the initial catalog check runs.
           _syncWatchers();
+          if (_loadInitialHistory case final loadHistory?) {
+            _loadInitialHistory = null;
+            try {
+              await loadHistory({
+                for (final folder in next.folders)
+                  for (final clip in folder.clips) clip.fileKey,
+              }, startedAt);
+            } catch (error) {
+              debugPrint('Could not load initial viewing history: $error');
+            }
+            if (_disposed) return;
+            if (_fullRequested || revision != _recycleRevision) continue;
+          }
+          _lastFullAttempt = _now();
           _scheduleReconciliation();
           _scheduleWatchRetry();
         }
+        _scanningFull = false;
         _scheduleRecordingCheck();
         final changed = !_sameScan(value, next);
         if (changed) value = next;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/catalog/catalog_snapshot.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -38,6 +39,56 @@ void main() {
     addTearDown(catalog.close);
     store = CaptionStore(database: catalog.database);
   });
+
+  Future<CatalogSnapshot> snapshot() =>
+      catalog.database.use((db) => db.transaction(CatalogSnapshot.read));
+
+  test(
+    'a gallery snapshot lists layered projects with their original sources',
+    () async {
+      const cutOnly = (pathKey: 'cut.mp4', sizeBytes: 5, modifiedAtUs: 7);
+      final source = ClipRatingSource(
+        video: video,
+        sizeBytes: 4,
+        modifiedAt: DateTime.utc(2026),
+        createdAt: DateTime.utc(2025),
+      );
+      await catalog.saveTags(source, ['Favorite']);
+      await catalog.markRecycled(source.fileKey);
+      await store.writeProject(
+        source.fileKey,
+        CaptionProject(layers: [layer, layer.copyWith(id: 2, bypassed: true)]),
+      );
+      await store.writeProject(key, CaptionProject(layers: [layer]));
+      await store.writeProject(
+        cutOnly,
+        CaptionProject(layers: const [], start: const Duration(seconds: 1)),
+      );
+
+      final initial = await snapshot();
+      final reopened = CaptionStore(database: catalog.database);
+      reopened.applySnapshot(initial);
+      expect(
+        reopened.projects.value.keys,
+        unorderedEquals([source.fileKey, key]),
+      );
+      expect(reopened.projects.value, store.projects.value);
+      expect(reopened.projectSources.value, store.projectSources.value);
+      expect(reopened.projectSources.value[key]!.id, isNull);
+      expect(
+        reopened.projectSources.value[source.fileKey]!.recycledAt,
+        isNotNull,
+      );
+
+      final saved = (await reopened.readProject(key))!;
+      await reopened.writeProject(
+        key,
+        CaptionProject(projectId: saved.projectId, layers: const []),
+      );
+      expect(reopened.projects.value.keys, [source.fileKey]);
+      expect(reopened.projectSources.value.keys, [source.fileKey]);
+    },
+  );
 
   test('Projects needs one added layer and includes hidden layers', () async {
     final single = CaptionProject(layers: [layer], crop: VideoCrop.vertical);
@@ -516,6 +567,8 @@ void main() {
         key,
         CaptionProject(projectId: project.projectId, layers: [edited]),
       );
+      // Seeing the latest card in the gallery does not reload the open edit.
+      other.applySnapshot(await snapshot());
       await expectLater(
         other.writeProject(
           key,

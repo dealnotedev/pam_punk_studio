@@ -4,9 +4,11 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../catalog/catalog_clip.dart';
 import '../../catalog/catalog_database.dart';
+import '../../catalog/catalog_snapshot.dart';
 import '../../catalog/clip_file_key.dart';
-import '../../catalog/clip_rating_store.dart';
+import '../../catalog/clip_rating_store.dart' show ClipRatingSource;
 import '../../catalog/project_summary.dart';
 import '../../export/encoding_plan.dart';
 import '../../media/video_engine.dart';
@@ -47,8 +49,33 @@ class CaptionStore {
   Future<T> _transaction<T>(Future<T> Function(Transaction) action) =>
       _database.use((db) => db.transaction(action));
 
-  // Load only the metadata needed by the gallery. Autosave refreshes one
-  // recording, while startup and manual refresh include all saved projects.
+  /// Only layered projects get cards. Cleanup uses the full snapshot, which
+  /// also includes projects with only a cut, crop or audio setting.
+  void applySnapshot(CatalogSnapshot snapshot) {
+    final projects = <ClipFileKey, ProjectSummary>{};
+    final sources = <ClipFileKey, CatalogClip>{};
+    for (final MapEntry(key: key, value: project)
+        in snapshot.projects.entries) {
+      if (project.layerCount == 0) continue;
+      projects[key] = project;
+      sources[key] = snapshot.projectSource(key);
+    }
+    _publishProjects(projects, sources);
+  }
+
+  void _publishProjects(
+    Map<ClipFileKey, ProjectSummary> projects,
+    Map<ClipFileKey, CatalogClip> sources,
+  ) {
+    if (!mapEquals(projects, _projects.value)) {
+      _projects.value = Map.unmodifiable(projects);
+    }
+    if (!mapEquals(sources, _projectSources.value)) {
+      _projectSources.value = Map.unmodifiable(sources);
+    }
+  }
+
+  // Autosave refreshes one recording. A manual refresh checks every project.
   Future<void> refreshProjects([ClipFileKey? key]) async {
     try {
       await _database.use((db) async {
@@ -73,7 +100,7 @@ class CaptionStore {
             ? <ClipFileKey, CatalogClip>{}
             : (Map.of(_projectSources.value)..remove(key));
         for (final row in rows) {
-          final source = ClipRatingStore.clipFromRow(row);
+          final source = catalogClipFromRow(row);
           sources[source.key] = source;
           next[source.key] = (
             path: source.path,
@@ -81,12 +108,7 @@ class CaptionStore {
             layerCount: row['layer_count'] as int,
           );
         }
-        if (!mapEquals(next, _projects.value)) {
-          _projects.value = Map.unmodifiable(next);
-        }
-        if (!mapEquals(sources, _projectSources.value)) {
-          _projectSources.value = Map.unmodifiable(sources);
-        }
+        _publishProjects(next, sources);
       });
     } catch (error) {
       // A failed gallery refresh must not turn a committed edit into a failed save.

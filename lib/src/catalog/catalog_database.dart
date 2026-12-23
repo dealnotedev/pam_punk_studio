@@ -51,10 +51,7 @@ final class CatalogDatabase {
     return (_factory ?? _defaultFactory).openDatabase(
       await path,
       options: OpenDatabaseOptions(
-        // Version 7 keeps the tables of version 6. Its layers can be timed on
-        // the edited video and include Pause, which release 1.7.0 would
-        // misread, so older builds must refuse the catalog.
-        version: 7,
+        version: 8,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
@@ -82,6 +79,12 @@ final class CatalogDatabase {
               'ALTER TABLE projects ADD COLUMN $_sourceMuteColumn',
             );
           }
+          // Version 7 changed the layer format without changing the tables.
+          if (oldVersion < 8) {
+            await db.execute(
+              'ALTER TABLE clips ADD COLUMN absent_since_us INTEGER',
+            );
+          }
         },
         onCreate: (db, _) async {
           await db.execute('''
@@ -106,6 +109,7 @@ final class CatalogDatabase {
             rotation_degrees INTEGER NOT NULL,
             recycled_at_us INTEGER,
             created_at_us INTEGER,
+            absent_since_us INTEGER,
             UNIQUE (path_key, size_bytes, modified_at_us)
           )
           ''');

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
@@ -24,6 +25,86 @@ void main() {
   }
 
   test(
+    'initial publication waits for cleanup with the scanned file keys',
+    () async {
+      final folder = createRecordings('recordings');
+      final started = Completer<void>();
+      final finish = Completer<void>();
+      final scans = <Set<ClipFileKey>>[];
+      final controller = HighlightsGalleryController(
+        library: RecordingLibrary(initialFolder: folder.path, now: () => now),
+        now: () => now,
+        loadInitialHistory: (found, startedAt) async {
+          scans.add(found);
+          if (!started.isCompleted) started.complete();
+          await finish.future;
+        },
+      );
+      addTearDown(controller.dispose);
+      var updates = 0;
+      controller.scanUpdates.addListener(() => updates++);
+      final initial = controller.refresh();
+      await started.future.timeout(const Duration(seconds: 5));
+      expect(controller.value, isNull);
+      expect(updates, 0);
+
+      finish.complete();
+      await initial;
+      final clip = controller.value!.folders.single.clips.single;
+      expect(updates, 1);
+      await controller.refreshFromUser();
+      expect(updates, 2);
+      expect(scans, [
+        {clip.fileKey},
+      ]);
+    },
+  );
+
+  test('recycling during cleanup repeats only the scan', () async {
+    final folder = createRecordings('recordings');
+    final clip = File.fromUri(folder.uri.resolve('clip.mp4'));
+    final started = Completer<void>();
+    final finish = Completer<void>();
+    var checks = 0;
+    final controller = HighlightsGalleryController(
+      library: RecordingLibrary(
+        discoverSources: () async => [_source(folder)],
+        now: () => now,
+      ),
+      loadInitialHistory: (_, _) async {
+        checks++;
+        if (!started.isCompleted) started.complete();
+        await finish.future;
+      },
+    );
+    addTearDown(controller.dispose);
+    final published = <GameplayRecordingScan>[];
+    controller.addListener(() {
+      if (controller.value case final scan?) published.add(scan);
+    });
+    final initial = controller.refresh();
+    await started.future.timeout(const Duration(seconds: 5));
+    await clip.delete();
+    controller.removeRecycledClip(clip.path);
+    finish.complete();
+    await initial;
+    expect(published.single.folders, isEmpty);
+    expect(checks, 1);
+  });
+
+  test('a catalog error does not block the first gallery', () async {
+    final folder = createRecordings('recordings');
+    final controller = HighlightsGalleryController(
+      library: RecordingLibrary(initialFolder: folder.path, now: () => now),
+      loadInitialHistory: (_, _) async =>
+          throw StateError('Catalog unavailable'),
+    );
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    expect(controller.value!.folders.single.clips.single.name, 'clip.mp4');
+  });
+
+  test(
     'refresh requests await only the latest discovery and publication',
     () async {
       final previous = createRecordings('previous');
@@ -35,7 +116,9 @@ void main() {
       final discoveries = [firstScan, secondScan];
       final started = [firstStarted, secondStarted];
       var discoveryCount = 0;
+      final checked = <Set<ClipFileKey>>[];
       final controller = HighlightsGalleryController(
+        loadInitialHistory: (found, _) async => checked.add(found),
         library: RecordingLibrary(
           discoverSources: () {
             final index = discoveryCount++;
@@ -74,6 +157,9 @@ void main() {
 
       expect(discoveryCount, 2);
       expect(publishedPaths, [current.path]);
+      expect(checked.single, {
+        controller.value!.folders.single.clips.single.fileKey,
+      });
       expect(rediscoveryFinished, isTrue);
       expect(repeatedRefreshFinished, isTrue);
     },
