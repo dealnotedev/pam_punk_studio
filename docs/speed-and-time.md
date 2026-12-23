@@ -28,6 +28,12 @@ A typed position that overlaps another time edit is rejected, including **Group 
 
 The sliders in **Slow Motion**, **Speed Up** and **Speed Ramp** snap to 47 speeds from **0.125×** to **8×**. The tall center mark is **1×**. Each large mark to the right doubles the speed, and each one to the left halves it. Use the buttons for the seven main speeds or the arrow keys to move one step at a time. Both handles on the ramp graph use the same steps.
 
+### Adjust a speed range
+
+Drag either end of a **Slow Motion**, **Speed Up** or **Speed Ramp** bar to change which frames use that speed. A thin line marks the original edge. The readout shows the new range, its length and the change in total video length. Extending a 4× section by one second uses four more seconds of the recording, so the finished video gets three seconds shorter.
+
+The ruler keeps its scale when you release the handle. If the video gets shorter, the blank space after the recording is outside the video. If the end moves out of view, use **Show full recording** or **Fit selection** to see it. Hold the pointer near the edge of the timeline to scroll. A snap label identifies the point you reached, and a warning explains when a boundary stops you. Hold **Alt** to skip snapping. **Esc** cancels the drag and restores the previous view. **Ctrl+Z** undoes a completed drag in one step.
+
 ## Smooth slow motion on export
 
 Set a **Slow Motion** section to **0.25×** or **0.125×**, then open **Export**. Under **Slow motion**, choose how to fill the gaps between recorded frames. Studio remembers the choice across Discord, TikTok and Send to Phone, independently of **Export speed**.

@@ -10,17 +10,146 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
+import 'package:pam_punk_studio/src/editor/timeline_window.dart';
 
 import 'source_frame.dart';
 
 void main() {
+  final png = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEklEQVR4nGP4y8CAFWEXJUsCAE2eH6EtU7PFAAAAAElFTkSuQmCC',
+  );
+
+  testWidgets('the empty end ignores presses but the last trim grip works', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    const duration = _TimelineFixture.end;
+    await timeline.mount(
+      tester,
+      window: fullTimeline(_TimelineFixture.duration),
+      fullDuration: duration,
+      frames: List.filled(8, png),
+    );
+    expect(timeline.requests, [fullTimeline(duration)]);
+    final end = timeline.point(tester, duration);
+    expect(tester.getRect(find.byType(Image).last).right, closeTo(end.dx, .01));
+    final grip = find.bySemanticsLabel('Trim end marker');
+    expect(tester.getCenter(grip).dx, closeTo(end.dx, .01));
+
+    const outside = Duration(seconds: 11);
+    final tail = timeline.point(tester, outside);
+    final inside = timeline.point(tester, const Duration(seconds: 7));
+    await tester.tapAt(timeline.point(tester, outside, ruler: true));
+    final ignored = await tester.startGesture(tail);
+    await ignored.moveTo(inside);
+    await ignored.up();
+    expect(timeline.seeks, isEmpty);
+    expect(timeline.gestures, isEmpty);
+
+    final scrub = await tester.startGesture(inside);
+    await scrub.moveTo(tail);
+    await scrub.up();
+    expect(timeline.seeks, [const Duration(seconds: 7), duration]);
+    const offset = Offset(5, 0);
+    final trim = await tester.startGesture(end + offset);
+    await trim.moveTo(inside + offset);
+    await trim.moveTo(tail);
+    await trim.up();
+    expect(timeline.gestures, ['begin', 'end']);
+    expect(timeline.endChanges, [const Duration(seconds: 7), duration]);
+  });
+
+  testWidgets('a shifted edited strip keeps its real trim margin and '
+      'positions pending images only over footage', (tester) async {
+    final timeline = _TimelineFixture();
+    final map = TimeMap(
+      layers: [
+        Caption(
+          id: 1,
+          text: 'Fast',
+          start: const Duration(seconds: 5),
+          end: const Duration(seconds: 7),
+          timing: TimeEdit.defaults(TimeKind.speedUp),
+        ),
+      ],
+      start: _TimelineFixture.start,
+      end: const Duration(seconds: 10),
+      sourceFrame: testSourceFrame,
+    );
+    const window = (start: Duration(seconds: 4), end: Duration(seconds: 16));
+    final duration = map.timelineDuration(_TimelineFixture.duration);
+    final positions = <List<Duration>>[];
+    final loaded = List<Uint8List?>.filled(8, png);
+    Future<void> show(List<Uint8List?> frames) => timeline.mount(
+      tester,
+      window: window,
+      fullDuration: duration,
+      timeMap: map,
+      onEdited: positions.add,
+      frameWindow:
+          timeline.requests.lastOrNull ??
+          fullTimeline(_TimelineFixture.duration),
+      framePositions: positions.lastOrNull,
+      frames: frames,
+    );
+    await show(loaded);
+    expect(timeline.requests, [(start: window.start, end: duration)]);
+    expect(positions.single, everyElement(lessThan(_TimelineFixture.duration)));
+    expect(positions.single.last, greaterThan(map.end));
+    final end = timeline.point(tester, duration - window.start);
+    final margin = find.byWidgetPredicate(
+      (widget) =>
+          widget is Tooltip &&
+          widget.message ==
+              'Not in your video · Drag the handles to include it',
+    );
+    expect(tester.getRect(margin).right, closeTo(end.dx, .01));
+    await tester.tapAt(tester.getCenter(margin));
+    expect(timeline.seeks.single, const Duration(seconds: 10));
+    void checkStrip() {
+      expect(find.byType(Image), findsNWidgets(8));
+      expect(
+        tester.getRect(find.byType(Image).last).right,
+        closeTo(end.dx, .01),
+      );
+    }
+
+    checkStrip();
+    await show(const []);
+    checkStrip();
+    await show(List.filled(8, null));
+    checkStrip();
+    await show(loaded);
+    checkStrip();
+  });
+
+  testWidgets('a window past all footage cancels a pending thumbnail request', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    Future<void> show(int start) => timeline.mount(
+      tester,
+      window: (
+        start: Duration(seconds: start),
+        end: const Duration(seconds: 15),
+      ),
+      frames: List.filled(8, png),
+    );
+    await show(0);
+    await show(4);
+    await show(13);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(timeline.requests, [fullTimeline(_TimelineFixture.duration)]);
+    expect(find.byType(Image), findsNothing);
+    expect(find.bySemanticsLabel('Trim end marker'), findsNothing);
+    await tester.tap(find.byType(ClipTimeline));
+    expect(timeline.seeks, isEmpty);
+  });
+
   testWidgets('the last loaded strip stays visible while a pause is resized', (
     tester,
   ) async {
     final timeline = _TimelineFixture();
-    final png = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEklEQVR4nGP4y8CAFWEXJUsCAE2eH6EtU7PFAAAAAElFTkSuQmCC',
-    );
     final loaded = List<Uint8List?>.filled(8, png);
     await timeline.mount(tester, frames: loaded);
     expect(find.byType(Image), findsNWidgets(8));
@@ -631,12 +760,15 @@ class _TimelineFixture {
   final previews = <String>[];
   final gestures = <String>[];
   final steps = <(TimelineTarget, int)>[];
+  final requests = <TimelineWindow>[];
 
   Future<void> mount(
     WidgetTester tester, {
     bool enabled = true,
     double width = 400,
     Duration fullDuration = duration,
+    TimelineWindow? window,
+    TimelineWindow? frameWindow,
     ({int width, int height})? frameSize,
     double? frameRate,
     ValueChanged<int>? onThumbnailCountChanged,
@@ -647,6 +779,37 @@ class _TimelineFixture {
     Duration minimumRange = Duration.zero,
     Duration position = Duration.zero,
   }) {
+    final strip = ClipTimeline(
+      duration: fullDuration,
+      frameSize: frameSize,
+      frameRate: frameRate,
+      timeMap: timeMap,
+      onEditedThumbnailsRequested: (positions, view) {
+        requests.add(view);
+        onEdited?.call(positions);
+      },
+      onThumbnailsRequested: (count, view) {
+        requests.add(view);
+        onThumbnailCountChanged?.call(count);
+      },
+      start: start,
+      end: end,
+      position: position,
+      thumbnails: frames,
+      framePositions: framePositions,
+      frameWindow: frameWindow,
+      enabled: enabled,
+      onStart: startChanges.add,
+      onTrimBegin: () => gestures.add('begin'),
+      onTrimEnd: () => gestures.add('end'),
+      onTrimCancel: () => gestures.add('cancel'),
+      onEnd: endChanges.add,
+      onSeek: seeks.add,
+      onStep: (target, direction) => steps.add((target, direction)),
+      onPreviewStart: () => previews.add('start'),
+      onPreviewEnd: () => previews.add('end'),
+      minimumRange: minimumRange,
+    );
     return tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: const [
@@ -658,32 +821,9 @@ class _TimelineFixture {
           body: Center(
             child: SizedBox(
               width: width,
-              child: ClipTimeline(
-                duration: fullDuration,
-                frameSize: frameSize,
-                frameRate: frameRate,
-                timeMap: timeMap,
-                onEditedThumbnailsRequested: (positions, _) =>
-                    onEdited?.call(positions),
-                onThumbnailsRequested: (count, _) =>
-                    onThumbnailCountChanged?.call(count),
-                start: start,
-                end: end,
-                position: position,
-                thumbnails: frames,
-                framePositions: framePositions,
-                enabled: enabled,
-                onStart: startChanges.add,
-                onTrimBegin: () => gestures.add('begin'),
-                onTrimEnd: () => gestures.add('end'),
-                onTrimCancel: () => gestures.add('cancel'),
-                onEnd: endChanges.add,
-                onSeek: seeks.add,
-                onStep: (target, direction) => steps.add((target, direction)),
-                onPreviewStart: () => previews.add('start'),
-                onPreviewEnd: () => previews.add('end'),
-                minimumRange: minimumRange,
-              ),
+              child: window == null
+                  ? strip
+                  : TimelineViewport(window: window, child: strip),
             ),
           ),
         ),

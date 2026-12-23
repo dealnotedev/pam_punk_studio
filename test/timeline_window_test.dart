@@ -6,6 +6,29 @@ void main() {
   const second = Duration(seconds: 1);
   final full = fullTimeline(duration);
 
+  test('a shorter recording never reverses an outward pan', () {
+    final ruler = fullTimeline(second * 11);
+    final media = second * 7;
+    var view = ruler;
+    for (var i = 0; i < 10; i++) {
+      view = view.pan(const Duration(milliseconds: 16), media);
+      expect(view, ruler);
+    }
+    expect(view.media(media), fullTimeline(media));
+    expect(view.zoom(1.25, .5, media), view);
+    expect(view.zoom(.5, 0, media).span, ruler.span ~/ 2);
+  });
+
+  test('a view over the end can pan back without snapping to the end', () {
+    final view = (start: second * 3, end: second * 9);
+    final media = second * 7;
+    expect(view.pan(second, media), view);
+    expect(view.pan(Duration.zero, media), view);
+    expect(view.pan(-second, media), (start: second * 2, end: second * 8));
+    expect(view.media(media), (start: second * 3, end: media));
+    expect(view.media(second), (start: second, end: second));
+  });
+
   test('seeks and pan retain fractional timestamps up to the last frame', () {
     expect(full.timeAt(.5), const Duration(microseconds: 6000062));
     expect(full.timeAt(1.1), duration);

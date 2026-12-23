@@ -85,6 +85,9 @@ class _LayerTracks extends StatefulWidget {
     required this.track,
     required this.readout,
     this.snap,
+    this.originalEdge,
+    this.videoDelta,
+    this.limitLabel,
   });
 
   final CaptionTimeline timeline;
@@ -95,6 +98,11 @@ class _LayerTracks extends StatefulWidget {
 
   /// Where a dragged edge snapped, and what it snapped to.
   final _SnapTarget? snap;
+
+  /// During a speed trim, compare the current result with the press position.
+  final Duration? originalEdge;
+  final Duration? videoDelta;
+  final String? limitLabel;
 
   @override
   State<_LayerTracks> createState() => _LayerTracksState();
@@ -260,6 +268,23 @@ class _LayerTracksState extends State<_LayerTracks> {
               visible: widget.readout == null && TooltipVisibility.of(context),
               child: _list ??= _viewport(width, x),
             ),
+            if ((widget.readout, widget.originalEdge)
+                case (final info?, final edge?)
+                when window.containsTime(edge) &&
+                    (x(edge) - x(info.start)).abs() > 2 &&
+                    (x(edge) - x(info.end)).abs() > 2)
+              Positioned(
+                key: const ValueKey('speed-trim-origin'),
+                left: _labelWidth + x(edge) - .5,
+                width: 1,
+                top: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: theme.textColorSecondary.withValues(alpha: .6),
+                  ),
+                ),
+              ),
             if (window.containsTime(_timeline.position))
               Positioned(
                 left: _labelWidth + x(_timeline.position) - 1,
@@ -283,7 +308,8 @@ class _LayerTracksState extends State<_LayerTracks> {
               ),
             if (widget.readout case final info?)
               _dragLabel(constraints.biggest, info.point, info.start, info.end),
-            if ((widget.readout, widget.snap) case (final info?, final snap?))
+            if ((widget.readout, widget.snap) case (final info?, final snap?)
+                when widget.videoDelta == null)
               _snapLabel(constraints.biggest, info.point, snap.label),
           ],
         );
@@ -291,15 +317,35 @@ class _LayerTracksState extends State<_LayerTracks> {
     );
   }
 
-  /// The drag readout is this wide, centered above or below the pointer.
+  /// The range and its duration share one line above or below the pointer.
   static const _readoutWidth = 240.0;
 
   Widget _dragLabel(Size size, Offset point, Duration start, Duration end) {
     final theme = Theme.of(context);
     final clock = VideoClock.of(_controller);
     final l10n = context.l10n;
-    final width = math.min(_readoutWidth, size.width);
-    final height = math.min(26.0, size.height);
+    final delta = widget.videoDelta;
+    final status = widget.limitLabel ?? widget.snap?.label;
+    final range = Text(
+      '${clock.format(start)} – ${clock.format(end)} · '
+      '${formatSeconds(l10n, end - start)}',
+      style: TextStyle(
+        color: theme.textColorPrimary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+    // Keep the video change and any limit together on narrow timelines.
+    // Reserve the same space for a snap as for a hard limit.
+    final inlineWidth = delta == null
+        ? _readoutWidth
+        : status == null
+        ? 360.0
+        : 540.0;
+    final stacked = delta != null && size.width < 540;
+    final width = math.min(stacked ? 320.0 : inlineWidth, size.width);
+    final height = math.min(stacked ? 44.0 : 26.0, size.height);
     final top = point.dy >= height + 12
         ? point.dy - height - 12
         : point.dy + 12;
@@ -312,27 +358,78 @@ class _LayerTracksState extends State<_LayerTracks> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
-            border: Border.all(color: theme.accentColor),
+            border: Border.all(
+              color: widget.limitLabel == null
+                  ? theme.accentColor
+                  : theme.colorScheme.error,
+            ),
             borderRadius: BorderRadius.circular(5),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                '${clock.format(start)} – ${clock.format(end)} · '
-                '${formatSeconds(l10n, end - start)}',
-                style: TextStyle(
-                  color: theme.textColorPrimary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+              child: delta == null
+                  ? range
+                  : Flex(
+                      direction: stacked ? Axis.vertical : Axis.horizontal,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        range,
+                        Gap(stacked ? 2 : 12),
+                        _videoChange(delta, status),
+                      ],
+                    ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _videoChange(Duration delta, String? status) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final sign = delta > Duration.zero ? '+' : '';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          delta == Duration.zero
+              ? l10n.timelineVideoUnchanged
+              : l10n.timelineVideoDelta('$sign${formatSeconds(l10n, delta)}'),
+          style: TextStyle(
+            color: theme.colorScheme.secondary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        if (status != null) ...[
+          const Gap(12),
+          if (widget.limitLabel != null) ...[
+            PunkIcon(
+              PunkGlyph.warning,
+              size: 14,
+              color: theme.colorScheme.error,
+            ),
+            const Gap(4),
+          ],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 170),
+            child: Text(
+              status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: theme.textColorPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -410,7 +507,12 @@ class _LayerTracksState extends State<_LayerTracks> {
               },
               itemBuilder: (context, index) {
                 final row = _rows[index];
-                final child = _row(row, widget.track(row, x, width));
+                final end = x(_timeline.duration);
+                final child = _row(
+                  row,
+                  widget.track(row, x, width),
+                  end < width + ClipTimeline.trackInset ? end : null,
+                );
                 final signal = _timeline.onPointerSignal;
                 return signal == null
                     ? child
@@ -425,7 +527,7 @@ class _LayerTracksState extends State<_LayerTracks> {
         ),
       );
 
-  Widget _row(_TrackRow row, Widget track) {
+  Widget _row(_TrackRow row, Widget track, double? mediaEnd) {
     final theme = Theme.of(context);
     final active =
         row.isGroup == _selection?.group &&
@@ -480,6 +582,15 @@ class _LayerTracksState extends State<_LayerTracks> {
               ),
             ),
           ),
+          // Cover the selection target beyond the recording. Keep the
+          // extended grab area of the last visible handle above this strip.
+          if (mediaEnd != null)
+            Positioned.fill(
+              key: const ValueKey('timeline-tail'),
+              left: _labelWidth + mediaEnd,
+              bottom: 1,
+              child: ColoredBox(color: theme.surfaceSecondary),
+            ),
           // Keep the bar's raw pointer events out of the row tap recognizer.
           // The scrollbar has its own strip and never covers an end handle.
           Positioned(

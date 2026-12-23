@@ -282,6 +282,19 @@
   "timelineSnapVideoStart": "Snapped to the video start",
   "timelineSnapVideoEnd": "Snapped to the video end",
   "timelineSnapLayer": "Snapped to {name}",
+  "timelineLimitRecordingStart": "Start of recording",
+  "timelineLimitRecordingEnd": "End of recording",
+  "timelineLimitNeighbor": "Adjacent time edit",
+  "timelineLimitMinimum": "Minimum length",
+  "timelineVideoDelta": "Video {change}",
+  "@timelineVideoDelta": {
+    "placeholders": {
+      "change": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineVideoUnchanged": "Video unchanged",
   "funTitle": "Fun Presets",
   "soundAndFun": "Sounds and presets",
   "soundAdd": "Add sound",

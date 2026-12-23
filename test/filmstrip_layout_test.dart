@@ -33,6 +33,7 @@ void main() {
         (start: Duration.zero, end: ms(6750)),
         12,
         30,
+        timelineDuration: map.timelineDuration(ms(5000)),
       );
       expect(strip.positions, hasLength(12));
       expect(strip.holds, [(start: ms(2000), end: ms(3750))]);
@@ -56,6 +57,44 @@ void main() {
       expect(strip.positions.last, lessThan(ms(5000)));
     },
   );
+
+  test('tiles stop at the recording while the ruler keeps its scale', () {
+    final map = _map(TimeKind.speedUp);
+    final window = (start: ms(1500), end: ms(6500));
+    final cut = FilmstripLayout(map, window, 10, 30);
+    expect(cut.positions, everyElement(lessThan(map.end)));
+    expect(
+      cut.widths.reduce((a, b) => a + b),
+      (map.timelineEnd - window.start).inMicroseconds,
+    );
+
+    final duration = map.timelineDuration(ms(5000));
+    final strip = FilmstripLayout(
+      map,
+      window,
+      10,
+      30,
+      timelineDuration: duration,
+    );
+    expect(strip.positions, hasLength(10));
+    expect(strip.positions.last, greaterThan(map.end));
+    expect(strip.positions, everyElement(lessThan(ms(5000))));
+    expect(
+      strip.widths.reduce((a, b) => a + b),
+      (duration - window.start).inMicroseconds,
+    );
+
+    final blank = FilmstripLayout(
+      map,
+      (start: duration, end: window.end),
+      10,
+      30,
+      timelineDuration: duration,
+    );
+    expect(blank.positions, isEmpty);
+    expect(blank.widths, isEmpty);
+    expect(blank.bands, isEmpty);
+  });
 
   test('zoomed tiles sample the frames in playback order for every mode', () {
     List<int> frames(TimeKind kind) {

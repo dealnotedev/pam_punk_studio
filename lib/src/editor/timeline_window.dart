@@ -28,17 +28,28 @@ extension TimelineScale on TimelineWindow {
 
   Duration timeAt(double fraction) => start + span * fraction.clamp(0.0, 1.0);
 
+  /// The part of this ruler that still has footage, including trim margins.
+  TimelineWindow media(Duration duration) => (
+    start: clampTimelinePosition(start, Duration.zero, duration),
+    end: clampTimelinePosition(end, Duration.zero, duration),
+  );
+
   TimelineWindow pan(Duration by, Duration duration) {
+    // A shorter edit can leave empty space on the right. Allow scrolling
+    // back into the recording without ever forcing a pan in reverse.
+    final last = duration - span;
+    final rightmost = start > last ? start : last;
     final left = clampTimelinePosition(
       start + by,
       Duration.zero,
-      duration - span,
+      rightmost.isNegative ? Duration.zero : rightmost,
     );
     return (start: left, end: left + span);
   }
 
   TimelineWindow zoom(double factor, double anchor, Duration duration) {
     const minSpan = Duration(milliseconds: 100);
+    if (factor >= 1 && span >= duration) return this;
     if (duration <= minSpan) return fullTimeline(duration);
     final length = clampTimelinePosition(span * factor, minSpan, duration);
     final left = clampTimelinePosition(

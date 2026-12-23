@@ -15,9 +15,18 @@ typedef TimeBand = ({
 });
 
 /// A visible output window sampled on the same source frame grid as preview.
-/// Tile widths are measured in output microseconds and sum to the window span.
+/// Tile widths sum to the visible footage in output microseconds. Supply
+/// [timelineDuration] to include any recording after the cut in the strip.
 final class FilmstripLayout {
-  FilmstripLayout(TimeMap map, TimelineWindow window, int count, double? rate) {
+  FilmstripLayout(
+    TimeMap map,
+    TimelineWindow viewport,
+    int count,
+    double? rate, {
+    Duration? timelineDuration,
+  }) {
+    final window = viewport.media(timelineDuration ?? map.timelineEnd);
+    if (window.span <= Duration.zero || count <= 0) return;
     final clock = PlaybackClock(map, previewFrameRate(rate));
     final edges = {window.start};
     for (final section in map.sections) {
