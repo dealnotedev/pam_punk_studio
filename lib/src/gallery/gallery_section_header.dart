@@ -32,7 +32,10 @@ class GallerySectionHeader extends StatelessWidget {
        onIconTap = onToggle,
        iconLabel = null;
 
-  static const padding = EdgeInsets.fromLTRB(14, 10, 14, 8);
+  // Leave room for the hover animation above the first row.
+  static const cardGap = 12.0;
+  static const gridTop = 4.0;
+  static const padding = EdgeInsets.fromLTRB(14, 10, 14, cardGap - gridTop);
 
   final PunkGlyph icon;
   final VoidCallback? onIconTap;

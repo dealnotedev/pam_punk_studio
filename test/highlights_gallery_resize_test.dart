@@ -14,17 +14,113 @@ import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
 import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
+import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/clip_cover_badge.dart';
 import 'package:pam_punk_studio/src/gallery/clip_rating_badge.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
+import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
+import 'gallery_navigation.dart';
 import 'punk_glyph_finder.dart';
 
 void main() {
   final binding = _GallerySemanticsBinding();
+
+  for (final width in [1200.0, 1000.0]) {
+    testWidgets('editor sidebar hover previews another clip at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final date = DateTime(2026, 1, 2);
+      GameplayRecordingClip clip(String name) => (
+        path: 'Videos/$name.mp4',
+        name: '$name.mp4',
+        game: '',
+        created: date,
+        modified: date,
+        size: 10,
+      );
+      final first = clip('First');
+      final second = clip('Second');
+      final scan = _StaticGalleryController()
+        ..value = GameplayRecordingScan(
+          folders: [
+            GameplayRecordingFolder(
+              path: 'Videos',
+              kinds: const [GameplayRecordingSourceKind.obs],
+              clips: [first, second],
+            ),
+          ],
+          hasUnreadableFolders: false,
+        );
+      final selection = ValueNotifier<String?>(first.path);
+      addTearDown(scan.dispose);
+      addTearDown(selection.dispose);
+      final preview = _FakeGalleryHoverPlayback();
+      const player = ValueKey('editor-player');
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ClipWorkspace(
+              editorBuilder: (_) => const SizedBox.expand(key: player),
+              gallery: HighlightsGallery(
+                controller: scan,
+                selectedPath: selection.value,
+                onOpen: (path) => selection.value = path,
+                createHoverPlayback: () => preview,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final card = find.byKey(ValueKey(second.path));
+      final frame = find.byKey(_FakeGalleryHoverPlayback.frameKey);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(find.byKey(player)));
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(preview.visiblePath.value, second.path);
+      expect(find.descendant(of: card, matching: frame), findsOneWidget);
+      final initialFrame = find.byKey(
+        ValueKey(preview.progress.value.position),
+      );
+      expect(initialFrame, findsOneWidget);
+      const next = Duration(seconds: 3);
+      preview.progress.value = (
+        position: next,
+        duration: preview.progress.value.duration,
+      );
+      await tester.pump();
+      expect(initialFrame, findsNothing);
+      expect(find.byKey(const ValueKey(next)), findsOneWidget);
+      expect(find.byType(PreviewVolumeControl), findsOneWidget);
+      expect(_findPreviewSeek(), findsOneWidget);
+      expect(selection.value, first.path);
+      if (width == 1000) {
+        tester.view.physicalSize = const Size(999, 720);
+      } else {
+        await mouse.moveTo(tester.getCenter(find.byKey(player)));
+      }
+      await tester.pumpAndSettle();
+      expect(preview.visiblePath.value, isNull);
+      expect(frame, findsNothing);
+      expect(find.byType(PreviewVolumeControl), findsNothing);
+      expect(_findPreviewSeek(), findsNothing);
+      expect(selection.value, first.path);
+      expect(tester.takeException(), isNull);
+      await mouse.removePointer();
+    });
+  }
 
   testWidgets('hover preview updates keep controls in the semantics tree', (
     tester,
@@ -54,6 +150,7 @@ void main() {
         DateTime.now().subtract(const Duration(minutes: 1)),
       );
     final card = find.byKey(ValueKey(clip.path));
+    final controller = _folderController(folder);
     await tester.runAsync(() async {
       await tester.pumpWidget(
         MaterialApp(
@@ -65,9 +162,9 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HighlightsGallery(
-              initialFolder: folder.path,
+              controller: controller,
               onOpen: (_) {},
-              loadCover: (_) async => null,
+              loadCover: (_, {required includeMetadata}) async => null,
               createHoverPlayback: _FakeGalleryHoverPlayback.new,
             ),
           ),
@@ -104,6 +201,17 @@ void main() {
     final folder = Directory.systemTemp.createTempSync('pam-punk-empty-home-');
     addTearDown(() => folder.deleteSync(recursive: true));
     final empty = find.text('No clips yet');
+    final controller = HighlightsGalleryController(
+      library: RecordingLibrary(
+        discoverSources: () async => [
+          GameplayRecordingSource(
+            path: folder.path,
+            kind: GameplayRecordingSourceKind.obs,
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
 
     await tester.runAsync(() async {
       await tester.pumpWidget(
@@ -115,7 +223,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HighlightsGallery(
-              initialFolder: folder.path,
+              controller: controller,
               onOpen: (_) {},
               onPickVideo: () {},
             ),
@@ -132,8 +240,8 @@ void main() {
       }
     });
 
-    expect(find.byType(Scrollable), findsOneWidget);
-    expect(find.text('Gameplay recordings'), findsOneWidget);
+    expect(_galleryScroll, findsOneWidget);
+    expect(find.text('All recordings'), findsOneWidget);
     expect(empty, findsOneWidget);
     expect(find.text(folder.path), findsNothing);
     expect(find.text('0 videos'), findsNothing);
@@ -175,6 +283,7 @@ void main() {
         expect(grid, findsOneWidget);
       }
 
+      final controller = _folderController(folder);
       var editing = false;
       await tester.pumpWidget(
         MaterialApp(
@@ -193,7 +302,7 @@ void main() {
                       ),
                     )
                   : HighlightsGallery(
-                      initialFolder: folder.path,
+                      controller: controller,
                       onOpen: (_) => setState(() => editing = true),
                     ),
             ),
@@ -202,7 +311,7 @@ void main() {
       );
       await waitForGrid();
 
-      final scrollable = find.byType(Scrollable);
+      final scrollable = _galleryScroll;
       ScrollPosition position() =>
           tester.state<ScrollableState>(scrollable).position;
       await tester.sendEventToBinding(
@@ -286,6 +395,7 @@ void main() {
     );
     Finder badgeFor(Finder child) =>
         find.ancestor(of: child, matching: find.byType(ClipCoverBadge));
+    final controller = _folderController(root);
     final preview = _FakeGalleryHoverPlayback(showOnEnter: false);
     String? openedPath;
     await tester.runAsync(() async {
@@ -299,7 +409,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HighlightsGallery(
-              initialFolder: root.path,
+              controller: controller,
               onOpen: (path) => openedPath = path,
               ratings: ratings,
               tags: tags,
@@ -467,10 +577,10 @@ Future<void> _testGalleryRecycle(
             body: HighlightsGallery(
               controller: controller,
               onOpen: opened.add,
-              loadCover: (path) async {
+              loadCover: (path, {required includeMetadata}) async {
                 if (path != clip.path) return null;
                 coverStarted = true;
-                return cover.future;
+                return (image: await cover.future, video: null);
               },
               onRecycleClip: (path, releasePreview, {replacementPath}) async {
                 await releasePreview();
@@ -555,13 +665,13 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   var coverRequests = 0;
   var videoPickerRequests = 0;
   String? openedPath;
-  final selection = ValueNotifier<String?>(video.path);
+  final controller = _folderController(folder);
   final preview = _FakeGalleryHoverPlayback();
-  addTearDown(selection.dispose);
 
   final image = find.byType(Image);
   final rawImage = find.descendant(of: image, matching: find.byType(RawImage));
   await tester.runAsync(() async {
+    await controller.refresh();
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: const [
@@ -576,11 +686,11 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
         ),
         home: Scaffold(
           body: HighlightsGallery(
-            initialFolder: folder.path,
-            selection: selection,
-            loadCover: (_) async {
+            controller: controller,
+            loadCover: (_, {required includeMetadata}) async {
               coverRequests++;
-              return cover;
+              expect(includeMetadata, isFalse);
+              return (image: cover, video: null);
             },
             onOpen: (path) => openedPath = path,
             onRecycleClip: (_, _, {replacementPath}) async {},
@@ -591,6 +701,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
         ),
       ),
     );
+    await selectLibrarySection(tester, 'Sources');
     for (var attempt = 0; attempt < 100; attempt++) {
       if (rawImage.evaluate().isNotEmpty &&
           tester.widget<RawImage>(rawImage).image != null) {
@@ -607,7 +718,10 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   expect(coverRequests, 1);
   final openVideo = find.byTooltip('Open video (Ctrl+O)');
   final explorerButton = find.text('1 video');
-  final compactExplorerButton = find.text('1');
+  final compactExplorerButton = find.descendant(
+    of: find.byType(CustomButton),
+    matching: find.text('1'),
+  );
   final removeFolderButton = find.bySemanticsLabel(
     'Remove folder from gallery',
   );
@@ -623,34 +737,12 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
       (widget) => widget is Material && widget.shape is RoundedRectangleBorder,
     ),
   );
-  final selectionStripe = find.descendant(
-    of: card,
-    matching: find.byWidgetPredicate(
-      (widget) =>
-          widget is Positioned &&
-          widget.left == 0 &&
-          widget.top == 0 &&
-          widget.bottom == 0 &&
-          widget.width != null &&
-          widget.child is IgnorePointer,
-    ),
-  );
-  expect(selectionStripe, findsOneWidget);
-  final selectedShell = tester.widget<Material>(cardShell);
-  expect((selectedShell.shape as RoundedRectangleBorder).side, BorderSide.none);
-  selection.value = null;
-  await tester.pump();
-  expect(selectionStripe, findsNothing);
-  final restingShell = tester.widget<Material>(cardShell);
-  expect(restingShell.shape, selectedShell.shape);
-  expect(restingShell.color, selectedShell.color);
-
   for (final width in [
     801.0,
     802.0,
     855.0,
-    480.0,
-    300.0,
+    576.0,
+    396.0,
     1280.0,
     1920.0,
     800.0,
@@ -673,22 +765,22 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     final imageBounds = tester.getRect(image);
     final cardBounds = tester.getRect(cardShell);
     if (width == 1280) {
-      expect(cardBounds.width, closeTo(296 * 1.15, 0.01));
+      expect(cardBounds.width, closeTo(316, 0.01));
     }
     if (width == 1920) {
-      expect(cardBounds.width, closeTo(300 * 1.15, 0.01));
+      expect(cardBounds.width, closeTo(312.8, 0.01));
     }
     expect(imageBounds.size.aspectRatio, closeTo(16 / 9, 0.001));
     expect(imageBounds.topLeft, cardBounds.topLeft);
     expect(imageBounds.right, cardBounds.right);
     expect(coverRequests, 1);
     expect(openVideo, findsOneWidget);
-    final compact = width == 300;
+    final compact = width == 396;
     expect(explorerButton, compact ? findsNothing : findsOneWidget);
     expect(compactExplorerButton, compact ? findsOneWidget : findsNothing);
     expect(find.byTooltip('Remove folder from gallery'), findsNothing);
-    expect(removeFolderButton, compact ? findsNothing : findsOneWidget);
-    expect(removeFolderIcon, compact ? findsNothing : findsOneWidget);
+    expect(removeFolderButton, findsOneWidget);
+    expect(removeFolderIcon, findsOneWidget);
     final folderButton = find.ancestor(
       of: compact ? compactExplorerButton : explorerButton,
       matching: find.byType(CustomButton),
@@ -706,13 +798,13 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     }
   }
 
-  const tabsToSection = 4;
-  for (var step = 0; step < tabsToSection; step++) {
+  final sectionArrow = findPunkGlyph(PunkGlyph.chevronDown);
+  final toggle = Focus.of(tester.element(sectionArrow));
+  for (var step = 0; step < 12 && !toggle.hasPrimaryFocus; step++) {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
   }
-  final sectionArrow = findPunkGlyph(PunkGlyph.chevronDown);
-  expect(Focus.of(tester.element(sectionArrow)).hasPrimaryFocus, isTrue);
+  expect(toggle.hasPrimaryFocus, isTrue);
 
   await tester.sendKeyEvent(LogicalKeyboardKey.tab);
   await tester.pump();
@@ -850,7 +942,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
 
   tester.view.physicalSize = const Size(800, 230);
   await tester.pump();
-  final title = find.text('Gameplay recordings');
+  final title = find.text('Sources');
   final header = find.ancestor(of: title, matching: find.byType(DecoratedBox));
   final grid = find.byType(SliverGrid);
   final scroll = find.byType(CustomScrollView);
@@ -858,7 +950,7 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   expect(find.ancestor(of: title, matching: scroll), findsNothing);
   expect(
     tester.getRect(header),
-    Rect.fromLTRB(0, 0, 800, tester.getTopLeft(scroll).dy),
+    Rect.fromLTRB(96, 0, 800, tester.getTopLeft(scroll).dy),
   );
   final titleBefore = tester.getRect(title);
   final openVideoBefore = tester.getRect(openVideo);
@@ -869,6 +961,19 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   expect(tester.getRect(title), titleBefore);
   expect(tester.getRect(openVideo), openVideoBefore);
   expect(tester.getTopLeft(image).dy, lessThan(gridBefore));
+}
+
+Finder get _galleryScroll => find.descendant(
+  of: find.byType(CustomScrollView),
+  matching: find.byType(Scrollable),
+);
+
+HighlightsGalleryController _folderController(Directory folder) {
+  final controller = HighlightsGalleryController(
+    library: RecordingLibrary(initialFolder: folder.path),
+  );
+  addTearDown(controller.dispose);
+  return controller;
 }
 
 Finder _findPreviewSeek() => find.byWidgetPredicate(
@@ -960,6 +1065,13 @@ class _TraversalUpdateBuilder extends Fake
   }
 }
 
+class _StaticGalleryController extends HighlightsGalleryController {
+  _StaticGalleryController() : super(library: RecordingLibrary());
+
+  @override
+  void start() {}
+}
+
 class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   _FakeGalleryHoverPlayback({this.showOnEnter = true});
 
@@ -1008,7 +1120,12 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
   }
 
   @override
-  Widget buildVideo() => const SizedBox.expand(key: frameKey);
+  Widget buildVideo() => ValueListenableBuilder(
+    key: frameKey,
+    valueListenable: progress,
+    builder: (context, frame, _) =>
+        SizedBox.expand(key: ValueKey(frame.position)),
+  );
 
   @override
   void dispose() {

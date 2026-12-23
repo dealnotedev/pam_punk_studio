@@ -23,17 +23,23 @@ The gallery and editor have two themes, **Light** and **Dark**. The default **Sy
 3. For a quick cut, go straight to [Export](#share-a-highlight). For a replay, choose **Edit video → + Add layer → Fun Presets → Time → Instant Replay**. Adjust the timing of the zoom, sliding caption and sound together or [edit each layer](#edit-video-in-the-current-window).
 4. Choose **Done** to return from the layer editor. Open **Export** to [send the clip to your phone](#send-to-phone), save a local MP4 for Discord or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
 
-Upgrading from 1.5.x? Close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` first if you might roll back. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
+If you might roll back, close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` before upgrading. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
 
 ## Find the moment
 
-The gallery looks for your recording folders at startup. Choose **Add clips folder** to include another folder and keep it in the gallery across launches.
+The gallery looks for your recording folders at startup. In wide windows, opening a video replaces the sidebar with your current gallery at the same width. In narrow windows, the library menu shows icons and counts, and videos open across the full window. Use the back arrow to return to the same section, filters and scroll position.
 
-- **Preview a recording.** Hover over a thumbnail and drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
-- **Mark a favorite.** Open a clip, give it a score from 1 to 10 and add tags like `comeback` or `duo`. Expand **Rated clips** to sort by rating, date or name across folders.
-- **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag from the suggestions. Each matching clip appears once, newest first. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one. In a narrow panel, change this setting beside the clip count and open the tag picker for **Clear all**.
+- **All recordings** combines your folders by date, newest first. A **NEW** badge before the title marks recordings you haven't opened.
+- **New recordings** groups unopened files by creation date. New arrivals appear automatically. When the editor shows the first frame, the badge disappears and the clip stays in the list until you leave **New recordings** and select it again. Hover previews don't count. Existing catalog entries count as opened.
+- **Rated** lets you sort scored clips by rating, date or name. Open a clip to give it a score from 1 to 10 and add tags like `comeback` or `duo`.
+- **Sessions** groups recordings of the same game with gaps of up to 30 minutes. When the game is unknown, Studio groups by folder.
+- **Projects** lists available videos with at least one added layer, most recently edited first. A single title counts, even when hidden. Trimming and cropping don't add layers. Exporting keeps the project in the list and preserves its edit date.
+- **Exports** lists the MP4s in your export folder. Click a row to watch the file in the same dialog you see after export. Press **Esc** to return to the list. You can also show the file in File Explorer or [send it to your phone](#send-to-phone) if eligible.
+- **Sources** lists recording folders. Choose **Add clips folder** to keep a folder here even when it's empty. The storage bar shows usage and free space on the drive where Studio saves exports.
+- **Preview a recording.** Hover over a thumbnail in the gallery or beside the open video. Drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
+- **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag. **Search** opens across the whole library, whichever section you started in. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one.
 - **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
-- **Reconnect a moved clip.** For a rated or tagged recording, open **Missing clips** and choose **Locate file** or **Find in…** to reconnect its project, rating and tags. If both recordings already have edits, the editor keeps them separate.
+- **Reconnect a moved clip.** In **All recordings**, **Missing clips** lists missing videos with saved layers, a rating or tags. Choose **Locate file** or **Find in…** to reconnect a video. The project returns to **Projects** with its layers intact. If both recordings already have edits, the editor keeps them separate.
 
 ## Share a highlight
 
@@ -162,7 +168,7 @@ Near the end of a selection, review the proposed earlier start to keep the whole
 
 ### Save and reopen an edit
 
-Pam Punk Studio saves the trim, crop, original audio mute setting and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a rated or tagged recording, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
+Pam Punk Studio saves the trim, crop, original audio mute setting and layers in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite` 450 ms after your last edit. Reopen the same recording to continue, even if you opened it outside the gallery or never rated or tagged it. The editor matches the recording by path, size and modification time. If you move a recording with layers, a rating or tags, use **Missing clips** to reconnect it. The project, rating and tags move together. If any part fails, all three stay with the original entry.
 
 - If loading fails, open **Project load error** above the timeline and choose **Retry**. You can cancel and leave the saved edits untouched.
 - For a damaged project, **Start fresh** asks you to confirm **Delete saved edits**. This permanently deletes the trim, crop, original audio mute setting and layers for that recording. The original video stays intact.
@@ -200,9 +206,15 @@ You can also drag a video into the window or choose **Open video**.
 <details>
 <summary>What stays on your PC</summary>
 
-The gallery lists folders with recordings, newest first, and skips the export folder. Click the video count to open a folder in File Explorer.
+**Sources** lists folders with recordings first, followed by empty folders you added. It skips the export folder. Click the video count to open a folder in File Explorer.
 
-Pam Punk Studio stores ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 7. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+Pam Punk Studio stores opened clips, ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. An entry in `clips` identifies an opened file by its path, size and modification time. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 8. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
+
+The first time the gallery loads in each session, Pam Punk Studio reads a [catalog snapshot](lib/src/catalog/catalog_snapshot.dart) in one SQLite transaction. It matches opened recordings, ratings, ordered tags and project summaries in memory. The editor loads the full layers when you open a project. Later folder scans use the in-memory indexes. Refreshing the gallery or returning to the app checks for changes from other windows before reloading the catalog.
+
+During that first load, cleanup checks saved paths outside the gallery scan and removes history entries for recordings that have been gone for at least 30 days. The countdown starts when you send a recording to the Recycle Bin from the app. If you remove it elsewhere, the countdown starts when the app first confirms the file is gone. Finding the same file version again cancels the countdown. A recording restored after cleanup appears as **New**.
+
+Cleanup skips unavailable drives, **Missing clips** and any recording with a project, rating or tag. It never deletes files.
 
 | Table | What it stores |
 | --- | --- |

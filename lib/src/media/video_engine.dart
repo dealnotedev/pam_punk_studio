@@ -17,6 +17,8 @@ import 'audio_mix.dart';
 import 'video_effects.dart';
 import 'video_overlay.dart';
 
+typedef HighlightCover = ({File? image, VideoInfo? video});
+
 final class VideoInfo {
   const VideoInfo({
     required this.path,
@@ -415,7 +417,6 @@ final class VideoEngine {
   final int? Function(Directory) _availableBytes;
   final Directory? _workspaceRoot;
   final Duration _probeTimeout;
-  final _pendingCovers = <String, Future<File?>>{};
   Future<HardwareSupport>? _hardware;
   Future<HardwareDecoder?>? _decoder;
 
@@ -807,8 +808,15 @@ final class VideoEngine {
     );
   }
 
-  /// Reuses a cached cover until the source file changes.
-  Future<File?> highlightCover(String path, {Directory? cacheDirectory}) async {
+  /// Ordinary recordings need no probe on a cache hit. Export rows also show
+  /// metadata, so reuse the same probe when generating their thumbnail.
+  Future<HighlightCover?> highlightCover(
+    String path, {
+    required bool includeMetadata,
+    Directory? cacheDirectory,
+  }) async {
+    File? image;
+    VideoInfo? video;
     try {
       final source = File(path).absolute;
       final stat = await source.stat();
@@ -821,15 +829,11 @@ final class VideoEngine {
         createdAtUs: stat.changed.microsecondsSinceEpoch,
         cacheDirectory: cacheDirectory,
       );
-      if (await _hasCover(cached)) return cached;
-
-      return await _pendingCovers.putIfAbsent(cached.path, () async {
-        try {
-          return await _createCover(source, cached);
-        } finally {
-          _pendingCovers.remove(cached.path);
-        }
-      });
+      if (await _hasCover(cached)) image = cached;
+      if (image == null || includeMetadata) {
+        video = await probe(source.path);
+        image ??= await _createCover(source, cached, video);
+      }
     } catch (error) {
       if (error is FileSystemException ||
           error is ProcessException ||
@@ -837,10 +841,12 @@ final class VideoEngine {
           error is VideoProbeFailure ||
           error is StateError ||
           error is FormatException) {
-        return null;
+        // A cached image and metadata can each be useful on their own.
+        return (image: image, video: video);
       }
       rethrow;
     }
+    return (image: image, video: video);
   }
 
   /// Looks up an existing cover using saved metadata from the source file.
@@ -889,10 +895,9 @@ final class VideoEngine {
     return File.fromUri(directory.uri.resolve('$id.jpg'));
   }
 
-  Future<File?> _createCover(File source, File cached) async {
+  Future<File?> _createCover(File source, File cached, VideoInfo video) async {
     final directory = cached.parent;
     await directory.create(recursive: true);
-    final video = await probe(source.path);
     final nearEnd = video.duration > _shortCoverOffset
         ? video.duration - _shortCoverOffset
         : Duration.zero;

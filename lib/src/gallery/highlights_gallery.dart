@@ -22,6 +22,7 @@ import '../app/ui/video_recycle_drag.dart';
 import '../app/ui/workspace_toolbar.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
+import '../catalog/project_summary.dart';
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
@@ -29,14 +30,22 @@ import 'clip_cover_badge.dart';
 import 'clip_rating_badge.dart';
 import 'clip_tag_filter_bar.dart';
 import 'clip_tag_search.dart';
+import 'export_recording_card.dart';
 import 'gallery_hover_playback.dart';
 import 'gallery_section_header.dart';
 import 'gallery_tag_filter.dart';
 import 'gameplay_recording_library.dart';
+import 'grouped_recording_grid.dart';
 import 'highlight_event.dart';
 import 'highlights_gallery_controller.dart';
+import 'library_history.dart';
+import 'library_layout.dart';
+import 'library_section.dart';
+import 'library_sidebar.dart';
 import 'missing_clips_section.dart';
 import 'rated_clip_sort_toggle.dart';
+import 'recording_card_frame.dart';
+import 'recording_groups.dart';
 
 class HighlightsGallery extends StatefulWidget {
   const HighlightsGallery({
@@ -44,34 +53,28 @@ class HighlightsGallery extends StatefulWidget {
     required this.onOpen,
     this.onRecycleClip,
     this.selectedPath,
-    this.selection,
-    this.initialFolder,
-    this.onFolderChanged,
     this.loadCover,
     this.ratings,
+    this.projects,
     this.catalogClipPaths,
     this.tags,
     this.missingClips,
     this.onLocateMissingClip,
     this.onSearchMissingClip,
     this.onRemoveMissingClip,
-    this.busyMissingClipId,
-    this.showMissingClipActions = true,
+    this.busyMissingClipKey,
     this.onPickVideo,
     this.homeNotice,
     this.enabled = true,
-    this.showRatedSort = true,
-    this.controller,
+    required this.controller,
+    this.history,
+    this.onSendExportToPhone,
+    this.onExportPreviewStart,
     this.previewAudio,
-    this.discoverSources,
     this.openFolder,
     this.createHoverPlayback,
     this.missingCoverCacheDirectory,
   });
-
-  static const videoExtensions = gameplayRecordingVideoExtensions;
-
-  static bool accepts(String path) => acceptsGameplayRecordingVideo(path);
 
   final ValueChanged<String> onOpen;
   final Future<void> Function(
@@ -81,11 +84,13 @@ class HighlightsGallery extends StatefulWidget {
   })?
   onRecycleClip;
   final String? selectedPath;
-  final ValueListenable<String?>? selection;
-  final String? initialFolder;
-  final ValueChanged<String>? onFolderChanged;
-  final Future<File?> Function(String path)? loadCover;
+  final Future<HighlightCover?> Function(
+    String path, {
+    required bool includeMetadata,
+  })?
+  loadCover;
   final ValueListenable<Map<ClipFileKey, int>>? ratings;
+  final ValueListenable<Map<ClipFileKey, ProjectSummary>>? projects;
 
   /// Supplies original paths from the same snapshot as [ratings] and [tags].
   final Map<ClipFileKey, String> Function()? catalogClipPaths;
@@ -95,18 +100,17 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<CatalogClip>? onLocateMissingClip;
   final ValueChanged<CatalogClip>? onSearchMissingClip;
   final ValueChanged<CatalogClip>? onRemoveMissingClip;
-  final int? busyMissingClipId;
-  final bool showMissingClipActions;
+  final ClipFileKey? busyMissingClipKey;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
   final bool enabled;
-  final bool showRatedSort;
-  final HighlightsGalleryController? controller;
+  final HighlightsGalleryController controller;
+  final LibraryHistory? history;
+  final SendSavedExport? onSendExportToPhone;
+  final VoidCallback? onExportPreviewStart;
   final GalleryPreviewAudio? previewAudio;
   @visibleForTesting
   final Directory? missingCoverCacheDirectory;
-  @visibleForTesting
-  final Future<List<GameplayRecordingSource>> Function()? discoverSources;
   @visibleForTesting
   final Future<void> Function(String path)? openFolder;
   @visibleForTesting
@@ -115,8 +119,6 @@ class HighlightsGallery extends StatefulWidget {
   @override
   State<HighlightsGallery> createState() => _HighlightsGalleryState();
 }
-
-typedef _GalleryCardLocation = ({GlobalKey grid, String path});
 
 class _HighlightsGalleryState extends State<HighlightsGallery>
     with WidgetsBindingObserver {
@@ -128,10 +130,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   static const _clipMetadataSize = 12.0;
   static const _captionTextHeight = 1.35;
   static const _homeCardGap = 12.0;
-  static const _homeGridPadding = EdgeInsets.fromLTRB(14, 4, 14, 14);
+  static const _homeGridPadding = EdgeInsets.fromLTRB(
+    14,
+    GallerySectionHeader.gridTop,
+    14,
+    14,
+  );
   static const _homeCardReferenceWidth = 275.0;
-  static const _homeCardScale = 1.15;
-  static const _singleCardMaxWidth = 550.0;
   static final _windowsUserPath = RegExp(
     r'^((?:\\\\\?\\)?[a-z]:[/\\]Users[/\\])([^/\\]+)',
     caseSensitive: false,
@@ -143,32 +148,40 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     'public',
   };
 
-  final _covers = <GameplayRecordingClip, Future<File?>>{};
-  final _folderGrids = <String, GlobalKey>{};
-  final _ratedGrid = GlobalKey();
-  final _filteredGrid = GlobalKey();
+  final _covers = <(GameplayRecordingClip, bool), Future<HighlightCover?>>{};
+  final _libraryGrid = GlobalKey();
   final _filter = GalleryTagFilter();
   final _searchFocus = FocusNode(debugLabel: 'Search tags');
   ShortcutRegistryEntry? _searchShortcut;
   ({double position, double? home})? _beforeFilter;
   final _scrollController = ScrollController();
   Future<void> _coverQueue = Future<void>.value();
-  ({String path, Future<File?> result})? _activeCover;
-  late HighlightsGalleryController _controller;
+  ({String path, Future<HighlightCover?> result})? _activeCover;
+  HighlightsGalleryController get _controller => widget.controller;
   GameplayRecordingScan? _visibleScan;
   Set<String> _collapsedFolders = const {};
   List<GameplayRecordingClip> _ratedClips = const [];
+  List<GameplayRecordingClip> _projectClips = const [];
+  Map<ClipFileKey, ProjectSummary> get _projects =>
+      widget.projects?.value ?? const {};
+  LibrarySection _selected = LibrarySection.all;
+  LibrarySection get _section =>
+      _filter.active ? LibrarySection.search : _selected;
+  bool get _inEditor => widget.selectedPath != null;
+  late RecordingGroups _recordings;
+  List<GameplayRecordingClip> _unseen = const [];
+  List<List<GameplayRecordingClip>> _newDates = const [];
+  List<GameplayRecordingClip> get _exports =>
+      widget.history?.exports.value ?? const [];
+  // Membership lasts for one visit, including opens from Ctrl+O or another window.
+  final _newVisit = <ClipFileKey>{};
+  int _unseenCount = 0;
   late Listenable _catalogUpdates;
   int _catalogRevision = 0;
   Map<ClipFileKey, GameplayRecordingClip> _available = const {};
   RatedClipSort _ratedSort = RatedClipSort.highestRated;
-  bool _ratedExpanded = false;
-  _GalleryCardLocation? _openedCard;
-  _GalleryCardLocation? _hoveredCard;
-  ({bool visible, bool scanReady, double width, String? selection})?
-  _lastLayout;
+  ({bool visible, bool scanReady, String? selection})? _lastLayout;
   double? _galleryScrollOffset;
-  bool _selectionNeedsReveal = false;
   bool _choosingFolder = false;
   bool _visible = true;
   bool _routeIsCurrent = true;
@@ -187,8 +200,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return state == null || state == AppLifecycleState.resumed;
   }
 
-  Object get _folderExpansionStorageKey =>
-      ('highlights-collapsed-folders', widget.initialFolder);
+  static const _folderExpansionStorageKey = 'highlights-collapsed-folders';
 
   @override
   void initState() {
@@ -196,6 +208,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     WidgetsBinding.instance.addObserver(this);
     _attachController();
     _listenToCatalog();
+    widget.history?.addListener(_historyChanged);
+    widget.history?.exports.addListener(_exportsChanged);
   }
 
   @override
@@ -208,8 +222,18 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   @override
   void didUpdateWidget(covariant HighlightsGallery oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.history != oldWidget.history) {
+      oldWidget.history?.removeListener(_historyChanged);
+      oldWidget.history?.exports.removeListener(_exportsChanged);
+      widget.history?.addListener(_historyChanged);
+      widget.history?.exports.addListener(_exportsChanged);
+      _newVisit.clear();
+      _loadViewed();
+      _updateUnseen();
+    }
     if (oldWidget.loadCover != widget.loadCover) _covers.clear();
     if (oldWidget.ratings != widget.ratings ||
+        oldWidget.projects != widget.projects ||
         oldWidget.tags != widget.tags ||
         oldWidget.missingClips != widget.missingClips ||
         oldWidget.catalogClipPaths != widget.catalogClipPaths) {
@@ -218,14 +242,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       if (widget.tags == null) _filter.clear();
       _updateCatalogClips();
     }
-    if (oldWidget.initialFolder != widget.initialFolder) {
-      _restoreCollapsedFolders();
+    if ((oldWidget.selectedPath == null) != (widget.selectedPath == null)) {
+      _clearHoverAfterFrame();
     }
-    if (oldWidget.controller != widget.controller ||
-        (widget.controller == null &&
-            (oldWidget.initialFolder != widget.initialFolder ||
-                oldWidget.discoverSources != widget.discoverSources))) {
-      _detachController(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _detachController(oldWidget.controller);
       _attachController();
       _syncGalleryVisibility();
     }
@@ -233,10 +254,12 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   @override
   void dispose() {
+    widget.history?.removeListener(_historyChanged);
+    widget.history?.exports.removeListener(_exportsChanged);
     _catalogUpdates.removeListener(_onCatalogChanged);
     _searchShortcut?.dispose();
     _searchFocus.dispose();
-    _detachController(widget);
+    _detachController(_controller);
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.dispose();
     _hover?.dispose();
@@ -280,7 +303,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         home: _galleryScrollOffset,
       );
     }
-    setState(change);
+    setState(() {
+      final wasNew = _section == LibrarySection.unseen;
+      change();
+      if (wasNew != (_section == LibrarySection.unseen)) {
+        _updateUnseen();
+      }
+    });
     final previous = _beforeFilter!;
     final selection = _lastLayout?.selection;
     final restoring = !_filter.active;
@@ -302,27 +331,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   }
 
   void _attachController() {
-    _controller =
-        widget.controller ??
-        HighlightsGalleryController(
-          library: RecordingLibrary(
-            initialFolder: widget.initialFolder,
-            discoverSources: widget.discoverSources,
-            exportDirectory: VideoEngine.exportDirectory,
-          ),
-        );
     _replaceVisibleScan(_controller.value);
     _controller.addListener(_showLatestScan);
     _controllerActive = null;
   }
 
-  void _detachController(HighlightsGallery previous) {
-    _controller.removeListener(_showLatestScan);
-    if (previous.controller == null) {
-      _controller.dispose();
-    } else {
-      _controller.setActive(false);
-    }
+  void _detachController(HighlightsGalleryController controller) {
+    controller.removeListener(_showLatestScan);
+    controller.setActive(false);
   }
 
   void _syncGalleryVisibility() {
@@ -347,7 +363,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   void _showLatestScan({bool force = false}) {
     var next = _controller.value;
     final recycledPath = _controller.publishingRecycledPath;
-    if (!force && !_initialScan && (_scrolling || _belowTop)) {
+    if (!force &&
+        !_initialScan &&
+        _section != LibrarySection.unseen &&
+        (_scrolling || _belowTop)) {
       next = switch ((_controller.publishingRemovedFolderPath, recycledPath)) {
         (final folder?, _) => _visibleScan!.withoutFolder(folder),
         (_, final clip?) => _visibleScan!.withoutClip(clip),
@@ -364,24 +383,31 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     String? recycledPath,
   }) {
     _visibleScan = scan;
-    final folders = {
-      for (final folder in scan?.folders ?? const <GameplayRecordingFolder>[])
-        folder.path,
-    };
-    _folderGrids.removeWhere((path, _) => !folders.contains(path));
+    _recordings = RecordingGroups(
+      scan?.folders.expand((folder) => folder.clips) ?? const [],
+    );
+    _newVisit.removeWhere((key) => !_recordings.byFile.containsKey(key));
+    _loadViewed();
+    _updateUnseen();
     _updateCatalogClips(recycledPath: recycledPath);
   }
 
   void _listenToCatalog() {
     _catalogUpdates = Listenable.merge([
       widget.ratings,
+      widget.projects,
       widget.tags,
       widget.missingClips,
     ])..addListener(_onCatalogChanged);
   }
 
+  bool get _showingCatalogClips =>
+      _filter.active ||
+      _section == LibrarySection.rated ||
+      _section == LibrarySection.projects;
+
   void _onCatalogChanged() {
-    if (_filter.active || _hoveredCard?.grid == _ratedGrid) _clearHover();
+    if (_showingCatalogClips) _clearHover();
     setState(_updateCatalogClips);
   }
 
@@ -389,37 +415,41 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final revision = ++_catalogRevision;
     final scores = widget.ratings?.value ?? const <ClipFileKey, int>{};
     final tags = widget.tags?.value ?? const <ClipFileKey, List<String>>{};
-    if (scores.isEmpty && widget.tags == null) {
+    final projects = _projects;
+    if (scores.isEmpty && widget.tags == null && projects.isEmpty) {
       _applyCatalogClips(const {});
       return;
     }
 
-    final paths =
-        widget.catalogClipPaths?.call() ?? const <ClipFileKey, String>{};
+    final paths = {
+      for (final entry in projects.entries) entry.key: entry.value.path,
+      ...?widget.catalogClipPaths?.call(),
+    };
     final missing = {
       for (final clip in widget.missingClips?.value ?? const <CatalogClip>[])
         clip.key,
     };
     final scanned = <ClipFileKey, GameplayRecordingClip>{};
     final scannedPaths = <String>{};
-    for (final folder in _visibleScan?.folders ?? const []) {
-      for (final clip in folder.clips) {
-        if (_samePath(clip.path, recycledPath)) continue;
-        final key = clipFileKey(clip.path, clip.size, clip.modified);
-        if (missing.contains(key)) continue;
-        // Untagged also includes files that have never been opened or rated.
-        if (widget.tags != null || scores.containsKey(key)) {
-          scanned.putIfAbsent(key, () => clip);
-        }
-        if (paths.isNotEmpty) scannedPaths.add(key.pathKey);
+    for (final MapEntry(key: key, value: clip) in _recordings.byFile.entries) {
+      if (_samePath(clip.path, recycledPath)) continue;
+      if (missing.contains(key)) continue;
+      // Untagged also includes files that have never been opened or rated.
+      if (widget.tags != null ||
+          scores.containsKey(key) ||
+          projects.containsKey(key)) {
+        scanned[key] = clip;
       }
+      if (paths.isNotEmpty) scannedPaths.add(key.pathKey);
     }
 
     final detached = {
       for (final entry in paths.entries)
         if (!scannedPaths.contains(entry.key.pathKey) &&
             !missing.contains(entry.key) &&
-            (scores.containsKey(entry.key) || tags.containsKey(entry.key)) &&
+            (scores.containsKey(entry.key) ||
+                tags.containsKey(entry.key) ||
+                projects.containsKey(entry.key)) &&
             !_samePath(entry.value, recycledPath))
           entry.key: entry.value,
     };
@@ -438,8 +468,77 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   void _applyCatalogClips(Map<ClipFileKey, GameplayRecordingClip> available) {
     _available = available;
     _ratedClips = _sortRatedClips();
-    _filter.update(available, widget.tags?.value ?? const {});
+    _projectClips = _sortProjectClips();
+    final tags = widget.tags;
+    if (tags != null) _filter.update(available, tags.value);
   }
+
+  void _exportsChanged() => setState(() {});
+
+  void _historyChanged() {
+    setState(_updateUnseen);
+  }
+
+  void _loadViewed() {
+    if (_initialScan) return;
+    unawaited(widget.history?.loadViewed(_recordings.byFile.keys));
+  }
+
+  void _updateUnseen() {
+    final unseen = _recordings.byFile.keys.where(
+      (key) => widget.history?.isUnseen(key) ?? true,
+    );
+    if (_section != LibrarySection.unseen) {
+      _unseenCount = unseen.length;
+      _newVisit.clear();
+      _unseen = const [];
+      _newDates = const [];
+      return;
+    }
+    final arrivals = unseen.toList();
+    _unseenCount = arrivals.length;
+    _newVisit.addAll(arrivals);
+    _unseen = _recordings.byCreation(_newVisit);
+    _newDates = groupRecordingDates(_unseen, byCreation: true);
+  }
+
+  void _selectSection(LibrarySection section) {
+    if (!widget.enabled || section == _section) return;
+    _clearHover();
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _showLatestScan(force: true);
+    setState(() {
+      _selected = section;
+      _beforeFilter = null;
+      _filter.clear();
+      _updateUnseen();
+    });
+    if (section == LibrarySection.exports) {
+      unawaited(widget.history?.refreshExports());
+    }
+  }
+
+  List<List<GameplayRecordingClip>>? get _sectionGroups => switch (_section) {
+    LibrarySection.all => _recordings.dates,
+    LibrarySection.unseen => _newDates,
+    LibrarySection.sessions => _recordings.sessions,
+    _ => null,
+  };
+
+  List<GameplayRecordingClip> get _sectionClips => switch (_section) {
+    LibrarySection.all => _recordings.all,
+    LibrarySection.search => _filter.results,
+    LibrarySection.unseen => _unseen,
+    LibrarySection.rated => _ratedClips,
+    LibrarySection.sessions => _recordings.sessionOrder,
+    LibrarySection.projects => _projectClips,
+    LibrarySection.exports => _exports,
+    LibrarySection.sources =>
+      (_visibleScan?.folders ?? const <GameplayRecordingFolder>[])
+          .where((folder) => !_collapsedFolders.contains(folder.path))
+          .expand((folder) => folder.clips)
+          .toList(),
+  };
 
   Future<void> _checkDetachedClips(
     int revision,
@@ -452,11 +551,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     ]);
     if (!mounted || revision != _catalogRevision) return;
     for (final clip in clips.nonNulls) {
-      final key = clipFileKey(clip.path, clip.size, clip.modified);
+      final key = clip.fileKey;
       scanned[key] = _available[key] ?? clip;
     }
     if (mapEquals(scanned, _available)) return;
-    if (_filter.active || _hoveredCard?.grid == _ratedGrid) _clearHover();
+    if (_showingCatalogClips) _clearHover();
     setState(() => _applyCatalogClips(scanned));
   }
 
@@ -466,14 +565,26 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   ) async {
     try {
       final clip = await readGameplayRecordingClip(File(path));
-      if (clip != null &&
-          clipFileKey(clip.path, clip.size, clip.modified) == key) {
+      if (clip != null && clip.fileKey == key) {
         return clip;
       }
     } on FileSystemException {
       // The original file may be offline.
     }
     return null;
+  }
+
+  List<GameplayRecordingClip> _sortProjectClips() {
+    final projects = [
+      for (final entry in _projects.entries)
+        if (_available[entry.key] case final clip?)
+          (clip: clip, updated: entry.value.updatedAtUs),
+    ];
+    projects.sort((a, b) {
+      final order = b.updated.compareTo(a.updated);
+      return order != 0 ? order : compareRecordingsNewestFirst(a.clip, b.clip);
+    });
+    return [for (final project in projects) project.clip];
   }
 
   List<GameplayRecordingClip> _sortRatedClips() {
@@ -493,8 +604,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ),
       };
       if (order != 0) return order;
-      final byDate = b.clip.modified.compareTo(a.clip.modified);
-      return byDate != 0 ? byDate : a.clip.path.compareTo(b.clip.path);
+      return compareRecordingsNewestFirst(a.clip, b.clip);
     });
     return [for (final entry in rated) entry.clip];
   }
@@ -522,13 +632,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     });
   }
 
-  void _updateScrollForLayout(double width, {required bool visible}) {
-    final selected = widget.selection;
-    final selection = selected == null ? widget.selectedPath : selected.value;
+  void _updateScrollForLayout() {
+    final selection = widget.selectedPath;
     final layout = (
-      visible: visible,
+      visible: _visible,
       scanReady: !_initialScan,
-      width: width,
       selection: selection,
     );
     final previous = _lastLayout;
@@ -540,14 +648,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         _scrollController.hasClients) {
       _galleryScrollOffset = _scrollController.position.pixels;
     }
-    if (selection == null) {
-      _selectionNeedsReveal = false;
-    } else if (previous?.selection != selection || previous?.width != width) {
-      _selectionNeedsReveal = true;
-    }
-    final restoreOffset = selection == null ? _galleryScrollOffset : null;
-    final reveal = layout.scanReady && _selectionNeedsReveal;
-    if (!visible || (!reveal && restoreOffset == null)) return;
+    if (!_visible || !layout.scanReady) return;
+    final restoreOffset = _galleryScrollOffset;
+    if (selection == null && restoreOffset == null) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _lastLayout != layout || !_scrollController.hasClients) {
@@ -556,7 +659,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       final position = _scrollController.position;
       if (!position.hasContentDimensions) return;
       if (selection != null) {
-        _selectionNeedsReveal = false;
         _revealSelection(position, selection);
       } else if (restoreOffset != null) {
         _galleryScrollOffset = null;
@@ -565,49 +667,28 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     });
   }
 
-  void _revealSelection(ScrollPosition position, String selection) {
-    if (_filter.active) {
-      _revealGridClip(position, selection, _filteredGrid, _filter.results);
-      return;
+  // The editor queue has one clip per row and a heading before each group.
+  int _queueRowFor(String selection) {
+    bool matches(GameplayRecordingClip clip) => _samePath(clip.path, selection);
+    final groups = _sectionGroups;
+    if (groups == null) return _sectionClips.indexWhere(matches);
+    var row = 0;
+    for (final group in groups) {
+      final index = group.indexWhere(matches);
+      if (index >= 0) return row + 1 + index;
+      row += 1 + group.length;
     }
-    final openedCard = _openedCard;
-    final preferRated =
-        openedCard?.grid == _ratedGrid &&
-        _samePath(selection, openedCard?.path);
-    if (preferRated &&
-        _revealGridClip(position, selection, _ratedGrid, _ratedClips)) {
-      return;
-    }
-    for (final folder
-        in _visibleScan?.folders ?? const <GameplayRecordingFolder>[]) {
-      if (_revealGridClip(
-        position,
-        selection,
-        _folderGrids[folder.path],
-        folder.clips,
-      )) {
-        return;
-      }
-    }
-    if (!preferRated) {
-      _revealGridClip(position, selection, _ratedGrid, _ratedClips);
-    }
+    return -1;
   }
 
-  bool _revealGridClip(
-    ScrollPosition position,
-    String selection,
-    GlobalKey? key,
-    List<GameplayRecordingClip> clips,
-  ) {
-    final grid = key?.currentContext?.findRenderObject();
-    if (grid is! RenderSliverGrid || grid.geometry == null) return false;
-    final index = clips.indexWhere((clip) => _samePath(clip.path, selection));
-    if (index < 0) return false;
-    // The selected card may be outside the lazy grid's built children.
+  void _revealSelection(ScrollPosition position, String selection) {
+    final grid = _libraryGrid.currentContext?.findRenderObject();
+    if (grid is! RenderSliverGrid || grid.geometry == null) return;
+    final rowIndex = _queueRowFor(selection);
+    if (rowIndex < 0) return;
     final row = grid.gridDelegate
         .getLayout(grid.constraints)
-        .getGeometryForChildIndex(index);
+        .getGeometryForChildIndex(rowIndex);
     final viewport = RenderAbstractViewport.of(grid);
     final card = Rect.fromLTWH(
       0,
@@ -621,7 +702,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       position,
       position.pixels.clamp(math.min(top, bottom), top),
     );
-    return true;
   }
 
   void _jumpWithinBounds(ScrollPosition position, double offset) {
@@ -634,7 +714,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   void _clearHover() {
     _adjustingPreviewPath = null;
-    _hoveredCard = null;
     _hover?.clear();
   }
 
@@ -676,7 +755,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       await controller.addFolder(selected);
       if (!mounted || controller != _controller) return;
       _showLatestScan(force: true);
-      widget.onFolderChanged?.call(selected);
     } catch (_) {
       if (!mounted) return;
       final l10n = context.l10n;
@@ -754,31 +832,38 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   }
 
   Future<void> _refreshGallery() async {
+    unawaited(widget.history?.refresh());
     await _controller.refreshFromUser();
-    if (mounted) _onCatalogChanged();
+    if (!mounted) return;
+    _showLatestScan(force: true);
+    _onCatalogChanged();
   }
 
-  Future<File?>? _coverFor(GameplayRecordingClip clip) {
+  Future<HighlightCover?>? _coverFor(
+    GameplayRecordingClip clip, {
+    bool includeMetadata = false,
+  }) {
     final load = widget.loadCover;
     if (load == null) return null;
 
-    final cached = _covers.remove(clip);
-    if (cached != null) return _covers[clip] = cached;
+    final key = (clip, includeMetadata);
+    final cached = _covers.remove(key);
+    if (cached != null) return _covers[key] = cached;
     if (_recyclingPath == clip.path) return null;
     if (_covers.length >= _coverCacheSize) {
       _covers.remove(_covers.keys.first);
     }
 
-    late final Future<File?> cover;
-    cover = _coverQueue.then<File?>((_) async {
-      if (!mounted || !identical(_covers[clip], cover)) return null;
+    late final Future<HighlightCover?> cover;
+    cover = _coverQueue.then<HighlightCover?>((_) async {
+      if (!mounted || !identical(_covers[key], cover)) return null;
       if (_recyclingPath == clip.path) {
-        _covers.remove(clip);
+        _covers.remove(key);
         return null;
       }
       _activeCover = (path: clip.path, result: cover);
       try {
-        return await load(clip.path);
+        return await load(clip.path, includeMetadata: includeMetadata);
       } catch (_) {
         return null;
       } finally {
@@ -786,15 +871,15 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       }
     });
     _coverQueue = cover.then<void>((_) {});
-    return _covers[clip] = cover;
+    return _covers[key] = cover;
   }
 
   Future<File?>? _cachedMissingCover(CatalogClip clip) {
     Future<File?>? inMemory;
     for (final entry in _covers.entries) {
-      final source = entry.key;
-      if (clipFileKey(source.path, source.size, source.modified) == clip.key) {
-        inMemory = entry.value;
+      final (source, _) = entry.key;
+      if (source.fileKey == clip.key) {
+        inMemory = entry.value.then((cover) => cover?.image);
         break;
       }
     }
@@ -813,15 +898,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         loadFromDisk();
   }
 
-  Future<void> _recycleClip(_GalleryCardLocation card) async {
+  Future<void> _recycleClip(String path) async {
     final recycle = widget.onRecycleClip;
     if (recycle == null || _recyclingPath != null || !widget.enabled) return;
-    final (grid: grid, path: path) = card;
     _recyclingPath = path;
-    final replacementPath = _replacementFor(card);
-    if (replacementPath != null && _samePath(path, _lastLayout?.selection)) {
-      _openedCard = (grid: grid, path: replacementPath);
-    }
+    final replacementPath = _section == LibrarySection.exports
+        ? null
+        : _replacementFor(path);
     try {
       await recycle(path, () async {
         _clearHover();
@@ -838,30 +921,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     }
   }
 
-  String? _replacementFor(_GalleryCardLocation card) {
-    final folders = _visibleScan?.folders ?? const <GameplayRecordingFolder>[];
-    final clips = card.grid == _filteredGrid
-        ? _filter.results
-        : card.grid == _ratedGrid
-        ? _ratedClips
-        : folders
-              .where((folder) => !_collapsedFolders.contains(folder.path))
-              .expand((folder) => folder.clips);
-    String? previousPath;
-    var found = false;
-    for (final clip in clips) {
-      if (_samePath(clip.path, card.path)) {
-        found = true;
-      } else if (found) {
-        return clip.path;
-      } else {
-        previousPath = clip.path;
-      }
-    }
-    return found ? previousPath : null;
+  String? _replacementFor(String path) {
+    final clips = _sectionClips;
+    final index = clips.indexWhere((clip) => _samePath(clip.path, path));
+    if (index < 0 || clips.length < 2) return null;
+    return clips[index + 1 < clips.length ? index + 1 : index - 1].path;
   }
 
-  Widget _buildCover(BuildContext context, GameplayRecordingClip clip) {
+  Widget _coverImage(BuildContext context, File? cover) {
     final theme = Theme.of(context);
     final placeholder = Center(
       child: PunkIcon(
@@ -872,21 +939,15 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
     return ColoredBox(
       color: theme.galleryCoverSurface,
-      child: FutureBuilder<File?>(
-        key: ValueKey(clip),
-        future: _coverFor(clip),
-        builder: (context, snapshot) {
-          final cover = snapshot.data;
-          if (cover == null) return placeholder;
-          return Image.file(
-            cover,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            excludeFromSemantics: true,
-            errorBuilder: (context, error, stackTrace) => placeholder,
-          );
-        },
-      ),
+      child: cover == null
+          ? placeholder
+          : Image.file(
+              cover,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              errorBuilder: (context, error, stackTrace) => placeholder,
+            ),
     );
   }
 
@@ -895,16 +956,32 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final folders = _visibleScan?.folders ?? const <GameplayRecordingFolder>[];
-    final ratedClipCount = _ratedExpanded ? _ratedClips.length : 0;
-    final clipCount = _filter.active
-        ? _filter.results.length
-        : folders.fold(
-            ratedClipCount,
-            (count, folder) => _collapsedFolders.contains(folder.path)
-                ? count
-                : count + folder.clips.length,
-          );
-    final warning = _hasUnreadableFolders && folders.isNotEmpty
+    final queue = _inEditor;
+    final counts = {
+      LibrarySection.all: _recordings.byFile.length,
+      LibrarySection.unseen: _unseenCount,
+      LibrarySection.rated: _ratedClips.length,
+      LibrarySection.sessions: _recordings.sessions.length,
+      LibrarySection.projects: _projectClips.length,
+      LibrarySection.exports: _exports.length,
+      LibrarySection.sources: folders.length,
+    };
+    final clipCount = switch (_section) {
+      LibrarySection.search => _filter.results.length,
+      LibrarySection.unseen => _unseen.length,
+      LibrarySection.sessions => _recordings.byFile.length,
+      LibrarySection.sources => folders.fold<int>(
+        0,
+        (count, folder) => _collapsedFolders.contains(folder.path)
+            ? count
+            : count + folder.clips.length,
+      ),
+      _ => counts[_section]!,
+    };
+    final warning =
+        _hasUnreadableFolders &&
+            folders.isNotEmpty &&
+            _section != LibrarySection.exports
         ? Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Text(
@@ -923,59 +1000,42 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (_hoverAllowed && !allowHover) _clearHoverAfterFrame();
     _hoverAllowed = allowHover;
 
+    _updateScrollForLayout();
     final content = LayoutBuilder(
       builder: (context, constraints) {
-        _updateScrollForLayout(constraints.maxWidth, visible: _visible);
-        final inset = constraints.maxWidth >= 860 ? 16.0 : 12.0;
-        final available = math.max(
-          1.0,
-          constraints.maxWidth - 2 * inset - _homeGridPadding.horizontal,
-        );
-        final referenceColumns = (available / _homeCardReferenceWidth)
-            .floor()
-            .clamp(1, 7);
-        final referenceWidth =
-            (available - (referenceColumns - 1) * _homeCardGap) /
-            referenceColumns;
-        final targetWidth = referenceWidth * _homeCardScale;
-        final columns = math.max(
-          1,
-          ((available + _homeCardGap) / (targetWidth + _homeCardGap)).floor(),
-        );
-        final cardWidth = columns == 1
-            ? math.min(available, _singleCardMaxWidth)
-            : targetWidth;
-        final gridWidth = columns * cardWidth + (columns - 1) * _homeCardGap;
-        final sideInset = inset + math.max(0.0, (available - gridWidth) / 2);
+        final inset = queue
+            ? 0.0
+            : constraints.maxWidth >= 860
+            ? 16.0
+            : 12.0;
         return NotificationListener<ScrollNotification>(
           onNotification: _trackGalleryScroll,
           child: CustomScrollView(
             controller: _scrollController,
             // Restore after scanning so the loading view cannot reset the offset.
-            key: _initialScan
-                ? null
-                : PageStorageKey(('highlights-home', widget.initialFolder)),
+            key: _initialScan ? null : const PageStorageKey('highlights-home'),
             clipBehavior: Clip.hardEdge,
             semanticChildCount: clipCount,
             slivers: [
               SliverPadding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: sideInset,
-                  vertical: inset,
-                ),
+                padding: EdgeInsets.all(inset),
                 sliver: SliverMainAxisGroup(
                   slivers: [
-                    if (widget.homeNotice case final notice?)
+                    if (widget.homeNotice case final notice? when !queue)
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
                         sliver: SliverToBoxAdapter(child: notice),
                       ),
-                    if (warning != null) SliverToBoxAdapter(child: warning),
+                    if (!queue && warning != null)
+                      SliverToBoxAdapter(child: warning),
                     if (widget.missingClips case final missingClips?)
                       MissingClipsSection(
-                        clips: _filter.active ? const [] : missingClips.value,
+                        key: const ValueKey('missing-clips'),
+                        clips: !queue && _section == LibrarySection.all
+                            ? missingClips.value
+                            : const [],
+                        projects: _projects,
                         cachedCover: _cachedMissingCover,
-                        showActions: widget.showMissingClipActions,
                         onLocate: widget.enabled
                             ? widget.onLocateMissingClip
                             : null,
@@ -985,47 +1045,16 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         onRemove: widget.enabled
                             ? widget.onRemoveMissingClip
                             : null,
-                        busyClipId: widget.busyMissingClipId,
+                        busyClipKey: widget.busyMissingClipKey,
                       ),
-                    if (_filter.active) ...[
+                    if (_filter.active)
                       SliverToBoxAdapter(child: _buildFilterBar()),
-                      if (_filter.results.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: _buildNoTagMatches(context),
-                        )
-                      else
-                        _buildClipSliver(
-                          context,
-                          _filter.results,
-                          constraints.maxWidth - 2 * sideInset,
-                          key: _filteredGrid,
-                          columns: columns,
-                          clipOffset: 0,
-                          hover: _hoverPlayback,
-                        ),
-                    ] else ...[
-                      if (_ratedClips.isNotEmpty)
-                        _buildRatedSection(
-                          context,
-                          constraints.maxWidth - 2 * sideInset,
-                          columns: columns,
-                        ),
-                      if (folders.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: _buildEmpty(context),
-                        )
-                      else
-                        ..._buildFolderSlivers(
-                          context,
-                          folders,
-                          constraints.maxWidth - 2 * sideInset,
-                          columns: columns,
-                          hover: _hoverPlayback,
-                          ratedClipCount: ratedClipCount,
-                        ),
-                    ],
+                    ..._buildSectionSlivers(
+                      context,
+                      folders,
+                      width: constraints.maxWidth - 2 * inset,
+                      clipCount: clipCount,
+                    ),
                   ],
                 ),
               ),
@@ -1034,12 +1063,154 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         );
       },
     );
-    return Column(
+    final scrollbar = ScrollbarTheme.of(context);
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHeader(context),
-        Expanded(child: content),
+        _buildHeader(context, clipCount),
+        Expanded(
+          child: ScrollbarTheme(
+            data: queue
+                ? scrollbar.copyWith(
+                    thickness: const WidgetStatePropertyAll(6),
+                    crossAxisMargin: 2,
+                  )
+                : scrollbar,
+            child: content,
+          ),
+        ),
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final layout = LibraryLayout.forWidth(constraints.maxWidth);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!queue)
+              SizedBox(
+                width: layout.paneWidth,
+                child: FocusTraversalGroup(
+                  child: LibrarySidebar(
+                    selected: _section,
+                    counts: counts,
+                    onSelected: _selectSection,
+                    compact: layout == LibraryLayout.compact,
+                    storagePath: widget.history?.exportDirectory.path,
+                  ),
+                ),
+              ),
+            Expanded(child: body),
+          ],
+        );
+      },
+    );
+  }
+
+  List<Widget> _buildSectionSlivers(
+    BuildContext context,
+    List<GameplayRecordingFolder> folders, {
+    required double width,
+    required int clipCount,
+  }) {
+    final gridWidth = math.max(1.0, width - _cardPadding.horizontal);
+    final columns = _inEditor
+        ? 1
+        : (gridWidth / _homeCardReferenceWidth).floor().clamp(1, 7);
+    // Collapsed and empty folders still have a header.
+    if (!_inEditor &&
+        _section == LibrarySection.sources &&
+        folders.isNotEmpty) {
+      return _buildFolderSlivers(context, folders, width, columns: columns);
+    }
+    if (clipCount == 0) {
+      return [
+        if (!_inEditor || _filter.active || _section == LibrarySection.projects)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: _filter.active
+                ? _buildNoTagMatches(context)
+                : _buildSectionEmpty(context),
+          ),
+      ];
+    }
+    if (_section == LibrarySection.exports) return [_buildExports(gridWidth)];
+    return [
+      if (!_inEditor && _section == LibrarySection.rated)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: GallerySectionHeader.padding.copyWith(top: 4),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: RatedClipSortToggle(
+                value: _ratedSort,
+                onChanged: widget.enabled ? _changeRatedSort : null,
+              ),
+            ),
+          ),
+        ),
+      _buildClipSliver(context, _sectionClips, gridWidth, columns: columns),
+    ];
+  }
+
+  Widget _buildSectionEmpty(BuildContext context) {
+    final l10n = context.l10n;
+    final message = switch (_section) {
+      LibrarySection.unseen when _recordings.byFile.isNotEmpty =>
+        l10n.libraryNoNew,
+      LibrarySection.projects => l10n.libraryNoProjects,
+      LibrarySection.exports => l10n.libraryNoExports,
+      LibrarySection.rated => l10n.libraryNoRated,
+      _ => null,
+    };
+    if (message == null) return _buildEmpty(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Theme.of(context).textColorSecondary),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExports(double width) {
+    final files = _exports;
+    final canRecycle = widget.enabled && widget.onRecycleClip != null;
+    final hoverScale = _cardHoverScale(width);
+    Widget item(BuildContext context, int index) {
+      final clip = files[index];
+      final row = FutureBuilder<HighlightCover?>(
+        key: ValueKey(clip),
+        future: _coverFor(clip, includeMetadata: true),
+        builder: (context, snapshot) => ExportRecordingCard(
+          clip: clip,
+          cover: _coverImage(context, snapshot.data?.image),
+          video: snapshot.data?.video,
+          enabled: widget.enabled,
+          onPreviewStart: widget.onExportPreviewStart,
+          onRecycle: canRecycle ? () => _recycleClip(clip.path) : null,
+          onSendToPhone: widget.onSendExportToPhone,
+        ),
+      );
+      return _HoverHighlightCard(
+        key: ValueKey(clip.path),
+        enabled: _hoverAllowed,
+        scale: hoverScale,
+        onHover: () => !_scrolling && _recyclingPath == null,
+        builder: (_) => row,
+      );
+    }
+
+    return SliverPadding(
+      padding: _cardPadding,
+      sliver: SliverList.separated(
+        itemCount: files.length,
+        itemBuilder: item,
+        separatorBuilder: (_, _) => Gap(_cardGap),
+      ),
     );
   }
 
@@ -1066,13 +1237,66 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     onClear: widget.enabled ? _clearTagFilters : null,
   );
 
-  Widget _buildHeader(BuildContext context) {
+  ClipTagSearch _buildSearch({required bool compact, Widget? anchor}) =>
+      ClipTagSearch(
+        compact: compact,
+        anchor: anchor,
+        focusNode: _searchFocus,
+        suggestions: _filter.suggestions,
+        selectedKeys: _filter.selectedKeys,
+        untagged: _filter.untagged,
+        untaggedCount: _filter.untaggedCount,
+        onClear: widget.enabled && _filter.active ? _clearTagFilters : null,
+        onToggleUntagged: widget.enabled
+            ? () => _changeFilter(_filter.toggleUntagged)
+            : null,
+        onToggle: widget.enabled ? _toggleTag : null,
+      );
+
+  Widget _buildHeader(BuildContext context, int clipCount) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
+    if (_inEditor) {
+      final title = Semantics(
+        header: true,
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          heightFactor: 1,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              _section.label(context),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: theme.textColorPrimary,
+              ),
+            ),
+          ),
+        ),
+      );
+      return WorkspaceToolbar(
+        child: widget.tags == null
+            ? title
+            : _buildSearch(compact: true, anchor: title),
+      );
+    }
+    final exports = _section == LibrarySection.exports;
+    final VoidCallback? folderAction;
+    if (!widget.enabled || _initialScan || _choosingFolder) {
+      folderAction = null;
+    } else if (exports) {
+      folderAction = _exports.isEmpty
+          ? null
+          : () => _openRecordingFolder(widget.history!.exportDirectory.path);
+    } else {
+      folderAction = _chooseFolder;
+    }
     return WorkspaceToolbar(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final pickVideo = widget.onPickVideo;
+          final pickVideo = exports ? null : widget.onPickVideo;
           final openVideo = widget.enabled && pickVideo != null
               ? () {
                   _clearHover();
@@ -1084,31 +1308,43 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           final labeledOpen =
               constraints.maxWidth >= (widget.tags == null ? 440 : 720) &&
               scale <= 18;
-          final compactTitle = constraints.maxWidth < 330;
+          final wideHome = constraints.maxWidth >= 600;
           return Row(
             children: [
-              PunkIcon(
-                PunkGlyph.videoCamera,
-                size: 18,
-                color: theme.colorScheme.secondary,
-              ),
-              const Gap(8),
+              if (wideHome) const Gap(14),
               Expanded(
                 child: Semantics(
                   header: true,
-                  label: compactTitle ? l10n.highlightsTitle : null,
-                  excludeSemantics: compactTitle,
-                  child: Text(
-                    compactTitle
-                        ? l10n.highlightsCompactTitle
-                        : l10n.highlightsTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compactTitle ? 15 : 20,
-                      fontWeight: FontWeight.w800,
-                      color: theme.textColorPrimary,
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _section.label(context),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: wideHome ? 24 : 20,
+                            fontWeight: FontWeight.w800,
+                            color: theme.textColorPrimary,
+                          ),
+                        ),
+                      ),
+                      if (wideHome &&
+                          !_initialScan &&
+                          _section != LibrarySection.sources &&
+                          _section != LibrarySection.sessions &&
+                          scale <= 15) ...[
+                        const Gap(10),
+                        Text(
+                          '$clipCount',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: theme.textColorSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -1117,21 +1353,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   width: compactSearch
                       ? null
                       : (constraints.maxWidth * .32).clamp(200.0, 310.0),
-                  child: ClipTagSearch(
-                    compact: compactSearch,
-                    focusNode: _searchFocus,
-                    suggestions: _filter.suggestions,
-                    selectedKeys: _filter.selectedKeys,
-                    untagged: _filter.untagged,
-                    untaggedCount: _filter.untaggedCount,
-                    onClear: widget.enabled && _filter.active
-                        ? _clearTagFilters
-                        : null,
-                    onToggleUntagged: widget.enabled
-                        ? () => _changeFilter(_filter.toggleUntagged)
-                        : null,
-                    onToggle: widget.enabled ? _toggleTag : null,
-                  ),
+                  child: _buildSearch(compact: compactSearch),
                 ),
                 Gap(compactSearch ? 5 : 14),
               ],
@@ -1159,20 +1381,35 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   ),
                 const Gap(5),
               ],
-              RippleIcon(
-                tooltip: l10n.highlightsAddFolder,
-                size: 16,
-                padding: 6,
-                borderRadius: BorderRadius.circular(8),
-                onTap: widget.enabled && !_initialScan && !_choosingFolder
-                    ? _chooseFolder
-                    : null,
-                iconWidget: PunkIcon(
-                  PunkGlyph.folderOpen,
-                  size: 16,
-                  color: theme.textColorPrimary,
+              if (_section == LibrarySection.sources &&
+                  constraints.maxWidth >= 900 &&
+                  scale <= 15 &&
+                  _visibleScan?.folders.isNotEmpty == true) ...[
+                CustomButton(
+                  text: l10n.highlightsAddFolder,
+                  prefixIcon: PunkGlyph.folderOpen,
+                  style: CustomButtonStyle.secondary,
+                  onTap: folderAction,
                 ),
-              ),
+                const Gap(5),
+              ] else
+                RippleIcon(
+                  tooltip: exports
+                      ? l10n.libraryOpenExports
+                      : l10n.highlightsAddFolder,
+                  size: 16,
+                  padding: 6,
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: folderAction,
+                  disabledReason: exports && _exports.isEmpty
+                      ? l10n.libraryNoExports
+                      : null,
+                  iconWidget: PunkIcon(
+                    PunkGlyph.folderOpen,
+                    size: 16,
+                    color: theme.textColorPrimary,
+                  ),
+                ),
               RippleIcon(
                 tooltip: l10n.highlightsRefresh,
                 size: 16,
@@ -1192,54 +1429,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  Widget _buildRatedSection(
-    BuildContext context,
-    double maxWidth, {
-    required int columns,
-  }) {
-    return SliverMainAxisGroup(
-      slivers: [
-        SliverToBoxAdapter(child: _buildRatedHeader(context, maxWidth)),
-        if (_ratedExpanded)
-          _buildClipSliver(
-            context,
-            _ratedClips,
-            maxWidth,
-            key: _ratedGrid,
-            columns: columns,
-            clipOffset: 0,
-            hover: _hoverPlayback,
-          ),
-      ],
-    );
-  }
-
-  Widget _buildRatedHeader(BuildContext context, double maxWidth) {
-    final l10n = context.l10n;
-    final inlineSort =
-        maxWidth >= 460 && MediaQuery.textScalerOf(context).scale(12) <= 15;
-    final sortToggle = _ratedExpanded && widget.showRatedSort
-        ? RatedClipSortToggle(
-            value: _ratedSort,
-            onChanged: widget.enabled ? _changeRatedSort : null,
-          )
-        : null;
-    return GallerySectionHeader.collapsible(
-      expanded: _ratedExpanded,
-      onToggle: _toggleRatedSection,
-      title: Text(l10n.highlightsRatedClips),
-      subtitle: Text(l10n.highlightsFolderVideoCount(_ratedClips.length)),
-      trailing: inlineSort ? sortToggle : null,
-      below: inlineSort ? null : sortToggle,
-    );
-  }
-
-  void _toggleRatedSection() {
-    _clearHover();
-    setState(() => _ratedExpanded = !_ratedExpanded);
-    _showLatestScanAfterFrame();
-  }
-
   void _changeRatedSort(RatedClipSort sort) {
     if (_ratedSort == sort) return;
     _clearHover();
@@ -1254,13 +1443,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     List<GameplayRecordingFolder> folders,
     double maxWidth, {
     required int columns,
-    required GalleryHoverPlayback hover,
-    required int ratedClipCount,
   }) {
     final compactFolderButton =
         maxWidth - GallerySectionHeader.padding.horizontal < 420 ||
         MediaQuery.textScalerOf(context).scale(12) > 18;
-    var clipOffset = ratedClipCount;
+    var clipOffset = 0;
     final slivers = <Widget>[];
     for (final folder in folders) {
       final expanded = !_collapsedFolders.contains(folder.path);
@@ -1280,10 +1467,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               _buildClipSliver(
                 context,
                 folder.clips,
-                maxWidth,
-                key: _folderGrids.putIfAbsent(folder.path, GlobalKey.new),
+                math.max(1.0, maxWidth - _cardPadding.horizontal),
                 columns: columns,
-                hover: hover,
                 clipOffset: clipOffset,
               ),
           ],
@@ -1352,21 +1537,19 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               onTap: action,
             ),
           ),
-          if (!compactButton) ...[
-            const Gap(6),
-            Semantics(
-              label: l10n.highlightsRemoveFolder,
-              child: CustomButton(
-                text: '',
-                style: CustomButtonStyle.secondary,
-                prefixIcon: PunkGlyph.close,
-                padding: const EdgeInsets.all(7),
-                onTap: widget.enabled
-                    ? () => unawaited(_removeFolder(folder.path))
-                    : null,
-              ),
+          const Gap(6),
+          Semantics(
+            label: l10n.highlightsRemoveFolder,
+            child: CustomButton(
+              text: '',
+              style: CustomButtonStyle.secondary,
+              prefixIcon: PunkGlyph.close,
+              padding: const EdgeInsets.all(7),
+              onTap: widget.enabled
+                  ? () => unawaited(_removeFolder(folder.path))
+                  : null,
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -1394,14 +1577,28 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
+  EdgeInsets get _cardPadding {
+    if (!_inEditor) return _homeGridPadding;
+    return EdgeInsets.fromLTRB(
+      WorkspaceToolbar.startPadding,
+      _filter.active ? GallerySectionHeader.gridTop : 8,
+      WorkspaceToolbar.startPadding,
+      8,
+    );
+  }
+
+  double get _cardGap => _inEditor ? 8 : _homeCardGap;
+
+  // Neighboring cards can animate together, so each uses less than half a gap.
+  double _cardHoverScale(double longestSide) =>
+      math.min(1.02, 1 + (_cardGap - 2) / longestSide);
+
   Widget _buildClipSliver(
     BuildContext context,
     List<GameplayRecordingClip> clips,
-    double maxWidth, {
-    required GlobalKey key,
+    double available, {
     required int columns,
-    required int clipOffset,
-    required GalleryHoverPlayback hover,
+    int clipOffset = 0,
   }) {
     final textScaler = MediaQuery.textScalerOf(context);
     final titleHeight = (textScaler.scale(_clipNameSize) * _captionTextHeight)
@@ -1411,39 +1608,43 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             .ceilToDouble();
     final captionHeight =
         titleHeight + metadataHeight + _captionGap + _captionPadding.vertical;
-    final available = (maxWidth - _homeGridPadding.horizontal).clamp(
-      1.0,
-      double.infinity,
-    );
-    final width = (available - (columns - 1) * _homeCardGap) / columns;
+    final width = (available - (columns - 1) * _cardGap) / columns;
     final height = width / _coverAspectRatio + captionHeight;
-    // Adjacent cards can both be animating, so each uses less than half a gap.
-    final hoverScale = math.min(
-      1.02,
-      1 + (_homeCardGap - 2) / math.max(width, height),
+    final hoverScale = _cardHoverScale(math.max(width, height));
+    Widget card(BuildContext context, GameplayRecordingClip clip) => _buildClip(
+      context,
+      clip,
+      titleHeight: titleHeight,
+      metadataHeight: metadataHeight,
+      captionHeight: captionHeight,
+      hoverScale: hoverScale,
     );
+    if (_sectionGroups case final groups?) {
+      return GroupedRecordingGrid(
+        gridKey: _libraryGrid,
+        contentWidth: available,
+        narrow: _inEditor,
+        groups: groups,
+        section: _section,
+        columns: columns,
+        gap: _cardGap,
+        padding: _cardPadding,
+        rowHeight: height,
+        buildCard: card,
+      );
+    }
     return SliverPadding(
-      padding: _homeGridPadding,
+      padding: _cardPadding,
       sliver: SliverGrid(
-        key: key,
+        key: _inEditor ? _libraryGrid : null,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
-          crossAxisSpacing: _homeCardGap,
-          mainAxisSpacing: _homeCardGap,
+          crossAxisSpacing: _cardGap,
+          mainAxisSpacing: _cardGap,
           mainAxisExtent: height,
         ),
         delegate: SliverChildBuilderDelegate(
-          (context, index) => _buildClip(
-            context,
-            clips[index],
-            grid: key,
-            titleHeight: titleHeight,
-            metadataHeight: metadataHeight,
-            captionHeight: captionHeight,
-            hoverScale: hoverScale,
-            hover: hover,
-            allowHover: _hoverAllowed,
-          ),
+          (context, index) => card(context, clips[index]),
           childCount: clips.length,
           semanticIndexOffset: clipOffset,
           findChildIndexCallback: (key) {
@@ -1554,80 +1755,114 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  Widget _buildClip(
+  String _clipSubtitle(
     BuildContext context,
-    GameplayRecordingClip clip, {
-    required GlobalKey grid,
-    required double titleHeight,
-    required double metadataHeight,
-    required double captionHeight,
-    required double hoverScale,
-    required GalleryHoverPlayback hover,
-    required bool allowHover,
-  }) {
-    final theme = Theme.of(context);
+    GameplayRecordingClip clip,
+    ProjectSummary? project,
+  ) {
     final l10n = context.l10n;
-    final card = (grid: grid, path: clip.path);
-    bool showsPreview(String? path) =>
-        path == clip.path && _hoveredCard == card;
     final localizations = MaterialLocalizations.of(context);
-    final date = localizations.formatShortDate(clip.modified);
-    final time = TimeOfDay.fromDateTime(clip.modified).format(context);
+    if (project != null) {
+      final edited = DateTime.fromMicrosecondsSinceEpoch(project.updatedAtUs);
+      return l10n.libraryProjectMetadata(
+        l10n.editLayerCount(project.layerCount),
+        localizations.formatShortDate(edited),
+      );
+    }
+    final stamp = _section == LibrarySection.unseen
+        ? clip.created
+        : clip.modified;
+    final date = localizations.formatShortDate(stamp);
+    final time = TimeOfDay.fromDateTime(stamp).format(context);
     final recordedAt = l10n.highlightsRecordedAt(date, time);
-    final source = grid == _filteredGrid
+    final source = _section == LibrarySection.search
         ? _fileName(
             _folderPathSpan(
               File(clip.path).parent.path,
               l10n.highlightsPathUser,
-              theme,
+              Theme.of(context),
             ).toPlainText(),
           )
         : clip.game;
-    final subtitle = source.isEmpty
+    return source.isEmpty
         ? recordedAt
         : l10n.highlightsClipMetadata(source, recordedAt);
-    const radius = BorderRadius.all(Radius.circular(8));
+  }
+
+  Widget _buildClip(
+    BuildContext context,
+    GameplayRecordingClip clip, {
+    required double titleHeight,
+    required double metadataHeight,
+    required double captionHeight,
+    required double hoverScale,
+  }) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final hover = _hoverPlayback;
+    final allowHover = _hoverAllowed;
+    final key = clip.fileKey;
+    final project = _section == LibrarySection.projects ? _projects[key] : null;
+    final subtitle = _clipSubtitle(context, clip, project);
+    final isNew =
+        _recordings.byFile.containsKey(key) &&
+        (widget.history?.isUnseen(key) ?? true);
     final caption = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
           height: titleHeight,
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              clip.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: _clipNameSize,
-                fontWeight: FontWeight.w700,
-                color: theme.textColorPrimary,
+          child: Row(
+            children: [
+              if (isNew) ...[
+                Semantics(
+                  label: l10n.libraryNewBadge,
+                  excludeSemantics: true,
+                  child: ClipCoverBadge(
+                    label: l10n.libraryNewBadge.toUpperCase(),
+                    background: theme.colorScheme.secondary,
+                    foreground: theme.colorScheme.onSecondary,
+                  ),
+                ),
+                const Gap(6),
+              ],
+              Expanded(
+                child: Text(
+                  clip.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: _clipNameSize,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
         const Gap(_captionGap),
         SizedBox(
           height: metadataHeight,
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: _clipMetadataSize,
-                color: theme.textColorSecondary,
-              ),
+          child: Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: _clipMetadataSize,
+              color: theme.textColorSecondary,
             ),
           ),
         ),
       ],
     );
     final canRecycle = widget.enabled && widget.onRecycleClip != null;
-    final cover = _buildCover(context, clip);
-    final key = clipFileKey(clip.path, clip.size, clip.modified);
+    final cover = FutureBuilder<HighlightCover?>(
+      key: ValueKey(clip),
+      future: _coverFor(clip),
+      builder: (context, snapshot) =>
+          _coverImage(context, snapshot.data?.image),
+    );
     final tags = widget.tags?.value[key] ?? const <String>[];
     final coverOverlay = _buildCoverOverlay(clip, widget.ratings?.value[key]);
     final thumbnail = Stack(
@@ -1638,7 +1873,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           ValueListenableBuilder<String?>(
             valueListenable: hover.visiblePath,
             child: coverOverlay,
-            builder: (context, playingPath, child) => showsPreview(playingPath)
+            builder: (context, playingPath, child) => playingPath == clip.path
                 ? IgnorePointer(child: ClipRect(child: hover.buildVideo()))
                 : child!,
           )
@@ -1656,7 +1891,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final VoidCallback? open = widget.enabled
         ? () {
             _clearHover();
-            _openedCard = card;
             widget.onOpen(clip.path);
           }
         : null;
@@ -1668,32 +1902,22 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       }
     }
 
-    final tapSurface = Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: radius,
-        onTap: open,
-        mouseCursor: canRecycle ? SystemMouseCursors.grab : null,
-        canRequestFocus: widget.enabled,
-        excludeFromSemantics: true,
-        focusColor: theme.colorScheme.secondary.withValues(alpha: 0.23),
-        hoverColor: Colors.transparent,
-      ),
+    final tapSurface = RecordingCardTapSurface(
+      onTap: open,
+      canRecycle: canRecycle,
     );
-    Widget decorate(String? path, Widget child, Listenable pointerActivity) {
-      final selected = _samePath(clip.path, path);
+    Widget buildCard(Listenable pointerActivity) {
+      final selected = _samePath(clip.path, widget.selectedPath);
       return Semantics(
         button: true,
         enabled: widget.enabled,
         selected: selected,
         onTap: open,
-        child: Material(
-          color: theme.galleryCardSurface,
-          shape: const RoundedRectangleBorder(borderRadius: radius),
-          clipBehavior: Clip.antiAlias,
+        child: RecordingCardFrame(
+          selected: selected,
           child: Stack(
             children: [
-              child,
+              content,
               Positioned.fill(
                 child: canRecycle
                     ? VideoRecycleSource(
@@ -1702,7 +1926,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         thumbnailBottomInset: captionHeight,
                         preview: cover,
                         onDragStart: _clearHover,
-                        onRecycle: () => _recycleClip(card),
+                        onRecycle: () => _recycleClip(clip.path),
                         child: tapSurface,
                       )
                     : tapSurface,
@@ -1720,7 +1944,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   child: ValueListenableBuilder<String?>(
                     valueListenable: hover.visiblePath,
                     builder: (context, playingPath, _) =>
-                        !showsPreview(playingPath)
+                        playingPath != clip.path
                         ? const SizedBox.shrink()
                         : Stack(
                             children: [
@@ -1750,32 +1974,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                           ),
                   ),
                 ),
-              if (selected)
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 3,
-                  child: IgnorePointer(
-                    child: ColoredBox(color: theme.accentColor),
-                  ),
-                ),
             ],
           ),
         ),
       );
-    }
-
-    Widget buildCard(Listenable pointerActivity) {
-      final selection = widget.selection;
-      return selection == null
-          ? decorate(widget.selectedPath, content, pointerActivity)
-          : ValueListenableBuilder<String?>(
-              valueListenable: selection,
-              child: content,
-              builder: (context, path, child) =>
-                  decorate(path, child!, pointerActivity),
-            );
     }
 
     bool startHover() {
@@ -1786,10 +1988,6 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               _adjustingPreviewPath != clip.path)) {
         return false;
       }
-      if (_hoveredCard?.path == clip.path && _hoveredCard != card) {
-        _clearHover();
-      }
-      _hoveredCard = card;
       hover.enter(clip.path);
       return true;
     }
@@ -1800,11 +1998,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         enabled: allowHover,
         scale: hoverScale,
         onHover: startHover,
-        onExit: () {
-          if (_hoveredCard != card) return;
-          _hoveredCard = null;
-          hover.leave(clip.path);
-        },
+        onExit: () => hover.leave(clip.path),
         isAdjustingPreview: () => _adjustingPreviewPath == clip.path,
         builder: buildCard,
       ),
@@ -1826,8 +2020,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           clipBehavior: Clip.hardEdge,
           children: [
             for (final tag in tags)
-              Tooltip(
-                message: _filter.contains(tag)
+              Semantics(
+                hint: _filter.contains(tag)
                     ? l10n.clipTagRemoveFilter(tag)
                     : l10n.clipTagFilterBy(tag),
                 child: ClipTagChip(
@@ -1885,19 +2079,20 @@ class _HighlightEventBadge extends StatelessWidget {
 
 class _HoverHighlightCard extends StatefulWidget {
   const _HoverHighlightCard({
+    super.key,
     required this.enabled,
     required this.scale,
     required this.onHover,
-    required this.onExit,
-    required this.isAdjustingPreview,
+    this.onExit,
+    this.isAdjustingPreview,
     required this.builder,
   });
 
   final bool enabled;
   final double scale;
   final bool Function() onHover;
-  final VoidCallback onExit;
-  final bool Function() isAdjustingPreview;
+  final VoidCallback? onExit;
+  final bool Function()? isAdjustingPreview;
   final Widget Function(Listenable pointerActivity) builder;
 
   @override
@@ -1930,7 +2125,7 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
 
   void _endHover() {
     if (_hovering) setState(() => _hovering = false);
-    widget.onExit();
+    widget.onExit?.call();
   }
 
   @override
@@ -1941,14 +2136,16 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
       onHover: (_) => _hover(),
       onExit: (_) {
         _pointerInside = false;
-        if (!widget.isAdjustingPreview()) _endHover();
+        if (widget.isAdjustingPreview?.call() != true) _endHover();
       },
       child: NotificationListener<_PreviewAdjustmentEnded>(
         onNotification: (_) {
           if (!_pointerInside) {
             // Let the slider apply its final value before leaving the card.
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !_pointerInside && !widget.isAdjustingPreview()) {
+              if (mounted &&
+                  !_pointerInside &&
+                  widget.isAdjustingPreview?.call() != true) {
                 _endHover();
               }
             });

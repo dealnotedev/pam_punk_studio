@@ -4,9 +4,10 @@ import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/ui/workspace_toolbar.dart';
+import '../gallery/library_layout.dart';
 import 'panel_focus.dart';
 
-class ClipWorkspace extends StatefulWidget {
+class ClipWorkspace extends StatelessWidget {
   const ClipWorkspace({
     super.key,
     required this.gallery,
@@ -22,48 +23,36 @@ class ClipWorkspace extends StatefulWidget {
   final Widget? exportPanel;
   final bool exportOpen;
 
-  @override
-  State<ClipWorkspace> createState() => _ClipWorkspaceState();
-}
-
-class _ClipWorkspaceState extends State<ClipWorkspace> {
-  static const _galleryPaneWidth = 300.0;
   static const _minimumEditorPaneWidth = 560.0;
-  static const _splitWidth = _galleryPaneWidth + _minimumEditorPaneWidth;
   static const _exportPaneWidth = 368.0;
-
-  double? _lastVisibleGalleryWidth;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final buildEditor = widget.editorBuilder;
+        final buildEditor = editorBuilder;
+        final width = constraints.maxWidth;
         final sideBySide =
             buildEditor != null &&
-            !widget.editing &&
-            constraints.maxWidth >= _splitWidth;
+            !editing &&
+            LibraryLayout.forWidth(width) == LibraryLayout.wide;
+        final paneWidth = LibraryLayout.wide.paneWidth;
         final showGallery = buildEditor == null || sideBySide;
-        if (showGallery) {
-          _lastVisibleGalleryWidth = sideBySide
-              ? _galleryPaneWidth
-              : constraints.maxWidth;
-        }
-        final width = constraints.maxWidth;
         final panelWidth = math.min(width, _exportPaneWidth);
         final overlay = width < _minimumEditorPaneWidth + panelWidth;
         final hideGallery =
-            sideBySide && !overlay && width < _splitWidth + panelWidth;
-        final open =
-            !widget.editing && widget.exportOpen && widget.exportPanel != null;
+            sideBySide &&
+            !overlay &&
+            width < paneWidth + _minimumEditorPaneWidth + panelWidth;
+        final open = !editing && exportOpen && exportPanel != null;
         final split = sideBySide && !(open && hideGallery);
         return TweenAnimationBuilder<double>(
           tween: Tween(end: open ? 1 : 0),
-          duration: widget.editing || MediaQuery.disableAnimationsOf(context)
+          duration: editing || MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 250),
           curve: Curves.easeInOutCubic,
-          child: widget.editing ? null : widget.exportPanel,
+          child: editing ? null : exportPanel,
           builder: (context, progress, panel) {
             final fraction = panel == null ? 0.0 : progress;
             final blocked = open && overlay;
@@ -88,8 +77,8 @@ class _ClipWorkspaceState extends State<ClipWorkspace> {
                               widthFactor: hideGallery ? 1 - fraction : 1,
                               alignment: Alignment.centerRight,
                               child: SizedBox(
-                                width: _lastVisibleGalleryWidth ?? width,
-                                child: widget.gallery,
+                                width: buildEditor == null ? width : paneWidth,
+                                child: gallery,
                               ),
                             ),
                           ),

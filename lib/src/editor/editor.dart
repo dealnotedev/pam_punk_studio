@@ -35,6 +35,7 @@ import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
+import '../gallery/library_history.dart';
 import '../gallery/missing_clip_removal_dialog.dart';
 import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
@@ -135,8 +136,12 @@ class ClipEditor extends StatefulWidget {
 }
 
 class _ClipEditorState extends State<ClipEditor> {
-  final _selectedClip = ValueNotifier<String?>(null);
   final _catalogStore = ClipRatingStore();
+  late final _libraryHistory = LibraryHistory(
+    catalog: _catalogStore,
+    exportDirectory: VideoEngine.exportDirectory,
+    applyProjects: _projectStore.applySnapshot,
+  );
   late final _catalog = ClipCatalogController(
     prepare: ClipRatingSource.fromVideo,
     readMetadata: _catalogStore.readMetadata,
@@ -146,6 +151,7 @@ class _ClipEditorState extends State<ClipEditor> {
   final _galleryPreviewAudio = GalleryPreviewAudio();
   late final _settings = widget.settings;
   late final _recordingGallery = HighlightsGalleryController(
+    loadInitialHistory: _libraryHistory.loadInitial,
     library: RecordingLibrary(
       exportDirectory: VideoEngine.exportDirectory,
       settings: _settings,
@@ -153,8 +159,12 @@ class _ClipEditorState extends State<ClipEditor> {
   );
   late final _missingClips = MissingClipsController(
     annotatedClips: _catalogStore.annotatedClips,
+    projectSources: _projectStore.projectSources,
     scanUpdates: _recordingGallery.scanUpdates,
-    clearRecycled: _catalogStore.clearRecycled,
+    clearRecycled: (clip) async {
+      await _catalogStore.clearRecycled(clip);
+      await _projectStore.refreshProjects(clip.key);
+    },
     backfillCreationTimes: _catalogStore.backfillCreationTimes,
   );
   late final SourcePlayer _player;
@@ -167,6 +177,7 @@ class _ClipEditorState extends State<ClipEditor> {
   HardwareSupport? _hardware;
   ExportSession? _exportSession;
   PhoneTransferSession? _phoneTransfer;
+  bool _sendingSavedExport = false;
   final _stickers = StickerLibrary(builtIns: stickerPack);
   final _fun = FunLibrary();
   SoundLibrary? _sounds;
@@ -216,15 +227,16 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _exiting = false;
   bool _dragging = false;
   Future<bool>? _pendingRecycle;
-  int? _busyMissingClipId;
+  ClipFileKey? _busyMissingClipKey;
 
   bool get _exporting => _exportSession != null;
   bool get _busy =>
       _viewModel.state.current.loading ||
       _importing ||
       _exporting ||
+      _sendingSavedExport ||
       _startingExport ||
-      _busyMissingClipId != null ||
+      _busyMissingClipKey != null ||
       _exiting;
   bool get _canEdit =>
       _viewModel.state.current.video != null && !_busy && !_captions.loading;
@@ -282,6 +294,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _settings.exportSpeed.addListener(_onExportSpeedChanged);
     _player = SourcePlayer(
       loadEngine: _loadEngine,
+      onFirstFrame: (video) => unawaited(_recordView(video)),
       onPressure: (slow) => _monitor.sample(slow),
       onChanged: () {
         if (mounted && !_exiting) setState(() {});
@@ -323,15 +336,17 @@ class _ClipEditorState extends State<ClipEditor> {
       if (!mounted) return;
       final editorState = _viewModel.state.current;
       _syncFraming();
-      _selectedClip.value = editorState.selectedPath;
       _catalog.select(editorState.video);
       setState(() {});
     });
     _lifecycle = AppLifecycleListener(
-      onResume: _missingClips.refresh,
+      onResume: () {
+        _missingClips.refresh();
+        unawaited(_libraryHistory.refresh());
+      },
       onExitRequested: _requestExit,
     );
-    unawaited(_loadCatalogRatings());
+    unawaited(_libraryHistory.refreshExports());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final source = widget.initialSource;
       if (mounted && source != null) {
@@ -350,7 +365,7 @@ class _ClipEditorState extends State<ClipEditor> {
     try {
       final l10n = context.l10n;
       final transferring = _phoneTransfer?.value.active ?? false;
-      if (_exporting &&
+      if ((_exporting || transferring) &&
           !await confirmPunkAction(
             context,
             title: l10n.projectCancelJob,
@@ -401,7 +416,6 @@ class _ClipEditorState extends State<ClipEditor> {
       // Notify the dialog outside the widget tree's disposal phase.
       scheduleMicrotask(() => unawaited(session.cancel()));
     }
-    _selectedClip.dispose();
     _framing.dispose();
     _textFocus.dispose();
     _audio.dispose();
@@ -411,6 +425,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _draft.dispose();
     _catalog.dispose();
     _missingClips.dispose();
+    _libraryHistory.dispose();
     unawaited(_closeCatalogStore());
     _galleryPreviewAudio.dispose();
     _recordingGallery.dispose();
@@ -428,16 +443,6 @@ class _ClipEditorState extends State<ClipEditor> {
       await _catalogStore.close();
     } catch (error) {
       debugPrint('Could not close the clip catalog database: $error');
-    }
-  }
-
-  Future<void> _loadCatalogRatings() async {
-    try {
-      await _catalogStore.ensureOpen();
-    } catch (error) {
-      if (mounted && !_exiting) {
-        debugPrint('Could not load clip catalog ratings: $error');
-      }
     }
   }
 
@@ -539,7 +544,7 @@ class _ClipEditorState extends State<ClipEditor> {
     acceptedTypeGroups: [
       XTypeGroup(
         label: context.l10n.videoFileType,
-        extensions: HighlightsGallery.videoExtensions,
+        extensions: gameplayRecordingVideoExtensions,
       ),
     ],
   );
@@ -614,7 +619,7 @@ class _ClipEditorState extends State<ClipEditor> {
         clip,
         source,
         relinkProject: (txn) async {
-          await _projectStore.relink(
+          final hadProject = await _projectStore.relink(
             txn,
             clip.key,
             source.fileKey,
@@ -626,8 +631,10 @@ class _ClipEditorState extends State<ClipEditor> {
               source.path,
             );
           }
+          return hadProject;
         },
       );
+      await _projectStore.refreshProjects();
       if (!mounted || _exiting) return;
       if (_captions.sourceKey == source.fileKey &&
           _captions.loadState == ProjectLoadState.newProject) {
@@ -663,6 +670,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (!confirmed || !mounted || _exiting) return;
     try {
       await _catalogStore.removeFromCatalog(clip);
+      await _projectStore.refreshProjects(clip.key);
       if (!mounted || _exiting) return;
       await _reloadSelectedCatalog({clip.key.pathKey});
       if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoved);
@@ -677,11 +685,11 @@ class _ClipEditorState extends State<ClipEditor> {
     Future<void> Function() update,
   ) async {
     if (_busy) return;
-    setState(() => _busyMissingClipId = clip.id);
+    setState(() => _busyMissingClipKey = clip.key);
     try {
       await update();
     } finally {
-      if (mounted) setState(() => _busyMissingClipId = null);
+      if (mounted) setState(() => _busyMissingClipKey = null);
     }
   }
 
@@ -689,6 +697,25 @@ class _ClipEditorState extends State<ClipEditor> {
     final path = _viewModel.state.current.video?.path;
     if (path != null && pathKeys.contains(clipPathKey(path))) {
       await _catalog.reload();
+    }
+  }
+
+  Future<void> _recordView(VideoInfo video) async {
+    final key = _captions.sourceKey;
+    if (!mounted || key == null || !identical(video, _captions.source)) return;
+    try {
+      final source =
+          await (_catalog.preparedSource(video) ??
+              ClipRatingSource.fromVideo(video));
+      if (mounted && source.fileKey == key) {
+        await _libraryHistory.markViewed(source);
+        final projectSource = _projectStore.projectSources.value[key];
+        if (projectSource != null && projectSource.id == null) {
+          await _projectStore.refreshProjects(key);
+        }
+      }
+    } catch (error) {
+      debugPrint('Could not identify the viewed recording: $error');
     }
   }
 
@@ -816,9 +843,16 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<bool> _moveClipToRecycleBin(String path, ClipFileKey key) async {
     await recycleVideoFile(path);
-    if (mounted) _recordingGallery.removeRecycledClip(path);
+    if (mounted) {
+      _recordingGallery.removeRecycledClip(path);
+      if (clipPathKey(File(path).parent.path) ==
+          clipPathKey(_libraryHistory.exportDirectory.path)) {
+        unawaited(_libraryHistory.refreshExports());
+      }
+    }
     try {
       await _catalogStore.markRecycled(key);
+      await _projectStore.refreshProjects(key);
       return true;
     } catch (error) {
       debugPrint('Could not mark the recycled clip in the catalog: $error');
@@ -2253,6 +2287,9 @@ class _ClipEditorState extends State<ClipEditor> {
       await _phoneTransfer?.cancel();
       await session.cancel();
       if (mounted) {
+        if (session.status == ExportStatus.succeeded) {
+          unawaited(_libraryHistory.refreshExports());
+        }
         setState(() {
           _exportSession = null;
           if (submission != null) _postRevision++;
@@ -2273,6 +2310,54 @@ class _ClipEditorState extends State<ClipEditor> {
         export.output != output) {
       return null;
     }
+    return _transferFile(sheet, output);
+  }
+
+  Future<TransferFailure?> _sendExportToPhone(
+    BuildContext origin,
+    GameplayRecordingClip clip,
+  ) async {
+    if (_busy || _phoneTransfer != null || !phoneTransferEnabled) return null;
+    setState(() => _sendingSavedExport = true);
+    try {
+      final file = File(clip.path);
+      final current = await readGameplayRecordingClip(file);
+      if (!mounted ||
+          _exiting ||
+          !origin.mounted ||
+          ModalRoute.isCurrentOf(origin) != true) {
+        return null;
+      }
+      if (current != clip) {
+        unawaited(_libraryHistory.refreshExports());
+        return current == null
+            ? TransferFailure.fileMissing
+            : TransferFailure.fileChanged;
+      }
+      if (clip.size > ExportProfile.phone.limitBytes) {
+        return TransferFailure.tooLarge;
+      }
+      await _viewModel.prepareForExport();
+      if (!mounted ||
+          _exiting ||
+          !origin.mounted ||
+          ModalRoute.isCurrentOf(origin) != true) {
+        return null;
+      }
+      return await _transferFile(origin, file);
+    } on FileSystemException {
+      return TransferFailure.fileMissing;
+    } catch (_) {
+      return TransferFailure.interrupted;
+    } finally {
+      if (mounted) setState(() => _sendingSavedExport = false);
+    }
+  }
+
+  Future<TransferFailure?> _transferFile(
+    BuildContext sheet,
+    File output,
+  ) async {
     final transfer = _phoneTransfer = PhoneTransferSession(output);
     try {
       return await showPhoneTransferDialog(sheet, transfer);
@@ -2323,7 +2408,7 @@ class _ClipEditorState extends State<ClipEditor> {
               setState(() => _dragging = false);
               if (_busy) return;
               final file = details.files
-                  .where((file) => HighlightsGallery.accepts(file.path))
+                  .where((file) => acceptsGameplayRecordingVideo(file.path))
                   .firstOrNull;
               if (file == null) {
                 _notify(context.l10n.dropSupportedVideo);
@@ -2345,15 +2430,14 @@ class _ClipEditorState extends State<ClipEditor> {
                         ),
                   gallery: HighlightsGallery(
                     enabled: !_busy,
-                    showRatedSort: !showEditor,
-                    showMissingClipActions: !showEditor,
                     previewAudio: _galleryPreviewAudio,
                     homeNotice: !showEditor && error != null
                         ? _errorPanel(error)
                         : null,
-                    selection: _selectedClip,
+                    selectedPath: state.selectedPath,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
+                    projects: _projectStore.projects,
                     catalogClipPaths: _catalogStore.catalogClipPaths,
                     tags: _catalogStore.tags,
                     missingClips: _missingClips,
@@ -2363,8 +2447,13 @@ class _ClipEditorState extends State<ClipEditor> {
                         unawaited(_searchMissingClip(clip)),
                     onRemoveMissingClip: (clip) =>
                         unawaited(_removeMissingClip(clip)),
-                    busyMissingClipId: _busyMissingClipId,
+                    busyMissingClipKey: _busyMissingClipKey,
                     controller: _recordingGallery,
+                    history: _libraryHistory,
+                    onExportPreviewStart: () => unawaited(_player.pause()),
+                    onSendExportToPhone: phoneTransferEnabled
+                        ? _sendExportToPhone
+                        : null,
                     onRecycleClip: Platform.isWindows && !_busy
                         ? _recycleVideo
                         : null,

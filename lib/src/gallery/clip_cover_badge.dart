@@ -7,7 +7,7 @@ class ClipCoverBadge extends StatelessWidget {
     required this.label,
     required this.background,
     required this.foreground,
-    required this.icon,
+    this.icon,
   });
 
   static const iconSize = 14.0;
@@ -15,36 +15,37 @@ class ClipCoverBadge extends StatelessWidget {
   final String label;
   final Color background;
   final Color foreground;
-  final Widget icon;
+  final Widget? icon;
 
   @override
   Widget build(BuildContext context) {
-    const labelSize = 12.0;
+    final textOnly = icon == null;
+    final labelSize = textOnly ? 11.0 : 12.0;
+    final corner = Radius.circular(textOnly ? 5 : 6);
     final labelStyle = DefaultTextStyle.of(context).style.copyWith(
       color: foreground,
       fontSize: labelSize,
       fontWeight: FontWeight.w900,
-      letterSpacing: 0.4,
+      letterSpacing: textOnly ? 0.45 : 0.4,
       height: 1,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: background,
-        shape: const BeveledRectangleBorder(
-          borderRadius: BorderRadius.only(
-            topRight: Radius.circular(6),
-            bottomLeft: Radius.circular(6),
-          ),
+        shape: BeveledRectangleBorder(
+          borderRadius: BorderRadius.only(topRight: corner, bottomLeft: corner),
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        padding: EdgeInsets.symmetric(
+          horizontal: textOnly ? 7 : 9,
+          vertical: 3,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            icon,
-            const Gap(5),
+            if (icon case final glyph?) ...[glyph, const Gap(5)],
             Flexible(
               child: Transform.translate(
                 // Compensate for the font's baseline to center the visible glyphs.

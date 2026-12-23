@@ -1,9 +1,10 @@
 import 'dart:developer' show log;
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart';
+
+import '../platform/windows/disk_space.dart';
 
 final class ExportWorkspace {
   ExportWorkspace._(this._directory, this.work, this._lease);
@@ -207,17 +208,6 @@ final class ExportWorkspace {
 
   /// Account for the caller's volume quota. If the volume cannot report
   /// capacity, defer to the normal write and encoder error paths.
-  static int? availableBytes(Directory directory) {
-    if (!Platform.isWindows) return null;
-    return using((arena) {
-      final bytes = arena<Uint64>();
-      final result = GetDiskFreeSpaceEx(
-        arena.pcwstr(directory.absolute.path),
-        bytes,
-        null,
-        null,
-      );
-      return result.value ? bytes.value : null;
-    });
-  }
+  static int? availableBytes(Directory directory) =>
+      diskSpace(directory)?.availableBytes;
 }

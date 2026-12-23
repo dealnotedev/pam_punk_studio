@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../app/app_settings.dart';
+import '../catalog/clip_file_key.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 
 const gameplayRecordingVideoExtensions = [
@@ -34,9 +35,14 @@ typedef GameplayRecordingClip = ({
   String path,
   String name,
   String game,
+  DateTime created,
   DateTime modified,
   int size,
 });
+
+extension RecordingFileKey on GameplayRecordingClip {
+  ClipFileKey get fileKey => clipFileKey(path, size, modified);
+}
 
 class GameplayRecordingFolder {
   const GameplayRecordingFolder({
@@ -47,6 +53,8 @@ class GameplayRecordingFolder {
 
   final String path;
   final List<GameplayRecordingSourceKind> kinds;
+
+  /// Manually added folders remain visible even without a playable recording.
   final List<GameplayRecordingClip> clips;
 }
 
@@ -78,7 +86,10 @@ class GameplayRecordingScan {
     final remaining = <GameplayRecordingFolder>[];
     for (final folder in folders) {
       final clips = folder.clips.where((clip) => clip.path != path).toList();
-      if (clips.isEmpty) continue;
+      if (clips.isEmpty &&
+          !folder.kinds.contains(GameplayRecordingSourceKind.custom)) {
+        continue;
+      }
       remaining.add(
         clips.length == folder.clips.length
             ? folder
@@ -378,13 +389,19 @@ final class _IndexedRecordingFolder {
   GameplayRecordingFolder? _snapshot;
 
   GameplayRecordingFolder? get snapshot {
-    if (_ready.isEmpty) return null;
+    if (_ready.isEmpty &&
+        (!root.kinds.contains(GameplayRecordingSourceKind.custom) ||
+            !directories.contains(root.canonicalKey))) {
+      return null;
+    }
     return _snapshot ??= GameplayRecordingFolder(
       path: root.directory.path,
       kinds: List.unmodifiable(
         GameplayRecordingSourceKind.values.where(root.kinds.contains),
       ),
-      clips: List.unmodifiable(_ready.values.toList()..sort(_compareClips)),
+      clips: List.unmodifiable(
+        _ready.values.toList()..sort(compareRecordingsNewestFirst),
+      ),
     );
   }
 
@@ -602,6 +619,7 @@ Future<GameplayRecordingClip?> readGameplayRecordingClip(
     path: path,
     name: _fileName(path),
     game: game,
+    created: stat.changed,
     modified: stat.modified,
     size: stat.size,
   );
@@ -615,16 +633,21 @@ String _gameName(_IndexedRecordingFolder folder, Directory directory) =>
 bool _isWithinDirectory(String path, String directory) =>
     path == directory || path.startsWith(directory + Platform.pathSeparator);
 
-int _compareClips(GameplayRecordingClip a, GameplayRecordingClip b) {
+int compareRecordingsNewestFirst(
+  GameplayRecordingClip a,
+  GameplayRecordingClip b,
+) {
   final timeOrder = b.modified.compareTo(a.modified);
   return timeOrder == 0 ? a.path.compareTo(b.path) : timeOrder;
 }
 
 int _compareFolders(GameplayRecordingFolder a, GameplayRecordingFolder b) {
-  final timeOrder = b.clips.first.modified.compareTo(a.clips.first.modified);
-  return timeOrder == 0
-      ? _directoryKey(a.path).compareTo(_directoryKey(b.path))
-      : timeOrder;
+  if (a.clips.isEmpty != b.clips.isEmpty) return a.clips.isEmpty ? 1 : -1;
+  if (a.clips.isNotEmpty) {
+    final order = b.clips.first.modified.compareTo(a.clips.first.modified);
+    if (order != 0) return order;
+  }
+  return _directoryKey(a.path).compareTo(_directoryKey(b.path));
 }
 
 String _fileName(String path) {

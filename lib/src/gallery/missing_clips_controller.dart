@@ -9,20 +9,24 @@ import 'missing_clip_files.dart';
 class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
   MissingClipsController({
     required this._annotatedClips,
+    required this._projectSources,
     required this._scanUpdates,
     required this._clearRecycled,
     required this._backfillCreationTimes,
   }) : super(const []) {
     _annotatedClips.addListener(_catalogChanged);
+    _projectSources.addListener(_catalogChanged);
     _scanUpdates.addListener(refresh);
-    refresh();
+    _catalogChanged();
   }
 
   final ValueListenable<List<CatalogClip>> _annotatedClips;
+  final ValueListenable<Map<ClipFileKey, CatalogClip>> _projectSources;
   final Listenable _scanUpdates;
   final Future<void> Function(CatalogClip) _clearRecycled;
   final Future<void> Function(Map<CatalogClip, int>) _backfillCreationTimes;
   final _recycling = <ClipFileKey>{};
+  late Map<ClipFileKey, CatalogClip> _candidates;
   Future<void>? _check;
   bool _requested = false;
   bool _disposed = false;
@@ -47,13 +51,15 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
   }
 
   void _catalogChanged() {
+    // A recording with edits and annotations needs just one check and card.
+    _candidates = {
+      ..._projectSources.value,
+      for (final clip in _annotatedClips.value) clip.key: clip,
+    };
     if (value.isNotEmpty) {
-      final current = {
-        for (final clip in _annotatedClips.value) clip.key: clip,
-      };
       _publish([
         for (final old in value)
-          if (current[old.key] case final clip?)
+          if (_candidates[old.key] case final clip?)
             if (clip.recycledAt == null) clip,
       ]);
     }
@@ -64,10 +70,10 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
     try {
       while (_requested && !_disposed) {
         _requested = false;
-        final clips = _annotatedClips.value;
-        final result = await checkMissingClipFiles(clips);
+        final clips = _candidates;
+        final result = await checkMissingClipFiles(clips.values);
         if (_disposed) return;
-        if (!identical(clips, _annotatedClips.value)) continue;
+        if (!identical(clips, _candidates)) continue;
         _publish([
           for (final clip in result.missing)
             if (!_recycling.contains(clip.key)) clip,
@@ -104,6 +110,7 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
   void dispose() {
     _disposed = true;
     _annotatedClips.removeListener(_catalogChanged);
+    _projectSources.removeListener(_catalogChanged);
     _scanUpdates.removeListener(refresh);
     super.dispose();
   }

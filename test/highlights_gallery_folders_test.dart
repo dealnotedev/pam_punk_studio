@@ -6,11 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/ripple_icon.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_section_header.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.dart';
 
+import 'gallery_navigation.dart';
 import 'punk_glyph_finder.dart';
 
 void main() {
@@ -29,6 +31,7 @@ void main() {
                 path: '$folder\\Recording.mp4',
                 name: 'Recording.mp4',
                 game: '',
+                created: DateTime(2026, 1, 2, 17, 5),
                 modified: DateTime(2026, 1, 2, 17, 5),
                 size: 1,
               ),
@@ -62,7 +65,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final (width, countLabel) in [(600.0, '1 video'), (300.0, '1')]) {
+  for (final (width, countLabel) in [(696.0, '1 video'), (396.0, '1')]) {
     testWidgets('collapses each video section independently at width $width', (
       tester,
     ) async {
@@ -87,6 +90,7 @@ void main() {
                   path: '$obsPath\\$obsRecording',
                   name: obsRecording,
                   game: '',
+                  created: modified,
                   modified: modified,
                   size: 1,
                 ),
@@ -100,6 +104,7 @@ void main() {
                   path: '$nvidiaPath\\$nvidiaRecording',
                   name: nvidiaRecording,
                   game: '',
+                  created: modified,
                   modified: modified,
                   size: 1,
                 ),
@@ -131,6 +136,7 @@ void main() {
         ),
       );
 
+      await selectLibrarySection(tester, 'Sources');
       Finder sectionButton(PunkGlyph icon) => find.ancestor(
         of: findPunkGlyph(icon),
         matching: find.byType(RippleIcon),
@@ -143,7 +149,10 @@ void main() {
       final nvidiaTitle = find.text('NVIDIA Highlights');
       final obsClip = find.text(obsRecording);
       final nvidiaClip = find.text(nvidiaRecording);
-      final folderCounts = find.text(countLabel);
+      final folderCounts = find.descendant(
+        of: find.byType(GallerySectionHeader),
+        matching: find.text(countLabel),
+      );
       expect(collapse, findsNWidgets(2));
       expect(expand, findsNothing);
       expect(
@@ -188,6 +197,7 @@ void main() {
       await tester.pump();
       showGallery.value = true;
       await tester.pumpAndSettle();
+      await selectLibrarySection(tester, 'Sources');
       expect(expand, findsOneWidget);
       expect(obsClip, findsNothing);
 
@@ -253,6 +263,7 @@ void main() {
       ),
     );
 
+    await selectLibrarySection(tester, 'Sources');
     final pathText = tester.widget<Text>(find.text(displayPath));
     final pathSpan = pathText.textSpan! as TextSpan;
     final userSpan = pathSpan.children!.whereType<TextSpan>().singleWhere(
@@ -281,7 +292,7 @@ void main() {
     'shows, refreshes, and undoes removing recording folders while scrolled',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(500, 1600);
+      tester.view.physicalSize = const Size(596, 1600);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
 
@@ -395,6 +406,7 @@ void main() {
       });
 
       expect(loading, findsNothing);
+      await selectLibrarySection(tester, 'Sources');
       expect(nvidiaTitle, findsOneWidget);
       expect(find.textContaining('NVIDIA Gallery'), findsOneWidget);
       expect(obsTitle, findsOneWidget);
@@ -456,11 +468,13 @@ void main() {
       expect(singleVideo, findsNothing);
       expect(twoVideos, findsNWidgets(2));
 
-      tester.view.physicalSize = const Size(500, 650);
+      tester.view.physicalSize = const Size(596, 650);
       await tester.pump();
-      final position = tester
-          .state<ScrollableState>(find.byType(Scrollable))
-          .position;
+      final scrollable = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable).position;
       position.jumpTo(350);
       await tester.pumpAndSettle();
       final offset = position.pixels;
@@ -491,7 +505,11 @@ void main() {
         ),
         skipOffstage: false,
       );
-      await tester.scrollUntilVisible(removeObs.hitTestable(), 200);
+      await tester.scrollUntilVisible(
+        removeObs.hitTestable(),
+        200,
+        scrollable: scrollable,
+      );
       await tester.pumpAndSettle();
       expect(position.pixels, greaterThan(0));
       expect(removeObs.hitTestable(), findsOneWidget);

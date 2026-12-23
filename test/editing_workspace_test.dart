@@ -1012,6 +1012,8 @@ void main() {
     Future<void> dragCopy(WidgetTester tester) async {
       final drag = await grab(tester);
       await drag.up();
+      // Leave the bar so its hover tooltip cannot consume the next Escape.
+      await drag.removePointer();
       await tester.pumpAndSettle();
     }
 
@@ -1223,8 +1225,11 @@ void main() {
       await showWorkspace(tester);
       await ctrl(tester, LogicalKeyboardKey.keyD);
       await dragCopy(tester);
+      expect(controller.gestureActive, isFalse);
+      final releasedAt = controller.timelineGroupBounds!.start;
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
+      expect(controller.timelineGroupBounds!.start, lessThan(releasedAt));
       controller.setSourceMuted(true);
       final layers = controller.layers;
       // Esc steps back to deselecting instead of reverting a drag.

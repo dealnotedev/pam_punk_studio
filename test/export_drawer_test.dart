@@ -340,10 +340,10 @@ void main() {
     final originalDrawer = tester.element(drawer);
     for (final (width, gallery, overlay) in const [
       (1440.0, true, false),
-      (1228.0, true, false),
-      (1227.0, false, false),
+      (1176.0, true, false),
+      (1175.0, false, false),
       (928.0, false, false),
-      (927.0, true, true),
+      (927.0, false, true),
       (340.0, false, true),
       (1440.0, true, false),
     ]) {
@@ -354,7 +354,7 @@ void main() {
       expect(panel.width, width < 368 ? width : 368, reason: 'width $width');
       expect(panel.right, width);
       expect(find.text('Gallery'), gallery ? findsOneWidget : findsNothing);
-      expect(content.left, gallery ? 300 : 0);
+      expect(content.left, gallery ? 248 : 0);
       expect(content.right, overlay ? width : panel.left);
       expect(tester.element(editor), same(originalEditor));
       expect(tester.element(drawer), same(originalDrawer));

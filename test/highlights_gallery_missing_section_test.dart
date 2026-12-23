@@ -10,11 +10,15 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/catalog/project_summary.dart';
+import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
+import 'package:pam_punk_studio/src/gallery/gallery_section_header.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/gallery/missing_clips_section.dart';
 
+import 'gallery_navigation.dart';
 import 'punk_glyph_finder.dart';
 
 void main() {
@@ -22,7 +26,7 @@ void main() {
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(300, 820);
+    tester.view.physicalSize = const Size(396, 820);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
 
@@ -42,7 +46,7 @@ void main() {
       recycledAt: null,
     );
     final missingClips = ValueNotifier<List<CatalogClip>>([missing]);
-    final editorMode = ValueNotifier(false);
+    final selection = ValueNotifier<String?>(null);
     final ratings = ValueNotifier({clipFileKey(ratedPath, 100, modified): 8});
     final recordings = _StaticGalleryController()
       ..value = GameplayRecordingScan(
@@ -56,6 +60,7 @@ void main() {
                 path: ratedPath,
                 name: 'Rated.mp4',
                 game: '',
+                created: modified,
                 modified: modified,
                 size: 100,
               ),
@@ -64,12 +69,12 @@ void main() {
         ],
       );
     addTearDown(missingClips.dispose);
-    addTearDown(editorMode.dispose);
+    addTearDown(selection.dispose);
     addTearDown(ratings.dispose);
     addTearDown(recordings.dispose);
-    final located = <int>[];
-    final searched = <int>[];
-    final removed = <int>[];
+    final located = <ClipFileKey>[];
+    final searched = <ClipFileKey>[];
+    final removed = <ClipFileKey>[];
     final clipboard = <String>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -90,20 +95,25 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
-            body: ValueListenableBuilder<bool>(
-              valueListenable: editorMode,
-              builder: (context, editing, _) => HighlightsGallery(
-                controller: recordings,
-                ratings: ratings,
-                missingClips: missingClips,
-                showMissingClipActions: !editing,
-                onOpen: (_) {},
-                onLocateMissingClip: (clip) => located.add(clip.id),
-                onSearchMissingClip: (clip) => searched.add(clip.id),
-                onRemoveMissingClip: (clip) {
-                  removed.add(clip.id);
-                  missingClips.value = [];
-                },
+            body: ValueListenableBuilder(
+              valueListenable: selection,
+              builder: (context, path, _) => ClipWorkspace(
+                gallery: HighlightsGallery(
+                  controller: recordings,
+                  ratings: ratings,
+                  missingClips: missingClips,
+                  selectedPath: path,
+                  onOpen: (path) => selection.value = path,
+                  onLocateMissingClip: (clip) => located.add(clip.key),
+                  onSearchMissingClip: (clip) => searched.add(clip.key),
+                  onRemoveMissingClip: (clip) {
+                    removed.add(clip.key);
+                    missingClips.value = [];
+                  },
+                ),
+                editorBuilder: path == null
+                    ? null
+                    : (_) => const SizedBox.expand(),
               ),
             ),
           ),
@@ -111,16 +121,25 @@ void main() {
       );
 
       final missingTitle = find.text('Missing clips');
-      final ratedTitle = find.text('Rated clips');
+      final recording = find.byKey(ValueKey(ratedPath));
       Finder inMissingSection(Finder matching) => find.descendant(
         of: find.byType(MissingClipsSection),
         matching: matching,
       );
       expect(
         tester.getTopLeft(missingTitle).dy,
-        lessThan(tester.getTopLeft(ratedTitle).dy),
+        lessThan(tester.getTopLeft(recording).dy),
       );
       expect(find.text('Lost recording.mp4'), findsOneWidget);
+      final header = inMissingSection(find.byType(GallerySectionHeader));
+      final content = find
+          .descendant(of: header, matching: find.byType(Column))
+          .first;
+      final card = inMissingSection(find.byKey(ValueKey(missing.key)));
+      expect(
+        tester.getTopLeft(card).dy - tester.getBottomLeft(content).dy,
+        closeTo(12, .01),
+      );
       final originalFolder = inMissingSection(find.text(folderPath));
       expect(originalFolder, findsOneWidget);
       expect(find.text(missingPath), findsNothing);
@@ -128,18 +147,14 @@ void main() {
         inMissingSection(find.bySemanticsLabel('Copy folder path $folderPath')),
         findsOneWidget,
       );
-      TextStyle titleStyle(Finder title) => tester
+      final missingTitleStyle = tester
           .widget<RichText>(
-            find.descendant(of: title, matching: find.byType(RichText)),
+            find.descendant(of: missingTitle, matching: find.byType(RichText)),
           )
           .text
           .style!;
-      final missingTitleStyle = titleStyle(missingTitle);
-      final ratedTitleStyle = titleStyle(ratedTitle);
-      expect(ratedTitleStyle.fontWeight, FontWeight.w700);
-      expect(ratedTitleStyle.fontSize, 15);
-      expect(missingTitleStyle.fontWeight, ratedTitleStyle.fontWeight);
-      expect(missingTitleStyle.fontSize, ratedTitleStyle.fontSize);
+      expect(missingTitleStyle.fontWeight, FontWeight.w700);
+      expect(missingTitleStyle.fontSize, 15);
       expect(missingTitleStyle.color, const Color(0xFFF1CB83));
       expect(find.text('Worth keeping'), findsOneWidget);
       expect(
@@ -162,24 +177,40 @@ void main() {
       expect(find.text('Remove from catalog'), findsNothing);
       expect(tester.takeException(), isNull);
 
-      editorMode.value = true;
-      await tester.pump();
-      expect(missingTitle, findsOneWidget);
-      expect(originalFolder, findsOneWidget);
+      await selectLibrarySection(tester, 'Rated');
+      expect(recording, findsOneWidget);
+      expect(missingTitle, findsNothing);
+      expect(originalFolder, findsNothing);
       expect(find.text('Locate file'), findsNothing);
       expect(find.text('Find in…'), findsNothing);
       expect(removeButton, findsNothing);
       expect(inMissingSection(find.byType(Tooltip)), findsNothing);
 
-      editorMode.value = false;
-      await tester.pump();
+      await selectLibrarySection(tester, 'All recordings');
       await tester.tap(inMissingSection(findPunkGlyph(PunkGlyph.chevronDown)));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('Lost recording.mp4'), findsNothing);
+
+      // The wide editor hides Missing clips without changing its expansion.
+      tester.view.physicalSize = const Size(1200, 820);
+      await tester.pumpAndSettle();
+      final position = tester.getTopLeft(recording);
+      await tester.tap(recording);
+      await tester.pumpAndSettle();
+      expect(selection.value, ratedPath);
+      expect(missingTitle, findsNothing);
+      expect(recording, findsOneWidget);
+      selection.value = null;
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(recording), position);
+      expect(missingTitle, findsOneWidget);
       expect(find.text('Lost recording.mp4'), findsNothing);
       expect(
         inMissingSection(find.bySemanticsLabel('Expand section')),
         findsOneWidget,
       );
+      tester.view.physicalSize = const Size(396, 820);
+      await tester.pumpAndSettle();
       await tester.tap(inMissingSection(findPunkGlyph(PunkGlyph.chevronRight)));
       await tester.pump();
       expect(
@@ -222,17 +253,96 @@ void main() {
       expect(locateRect.bottom, findRect.bottom);
       expect(findRect.left - locateRect.right, inInclusiveRange(0, 2));
       await tester.tapAt(locateRect.centerLeft + const Offset(4, 0));
-      expect(located, [missing.id]);
+      expect(located, [missing.key]);
       await tester.tapAt(findRect.centerRight - const Offset(4, 0));
-      expect(searched, [missing.id]);
+      expect(searched, [missing.key]);
       await tester.tap(removeButton);
       await tester.pump();
-      expect(removed, [missing.id]);
+      expect(removed, [missing.key]);
       expect(missingTitle, findsNothing);
-      expect(ratedTitle, findsOneWidget);
+      expect(recording, findsOneWidget);
     } finally {
       semantics.dispose();
     }
+  });
+
+  testWidgets('missing projects can be relinked without ratings or tags', (
+    tester,
+  ) async {
+    CatalogClip missing(String name) {
+      final path = File(name).absolute.path;
+      return (
+        id: null,
+        path: path,
+        key: clipFileKey(path, 100, DateTime(2026, 8, 1)),
+        createdAtUs: null,
+        rating: null,
+        tags: const [],
+        recycledAt: null,
+      );
+    }
+
+    final first = missing('Intro.mp4');
+    final second = missing('Outro.mp4');
+    final missingClips = ValueNotifier([first, second]);
+    final projects = ValueNotifier(<ClipFileKey, ProjectSummary>{
+      for (final (index, clip) in missingClips.value.indexed)
+        clip.key: (path: clip.path, updatedAtUs: 1, layerCount: index + 1),
+    });
+    final recordings = _StaticGalleryController()
+      ..value = const GameplayRecordingScan(
+        hasUnreadableFolders: false,
+        folders: [],
+      );
+    addTearDown(recordings.dispose);
+    addTearDown(missingClips.dispose);
+    addTearDown(projects.dispose);
+    final located = <ClipFileKey>[];
+    final searched = <ClipFileKey>[];
+    Future<void> show({ClipFileKey? busy}) => tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: HighlightsGallery(
+            controller: recordings,
+            projects: projects,
+            missingClips: missingClips,
+            busyMissingClipKey: busy,
+            onOpen: (_) => fail('A missing recording cannot be opened'),
+            onLocateMissingClip: (clip) => located.add(clip.key),
+            onSearchMissingClip: (clip) => searched.add(clip.key),
+            onRemoveMissingClip: (_) => fail('There is no rating or tag'),
+          ),
+        ),
+      ),
+    );
+
+    await show();
+    Finder inCard(CatalogClip clip, Finder matching) =>
+        find.descendant(of: find.byKey(ValueKey(clip.key)), matching: matching);
+    expect(inCard(first, find.text('1 layer')), findsOneWidget);
+    expect(inCard(second, find.text('2 layers')), findsOneWidget);
+    expect(find.bySemanticsLabel('Remove from catalog'), findsNothing);
+    final updating = find.byType(CircularProgressIndicator);
+    expect(updating, findsNothing);
+    await tester.tap(inCard(first, find.text('Locate file')));
+    await tester.tap(inCard(second, find.text('Find in…')));
+    expect(located, [first.key]);
+    expect(searched, [second.key]);
+
+    await show(busy: second.key);
+    missingClips.value = [second, first];
+    await tester.pump();
+    expect(inCard(first, updating), findsNothing);
+    expect(
+      tester.getSemantics(inCard(second, updating)).label,
+      contains('Updating catalog entry'),
+    );
+    await show();
+    await selectLibrarySection(tester, 'Projects');
+    expect(find.text('Add a layer to a video to see it here.'), findsOneWidget);
   });
 
   testWidgets('a fresh gallery shows an existing cover for a missing clip', (

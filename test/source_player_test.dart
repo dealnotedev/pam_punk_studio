@@ -36,8 +36,10 @@ void main() {
   test(
     'failed discovery leaves no pending first frame or active transport',
     () async {
+      final presented = <VideoInfo>[];
       final player = SourcePlayer(
         loadEngine: () async => throw VideoFailure.toolsMissing,
+        onFirstFrame: presented.add,
       );
       addTearDown(player.dispose);
       final open = player.open('missing.mp4');
@@ -47,6 +49,7 @@ void main() {
       );
       await expectLater(open, throwsA(VideoFailure.toolsMissing));
       await frame;
+      expect(presented, isEmpty);
       expect(player.isPlaying, isFalse);
       expect(player.duration, Duration.zero);
     },

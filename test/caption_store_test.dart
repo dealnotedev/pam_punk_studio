@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/src/catalog/catalog_snapshot.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
@@ -38,6 +39,108 @@ void main() {
     addTearDown(catalog.close);
     store = CaptionStore(database: catalog.database);
   });
+
+  Future<CatalogSnapshot> snapshot() =>
+      catalog.database.use((db) => db.transaction(CatalogSnapshot.read));
+
+  test(
+    'a gallery snapshot lists layered projects with their original sources',
+    () async {
+      const cutOnly = (pathKey: 'cut.mp4', sizeBytes: 5, modifiedAtUs: 7);
+      final source = ClipRatingSource(
+        video: video,
+        sizeBytes: 4,
+        modifiedAt: DateTime.utc(2026),
+        createdAt: DateTime.utc(2025),
+      );
+      await catalog.saveTags(source, ['Favorite']);
+      await catalog.markRecycled(source.fileKey);
+      await store.writeProject(
+        source.fileKey,
+        CaptionProject(layers: [layer, layer.copyWith(id: 2, bypassed: true)]),
+      );
+      await store.writeProject(key, CaptionProject(layers: [layer]));
+      await store.writeProject(
+        cutOnly,
+        CaptionProject(layers: const [], start: const Duration(seconds: 1)),
+      );
+
+      final initial = await snapshot();
+      final reopened = CaptionStore(database: catalog.database);
+      reopened.applySnapshot(initial);
+      expect(
+        reopened.projects.value.keys,
+        unorderedEquals([source.fileKey, key]),
+      );
+      expect(reopened.projects.value, store.projects.value);
+      expect(reopened.projectSources.value, store.projectSources.value);
+      expect(reopened.projectSources.value[key]!.id, isNull);
+      expect(
+        reopened.projectSources.value[source.fileKey]!.recycledAt,
+        isNotNull,
+      );
+
+      final saved = (await reopened.readProject(key))!;
+      await reopened.writeProject(
+        key,
+        CaptionProject(projectId: saved.projectId, layers: const []),
+      );
+      expect(reopened.projects.value.keys, [source.fileKey]);
+      expect(reopened.projectSources.value.keys, [source.fileKey]);
+    },
+  );
+
+  test('Projects needs one added layer and includes hidden layers', () async {
+    final single = CaptionProject(layers: [layer], crop: VideoCrop.vertical);
+    await store.writeProject(key, single);
+    expect(store.projects.value[key]?.layerCount, 1);
+
+    final project = CaptionProject(
+      projectId: single.projectId,
+      layers: [
+        layer,
+        layer.copyWith(id: 2, text: 'Outro', bypassed: true),
+      ],
+    );
+    await store.writeProject(key, project);
+    final saved = store.projects.value[key]!;
+    expect(saved.layerCount, 2);
+    final reopened = CaptionStore(database: catalog.database);
+    await reopened.refreshProjects();
+    expect(reopened.projects.value[key], saved);
+    await store.writeProject(key, single);
+    expect(store.projects.value[key]?.layerCount, 1);
+    await store.writeProject(
+      key,
+      CaptionProject(
+        projectId: single.projectId,
+        layers: [],
+        crop: VideoCrop.vertical,
+      ),
+    );
+    expect(store.projects.value, isEmpty);
+  });
+
+  test(
+    'a restored recording keeps its project without ratings or tags',
+    () async {
+      final file = File.fromUri(folder.uri.resolve('restored.mp4'));
+      await file.writeAsBytes([1, 2, 3]);
+      final source = await ClipRatingSource.fromVideo(
+        VideoInfo(path: file.path, duration: video.duration, hasAudio: false),
+      );
+      await catalog.markViewed(source);
+      await store.writeProject(
+        source.fileKey,
+        CaptionProject(layers: [layer, layer.copyWith(id: 2)]),
+      );
+      final moved = await file.rename('${file.path}.old');
+      await catalog.markRecycled(source.fileKey);
+      await moved.rename(file.path);
+      await store.refreshProjects();
+      expect(store.projects.value[source.fileKey]?.path, file.path);
+    },
+  );
 
   test(
     'autosave uses the catalog and ignores standalone JSON projects',
@@ -149,6 +252,38 @@ void main() {
       expect((await store.readProject(original.key))!.layers, [layer]);
       expect(catalog.ratings.value, {original.key: 5});
     });
+
+    test('relinks a project without a clip row to a viewed file', () async {
+      final project = CaptionProject(layers: [layer]);
+      await store.writeProject(key, project);
+      original = store.projectSources.value[key]!;
+      expect(original.id, isNull);
+      await catalog.markViewed(destination);
+
+      await move();
+      await store.refreshProjects();
+      expect(store.projects.value.keys, [destination.fileKey]);
+      expect(await store.readProject(key), isNull);
+      final saved = (await store.readProject(destination.fileKey))!;
+      expect(saved.projectId, project.projectId);
+      expect(saved.layers, [layer]);
+      expect(await catalog.readViewed([destination.fileKey]), {
+        destination.fileKey,
+      });
+      expect(catalog.annotatedClips.value.single.rating, 5);
+    });
+
+    test(
+      'a missing project cannot be relinked twice from a stale card',
+      () async {
+        await store.writeProject(key, CaptionProject(layers: [layer]));
+        original = store.projectSources.value[key]!;
+        await move();
+        destination = source('another.mp4');
+        await expectLater(move(), throwsStateError);
+        expect(await store.readProject(destination.fileKey), isNull);
+      },
+    );
 
     test('refuses an incompatible replacement', () async {
       await store.writeProject(original.key, CaptionProject(layers: [layer]));
@@ -432,6 +567,8 @@ void main() {
         key,
         CaptionProject(projectId: project.projectId, layers: [edited]),
       );
+      // Seeing the latest card in the gallery does not reload the open edit.
+      other.applySnapshot(await snapshot());
       await expectLater(
         other.writeProject(
           key,

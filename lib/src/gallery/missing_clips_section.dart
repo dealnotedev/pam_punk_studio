@@ -10,7 +10,9 @@ import '../../l10n/l10n.dart';
 import '../app/ui/clip_tag_chip.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
+import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
+import '../catalog/project_summary.dart';
 import 'clip_rating_badge.dart';
 import 'gallery_section_header.dart';
 
@@ -24,21 +26,21 @@ class MissingClipsSection extends StatefulWidget {
   const MissingClipsSection({
     super.key,
     required this.clips,
+    required this.projects,
     required this.onLocate,
     required this.onSearch,
     required this.onRemove,
-    required this.showActions,
     this.cachedCover,
-    this.busyClipId,
+    this.busyClipKey,
   });
 
   final List<CatalogClip> clips;
+  final Map<ClipFileKey, ProjectSummary> projects;
   final ValueChanged<CatalogClip>? onLocate;
   final ValueChanged<CatalogClip>? onSearch;
   final ValueChanged<CatalogClip>? onRemove;
-  final bool showActions;
   final Future<File?>? Function(CatalogClip)? cachedCover;
-  final int? busyClipId;
+  final ClipFileKey? busyClipKey;
 
   @override
   State<MissingClipsSection> createState() => _MissingClipsSectionState();
@@ -54,9 +56,9 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
     final clips = widget.clips;
     if (clips.isEmpty) return const SliverToBoxAdapter();
 
-    final onLocate = widget.busyClipId == null ? widget.onLocate : null;
-    final onSearch = widget.busyClipId == null ? widget.onSearch : null;
-    final onRemove = widget.busyClipId == null ? widget.onRemove : null;
+    final onLocate = widget.busyClipKey == null ? widget.onLocate : null;
+    final onSearch = widget.busyClipKey == null ? widget.onSearch : null;
+    final onRemove = widget.busyClipKey == null ? widget.onRemove : null;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
@@ -70,24 +72,29 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
         ),
         if (_expanded)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            padding: const EdgeInsets.fromLTRB(
+              14,
+              GallerySectionHeader.gridTop,
+              14,
+              8,
+            ),
             sliver: SliverList.separated(
               itemCount: clips.length,
               addSemanticIndexes: false,
               findItemIndexCallback: (key) {
-                if (key is! ValueKey<int>) return null;
-                final index = clips.indexWhere((clip) => clip.id == key.value);
+                if (key is! ValueKey<ClipFileKey>) return null;
+                final index = clips.indexWhere((clip) => clip.key == key.value);
                 return index < 0 ? null : index;
               },
               separatorBuilder: (_, _) => const Gap(6),
               itemBuilder: (context, index) {
                 final clip = clips[index];
                 return _MissingClipCard(
-                  key: ValueKey(clip.id),
+                  key: ValueKey(clip.key),
                   clip: clip,
+                  layerCount: widget.projects[clip.key]?.layerCount,
                   cover: widget.cachedCover?.call(clip),
-                  busy: clip.id == widget.busyClipId,
-                  showActions: widget.showActions,
+                  busy: clip.key == widget.busyClipKey,
                   onLocate: onLocate == null ? null : () => onLocate(clip),
                   onSearch: onSearch == null ? null : () => onSearch(clip),
                   onRemove: onRemove == null ? null : () => onRemove(clip),
@@ -104,18 +111,18 @@ class _MissingClipCard extends StatelessWidget {
   const _MissingClipCard({
     super.key,
     required this.clip,
+    required this.layerCount,
     required this.cover,
     required this.busy,
-    required this.showActions,
     required this.onLocate,
     required this.onSearch,
     required this.onRemove,
   });
 
   final CatalogClip clip;
+  final int? layerCount;
   final Future<File?>? cover;
   final bool busy;
-  final bool showActions;
   final VoidCallback? onLocate;
   final VoidCallback? onSearch;
   final VoidCallback? onRemove;
@@ -126,6 +133,7 @@ class _MissingClipCard extends StatelessWidget {
     final l10n = context.l10n;
     final file = File(clip.path);
     final name = file.uri.pathSegments.last;
+    final annotated = clip.rating != null || clip.tags.isNotEmpty;
     final details = Row(
       children: [
         if (cover == null)
@@ -165,13 +173,21 @@ class _MissingClipCard extends StatelessWidget {
                 ),
               ),
               _OriginalFolderLink(path: file.parent.path),
-              if (clip.rating != null || clip.tags.isNotEmpty) ...[
+              if (annotated || layerCount != null) ...[
                 const Gap(6),
                 Wrap(
                   spacing: 4,
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (layerCount case final count?)
+                      Text(
+                        l10n.editLayerCount(count),
+                        style: TextStyle(
+                          color: theme.textColorSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
                     if (clip.rating case final rating?)
                       ClipRatingBadge(rating: rating),
                     for (final tag in clip.tags) ClipTagChip(label: tag),
@@ -198,22 +214,23 @@ class _MissingClipCard extends StatelessWidget {
             ),
           ),
         _MissingClipSearchActions(onLocate: onLocate, onSearch: onSearch),
-        Semantics(
-          label: l10n.highlightsRemoveMissingClip,
-          child: RippleIcon(
-            size: 16,
-            padding: 8,
-            borderRadius: BorderRadius.circular(6),
-            tooltip: l10n.highlightsRemoveMissingClipTooltip,
-            hoverColor: theme.colorScheme.error.withValues(alpha: 0.10),
-            iconWidget: PunkIcon(
-              PunkGlyph.close,
+        if (annotated)
+          Semantics(
+            label: l10n.highlightsRemoveMissingClip,
+            child: RippleIcon(
               size: 16,
-              color: theme.textColorSecondary,
+              padding: 8,
+              borderRadius: BorderRadius.circular(6),
+              tooltip: l10n.highlightsRemoveMissingClipTooltip,
+              hoverColor: theme.colorScheme.error.withValues(alpha: 0.10),
+              iconWidget: PunkIcon(
+                PunkGlyph.close,
+                size: 16,
+                color: theme.textColorSecondary,
+              ),
+              onTap: onRemove,
             ),
-            onTap: onRemove,
           ),
-        ),
       ],
     );
     return Semantics(
@@ -228,7 +245,6 @@ class _MissingClipCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (!showActions) return details;
               final inline =
                   constraints.maxWidth >= 600 &&
                   MediaQuery.textScalerOf(context).scale(12) <= 15;

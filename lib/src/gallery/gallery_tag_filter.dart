@@ -96,10 +96,7 @@ final class GalleryTagFilter {
                   : _selected.keys.any(item.keys.contains))
                 item.clip,
           ];
-    results.sort((a, b) {
-      final order = b.modified.compareTo(a.modified);
-      return order != 0 ? order : a.path.compareTo(b.path);
-    });
+    results.sort(compareRecordingsNewestFirst);
     _results = results;
   }
 }

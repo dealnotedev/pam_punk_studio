@@ -25,6 +25,28 @@ void main() {
     return store;
   }
 
+  Future<void> restoreLegacySchema(ClipRatingStore store, int version) async {
+    await store.database.use((db) async {
+      await db.execute('ALTER TABLE clips DROP COLUMN absent_since_us');
+      if (version < 6) {
+        await db.execute('ALTER TABLE projects DROP COLUMN source_muted');
+      }
+      await db.setVersion(version);
+    });
+    await store.close();
+  }
+
+  Future<void> expectCatalogTables(Database db) async {
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'sqlite_%'",
+    );
+    expect(
+      tables.map((row) => row['name']),
+      unorderedEquals(['clips', 'tags', 'clip_tags', 'projects', 'layers']),
+    );
+  }
+
   Future<VideoInfo> createVideo(String filename) async {
     final file = await File.fromUri(folder.uri.resolve(filename))
         .writeAsBytes([1, 2, 3]);
@@ -63,7 +85,8 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 7);
+      expect(await database.getVersion(), 8);
+      await expectCatalogTables(database);
       final row = (await database.query('clips')).single;
       expect(row, {
         'id': isA<int>(),
@@ -84,6 +107,7 @@ void main() {
         'has_audio': 1,
         'rotation_degrees': 90,
         'recycled_at_us': null,
+        'absent_since_us': null,
       });
     },
   );
@@ -335,7 +359,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 7);
+      expect(await upgraded.getVersion(), 8);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
@@ -357,12 +381,7 @@ void main() {
     );
     final project = CaptionProject(layers: [layer]);
     await CaptionStore(database: original.database).writeProject(key, project);
-    // Recreate the previous schema in the temporary test catalog.
-    await original.database.use((db) async {
-      await db.execute('ALTER TABLE projects DROP COLUMN source_muted');
-      await db.setVersion(5);
-    });
-    await original.close();
+    await restoreLegacySchema(original, 5);
 
     final editor = CaptionStore(database: openStore().database);
     final restored = (await editor.readProject(key))!;
@@ -404,8 +423,7 @@ void main() {
       final project = CaptionProject(layers: layers);
       await CaptionStore(database: original.database)
           .writeProject(key, project);
-      await original.database.use((db) => db.setVersion(6));
-      await original.close();
+      await restoreLegacySchema(original, 6);
 
       final editor = CaptionStore(database: openStore().database);
       final restored = (await editor.readProject(key))!;
@@ -417,7 +435,35 @@ void main() {
       );
       addTearDown(upgraded.close);
       // Release 1.7.0 opens catalogs up to version 6 and would misread these.
-      expect(await upgraded.getVersion(), 7);
+      expect(await upgraded.getVersion(), 8);
+    },
+  );
+
+  test(
+    'version seven keeps viewed and recycled clips without assuming absence',
+    () async {
+      final viewed = await ClipRatingSource.fromVideo(
+        await createVideo('viewed.mp4'),
+      );
+      final recycled = await ClipRatingSource.fromVideo(
+        await createVideo('recycled.mp4'),
+      );
+      final original = openStore();
+      await original.markViewed(viewed);
+      await original.markViewed(recycled);
+      await original.markRecycled(recycled.fileKey);
+      final before = await original.database.use(
+        (db) => db.query('clips', orderBy: 'id'),
+      );
+      expect(before.last['recycled_at_us'], isNotNull);
+      await restoreLegacySchema(original, 7);
+
+      final upgraded = openStore();
+      await upgraded.database.use((db) async {
+        expect(await db.getVersion(), 8);
+        expect(await db.query('clips', orderBy: 'id'), before);
+        await expectCatalogTables(db);
+      });
     },
   );
 

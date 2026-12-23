@@ -537,8 +537,38 @@
   "themeSystem": "System theme · Switch to light",
   "themeLight": "Light theme · Switch to dark",
   "themeDark": "Dark theme · Use system setting",
-  "highlightsTitle": "Gameplay recordings",
-  "highlightsCompactTitle": "Recordings",
+  "libraryTitle": "Library",
+  "libraryStorage": "Storage",
+  "libraryFreeSpace": "{space} free",
+  "@libraryFreeSpace": {
+    "placeholders": {
+      "space": { "type": "String" }
+    }
+  },
+  "libraryAll": "All recordings",
+  "libraryNew": "New recordings",
+  "libraryRated": "Rated",
+  "librarySessions": "Sessions",
+  "libraryProjects": "Projects",
+  "libraryExports": "Exports",
+  "librarySources": "Sources",
+  "librarySearch": "Search",
+  "libraryPreview": "Preview",
+  "libraryNewBadge": "New",
+  "libraryToday": "Today",
+  "libraryYesterday": "Yesterday",
+  "libraryNoNew": "You’ve opened all your recordings.",
+  "libraryNoRated": "Rate a recording to see it here.",
+  "libraryNoProjects": "Add a layer to a video to see it here.",
+  "libraryProjectMetadata": "{layers} · Edited {date}",
+  "@libraryProjectMetadata": {
+    "placeholders": {
+      "layers": { "type": "String" },
+      "date": { "type": "String" }
+    }
+  },
+  "libraryNoExports": "Your exported videos will appear here.",
+  "libraryOpenExports": "Open export folder",
   "highlightsKillBadge": "KILL",
   "highlightsDeathBadge": "DEATH",
   "highlightsPreviewPosition": "Preview position",
@@ -1088,7 +1118,6 @@
   "highlightsMissingFolderPathCopied": "Folder path copied.",
   "highlightsMissingFolderPathCopyError": "Could not copy the folder path.",
   "highlightsRecycleCatalogError": "Video moved to the Recycle Bin. Its catalog entry could not be updated.",
-  "highlightsRatedClips": "Rated clips",
   "highlightsRatedSort": "Sort rated clips",
   "highlightsSort": "Sort",
   "highlightsSortHighestRated": "Highest rated",

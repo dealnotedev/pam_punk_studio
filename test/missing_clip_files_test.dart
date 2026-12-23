@@ -5,10 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
+import 'package:pam_punk_studio/src/editor/text/caption.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/highlights_gallery_controller.dart';
 import 'package:pam_punk_studio/src/gallery/missing_clip_files.dart';
 import 'package:pam_punk_studio/src/gallery/missing_clips_controller.dart';
+import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
   late Directory root;
@@ -20,6 +23,70 @@ void main() {
 
   Future<File> createClip(String path) =>
       File.fromUri(root.uri.resolve(path)).writeAsBytes([1, 2, 3]);
+
+  test('missing projects appear once even without a catalog row', () async {
+    final catalog = ClipRatingStore(
+      databasePath: File.fromUri(root.uri.resolve('catalog.sqlite')).path,
+    );
+    addTearDown(catalog.close);
+    final store = CaptionStore(database: catalog.database);
+    const title = Caption(
+      id: 1,
+      text: 'Intro',
+      start: Duration.zero,
+      end: Duration(seconds: 1),
+    );
+    Future<ClipRatingSource> save(String path, {bool trimOnly = false}) async {
+      final file = await createClip(path);
+      final source = await ClipRatingSource.fromVideo(
+        VideoInfo(
+          path: file.path,
+          duration: const Duration(seconds: 5),
+          hasAudio: false,
+        ),
+      );
+      await store.writeProject(
+        source.fileKey,
+        CaptionProject(
+          start: const Duration(milliseconds: 10),
+          layers: [if (!trimOnly) title],
+        ),
+      );
+      await file.delete();
+      return source;
+    }
+
+    final unlisted = await save('unlisted.mp4');
+    final tagged = await save('tagged.mp4');
+    await catalog.saveTags(tagged, ['Demo']);
+    await save('trim.mp4', trimOnly: true);
+    final reopened = CaptionStore(database: catalog.database);
+    await reopened.refreshProjects();
+    final scans = ChangeNotifier();
+    addTearDown(scans.dispose);
+    final missing = MissingClipsController(
+      annotatedClips: catalog.annotatedClips,
+      projectSources: reopened.projectSources,
+      scanUpdates: scans,
+      clearRecycled: catalog.clearRecycled,
+      backfillCreationTimes: catalog.backfillCreationTimes,
+    );
+    addTearDown(missing.dispose);
+    final detected = Completer<void>();
+    missing.addListener(() {
+      if (!detected.isCompleted) detected.complete();
+    });
+    await detected.future.timeout(const Duration(seconds: 5));
+    expect(
+      missing.value.map((clip) => clip.key),
+      unorderedEquals([unlisted.fileKey, tagged.fileKey]),
+    );
+    expect(
+      missing.value.singleWhere((clip) => clip.key == tagged.fileKey).tags,
+      ['Demo'],
+    );
+    expect(catalog.annotatedClips.value.single.key, tagged.fileKey);
+  });
 
   Future<CatalogClip> record(
     File file,
@@ -137,12 +204,15 @@ void main() {
         root.uri.resolve('gallery/'),
       ).create();
       final catalog = ValueNotifier<List<CatalogClip>>([annotated]);
+      final projects = ValueNotifier<Map<ClipFileKey, CatalogClip>>({});
+      addTearDown(projects.dispose);
       final recordings = HighlightsGalleryController(
         library: RecordingLibrary(initialFolder: recordingFolder.path),
       );
       final backfilled = Completer<Map<CatalogClip, int>>();
       final missing = MissingClipsController(
         annotatedClips: catalog,
+        projectSources: projects,
         scanUpdates: recordings.scanUpdates,
         clearRecycled: (_) async {},
         backfillCreationTimes: (times) async {
@@ -158,7 +228,8 @@ void main() {
         annotated: (await file.stat()).changed.microsecondsSinceEpoch,
       });
       final originalScan = recordings.value;
-      expect(originalScan!.folders, isEmpty);
+      expect(originalScan!.folders.single.path, recordingFolder.path);
+      expect(originalScan.folders.single.clips, isEmpty);
       expect(missing.value, isEmpty);
 
       final detected = Completer<List<CatalogClip>>();
