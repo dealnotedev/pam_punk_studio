@@ -44,6 +44,7 @@ List<TimePass> _editPasses(
           _ => PassMode.forward,
         },
         mute: edit.muteAudio,
+        preservePitch: kind.supportsPreservePitch && edit.preservePitch,
         initial: speed,
         finalRate: kind == TimeKind.speedRamp ? edit.endSpeed : speed,
       ),

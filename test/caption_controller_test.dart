@@ -166,6 +166,21 @@ void main() {
     end: seconds(end),
   );
 
+  test('speed edits remember pitch and default to preserving it on reload', () {
+    for (final kind in [TimeKind.slowMotion, TimeKind.speedUp]) {
+      final edit = TimeEdit.defaults(kind);
+      expect(edit.preservePitch, isTrue);
+      final legacy = edit.toJson()..remove('preservePitch');
+      expect(TimeEdit.fromJson(legacy), edit);
+      final changed = edit.copyWith(preservePitch: false);
+      expect(changed, isNot(edit));
+      final layer = timed(1, 2).copyWith(timing: changed);
+      final restored = Caption.fromJson(layer.toJson());
+      expect(restored, layer);
+      expect(restored.timing!.preservePitch, isFalse);
+    }
+  });
+
   test(
     'all time edits preserve playback parameters and output lengths on reload',
     () {
@@ -218,6 +233,7 @@ void main() {
         {'repeats': 1},
         {'repeats': 9},
         {'muteAudio': 1},
+        {'preservePitch': 'false'},
       ]) {
         expect(
           () => TimeEdit.fromJson({...ramp.toJson(), ...bad}),

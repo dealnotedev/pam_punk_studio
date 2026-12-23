@@ -18,6 +18,7 @@ final class TimePass {
     required this.end,
     this.mode = PassMode.forward,
     bool mute = false,
+    this.preservePitch = false,
     this.initial = 1,
     this.finalRate = 1,
   }) : mute = mute || mode == PassMode.freeze;
@@ -25,6 +26,7 @@ final class TimePass {
   final Duration from, to, start, end;
   final PassMode mode;
   final bool mute;
+  final bool preservePitch;
   final double initial, finalRate;
 
   bool get reverse => mode == PassMode.reverse;

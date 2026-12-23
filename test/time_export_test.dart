@@ -51,6 +51,70 @@ List<int> _range(int from, int to) => [for (var i = from; i < to; i++) i];
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('pitch correction stays within the overlapping tempo range', () {
+    for (final rate in [.125, .4, .5, 1.0, 1.5, 2.0, 3.25, 8.0]) {
+      final filters = TimeFilters.tempoFilters(rate);
+      var actual = 1.0;
+      for (final filter in filters) {
+        final stage = double.parse(filter.split('=').last);
+        expect(stage, inInclusiveRange(.5, 2.0));
+        actual *= stage;
+      }
+      expect(actual, closeTo(rate, 1e-9));
+    }
+  });
+  test(
+    'adjacent speed edits preserve pitch, silence and exact length',
+    () async {
+      const fast = TimeEdit(kind: TimeKind.speedUp, speed: 8);
+      const slow = TimeEdit(kind: TimeKind.slowMotion, speed: .125);
+      final map = TimeMap(
+        layers: [
+          _edit(fast, from: 0, to: 1600),
+          _edit(slow, from: 1600, to: 1700),
+          _edit(slow, from: 1700, to: 1800),
+          _edit(slow, from: 1800, to: 2000),
+        ],
+        start: Duration.zero,
+        end: _ms(1820),
+        sourceFrame: testSourceFrame,
+      );
+      final work = await Directory.systemTemp.createTemp('pitch export ');
+      addTearDown(() => work.delete(recursive: true));
+      final source = File('${work.path}/tone.pcm');
+      final tone = _stereoTone(milliseconds: 1820)
+        ..fillRange(1740 * 96, 1800 * 96, 0);
+      await source.writeAsBytes(Uint8List.sublistView(tone));
+      final pcm = Int16List.sublistView(
+        await _run(_encoder, [
+          '-f',
+          's16le',
+          '-ar',
+          '48000',
+          '-ac',
+          '2',
+          '-i',
+          source.path,
+          '-filter_complex',
+          TimeFilters(map.plan!).audio,
+          '-f',
+          's16le',
+          '-',
+        ]),
+      );
+      // 200 ms at 8x, two 800 ms passes, and 160 ms from the last 20 ms.
+      expect(pcm, hasLength(1960 * 96));
+      for (final ms in [50, 400, 700, 1050, 1850]) {
+        _checkTone(pcm, ms, 1200, 6000 / 32768);
+        _checkTone(pcm, ms, 1600, 6000 / 32768, channel: 1);
+      }
+      // Lookahead keeps a sustained note audible right to the cut, but
+      // cannot reintroduce earlier sound when the last samples are silent.
+      expect(pcm.sublist(980 * 96, 1000 * 96), contains(greaterThan(5000)));
+      expect(pcm.sublist(1700 * 96, 1800 * 96), everyElement(0));
+    },
+    skip: !File(_encoder).existsSync(),
+  );
   const testRife = bool.fromEnvironment('PAM_TEST_RIFE');
   for (final (name, mode) in const [
     ('RIFE Balanced', FrameInterpolation.rifeBalanced),
@@ -132,7 +196,8 @@ Future<void> _verifyRifeBackground() async {
   final output = await _renderLosslessRife(
     'nullsrc=size=318x178:rate=30:duration=0.2,'
     "geq=lum='if(between(X,12+8*N,67+8*N)*between(Y,54,125),224,110)'"
-    ':cb=118:cr=136',
+    // Tag the generated samples before encoding to avoid a matrix conversion.
+    ':cb=118:cr=136,setparams=colorspace=bt709',
     inputFrames: 6,
     outputFrames: 23,
   );
@@ -327,8 +392,8 @@ Future<void> _verifyInterpolation(FrameInterpolation mode) async {
   final pcm = Int16List.sublistView(
     await _run(_generator, ['-i', output, '-map', '0:a:0', '-f', 's16le', '-']),
   );
-  _checkTone(pcm, 400, 200, .16);
-  _checkTone(pcm, 1400, 100, .16);
+  _checkTone(pcm, 400, 800, .16);
+  _checkTone(pcm, 1400, 800, .16);
   _checkTone(pcm, 2700, 800, .16);
   final rows = await _frameRows(output);
   expect(rows, hasLength(90 * 640));
@@ -570,20 +635,32 @@ void _cases() {
       ..._range(30, 36),
       for (final frame in _range(36, 54)) ...[frame, frame],
     ],
-    tones: [(850, 0), (1050, 300), (1350, 150), (1800, 250)],
+    tones: [(850, 0), (1050, 300), (1350, 300), (1800, 500)],
   );
-  verify(
-    'Slow motion',
-    [_edit(const TimeEdit(kind: TimeKind.slowMotion, speed: .5))],
-    [for (var i = 0; i < 48; i++) 30 + i ~/ 2],
-    tones: [(550, 150), (1450, 250)],
-  );
-  verify(
-    'Speed up',
-    [_edit(const TimeEdit(kind: TimeKind.speedUp, speed: 2))],
-    [for (var i = 0; i < 12; i++) 30 + 2 * i],
-    tones: [(450, 600), (650, 1000)],
-  );
+  for (final preserve in [true, false]) {
+    final pitch = preserve ? 'preserves pitch' : 'changes pitch';
+    verify(
+      'Slow motion $pitch',
+      [
+        _edit(
+          TimeEdit.defaults(TimeKind.slowMotion)
+              .copyWith(preservePitch: preserve),
+        ),
+      ],
+      [for (var i = 0; i < 48; i++) 30 + i ~/ 2],
+      tones: preserve ? [(550, 300), (1450, 500)] : [(550, 150), (1450, 250)],
+    );
+    verify(
+      'Speed up $pitch',
+      [
+        _edit(
+          TimeEdit.defaults(TimeKind.speedUp).copyWith(preservePitch: preserve),
+        ),
+      ],
+      [for (var i = 0; i < 12; i++) 30 + 2 * i],
+      tones: preserve ? [(450, 300), (650, 500)] : [(450, 600), (650, 1000)],
+    );
+  }
   for (final phone in [false, true]) {
     verify(
       phone ? 'Phone export with linear speed ramp' : 'Linear speed ramp',

@@ -276,7 +276,7 @@ class _TimeSettings extends StatelessWidget {
   }
 
   void _changeRate(double value) {
-    // Crossing 1× still edits the same interval and keeps its mute choice.
+    // Crossing 1× keeps the same interval and audio settings.
     final kind = value == 1
         ? _edit.kind
         : value < 1
@@ -291,11 +291,9 @@ class _TimeSettings extends StatelessWidget {
     final theme = Theme.of(context);
     final input = layer.end - layer.start;
     final output = layer.bypassed ? input : _edit.outputDuration(input);
-    // Holds are silent, and a recording without audio has nothing to mute.
     final showMute =
-        _edit.kind != TimeKind.freezeFrame &&
-        _edit.kind != TimeKind.pause &&
-        controller.source?.hasAudio != false;
+        !_edit.kind.holdsFrame && controller.source?.hasAudio != false;
+    final showPitch = showMute && _edit.kind.supportsPreservePitch;
     return Column(
       spacing: 8,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -322,9 +320,17 @@ class _TimeSettings extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ..._controls(context),
-              if (showMute)
+              if (showPitch)
                 PunkSwitch(
                   padding: const EdgeInsets.fromLTRB(2, 8, 2, 2),
+                  label: l10n.timePreservePitch,
+                  value: _edit.preservePitch,
+                  onChanged: (value) =>
+                      _update(_edit.copyWith(preservePitch: value)),
+                ),
+              if (showMute)
+                PunkSwitch(
+                  padding: EdgeInsets.fromLTRB(2, showPitch ? 2 : 8, 2, 2),
                   label: l10n.timeMute,
                   value: _edit.muteAudio,
                   onChanged: (value) =>

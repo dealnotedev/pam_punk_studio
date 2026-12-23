@@ -1,10 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
-import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/time/time_drawer.dart';
@@ -412,7 +413,7 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('a recording without audio offers no mute switch', (
+  testWidgets('a recording without audio offers no audio switches', (
     tester,
   ) async {
     await load(tester, mode: LayerToolMode.inspect, hasAudio: false);
@@ -423,6 +424,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Mute original audio'), findsNothing);
+    expect(find.text('Preserve pitch'), findsNothing);
     expect(find.text('Turn off (keep settings)'), findsOneWidget);
     await controller.flush();
   });
@@ -482,6 +484,12 @@ void main() {
       primaryFocus?.context?.findAncestorWidgetOfExactType<Slider>(),
       isNotNull,
     );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.timing!.speed, .55);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(controller.selected!.timing!.speed, .5);
     await controller.flush();
   });
 
@@ -521,6 +529,12 @@ void main() {
           await tap(tester, find.text('Exact frames in the recording'));
           expect(find.text('Start in recording'), findsOneWidget);
           expect(find.text('End in recording'), findsOneWidget);
+        }
+        final pitch = find.bySemanticsLabel('Preserve pitch');
+        if (kind == TimeKind.slowMotion || kind == TimeKind.speedUp) {
+          expect(tester.getSemantics(pitch), isSemantics(isToggled: true));
+        } else {
+          expect(pitch, findsNothing);
         }
         final mute = find.bySemanticsLabel('Mute original audio');
         final bypass = find.bySemanticsLabel('Turn off (keep settings)');
@@ -568,11 +582,21 @@ void main() {
   });
 
   testWidgets(
-    'speed, mute, bypass, reset and preview keep the exact interval',
+    'speed, pitch, mute, bypass, reset and preview keep the exact interval',
     (tester) async {
       await load(tester);
       await tap(tester, find.text('Slow Motion'));
       final original = controller.selected!;
+      final pitch = find.bySemanticsLabel('Preserve pitch');
+      await tap(tester, find.text('Preserve pitch'));
+      expect(controller.selected, original);
+      await tap(tester, pitch);
+      expect(controller.selected!.timing!.preservePitch, isFalse);
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(pitch), isSemantics(isToggled: true));
+      controller.redo();
+      await tester.pumpAndSettle();
       await tap(tester, find.text('0.125×'));
       expect(controller.selected!.timing!.speed, .125);
       expect(
@@ -582,20 +606,15 @@ void main() {
       await tap(tester, find.text('8×'));
       expect(controller.selected!.timing!.speed, 8);
       expect(controller.selected!.timing!.kind, TimeKind.speedUp);
+      expect(tester.getSemantics(pitch), isSemantics(isToggled: false));
       await tap(tester, find.text('Mute original audio'));
       await tap(tester, find.text('Turn off (keep settings)'));
       expect(controller.selected!.timing!.muteAudio, isFalse);
       expect(controller.selected!.bypassed, isFalse);
-      for (final index in [0, 1]) {
-        await tap(
-          tester,
-          find.descendant(
-            of: find.byType(PunkSwitch).at(index),
-            matching: find.byType(InkWell),
-          ),
-        );
-      }
+      await tap(tester, find.bySemanticsLabel('Mute original audio'));
+      await tap(tester, find.bySemanticsLabel('Turn off (keep settings)'));
       expect(controller.selected!.timing!.muteAudio, isTrue);
+      expect(controller.selected!.timing!.preservePitch, isFalse);
       expect(controller.selected!.bypassed, isTrue);
       expect(
         find.text('Turned off. This part plays normally.'),
@@ -603,6 +622,7 @@ void main() {
       );
       await tap(tester, find.byTooltip('Reset time edit'));
       expect(controller.selected!.timing, TimeEdit.defaults(TimeKind.speedUp));
+      expect(tester.getSemantics(pitch), isSemantics(isToggled: true));
       expect(controller.selected!.start, original.start);
       expect(controller.selected!.end, original.end);
       expect(controller.selected!.bypassed, isFalse);
@@ -611,6 +631,110 @@ void main() {
       await controller.flush();
     },
   );
+
+  // Locate a raw speed on the logarithmic track before the control snaps it.
+  double position(double speed) => (math.log(speed) / math.ln2 + 3) / 6;
+
+  Offset ratePoint(WidgetTester tester, Finder slider, double speed) {
+    final padding = tester
+        .widget<Slider>(slider)
+        .padding!
+        .resolve(TextDirection.ltr);
+    final track = padding.deflateRect(tester.getRect(slider));
+    return track.centerLeft + Offset(track.width * position(speed), 0);
+  }
+
+  Future<void> tapRate(WidgetTester tester, Finder slider, double speed) async {
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    await tester.tapAt(ratePoint(tester, slider, speed));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a second touch leaves a speed drag on the same scale', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('Slow Motion'));
+    final slider = find.byType(Slider);
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(ratePoint(tester, slider, .5));
+    await drag.moveTo(ratePoint(tester, slider, 1));
+    await tester.pump();
+    await tester.tapAt(ratePoint(tester, slider, .75));
+    await tester.pump();
+    await drag.moveTo(ratePoint(tester, slider, 6.498));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(controller.selected!.timing!.speed, 6.5);
+    controller.undo();
+    expect(controller.selected!.timing!.speed, .5);
+    await controller.flush();
+  });
+
+  testWidgets('the speed slider snaps edits but leaves saved rates intact', (
+    tester,
+  ) async {
+    await load(tester, mode: LayerToolMode.inspect);
+    const original = TimeEdit(kind: TimeKind.speedUp, speed: 6.498);
+    controller.addTime(
+      timing: original,
+      start: Duration.zero,
+      end: const Duration(seconds: 1),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.selected!.timing, original);
+    final slider = find.byType(Slider);
+    await tapRate(tester, slider, .747);
+    expect(controller.selected!.timing!.kind, TimeKind.slowMotion);
+    expect(controller.selected!.timing!.speed, .75);
+    expect(find.text('0.75×'), findsOneWidget);
+    await tapRate(tester, slider, 6.498);
+    expect(controller.selected!.timing!.kind, TimeKind.speedUp);
+    expect(controller.selected!.timing!.speed, 6.5);
+    expect(find.text('6.5×'), findsOneWidget);
+    controller.undo();
+    expect(controller.selected!.timing!.speed, .75);
+    controller.undo();
+    expect(controller.selected!.timing, original);
+    await controller.flush();
+  });
+
+  testWidgets('both ramp sliders and graph handles snap to the same speeds', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('Speed Ramp'));
+    final sliders = find.byType(Slider);
+    await tapRate(tester, sliders.first, 1.492);
+    await tapRate(tester, sliders.last, 6.498);
+    expect(controller.selected!.timing!.speed, 1.5);
+    expect(controller.selected!.timing!.endSpeed, 6.5);
+
+    final graph = find
+        .descendant(
+          of: find.byType(RampGraph),
+          matching: find.byType(CustomPaint),
+        )
+        .last;
+    await tester.ensureVisible(graph);
+    await tester.pumpAndSettle();
+    final track = tester.getRect(graph).deflate(8);
+    for (final (handle, speed) in [
+      (track.bottomLeft, 6.498),
+      (track.bottomRight, 1.492),
+    ]) {
+      await tester.dragFrom(handle, Offset(0, -track.height * position(speed)));
+      await tester.pumpAndSettle();
+    }
+    expect(controller.selected!.timing!.speed, 6.5);
+    expect(controller.selected!.timing!.endSpeed, 1.5);
+    controller.undo();
+    expect(controller.selected!.timing!.speed, 6.5);
+    expect(controller.selected!.timing!.endSpeed, 6.5);
+    await controller.flush();
+  });
 
   for (final ramp in [false, true]) {
     final control = ramp ? 'ramp graph' : 'speed slider';

@@ -24,12 +24,17 @@ final class _AudioPass {
   _AudioPass(this.clock, Duration start)
     : begin = audioFrame(clock.start),
       end = audioFrame(clock.end),
-      first = audioFrame(start + clock.from),
-      last = audioFrame(start + clock.to) - 1;
+      first = audioFrame(start) + audioFrame(clock.from),
+      last = audioFrame(start) + audioFrame(clock.to) - 1;
 
   final TimePass clock;
   final int begin, end, first, last;
   bool get silent => clock.mute || first > last;
+  // Keep monitoring speed independent of the pitch setting, including the
+  // unedited stretches on either side of an effect.
+  bool needsStream(double rate) =>
+      (clock.uninterrupted && rate != 1) ||
+      (clock.mode == PassMode.forward && !clock.ramp && clock.initial != 1);
 
   bool matches(_AudioPass other) =>
       begin == other.begin &&
@@ -37,6 +42,7 @@ final class _AudioPass {
       first == other.first &&
       last == other.last &&
       silent == other.silent &&
+      clock.preservePitch == other.clock.preservePitch &&
       clock.reverse == other.clock.reverse &&
       clock.initial == other.clock.initial &&
       clock.finalRate == other.clock.finalRate;
@@ -51,8 +57,8 @@ final class _AudioPass {
   }
 }
 
-/// Render the recording on the same clock as video. Only the recording
-/// changes pitch or plays backwards. Sound cues are already in output time.
+/// Render the recording on the same clock as video. Speed edits arrive
+/// prefiltered on this clock. Cues and ducking always use output time.
 final class LiveAudioMixer {
   LiveAudioMixer(TimeMap map, this.mix)
     : length = audioFrame(map.duration),
@@ -108,13 +114,19 @@ final class LiveAudioMixer {
     return lo;
   }
 
-  /// Includes both sides of jumps and other boundaries in the queue horizon.
-  Iterable<int> lookAhead(double frame, double until) sync* {
+  Iterable<_AudioPass> _audible(double frame, double until) sync* {
     if (mix.sourceMuted) return;
     for (var i = _passAt(frame); i < _passes.length; i++) {
       final pass = _passes[i];
       if (pass.begin >= until) break;
-      if (pass.silent || pass.end == pass.begin) continue;
+      if (!pass.silent && pass.end > pass.begin) yield pass;
+    }
+  }
+
+  /// Includes both sides of jumps and other boundaries in the queue horizon.
+  Iterable<int> lookAhead(double frame, double until, {double rate = 1}) sync* {
+    for (final pass in _audible(frame, until)) {
+      if (pass.needsStream(rate)) continue;
       final from = pass.at(math.max(frame, pass.begin.toDouble())).floor();
       final to = pass.at(math.min(until, pass.end.toDouble())).floor();
       yield from;
@@ -131,6 +143,7 @@ final class LiveAudioMixer {
     required double volume,
     required int? Function(int frame, int channel) read,
     Int16List? linear,
+    Int16List? speedSamples,
   }) {
     if (frame >= length) return false;
     final count = out.length ~/ 2;
@@ -170,19 +183,19 @@ final class LiveAudioMixer {
       }
       final pass = _passes[index];
       final silent = mix.sourceMuted || pass.silent;
-      final source = silent ? 0.0 : pass.at(now);
+      final decoded =
+          linear ?? (!silent && pass.needsStream(rate) ? speedSamples : null);
+      final source = silent || decoded != null ? 0.0 : pass.at(now);
       final left = source.floor();
       final fraction = source - left;
       final bed = cues ? mix.background(now) : 1.0;
       for (var ch = 0; ch < 2; ch++) {
         final pos = i * 2 + ch;
-        final a = linear?[pos] ?? (silent ? 0 : read(left, ch));
+        final a = decoded?[pos] ?? (silent ? 0 : read(left, ch));
         var sample = out[pos].toDouble();
         if (a != null) {
           available = true;
-          final b = linear == null && fraction > 0
-              ? read(left + 1, ch) ?? a
-              : a;
+          final b = fraction > 0 ? read(left + 1, ch) ?? a : a;
           sample += (a + (b - a) * fraction) * bed;
         }
         out[pos] = (sample * volume).round().clamp(-32768, 32767);

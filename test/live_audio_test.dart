@@ -12,6 +12,7 @@ import 'package:pam_punk_studio/src/editor/time/live_pcm.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/media/audio_mix.dart';
+import 'package:pam_punk_studio/src/media/time_filters.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/platform/windows/windows_pcm_output.dart';
 
@@ -583,6 +584,41 @@ void main() {
       ]);
     });
 
+    test(
+      'a speed edit uses the filtered samples only inside its boundaries',
+      () {
+        final map = TimeMap(
+          start: _start,
+          end: _start + _frames(12),
+          layers: [
+            Caption(
+              id: 1,
+              text: 'Fast',
+              timing: TimeEdit.defaults(TimeKind.speedUp),
+              start: _start + _frames(2),
+              end: _start + _frames(8),
+            ),
+          ],
+          sourceFrame: testSourceFrame,
+        );
+        final mixer = LiveAudioMixer(map, AudioMix(const []));
+        final out = Int16List(14);
+        final ready = mixer.render(
+          out,
+          frame: 0,
+          rate: 1,
+          volume: 1,
+          read: (i, _) => i - 48000,
+          speedSamples: Int16List.fromList([
+            for (var i = 0; i < 7; i++) ...[100 + i, -100 - i],
+          ]),
+        );
+        expect(ready, isTrue);
+        expect(out, [0, 0, 1, 1, 102, -102, 103, -103, 104, -104, 8, 8, 9, 9]);
+        expect(mixer.lookAhead(0, 7, rate: 2), isEmpty);
+      },
+    );
+
     test('cold data never queues a stale silent block', () {
       final out = Int16List(32);
       final mixer = _mixer(TimeEdit.defaults(TimeKind.reverse));
@@ -640,6 +676,183 @@ void main() {
       defaultValue: 'build/windows/x64/ffmpeg-runtime/runtime/bin/ffmpeg.exe',
     ),
   ).absolute.path;
+
+  test(
+    'speed edits match the export graph on both channels after a trim',
+    () async {
+      final work = await Directory.systemTemp.createTemp('pam pitch ');
+      addTearDown(() => work.delete(recursive: true));
+      final source = File('${work.path}/tone.wav');
+      await _writeWav(
+        source,
+        seconds: 5,
+        sample: (i) =>
+            (12000 * math.sin(i * 440 * 2 * math.pi / 48000)).round(),
+      );
+      final map = TimeMap(
+        layers: [
+          for (final (i, edit) in [
+            TimeEdit.defaults(TimeKind.speedUp),
+            TimeEdit.defaults(TimeKind.slowMotion),
+            const TimeEdit(
+              kind: TimeKind.speedUp,
+              speed: 2,
+              preservePitch: false,
+            ),
+            const TimeEdit(
+              kind: TimeKind.slowMotion,
+              speed: .5,
+              preservePitch: false,
+            ),
+          ].indexed)
+            Caption(
+              id: i + 1,
+              text: edit.kind.label,
+              start: _start + _frames(4800 + i * 19200),
+              end: _start + _frames(4800 + (i + 1) * 19200),
+              timing: edit,
+            ),
+        ],
+        start: _start,
+        end: _start * 3,
+        sourceFrame: testSourceFrame,
+      );
+      final result = await Process.run(ffmpeg, [
+        '-v',
+        'error',
+        '-noaccurate_seek',
+        '-ss',
+        '1',
+        '-i',
+        source.path,
+        '-filter_complex',
+        TimeFilters(map.plan!).audio,
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-f',
+        's16le',
+        '-',
+      ], stdoutEncoding: null);
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      final exported = Int16List.sublistView(result.stdout as Uint8List);
+      for (final pass in map.plan!.passes.where((p) => !p.uninterrupted)) {
+        final begin = audioFrame(pass.start);
+        final end = audioFrame(pass.end);
+        final pcm = LinearPcm.speedEdit(
+          ffmpeg: ffmpeg,
+          path: source.path,
+          pass: pass,
+          sourceStart: audioFrame(map.start + pass.from),
+          videoDelay: Duration.zero,
+          position: begin,
+          rate: 1,
+        );
+        try {
+          final out = await _block(pcm, begin.toDouble(), end - begin);
+          final expected = Int16List.sublistView(exported, begin * 2, end * 2);
+          var maxError = 0;
+          for (var i = 0; i < out.length; i++) {
+            maxError = math.max(maxError, (out[i] - expected[i]).abs());
+          }
+          expect(
+            maxError,
+            lessThanOrEqualTo(1),
+            reason: '${pass.initial}x, preservePitch=${pass.preservePitch}',
+          );
+        } finally {
+          await pcm.close();
+        }
+      }
+    },
+  );
+
+  test(
+    'preview switches pitch at the playhead and keeps it after seeking',
+    () async {
+      final work = await Directory.systemTemp.createTemp('pam pitch seek ');
+      addTearDown(() => work.delete(recursive: true));
+      final source = File('${work.path}/tone.wav');
+      await _writeWav(
+        source,
+        seconds: 8,
+        sample: (i) =>
+            (12000 * math.sin(i * 440 * 2 * math.pi / 48000)).round(),
+      );
+      final port = ReceivePort();
+      addTearDown(port.close);
+      final events = StreamIterator<dynamic>(port);
+      addTearDown(events.cancel);
+      final audio = LiveAudio.withOutput(
+        _Monitor(port.sendPort, reportReset: true),
+        onUnavailable: () => fail('Unexpected audio failure'),
+      );
+      addTearDown(audio.dispose);
+      audio.prepare(
+        video: VideoInfo(
+          path: source.path,
+          duration: _start * 8,
+          hasAudio: true,
+        ),
+        ffmpeg: ffmpeg,
+      );
+      var first = true;
+      for (final (speed, preserve, hz) in [
+        (2.0, true, 440),
+        (2.0, false, 880),
+        (.5, false, 220),
+        (.5, true, 440),
+      ]) {
+        final edit = TimeEdit(
+          kind: speed < 1 ? TimeKind.slowMotion : TimeKind.speedUp,
+          speed: speed,
+          preservePitch: preserve,
+        );
+        final map = TimeMap(
+          layers: [
+            Caption(
+              id: 1,
+              text: 'Voice',
+              start: _start,
+              end: _start * 7,
+              timing: edit,
+            ),
+          ],
+          start: _start,
+          end: _start * 7,
+          sourceFrame: testSourceFrame,
+        );
+        audio.configure(map: map, mix: AudioMix(const []));
+        audio.sync(position: _start * 2, playing: true, rate: 1, volume: 100);
+        // The previous queue must be flushed even if only the switch changed.
+        if (!first) {
+          while (await events.moveNext().timeout(const Duration(seconds: 3))) {
+            if (events.current == 'reset') break;
+          }
+        }
+        first = false;
+        var cycles = 0;
+        var previous = 0;
+        for (var i = 0; i < 10; i++) {
+          expect(
+            await events.moveNext().timeout(const Duration(seconds: 3)),
+            isTrue,
+          );
+          final samples = events.current as Int16List;
+          for (var j = 0; j < samples.length; j += 2) {
+            if (previous < 0 && samples[j] >= 0) cycles++;
+            previous = samples[j];
+          }
+        }
+        expect(
+          cycles * 5,
+          closeTo(hz, 10),
+          reason: '$speed×, preservePitch=$preserve',
+        );
+      }
+    },
+  );
 
   for (final reverse in [false, true]) {
     test(

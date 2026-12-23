@@ -225,6 +225,7 @@ final class _Session {
   final _samples = Int16List(WindowsPcmOutput.frames * 2);
   Future<void> _closing = Future.value();
   LinearPcm? _stream;
+  final _speed = <_AudioPass, LinearPcm>{};
   late LiveAudioMixer mixer;
   final _bank = <int, Int16List>{};
   _Clock? _clock;
@@ -267,23 +268,67 @@ final class _Session {
           path: init.video.path,
           first: start + clock.frame,
           rate: clock.rate,
+          videoDelay: init.video.videoDelay,
           previous: _closing,
         );
       } else {
         _pages.prepare(video: init.video, ffmpeg: init.ffmpeg);
         if (clock.elapsed == null) {
-          _pages.request(
-            mixer.lookAhead(
-              clock.frame.toDouble(),
-              clock.frame + clock.rate * 12000,
-            ),
-          );
+          _prepareEdits(clock.frame, clock.rate);
         }
       }
     }
     if (clock.elapsed == null) return;
     _timer ??= Timer.periodic(const Duration(milliseconds: 8), (_) => _pump());
     _pump();
+  }
+
+  // Warm the next quarter second before a pass boundary. Stream the same
+  // filters used for export, with bounded buffers even for very long edits.
+  bool _prepareEdits(int frame, double rate) {
+    final horizon = frame + rate * 12000;
+    final from = frame.toDouble();
+    final source = mixer.lookAhead(from, horizon, rate: rate);
+    final paged = _pages.hasAudio && source.isNotEmpty;
+    if (paged) _pages.request(source);
+    _speed.removeWhere((pass, stream) {
+      if (pass.end > frame && pass.begin < horizon) return false;
+      _closeStream(stream);
+      return true;
+    });
+    for (final pass in mixer._audible(from, horizon)) {
+      if (!pass.needsStream(rate)) continue;
+      if (_speed.length >= 4) break;
+      _speed[pass] ??= LinearPcm.speedEdit(
+        ffmpeg: init.ffmpeg,
+        path: init.video.path,
+        pass: pass.clock,
+        sourceStart: pass.first,
+        videoDelay: init.video.videoDelay,
+        position: frame,
+        rate: rate,
+        previous: _closing,
+      );
+    }
+    return paged || _speed.isNotEmpty;
+  }
+
+  // A device block can span more than one edit. Leave the gaps for the
+  // original PCM cache and never apply the speed change to these bytes twice.
+  bool _readEdits(double frame, double rate, int count) {
+    final until = frame + count * rate;
+    for (final pass in mixer._audible(frame, until)) {
+      if (!pass.needsStream(rate)) continue;
+      final start = math.max(0, ((pass.begin - frame) / rate).ceil());
+      final end = math.min(count, ((pass.end - frame) / rate).ceil());
+      if (start >= end) continue;
+      final target = Int16List.sublistView(_samples, start * 2, end * 2);
+      if (_speed[pass]?.read(frame + start * rate, target) != true) {
+        if (!mixer.mix.overlaps(frame.floor(), until.ceil())) return false;
+        target.fillRange(0, target.length, 0);
+      }
+    }
+    return true;
   }
 
   void _pump() {
@@ -295,27 +340,28 @@ final class _Session {
       return;
     }
     final stream = _stream;
-    if (!_warned && (_pages.failed || (stream?.failed ?? false))) {
+    if (!_warned &&
+        (_pages.failed ||
+            (stream?.failed ?? false) ||
+            _speed.values.any((s) => s.failed))) {
       _warned = true;
       init.reply.send(AudioFailure.decode);
-    }
-    final horizon = frame + rate * 12000;
-    if (stream == null) {
-      final source = _pages.hasAudio
-          ? mixer.lookAhead(frame.toDouble(), horizon)
-          : const <int>[];
-      if (source.isNotEmpty) {
-        _pages.request(source);
-      } else if (!mixer.mix.overlaps(frame, horizon.ceil())) {
-        // An isolated freeze or a silent gap never needs an audio device.
-        return;
-      }
     }
     final pending = _track.pendingFrames;
     if (pending == 0) _cursor.reset();
     if (_cursor.align(frame, rate, pending) && pending > 0) _track.reset();
+    if (stream == null &&
+        !(init.playSource && _prepareEdits(_cursor.next.floor(), rate)) &&
+        !mixer.mix.overlaps(frame, (frame + rate * 12000).ceil())) {
+      // An isolated freeze or a silent gap never needs an audio device.
+      return;
+    }
     final gain = math.pow((clock.volume / 100).clamp(0, 1), 3).toDouble();
     if (!_track.pump((samples) {
+      if (_speed.isNotEmpty &&
+          !_readEdits(_cursor.next, rate, samples.length ~/ 2)) {
+        return false;
+      }
       if (stream != null &&
           !stream.read(mixer.linearStart! + _cursor.next, _samples)) {
         // A hit scheduled on the first image still plays if the recording
@@ -331,6 +377,7 @@ final class _Session {
         volume: gain,
         read: _pages.read,
         linear: stream == null ? null : _samples,
+        speedSamples: _speed.isEmpty ? null : _samples,
       );
       if (available) _cursor.advance(samples.length ~/ 2);
       return available;
@@ -350,9 +397,15 @@ final class _Session {
     _cursor.reset();
     final stream = _stream;
     _stream = null;
-    if (stream != null) {
-      _closing = Future.wait([_closing, stream.close()]).then((_) {});
+    if (stream != null) _closeStream(stream);
+    for (final edit in _speed.values) {
+      _closeStream(edit);
     }
+    _speed.clear();
+  }
+
+  void _closeStream(LinearPcm stream) {
+    _closing = Future.wait([_closing, stream.close()]).then((_) {});
   }
 
   Future<void> dispose() async {

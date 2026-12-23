@@ -24,6 +24,8 @@ enum TimeKind {
 
   bool get holdsFrame => this == pause || this == freezeFrame;
 
+  bool get supportsPreservePitch => this == slowMotion || this == speedUp;
+
   // Source ranges are half-open. Reserve only the insertion timestamp
   // for a pause, regardless of its visible duration on the result ruler.
   Duration get duration => this == pause
@@ -41,6 +43,7 @@ final class TimeEdit {
     this.hold = const Duration(seconds: 1),
     this.repeats = 2,
     this.muteAudio = false,
+    this.preservePitch = true,
   }) : endSpeed = endSpeed ?? speed;
 
   factory TimeEdit.defaults(TimeKind kind) => switch (kind) {
@@ -67,6 +70,9 @@ final class TimeEdit {
 
   /// Affects the original recording only. Sound FX have their own mute flag.
   final bool muteAudio;
+
+  /// Keep the original audio's pitch during Slow Motion and Speed Up.
+  final bool preservePitch;
 
   int get passCount => switch (kind) {
     TimeKind.boomerang => 3,
@@ -144,6 +150,7 @@ final class TimeEdit {
     Duration? hold,
     int? repeats,
     bool? muteAudio,
+    bool? preservePitch,
   }) => TimeEdit(
     kind: kind ?? this.kind,
     speed: speed ?? this.speed,
@@ -151,6 +158,7 @@ final class TimeEdit {
     hold: hold ?? this.hold,
     repeats: repeats ?? this.repeats,
     muteAudio: muteAudio ?? this.muteAudio,
+    preservePitch: preservePitch ?? this.preservePitch,
   );
 
   Map<String, dynamic> toJson() => {
@@ -160,6 +168,7 @@ final class TimeEdit {
     'holdUs': hold.inMicroseconds,
     'repeats': repeats,
     'muteAudio': muteAudio,
+    'preservePitch': preservePitch,
   };
 
   factory TimeEdit.fromJson(Map<String, dynamic> json) {
@@ -172,7 +181,10 @@ final class TimeEdit {
       'muteAudio': bool muteAudio,
     }) {
       final kind = TimeKind.values.asNameMap()[name];
-      if (kind != null) {
+      final preservePitch = json.containsKey('preservePitch')
+          ? json['preservePitch']
+          : true;
+      if (kind != null && preservePitch is bool) {
         final value = TimeEdit(
           kind: kind,
           speed: speed.toDouble(),
@@ -180,6 +192,7 @@ final class TimeEdit {
           hold: Duration(microseconds: holdUs),
           repeats: repeats,
           muteAudio: muteAudio,
+          preservePitch: preservePitch,
         );
         if (value.isValid) return value;
       }
@@ -196,9 +209,17 @@ final class TimeEdit {
           endSpeed == other.endSpeed &&
           hold == other.hold &&
           repeats == other.repeats &&
-          muteAudio == other.muteAudio;
+          muteAudio == other.muteAudio &&
+          preservePitch == other.preservePitch;
 
   @override
-  int get hashCode =>
-      Object.hash(kind, speed, endSpeed, hold, repeats, muteAudio);
+  int get hashCode => Object.hash(
+    kind,
+    speed,
+    endSpeed,
+    hold,
+    repeats,
+    muteAudio,
+    preservePitch,
+  );
 }

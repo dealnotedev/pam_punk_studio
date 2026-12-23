@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
@@ -10,13 +11,11 @@ import '../../app/ui/themes.dart';
 import '../../app/ui/units.dart';
 import '../text/caption_controller.dart';
 import 'time_edit.dart';
+import 'time_rate_scale.dart';
 
-// Equal distances on both the graph and the slider double or halve the speed.
-double _position(double speed) => (math.log(speed) / math.ln2 + 3) / 6;
-double _speed(double position) =>
-    (math.pow(2, position.clamp(0.0, 1.0) * 6 - 3) * 1000).round() / 1000;
+const _trackPadding = EdgeInsets.symmetric(horizontal: 10);
 
-class TimeRate extends StatelessWidget {
+class TimeRate extends StatefulWidget {
   const TimeRate({
     super.key,
     required this.controller,
@@ -30,10 +29,24 @@ class TimeRate extends StatelessWidget {
   final ValueChanged<double> onChanged;
 
   @override
+  State<TimeRate> createState() => _TimeRateState();
+}
+
+class _TimeRateState extends State<TimeRate> {
+  final _pointers = <int>{};
+
+  @override
   Widget build(BuildContext context) {
+    final TimeRate(:controller, :label, :value, :onChanged) = widget;
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    const stops = [.125, .25, .5, 1.0, 2.0, 4.0, 8.0];
+    const presets = TimeRateScale.presets;
+    final position = TimeRateScale.position(value).clamp(0.0, 1.0);
+    // Keyboard and screen reader actions advance exactly one stop.
+    double step(double target) => target == position
+        ? value
+        : TimeRateScale.step(value, increase: target > position);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -64,32 +77,96 @@ class TimeRate extends StatelessWidget {
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
               tickMarkShape: SliderTickMarkShape.noTickMark,
             ),
-            child: SizedBox(
-              height: 26,
-              child: Slider(
-                value: _position(value).clamp(0.0, 1.0),
-                divisions: 240,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                onChangeStart: (_) => controller.beginGesture(),
-                onChangeEnd: (_) => controller.endGesture(),
-                onChanged: (position) {
-                  if (controller.gestureActive) onChanged(_speed(position));
-                },
-                semanticFormatterCallback: (position) =>
-                    formatRate(l10n, _speed(position)),
+            child: Listener(
+              onPointerDown: (event) => _pointers.add(event.pointer),
+              onPointerCancel: (event) => _pointers.remove(event.pointer),
+              // A tap may resolve at the end of the pointer-up event.
+              onPointerUp: (event) =>
+                  scheduleMicrotask(() => _pointers.remove(event.pointer)),
+              child: CustomPaint(
+                painter: _RateTicks(
+                  theme.accentColor,
+                  Directionality.of(context),
+                ),
+                child: SizedBox(
+                  height: 26,
+                  child: Slider(
+                    value: position,
+                    padding: _trackPadding,
+                    onChangeStart: (_) => controller.beginGesture(),
+                    onChangeEnd: (_) => controller.endGesture(),
+                    onChanged: (target) {
+                      if (!controller.gestureActive) return;
+                      onChanged(
+                        _pointers.isNotEmpty
+                            ? TimeRateScale.nearest(target)
+                            : step(target),
+                      );
+                    },
+                    semanticFormatterCallback: (target) =>
+                        formatRate(l10n, step(target)),
+                  ),
+                ),
               ),
             ),
           ),
         ),
         TimeChoices(
           label: label,
-          choices: [for (final rate in stops) formatRate(l10n, rate)],
-          selected: stops.indexOf(value),
-          onSelected: (index) => onChanged(stops[index]),
+          choices: [for (final rate in presets) formatRate(l10n, rate)],
+          selected: presets.indexOf(value),
+          onSelected: (index) => onChanged(presets[index]),
         ),
       ],
     );
   }
+}
+
+class _RateTicks extends CustomPainter {
+  const _RateTicks(this.color, this.direction);
+  final Color color;
+  final TextDirection direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final track = _trackPadding.deflateRect(Offset.zero & size);
+    if (track.isEmpty) return;
+    final paint = Paint()..strokeCap = StrokeCap.round;
+    const minGap = 5.0;
+    final presetGap = track.width / (TimeRateScale.presets.length - 1);
+    var nextPreset = 0.0;
+    var last = -minGap;
+    for (final (i, rate) in TimeRateScale.stops.indexed) {
+      final dx = track.width * TimeRateScale.positions[i];
+      final major = TimeRateScale.presets.contains(rate);
+      if (major) {
+        nextPreset = dx + presetGap;
+      } else if (dx - last < minGap || nextPreset - dx < minGap) {
+        continue;
+      }
+      last = dx;
+      final x = direction == TextDirection.ltr
+          ? track.left + dx
+          : track.right - dx;
+      final (halfHeight, width, opacity) = switch (rate) {
+        1 => (8.0, 2.0, 1.0),
+        _ when major => (5.75, 1.5, .65),
+        _ => (4.0, 1.0, .42),
+      };
+      paint
+        ..strokeWidth = width
+        ..color = color.withValues(alpha: opacity);
+      canvas.drawLine(
+        Offset(x, track.center.dy - halfHeight),
+        Offset(x, track.center.dy + halfHeight),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RateTicks old) =>
+      color != old.color || direction != old.direction;
 }
 
 /// Presets for speeds, repeat counts, and freeze lengths.
@@ -202,7 +279,9 @@ class _RampGraphState extends State<RampGraph> {
 
   void _update(double y, double height) {
     if (!widget.controller.gestureActive) return;
-    final rate = _speed(1 - (y - _inset) / (height - 2 * _inset));
+    final rate = TimeRateScale.nearest(
+      1 - (y - _inset) / (height - 2 * _inset),
+    );
     final edit = widget.timing;
     widget.onChanged(
       _left == true
@@ -312,7 +391,7 @@ class _Graph extends CustomPainter {
     if (rect.isEmpty) return;
     Offset point(double t) => Offset(
       rect.left + rect.width * t,
-      rect.bottom - rect.height * _position(timing.speedAt(t)),
+      rect.bottom - rect.height * TimeRateScale.position(timing.speedAt(t)),
     );
     final grid = Paint()..color = tint.withValues(alpha: .24);
     for (var i = 0; i <= 6; i++) {

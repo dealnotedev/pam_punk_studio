@@ -1283,6 +1283,7 @@
   "@timePauseSummary": {"placeholders": {"hold": {"type": "String"}}},
   "timeOffSummary": "Turned off. This part plays normally.",
   "timeRepeat": "Total plays",
+  "timePreservePitch": "Preserve pitch",
   "timeMute": "Mute original audio",
   "timeBypass": "Turn off (keep settings)",
   "timePreview": "Preview edit",
