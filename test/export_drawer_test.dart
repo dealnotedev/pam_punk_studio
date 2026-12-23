@@ -17,6 +17,7 @@ import 'package:pam_punk_studio/src/export/export_panel.dart';
 import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
 import 'package:pam_punk_studio/src/export/export_speed.dart';
 import 'package:pam_punk_studio/src/export/export_toggle.dart';
+import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 import 'package:pam_punk_studio/src/tiktok/client.dart';
 
@@ -38,6 +39,7 @@ void main() {
     bool light = false,
     double scale = 1,
     Duration? outputDuration,
+    FrameInterpolation? interpolation,
     int outsideCount = 0,
     ExportProfile initialProfile = ExportProfile.discord,
     VideoCrop? crop,
@@ -126,6 +128,9 @@ void main() {
                     plan: plan,
                     profile: profile,
                     speed: speed,
+                    interpolation: interpolation,
+                    onInterpolationChanged: (choice) =>
+                        setState(() => interpolation = choice),
                     onSpeedChanged: (choice) => setState(() => speed = choice),
                     onExport: onExport ?? () {},
                     postOptionsBuilder: profile == ExportProfile.tiktok
@@ -523,6 +528,31 @@ void main() {
     },
   );
 
+  testWidgets('all destinations share the slow-motion choice', (tester) async {
+    await load(
+      tester,
+      const Size(1280, 800),
+      outputDuration: const Duration(seconds: 8),
+      interpolation: FrameInterpolation.repeat,
+    );
+    await openDrawer(tester);
+    await tester.tap(find.text('Repeat frames'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RIFE Balanced'));
+    await tester.pumpAndSettle();
+    for (final (profile, action) in [
+      ('TikTok', 'Post to TikTok'),
+      ('Send to Phone', 'Export and send'),
+      ('Discord · 20 MB', 'Export clip'),
+    ]) {
+      await tester.tap(find.text(profile));
+      await tester.pumpAndSettle();
+      expect(find.text('RIFE Balanced'), findsOneWidget);
+      expect(find.text(action), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('builds without phone transfers keep both original profiles', (
     tester,
   ) async {
@@ -782,6 +812,7 @@ void main() {
       tester,
       const Size(330, 520),
       scale: 1.8,
+      interpolation: FrameInterpolation.rifeMaxQuality,
       onExport: () => exports++,
     );
     await openDrawer(tester);
@@ -798,6 +829,10 @@ void main() {
     }
     await tester.tap(find.text('Send to Phone'));
     await tester.pumpAndSettle();
+    final interpolation = find.text('RIFE Max Quality');
+    await tester.ensureVisible(interpolation);
+    await tester.pumpAndSettle();
+    expect(interpolation.hitTestable(), findsOneWidget);
     final action = find.text('Export and send');
     await tester.ensureVisible(action);
     await tester.pumpAndSettle();

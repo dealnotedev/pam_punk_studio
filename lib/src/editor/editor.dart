@@ -31,6 +31,7 @@ import '../export/export_panel.dart';
 import '../export/export_result_sheet.dart';
 import '../export/export_session.dart';
 import '../export/export_speed.dart';
+import '../export/frame_interpolation.dart';
 import '../gallery/gallery_hover_playback.dart';
 import '../gallery/gameplay_recording_library.dart';
 import '../gallery/highlights_gallery.dart';
@@ -268,6 +269,25 @@ class _ClipEditorState extends State<ClipEditor> {
             ),
       );
 
+  FrameInterpolation? _interpolationFor(
+    VideoInfo video,
+    TimeMap clock,
+    ExportPlan? plan,
+  ) {
+    final timing = clock.plan;
+    if (!_captions.ready ||
+        plan == null ||
+        timing == null ||
+        video.requiresColorConversion ||
+        !timing.canInterpolate(
+          sourceFps: video.samplingFrameRate,
+          outputFps: plan.frameRate,
+        )) {
+      return null;
+    }
+    return _settings.frameInterpolation.value;
+  }
+
   void _audioUnavailable() {
     if (!mounted || _exiting || _warnedAboutAudio) return;
     _warnedAboutAudio = true;
@@ -291,7 +311,8 @@ class _ClipEditorState extends State<ClipEditor> {
   void initState() {
     super.initState();
     _framing.addListener(_cropChanged);
-    _settings.exportSpeed.addListener(_onExportSpeedChanged);
+    _settings.exportSpeed.addListener(_onExportSettingChanged);
+    _settings.frameInterpolation.addListener(_onExportSettingChanged);
     _player = SourcePlayer(
       loadEngine: _loadEngine,
       onFirstFrame: (video) => unawaited(_recordView(video)),
@@ -408,7 +429,8 @@ class _ClipEditorState extends State<ClipEditor> {
 
   @override
   void dispose() {
-    _settings.exportSpeed.removeListener(_onExportSpeedChanged);
+    _settings.exportSpeed.removeListener(_onExportSettingChanged);
+    _settings.frameInterpolation.removeListener(_onExportSettingChanged);
     _phoneTransfer?.dispose();
     _phoneTransfer = null;
     final session = _exportSession;
@@ -479,7 +501,7 @@ class _ClipEditorState extends State<ClipEditor> {
     if (mounted) setState(() => _hardware = hardware);
   }
 
-  void _onExportSpeedChanged() {
+  void _onExportSettingChanged() {
     setState(() {});
     // Quality needs no GPU encoder, so a pending export can start right away.
     if (_settings.exportSpeed.value == ExportSpeed.quality) {
@@ -514,6 +536,14 @@ class _ClipEditorState extends State<ClipEditor> {
       await _settings.setExportSpeed(speed);
     } catch (_) {
       // The choice still applies to this session if it cannot be saved.
+    }
+  }
+
+  Future<void> _setInterpolation(FrameInterpolation value) async {
+    try {
+      await _settings.setFrameInterpolation(value);
+    } catch (_) {
+      // Like export speed, the choice still applies to this session.
     }
   }
 
@@ -2248,6 +2278,8 @@ class _ClipEditorState extends State<ClipEditor> {
       plan: plan,
       outputDirectory: VideoEngine.exportDirectory,
       timing: clock.plan,
+      interpolation:
+          _interpolationFor(video, clock, plan) ?? FrameInterpolation.repeat,
       effects: EffectFrame.track(layers, plan.width / plan.height),
       audio: withoutLayers
           ? null
@@ -3530,13 +3562,14 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _exportDrawer(VideoInfo video) {
     final state = _viewModel.state.current;
-    final duration = _selectionMap().duration;
+    final clock = _selectionMap();
+    final duration = clock.duration;
     final client = TikTokClient.shared;
     final plan = _exportPlan(video, duration);
     final recovery = _captions.loadState.failed;
     return ExportDrawer(
       video: video,
-      frames: state.exportFrames(_selectionMap()),
+      frames: state.exportFrames(clock),
       start: state.start,
       end: state.end,
       outputDuration: duration,
@@ -3562,6 +3595,8 @@ class _ClipEditorState extends State<ClipEditor> {
             profile: _profile,
             plan: plan,
             speed: _effectiveExportSpeed,
+            interpolation: _interpolationFor(video, clock, plan),
+            onInterpolationChanged: _canEdit ? _setInterpolation : null,
             encoderLabel: _gpuDetectionPending
                 ? context.l10n.exportEncoderPending
                 : null,

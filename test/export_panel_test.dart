@@ -8,6 +8,7 @@ import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export/export_panel.dart';
 import 'package:pam_punk_studio/src/export/export_plan_summary.dart';
 import 'package:pam_punk_studio/src/export/export_speed_toggle.dart';
+import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 
 const _plan = ExportPlan(
   width: 1920,
@@ -30,6 +31,7 @@ void main() {
           ExportPanel(
             plan: _plan,
             speed: ExportSpeed.quality,
+            interpolation: FrameInterpolation.rifeBalanced,
             onSpeedChanged: null,
             onExport: () => exports++,
             withoutLayers: true,
@@ -37,6 +39,7 @@ void main() {
         ),
       );
       expect(find.text('Export clip'), findsNothing);
+      expect(find.text('Slow motion'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Export without layers'));
     }
@@ -78,10 +81,54 @@ void main() {
         reason: 'width $width',
       );
       expect(find.textContaining('NVENC'), findsOneWidget);
+      expect(find.text('Slow motion'), findsNothing);
 
       await tester.tap(find.text('Export clip'));
       expect(exports, 1);
     }
+  });
+
+  testWidgets('slow motion explains both RIFE presets and can be disabled', (
+    tester,
+  ) async {
+    var mode = FrameInterpolation.repeat;
+    await tester.pumpWidget(
+      _app(
+        320,
+        StatefulBuilder(
+          builder: (context, setState) => ExportPanel(
+            plan: _plan,
+            speed: ExportSpeed.fast,
+            interpolation: mode,
+            onInterpolationChanged: (value) => setState(() => mode = value),
+            onSpeedChanged: (_) {},
+            onExport: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Slow motion'), findsOneWidget);
+    var selected = 'Repeat frames';
+    for (final (preset, label, hint) in [
+      (FrameInterpolation.rifeBalanced, 'RIFE Balanced', 'single pass'),
+      (FrameInterpolation.rifeMaxQuality, 'RIFE Max Quality', 'two passes'),
+    ]) {
+      await tester.tap(find.text(selected));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(mode, preset);
+      expect(find.textContaining(hint), findsOneWidget);
+      expect(find.textContaining('Vulkan GPU'), findsOneWidget);
+      expect(find.textContaining('Preview stays unchanged.'), findsOneWidget);
+      selected = label;
+    }
+    await tester.tap(find.text(selected));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Repeat frames'));
+    await tester.pumpAndSettle();
+    expect(mode, FrameInterpolation.repeat);
+    expect(find.textContaining('Preview stays unchanged.'), findsNothing);
   });
 
   testWidgets('a selection over the size limit cannot be exported', (
@@ -93,6 +140,7 @@ void main() {
         800,
         ExportPanel(
           plan: null,
+          interpolation: FrameInterpolation.rifeBalanced,
           speed: ExportSpeed.quality,
           onSpeedChanged: (_) {},
           onExport: () => exports++,
@@ -100,6 +148,7 @@ void main() {
       ),
     );
 
+    expect(find.text('Slow motion'), findsNothing);
     expect(
       find.text('Shorten the selection to fit the 20 MB limit.'),
       findsOneWidget,
@@ -170,6 +219,8 @@ void main() {
           speed: ExportSpeed.fast,
           encoderLabel: 'GPU',
           starting: true,
+          interpolation: FrameInterpolation.rifeMaxQuality,
+          onInterpolationChanged: (_) => fail('Already exporting'),
           onSpeedChanged: (_) {},
           onExport: () => exports++,
         ),
@@ -178,6 +229,9 @@ void main() {
 
     expect(find.textContaining('GPU · 7.45 Mb/s target'), findsOneWidget);
     expect(find.textContaining('NVENC'), findsNothing);
+    await tester.tap(find.text('RIFE Max Quality'));
+    await tester.pump();
+    expect(find.text('Repeat frames'), findsNothing);
     await tester.tap(find.byType(CustomButton));
     expect(exports, 0);
   });

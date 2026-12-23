@@ -27,6 +27,7 @@ String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
     ),
   VideoEncodingFailure(issue: ExportIssue.access) => l10n.errorExportAccess,
   VideoEncodingFailure(issue: ExportIssue.graph) => l10n.errorExportGraph,
+  VideoEncodingFailure(issue: ExportIssue.rife) => l10n.errorExportRife,
   VideoEncodingFailure(issue: ExportIssue.input) => l10n.errorExportInput,
   VideoEncodingFailure(:final exitCode) => l10n.errorFfmpegExitCode(exitCode),
   ExportedVideoMissing(:final path) => l10n.errorExportedVideoMissing(path),

@@ -24,7 +24,8 @@ runtime_entries=("$runtime_dir"/*)
 [[ -f "$ffmpeg_source/LICENSE.md" ]] || fail "Missing FFmpeg source license: $ffmpeg_source/LICENSE.md"
 
 declare -A files=() package_owners=() external_packages=()
-pending=(ffmpeg.exe ffprobe.exe pam_preview.dll)
+pending=(ffmpeg.exe ffprobe.exe pam_preview.dll pam_rife.dll)
+package_owners[pam_rife.dll]='Pam Punk Studio (ncnn, glslang and RIFE 4.26)'
 for name in "${pending[@]}"; do
     [[ -f "$profile_bin/$name" ]] || fail "Missing FFmpeg executable: $profile_bin/$name"
     files[$name]="$profile_bin/$name"
@@ -33,7 +34,8 @@ done
 for ((index = 0; index < ${#pending[@]}; index++)); do
     name=${pending[index]}
     source=${files[$name]}
-    headers=$(objdump -p "$source")
+    # Skip the large exception and relocation tables in statically linked DLLs.
+    headers=$(objdump -p "$source" | sed -n -E '/file format|Delay Import Directory|DLL Name:/p')
     [[ $headers == *'file format pei-x86-64'* ]] || fail "Expected a Windows x64 PE binary: $source"
 
     while IFS= read -r line; do
@@ -69,15 +71,20 @@ for name in "${pending[@]}"; do
 done
 cp -- "$ffmpeg_source/"COPYING.* "$ffmpeg_source/LICENSE.md" "$runtime_dir/licenses/ffmpeg/"
 mkdir -p -- "$runtime_dir/licenses/ffmpeg/pamfx"
-cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,pam_preview.c,pam_surface.h,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
+cp -- "$recipe_dir/"{vf_pamfx.c,vf_pamloop.c,vf_pamrife.c,pam_rife.h,pam_preview.c,pam_surface.h,build-runtime.sh,prepare-runtime.cmake,stage-runtime.sh} \
     "$runtime_dir/licenses/ffmpeg/pamfx/"
+mkdir -p -- "$runtime_dir/licenses/ffmpeg/pamfx/rife"
+cp -- "$recipe_dir/rife/"{CMakeLists.txt,prepare.cmake,pam_rife.cpp,model.rc.in,warp.comp} \
+    "$runtime_dir/licenses/ffmpeg/pamfx/rife/"
+cp -R -- "$profile_bin/../licenses/rife" "$runtime_dir/licenses/"
 
 {
     printf '# Staged FFmpeg runtime\n\n'
     PATH="$system_bin" "$runtime_dir/bin/ffmpeg.exe" -version
     PATH="$system_bin" "$runtime_dir/bin/ffprobe.exe" -version
     printf '\n# Local modification by Pam Punk Studio\n'
-    printf 'Sources for pam_preview.dll, the pamfx and pamloop video filters and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
+    printf 'Sources for pam_preview.dll, pam_rife.dll, pamfx, pamloop, pamrife and rebuild scripts are in licenses/ffmpeg/pamfx/.\n'
+    printf 'RIFE 4.26 from hzwer/Practical-RIFE, converted for ncnn by styler00dollar/VapourSynth-RIFE-ncnn-Vulkan (c3ec6aa). Uses ncnn 20261020 with glslang. See licenses/rife/ and rife/prepare.cmake in the recipes.\n'
 
     printf '\n# Staged files and MSYS2 package ownership\n'
     for name in "${pending[@]}"; do

@@ -1,0 +1,3 @@
+101 RCDATA "@MODEL_DIR@/flownet.param"
+102 RCDATA "@MODEL_DIR@/flownet.bin"
+103 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/warp.comp"

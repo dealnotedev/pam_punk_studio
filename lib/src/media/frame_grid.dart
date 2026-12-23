@@ -3,6 +3,23 @@ import 'dart:math' as math;
 /// Decoder, preview and filmstrip sample the same bounded recording rate.
 double previewFrameRate(double? rate) => (rate ?? 30.0).clamp(1.0, 240.0);
 
+/// Recorders report averages such as 59.99977 for 60 fps captures. Use the
+/// same nominal rate when choosing the output rate and checking whether
+/// slow motion needs extra frames. Keep the actual rate for indexing.
+double standardFrameRate(double fps) {
+  // The 0.05% window cannot reach from 60 to 59.94, which are 0.1% apart.
+  const tolerance = 0.0005;
+  final integer = fps.roundToDouble();
+  if ((fps - integer).abs() <= fps * tolerance) return integer;
+  final ntscBase = (fps * 1.001).round();
+  final ntsc = ntscBase * 1000 / 1001;
+  const ntscBases = {24, 30, 48, 60, 120, 240};
+  if (ntscBases.contains(ntscBase) && (fps - ntsc).abs() <= fps * tolerance) {
+    return ntsc;
+  }
+  return fps;
+}
+
 /// A full frame rounded up for tolerances. Never accumulate this period
 /// to address frames, since fractional rates would drift.
 Duration framePeriod(double rate) =>

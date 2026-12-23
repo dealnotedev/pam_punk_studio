@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/app/preview_quality.dart';
 import 'package:pam_punk_studio/src/export/export_speed.dart';
+import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
@@ -56,6 +57,35 @@ void main() {
       );
     },
   );
+
+  test(
+    'frame generation is opt-in and persists independently of speed',
+    () async {
+      _usePreferences(InMemorySharedPreferencesAsync.empty());
+      final settings = await AppSettings.load();
+      expect(settings.frameInterpolation.value, FrameInterpolation.repeat);
+      for (final mode in FrameInterpolation.values) {
+        await settings.setFrameInterpolation(mode);
+        final restored = await AppSettings.load();
+        expect(restored.frameInterpolation.value, mode);
+        expect(restored.exportSpeed.value, ExportSpeed.fast);
+        expect(restored.previewQuality.value, PreviewQuality.auto);
+      }
+    },
+  );
+
+  for (final (stored, expected) in [
+    ('rife', FrameInterpolation.rifeBalanced),
+    ('ffmpeg', FrameInterpolation.repeat),
+    ('opticalFlow', FrameInterpolation.repeat),
+    ('unknown', FrameInterpolation.repeat),
+  ]) {
+    test('the previous $stored setting restores as ${expected.name}', () async {
+      _usePreferences(_Preferences({'frame_interpolation': stored}));
+      final settings = await AppSettings.load();
+      expect(settings.frameInterpolation.value, expected);
+    });
+  }
 
   test(
     'preview quality is immediate, persistent and independent of export speed',

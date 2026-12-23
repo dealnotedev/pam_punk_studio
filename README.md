@@ -146,6 +146,8 @@ The **0.25×–2×** controls above the video only change playback. To change th
 
 To insert a **Pause**, drag its right edge or set **Pause length** in seconds. A two-second pause adds two seconds to the clip. Click inside the striped section and choose **+** to add text, stickers, effects or sound. Drag the new layer's edges to choose when it appears. The video and original audio resume from the same point. **Freeze & Skip** also shows a still frame, but it skips the action underneath it. Its settings say how much gameplay it skips. Choose **Pause** to keep every frame.
 
+For smoother slow motion, open **Export → Slow motion** and choose **RIFE Balanced** for one prediction per missing frame or **RIFE Max Quality** for two predictions blended together. Both require a Vulkan-capable GPU. The menu appears for constant-speed SDR slow motion when the recording has too few frames for the export rate. **Repeat frames** is the default. [Frame generation](docs/speed-and-time.md#smooth-slow-motion-on-export) runs only during export and leaves preview playback unchanged.
+
 [Read about timing, audio and performance](docs/speed-and-time.md)
 
 ### Add Sound FX
@@ -266,7 +268,7 @@ The service keeps encrypted account credentials for the session and processes ca
 
 ## Build
 
-Install Flutter with Windows support and Visual Studio with the **Desktop development with C++** workload. The first Windows x64 build compiles the project's FFmpeg 9.1 profile and native video decoder with a temporary MSYS2 toolchain. Allow 3 GB of temporary disk space. Subsequent builds reuse the cached runtime.
+Install Flutter with Windows support and Visual Studio with the **Desktop development with C++** workload. The first Windows x64 build compiles the project's FFmpeg 9.1 profile and native video decoder with a temporary MSYS2 toolchain. It also builds the RIFE library with Visual C++ and embeds the model. Allow 5 GB of temporary disk space. Subsequent builds reuse the cached runtime.
 
 ```powershell
 flutter pub get

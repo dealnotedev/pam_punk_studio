@@ -703,6 +703,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('RIFE failure explains how to export again', (tester) async {
+    final session = ExportSession(
+      sourceName: 'clip.mp4',
+      plan: phonePlan,
+      startEncoding: (_) => throw VideoEncodingFailure(
+        1,
+        'Filter error',
+        issue: ExportIssue.rife,
+      ),
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(_hostWithoutAnimations());
+    final dialog = showExportSheet(
+      tester.element(find.byType(Scaffold)),
+      session: session,
+    );
+    await session.start();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('RIFE'), findsOneWidget);
+    expect(find.textContaining('Repeat frames'), findsOneWidget);
+    expect(find.textContaining('Filter error'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await dialog, isNull);
+  });
+
   for (final issue in [
     VideoFailure.fileSizeLimit,
     VideoFailure.segmentTooLong,

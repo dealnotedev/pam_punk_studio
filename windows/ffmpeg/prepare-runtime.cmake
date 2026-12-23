@@ -14,11 +14,16 @@ file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/build-runtime.sh" build_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/stage-runtime.sh" stage_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/vf_pamfx.c" filter_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/vf_pamloop.c" loop_hash)
+foreach(source vf_pamrife.c pam_rife.h rife/prepare.cmake rife/CMakeLists.txt
+               rife/pam_rife.cpp rife/model.rc.in rife/warp.comp)
+  file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/${source}" source_hash)
+  string(APPEND rife_hash "${source_hash}")
+endforeach()
 if(NOT FFMPEG_TOOLCHAIN_ONLY)
   file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/pam_preview.c" preview_hash)
   file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/pam_surface.h" surface_hash)
 endif()
-string(SHA256 input_hash "${prepare_hash}${build_hash}${stage_hash}${filter_hash}${loop_hash}${preview_hash}${surface_hash}")
+string(SHA256 input_hash "${prepare_hash}${build_hash}${stage_hash}${filter_hash}${loop_hash}${preview_hash}${surface_hash}${rife_hash}")
 
 if(EXISTS "${cache_manifest}")
   file(STRINGS "${cache_manifest}" cached_files)
@@ -34,7 +39,8 @@ if(EXISTS "${cache_manifest}")
     if(cache_complete AND cached_hash STREQUAL input_hash
         AND EXISTS "${runtime}/bin/ffmpeg.exe"
         AND EXISTS "${runtime}/bin/ffprobe.exe"
-        AND EXISTS "${runtime}/bin/pam_preview.dll")
+        AND EXISTS "${runtime}/bin/pam_preview.dll"
+        AND EXISTS "${runtime}/bin/pam_rife.dll")
       return()
     endif()
   endif()
@@ -120,6 +126,7 @@ endif()
 
 set(candidate "${work}/runtime")
 file(REMOVE_RECURSE "${candidate}")
+include("${CMAKE_CURRENT_LIST_DIR}/rife/prepare.cmake")
 run("compile.log" "${bash}" --login "${CMAKE_CURRENT_LIST_DIR}/build-runtime.sh"
   "${ffmpeg_source}" "${work}/objects" "${work}/install")
 run("stage.log" "${bash}" --login "${CMAKE_CURRENT_LIST_DIR}/stage-runtime.sh"

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:pam_punk_phone_transfer/pam_punk_phone_transfer.dart'
     show phoneMaxBytes;
 
+import '../media/frame_grid.dart';
 import '../tiktok/video_limits.dart';
 
 /// HEVC encoders that exports can use.
@@ -555,7 +556,7 @@ final class ExportPlan {
 
   static double _sourceFrameRate(double? frameRate) =>
       frameRate != null && frameRate.isFinite && frameRate > 0
-      ? _standardFrameRate(frameRate)
+      ? standardFrameRate(frameRate)
       : 30.0;
 
   static double _outputFrameRate(double sourceFps) {
@@ -564,25 +565,6 @@ final class ExportPlan {
     // unevenly.
     return _isNtscRate(sourceFps) ? 60000 / 1001 : 60.0;
   }
-
-  // Recorders report averages such as 59.99977 for 60 fps captures; NVIDIA
-  // recordings deviate from 60 by up to 0.016%. A standard rate keeps the
-  // output time base clean. The 0.05% window cannot reach from 60 to 59.94,
-  // which are 0.1% apart.
-  static double _standardFrameRate(double fps) {
-    const tolerance = 0.0005;
-    final integer = fps.roundToDouble();
-    if ((fps - integer).abs() <= fps * tolerance) return integer;
-    final ntscBase = (fps * 1.001).round();
-    final ntsc = ntscBase * 1000 / 1001;
-    if (_ntscBases.contains(ntscBase) &&
-        (fps - ntsc).abs() <= fps * tolerance) {
-      return ntsc;
-    }
-    return fps;
-  }
-
-  static const _ntscBases = {24, 30, 48, 60, 120, 240};
 
   static bool _isNtscRate(double fps) {
     final base = (fps * 1.001).roundToDouble();

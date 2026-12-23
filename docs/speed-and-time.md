@@ -26,6 +26,22 @@ A typed position that overlaps another time edit is rejected, including **Group 
 | Boomerang | Plays forward, backward, then forward again. Each pass includes both endpoints. |
 | Stutter | Repeats a short burst. The default is four plays of 120 ms each. |
 
+## Smooth slow motion on export
+
+Set a **Slow Motion** section to **0.25×** or **0.125×**, then open **Export**. Under **Slow motion**, choose how to fill the gaps between recorded frames. Studio remembers the choice across Discord, TikTok and Send to Phone, independently of **Export speed**.
+
+- **Repeat frames** is the default. It holds each recorded frame until the next one is due.
+- **RIFE Balanced** generates each missing frame in one pass. Start here for faster exports with frame generation.
+- **RIFE Max Quality** predicts the same frame in both directions and blends the results. Export takes longer. Check fast motion for double edges or softened details.
+
+Frame generation runs only during export. The editor preview still uses the recorded frames. Each option keeps the same clip length, output frame rate and audio timing. Both RIFE presets require a Vulkan-capable GPU even with **Quality** encoding.
+
+The menu appears only when a forward section at a constant slow speed has at least two source frames and needs more frames at the export rate. For example, 60 fps footage at 0.25× supplies 15 recorded frames per second of output. At 0.125× it supplies 7.5 on average. Both leave gaps in a 60 fps export. At 0.5×, a 120 fps recording already supplies all 60.
+
+All modes skip speed changes, reverse playback and holds. The menu stays hidden for HDR and wide-gamut recordings that require color conversion.
+
+Each section holds its own last frame. On a hard cut inside a section, RIFE holds the earlier picture if the change exceeds its threshold. If RIFE fails, the export stops. Check the driver and Studio installation, or choose **Repeat frames** and export again.
+
 ## Add a layer during a pause
 
 1. Move to 5.000 s and add **Pause**. Drag the right edge of its bar to 7.000 s or set **Pause length** to 2 seconds. The striped filmstrip shows the added time. Drag the rest of its bar, including the left edge, to move the pause.
@@ -34,7 +50,7 @@ A typed position that overlaps another time edit is rejected, including **Group 
 
 The same controls work inside a particular replay or backward pass. A layer from an older project can appear in every play of a replay. It stays one layer: clicking one play selects all of them, and moving, retiming, deleting or duplicating it changes every play. **Preview edit** plays the selected section. Pausing and selecting a visible caption or sticker keeps the current position in the result. The speed control on the video only changes monitoring speed.
 
-**Mute original audio** silences the recording inside the edit. Recordings without audio don't show it. Speed adjustments change its pitch. Added sounds keep their original pitch and play for their selected length, subject to the final cut. A **Censor beep** instead stays on the words it covers: it stretches with slow motion, repeats with each replay and continues after a pause. Slow motion repeats available frames.
+**Mute original audio** silences the recording inside the edit. Recordings without audio don't show it. Speed adjustments change its pitch. Added sounds keep their original pitch and play for their selected length, subject to the final cut. A **Censor beep** stays on the words it covers by stretching with slow motion, repeating with each replay and continuing after a pause.
 
 ## Time presets
 
@@ -79,6 +95,9 @@ The [demo](images/time-demo.mp4) starts with a six-second 360 × 640 recording a
 - [SourcePlayer](../lib/src/editor/source_player.dart) shares one [FrameDecoder](../lib/src/editor/time/frame_decoder.dart) across playback of the recording and time edits. The decoder runs [FFmpeg](../windows/ffmpeg/pam_preview.c) on a separate isolate. Reverse playback decodes short windows in forward order and displays them backwards. [Preview quality](preview-quality.md) controls playback resolution. Available graphics memory determines the cache size, up to 180 images. The clock addresses up to 240 source frames per second and skips intermediate requests when decoding falls behind.
 - [LivePcm](../lib/src/editor/time/live_pcm.dart) reads up to six eight-second pages of 48 kHz stereo audio through an FFmpeg pipe. [LiveAudio](../lib/src/editor/time/live_audio.dart) samples the recording on the edited clock, applies ducking and mixes in the scheduled cues. A missing audio device leaves video playback available. Neither video nor audio needs a temporary preview file.
 - Export reads the original source directly. Crop and scale precede the timing graph, then source effects and foreground overlays run on the edited clock. Software two-pass encoding, size retries and hardware fallback share the same graph. Projects without active time edits retain their normal path.
+- [FrameInterpolation](../lib/src/export/frame_interpolation.dart) lists the slow motion options. [TimePlan](../lib/src/media/time_plan.dart) uses the same frame counts for the menu and the export graph.
+- [TimeFilters](../lib/src/media/time_filters.dart) passes the exact frame counts, output rate and selected preset to each eligible section. The two presets share the same embedded model. [Preset measurements](ffmpeg-build-research.md#preset-experiments) cover reconstruction error and export time.
+- When RIFE is selected, [pamrife](../windows/ffmpeg/vf_pamrife.c) processes each eligible pass before effects and overlays. It preserves frames that land exactly on the output grid and runs RIFE 4.26 through ncnn and Vulkan for intermediate positions. An encoder retry keeps the selected mode. A RIFE failure never triggers an automatic switch to repeated frames.
 - A reverse or repeated interval exceeding 256 MiB of decoded YUV420 frames uses [pamloop](../windows/ffmpeg/vf_pamloop.c). The filter stores one copy per interval in the private job directory. Windows deletes the file on close, including process termination. Allow approximately 1.5 × width × height × source frames in scratch bytes. At 3840 × 2160 and 60 fps, one second needs about 712 MiB of free space.
 
 ## Hardware preview on Windows
@@ -152,5 +171,11 @@ flutter test --no-pub --dart-define=PAM_BENCH_TIME=true --dart-define=PAM_BENCH_
 ```
 
 For the opt-in hardware suite, add `--dart-define=PAM_TEST_GPU_PREVIEW=true` alongside `PAM_TEST_TIME_EXPORT`. These tests require a D3D11 adapter with H.264, HEVC Main 10 and AV1 support. Fixture generation uses libx264, libx265 and libaom-av1. The tests verify device frames, rotation, seeks, cache eviction and software recovery. Run `flutter test --no-pub test/preview_texture_test.dart` for the adapter-independent texture lifecycle tests.
+
+Run `flutter test --no-pub test/frame_interpolation_test.dart` to check pass selection and frame counts without a GPU. After building the Windows runtime, use a Vulkan-capable GPU to check both presets at 0.25× and 0.125×, including section endings, timestamps and audio in exported MP4s.
+
+```powershell
+flutter test --no-pub --dart-define=PAM_TEST_RIFE=true test/time_export_test.dart
+```
 
 Omit `PAM_BENCH_TIKTOK` to measure the Discord budget. Set `SOUND_TEST_GENERATOR` to the full FFmpeg executable and `SOUND_TEST_FFMPEG` to the bundled executable when using alternate paths.

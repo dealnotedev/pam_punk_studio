@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../export/encoding_plan.dart';
+import '../export/frame_interpolation.dart';
 import 'export_workspace.dart';
 import 'frame_grid.dart';
 import 'timeline_thumbnails.dart';
@@ -225,6 +226,7 @@ enum ExportIssue {
   diskFull,
   access,
   input,
+  rife,
   graph;
 
   static ExportIssue? _classify(String diagnostic) {
@@ -234,6 +236,14 @@ enum ExportIssue {
         line.contains('disk quota exceeded') ||
         line.contains('not enough space on the disk')) {
       return diskFull;
+    }
+    // An unavailable model or an older FFmpeg without preset support
+    // cannot be fixed by switching HEVC encoders.
+    if (line.contains('pam_rife_error') ||
+        line.contains('pamrife') &&
+            (line.contains('no such filter') ||
+                line.contains('error applying option'))) {
+      return rife;
     }
     // Missing device filters and driver libraries belong to the hardware
     // path. A missing project filter affects the software graph as well.
@@ -1042,6 +1052,7 @@ final class VideoEngine {
     required ExportPlan plan,
     List<VideoOverlay> overlays = const [],
     TimePlan? timing,
+    FrameInterpolation interpolation = FrameInterpolation.repeat,
     VideoEffects? effects,
     AudioMix? audio,
     void Function(EncodeStage stage)? onStage,
@@ -1056,6 +1067,7 @@ final class VideoEngine {
       output: File(outputPath).absolute,
       overlays: List.unmodifiable(overlays),
       timing: timing,
+      interpolation: interpolation,
       effects: effects,
       audio: audio,
       plan: plan,
@@ -1073,6 +1085,7 @@ final class VideoEngine {
     required File output,
     required List<VideoOverlay> overlays,
     required TimePlan? timing,
+    required FrameInterpolation interpolation,
     required VideoEffects? effects,
     required AudioMix? audio,
     required ExportPlan plan,
@@ -1084,9 +1097,19 @@ final class VideoEngine {
     }
     final first = timing == null ? start : Duration.zero;
     final last = timing?.duration ?? end;
-    if (video.requiresColorConversion &&
-        (overlays.isNotEmpty || effects?.overlaps(first, last) == true)) {
-      throw VideoFailure.unsupportedColorComposition;
+    if (video.requiresColorConversion) {
+      final interpolate =
+          interpolation != FrameInterpolation.repeat &&
+          timing != null &&
+          timing.canInterpolate(
+            sourceFps: video.samplingFrameRate,
+            outputFps: plan.frameRate,
+          );
+      if (interpolate ||
+          overlays.isNotEmpty ||
+          effects?.overlaps(first, last) == true) {
+        throw VideoFailure.unsupportedColorComposition;
+      }
     }
     final outputType = await FileSystemEntity.type(
       output.path,
@@ -1123,7 +1146,9 @@ final class VideoEngine {
     File? candidate;
     try {
       task._checkCancelled();
-      final clock = timing == null ? null : TimeFilters(timing);
+      final clock = timing == null
+          ? null
+          : TimeFilters(timing, interpolation: interpolation);
       final sourceFps = clock == null ? null : video.samplingFrameRate;
       final timedVideo = clock?.prepareVideo(
         plan.frameRateArgument,
