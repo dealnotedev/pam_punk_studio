@@ -30,9 +30,9 @@ A typed position that overlaps another time edit is rejected, including **Group 
 
 Set a **Slow Motion** section to **0.25×** or **0.125×**, then open **Export**. Under **Slow motion**, choose how to fill the gaps between recorded frames. Studio remembers the choice across Discord, TikTok and Send to Phone, independently of **Export speed**.
 
-- **Repeat frames** is the default. It holds each recorded frame until the next one is due.
-- **RIFE Balanced** generates each missing frame in one pass. Start here for faster exports with frame generation.
-- **RIFE Max Quality** predicts the same frame in both directions and blends the results. Export takes longer. Check fast motion for double edges or softened details.
+- **No frame generation** is the default. It holds each recorded frame until the next one is due.
+- **Smooth (balanced)** uses RIFE to generate each missing frame in one pass. Start here for faster exports with frame generation.
+- **Smooth (high quality)** uses RIFE to predict the same frame in both directions and blend the results. Export takes longer. Check fast motion for double edges or softened details.
 
 Frame generation runs only during export. The editor preview still uses the recorded frames. Each option keeps the same clip length, output frame rate and audio timing. Both RIFE presets require a Vulkan-capable GPU even with **Quality** encoding.
 
@@ -40,7 +40,7 @@ The menu appears only when a forward section at a constant slow speed has at lea
 
 All modes skip speed changes, reverse playback and holds. The menu stays hidden for HDR and wide-gamut recordings that require color conversion.
 
-Each section holds its own last frame. On a hard cut inside a section, RIFE holds the earlier picture if the change exceeds its threshold. If RIFE fails, the export stops. Check the driver and Studio installation, or choose **Repeat frames** and export again.
+Each section holds its own last frame. On a hard cut inside a section, RIFE holds the earlier picture if the change exceeds its threshold. If RIFE fails, the export stops. Check the driver and Studio installation, or choose **No frame generation** and export again.
 
 ## Add a layer during a pause
 

@@ -536,9 +536,9 @@ void main() {
       interpolation: FrameInterpolation.repeat,
     );
     await openDrawer(tester);
-    await tester.tap(find.text('Repeat frames'));
+    await tester.tap(find.text('No frame generation'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('RIFE Balanced'));
+    await tester.tap(find.text('Smooth (balanced)'));
     await tester.pumpAndSettle();
     for (final (profile, action) in [
       ('TikTok', 'Post to TikTok'),
@@ -547,7 +547,16 @@ void main() {
     ]) {
       await tester.tap(find.text(profile));
       await tester.pumpAndSettle();
-      expect(find.text('RIFE Balanced'), findsOneWidget);
+      expect(find.text('Smooth (balanced)'), findsOneWidget);
+      final divider = find.descendant(
+        of: find.byType(ExportPanel),
+        matching: find.byType(Divider),
+      );
+      expect(divider, findsOneWidget);
+      expect(
+        tester.getRect(divider).bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Export speed')).top),
+      );
       expect(find.text(action), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
@@ -829,7 +838,7 @@ void main() {
     }
     await tester.tap(find.text('Send to Phone'));
     await tester.pumpAndSettle();
-    final interpolation = find.text('RIFE Max Quality');
+    final interpolation = find.text('Smooth (high quality)');
     await tester.ensureVisible(interpolation);
     await tester.pumpAndSettle();
     expect(interpolation.hitTestable(), findsOneWidget);

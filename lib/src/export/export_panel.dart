@@ -107,14 +107,14 @@ class ExportPanel extends StatelessWidget {
         Text(l10n.exportSlowMotion, style: theme.textTheme.labelLarge),
         PunkMenu<FrameInterpolation>.choice(
           value: selected,
-          tooltip: l10n.exportSlowMotion,
+          tooltip: l10n.exportSlowMotionTooltip,
           onSelected: starting ? null : onInterpolationChanged,
           items: [
             for (final mode in FrameInterpolation.values)
               PunkMenuItem(
                 value: mode,
                 label: switch (mode) {
-                  FrameInterpolation.repeat => l10n.exportRepeatFrames,
+                  FrameInterpolation.repeat => l10n.exportNoFrameGeneration,
                   FrameInterpolation.rifeBalanced => l10n.exportRifeBalanced,
                   FrameInterpolation.rifeMaxQuality =>
                     l10n.exportRifeMaxQuality,
@@ -193,7 +193,7 @@ class ExportPanel extends StatelessWidget {
                             speedToggle(space.maxWidth < scaler.scale(165)),
                       ),
                       if (smoothing != null) ...[
-                        const Divider(height: 24),
+                        const Gap(12),
                         slowMotionChoice(smoothing),
                         if (smoothingHint != null) ...[
                           const Gap(6),

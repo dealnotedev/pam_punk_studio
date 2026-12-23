@@ -973,7 +973,7 @@ void main() {
         expect(error.issue, ExportIssue.rife);
         expect(
           localizedFailure(error, AppLocalizationsEn()),
-          contains('Repeat frames'),
+          contains('No frame generation'),
         );
         expect(await outputDirectory.list().toList(), isEmpty);
       });

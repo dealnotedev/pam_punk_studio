@@ -721,8 +721,8 @@ void main() {
     );
     await session.start();
     await tester.pumpAndSettle();
-    expect(find.textContaining('RIFE'), findsOneWidget);
-    expect(find.textContaining('Repeat frames'), findsOneWidget);
+    expect(find.textContaining('Could not generate frames'), findsOneWidget);
+    expect(find.textContaining('No frame generation'), findsOneWidget);
     expect(find.textContaining('Filter error'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();

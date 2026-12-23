@@ -20,7 +20,7 @@ On December 15, `dumpbin /dependents` found no remaining direct imports of those
 
 ## Slow motion on export
 
-The export menu offers **Repeat frames**, **RIFE Balanced** and **RIFE Max Quality**. Both RIFE presets use a single embedded model. Only the RIFE library needs Vulkan, and it works with either software or hardware HEVC encoding.
+The export menu offers **No frame generation**, **Smooth (balanced)** and **Smooth (high quality)**. The two smooth options use the RIFE Balanced and Max Quality presets, respectively. Both use a single embedded model. Only the RIFE library needs Vulkan, and it works with either software or hardware HEVC encoding.
 
 ### RIFE
 

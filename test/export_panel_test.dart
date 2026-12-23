@@ -108,10 +108,14 @@ void main() {
       ),
     );
     expect(find.text('Slow motion'), findsOneWidget);
-    var selected = 'Repeat frames';
+    var selected = 'No frame generation';
     for (final (preset, label, hint) in [
-      (FrameInterpolation.rifeBalanced, 'RIFE Balanced', 'single pass'),
-      (FrameInterpolation.rifeMaxQuality, 'RIFE Max Quality', 'two passes'),
+      (FrameInterpolation.rifeBalanced, 'Smooth (balanced)', 'Adds frames'),
+      (
+        FrameInterpolation.rifeMaxQuality,
+        'Smooth (high quality)',
+        'Export takes longer',
+      ),
     ]) {
       await tester.tap(find.text(selected));
       await tester.pumpAndSettle();
@@ -125,7 +129,7 @@ void main() {
     }
     await tester.tap(find.text(selected));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Repeat frames'));
+    await tester.tap(find.text('No frame generation'));
     await tester.pumpAndSettle();
     expect(mode, FrameInterpolation.repeat);
     expect(find.textContaining('Preview stays unchanged.'), findsNothing);
@@ -229,9 +233,9 @@ void main() {
 
     expect(find.textContaining('GPU · 7.45 Mb/s target'), findsOneWidget);
     expect(find.textContaining('NVENC'), findsNothing);
-    await tester.tap(find.text('RIFE Max Quality'));
+    await tester.tap(find.text('Smooth (high quality)'));
     await tester.pump();
-    expect(find.text('Repeat frames'), findsNothing);
+    expect(find.text('No frame generation'), findsNothing);
     await tester.tap(find.byType(CustomButton));
     expect(exports, 0);
   });

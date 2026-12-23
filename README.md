@@ -146,7 +146,7 @@ The **0.25×–2×** controls above the video only change playback. To change th
 
 To insert a **Pause**, drag its right edge or set **Pause length** in seconds. A two-second pause adds two seconds to the clip. Click inside the striped section and choose **+** to add text, stickers, effects or sound. Drag the new layer's edges to choose when it appears. The video and original audio resume from the same point. **Freeze & Skip** also shows a still frame, but it skips the action underneath it. Its settings say how much gameplay it skips. Choose **Pause** to keep every frame.
 
-For smoother slow motion, open **Export → Slow motion** and choose **RIFE Balanced** for one prediction per missing frame or **RIFE Max Quality** for two predictions blended together. Both require a Vulkan-capable GPU. The menu appears for constant-speed SDR slow motion when the recording has too few frames for the export rate. **Repeat frames** is the default. [Frame generation](docs/speed-and-time.md#smooth-slow-motion-on-export) runs only during export and leaves preview playback unchanged.
+Under **Export → Slow motion**, **No frame generation** uses only the recorded frames and is the default. For smoother motion, try **Smooth (balanced)**. Choose **Smooth (high quality)** if you can wait longer for the export. Both smooth options require a Vulkan-capable GPU. The menu appears for constant-speed SDR slow motion when the recording has too few frames for the export rate. [Frame generation](docs/speed-and-time.md#smooth-slow-motion-on-export) runs only during export and leaves preview playback unchanged.
 
 [Read about timing, audio and performance](docs/speed-and-time.md)
 
