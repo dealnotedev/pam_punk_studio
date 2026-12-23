@@ -146,6 +146,8 @@ The **0.25×–2×** controls above the video only change playback. To change th
 
 To insert a **Pause**, drag its right edge or set **Pause length** in seconds. A two-second pause adds two seconds to the clip. Click inside the striped section and choose **+** to add text, stickers, effects or sound. Drag the new layer's edges to choose when it appears. The video and original audio resume from the same point. **Freeze & Skip** also shows a still frame, but it skips the action underneath it. Its settings say how much gameplay it skips. Choose **Pause** to keep every frame.
 
+Under **Export → Slow motion**, **No frame generation** uses only the recorded frames and is the default. For smoother motion, try **Smooth (balanced)**. Choose **Smooth (high quality)** if you can wait longer for the export. Both smooth options require a Vulkan-capable GPU. The menu appears for constant-speed SDR slow motion when the recording has too few frames for the export rate. [Frame generation](docs/speed-and-time.md#smooth-slow-motion-on-export) runs only during export and leaves preview playback unchanged.
+
 [Read about timing, audio and performance](docs/speed-and-time.md)
 
 ### Add Sound FX
@@ -250,9 +252,9 @@ Windows releases support [Direct Post](https://dealnotedev.github.io/pam_punk_st
 - **Draft** works with public and private accounts. Click **Send as Draft** to upload up to 10 minutes of video. Open the notification in your TikTok **Inbox** on your phone. Finish editing, add a caption, choose an audience and publish when ready. The desktop app sends no caption or post settings with a draft. [TikTok allows up to five pending drafts per account in any 24-hour period](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content).
 - **Direct Post** publishes from Windows. While the Direct Post audit is pending, **Post to TikTok** requires a private TikTok account and **Only me** visibility. [TikTok limits direct posting](https://developers.tiktok.com/docs/en/content-sharing-guidelines) through the entire app to **five distinct accounts in any 24-hour period**.
 
-To change the framing, [crop the video](#crop-the-video) on the timeline. Switching profiles keeps the same crop.
+To change the framing, [crop the video](#crop-the-video) on the timeline. Switching profiles keeps the same crop. For both **Draft** and **Direct Post**, Pam Punk Studio preserves the selected aspect ratio and limits the shorter side to 1080 pixels and the longer side to 1920. That gives up to 1080 × 1920 for portrait, 1920 × 1080 for landscape and 1080 × 1080 for square clips.
 
-All aspect ratios support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to UHD at 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
+All aspect ratios support **Fast** hardware HEVC encoding and **Quality** CPU encoding with x265, the `slow` preset and CRF 14. If hardware encoding fails, the app retries in Quality with the same framing. TikTok exports support up to 60 fps with AAC at 256 kb/s when audio is present. Long clips get a lower bitrate ceiling to stay within the 4 GB upload limit. TikTok processes the uploaded file and controls playback quality.
 
 Pam Punk Studio saves your session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 
@@ -266,7 +268,7 @@ The service keeps encrypted account credentials for the session and processes ca
 
 ## Build
 
-Install Flutter with Windows support and Visual Studio with the **Desktop development with C++** workload. The first Windows x64 build compiles the project's FFmpeg 9.1 profile and native video decoder with a temporary MSYS2 toolchain. Allow 3 GB of temporary disk space. Subsequent builds reuse the cached runtime.
+Install Flutter with Windows support and Visual Studio with the **Desktop development with C++** workload. The first Windows x64 build compiles the project's FFmpeg 9.1 profile and native video decoder with a temporary MSYS2 toolchain. It also builds the RIFE library with Visual C++ and embeds the model. Allow 5 GB of temporary disk space. Subsequent builds reuse the cached runtime.
 
 ```powershell
 flutter pub get

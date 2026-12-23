@@ -1,0 +1,31 @@
+#version 450
+
+// RIFE supplies horizontal and vertical displacement in pixels. Sample the
+// source with bilinear interpolation, extending its edge at the boundary.
+layout(binding = 0) readonly buffer Image { sfp pixels[]; };
+layout(binding = 1) readonly buffer Motion { sfp flow[]; };
+layout(binding = 2) writeonly buffer Output { sfp result[]; };
+// ncnn discovers push constants by the block name "parameter".
+layout(push_constant) uniform parameter {
+    uint width, height, channels, imageStride, flowStride, outputStride;
+} p;
+
+float sampleAt(uvec2 xy, uint plane) {
+    return float(buffer_ld1(pixels, plane * p.imageStride + xy.y * p.width + xy.x));
+}
+
+void main() {
+    uvec3 q = gl_GlobalInvocationID;
+    if (q.x >= p.width || q.y >= p.height || q.z >= p.channels)
+        return;
+    uint i = q.y * p.width + q.x;
+    vec2 offset = vec2(buffer_ld1(flow, i), buffer_ld1(flow, i + p.flowStride));
+    uvec2 last = uvec2(p.width, p.height) - 1u;
+    vec2 pos = clamp(vec2(q.xy) + offset, vec2(0.0), vec2(last));
+    uvec2 lo = uvec2(pos);
+    uvec2 hi = min(lo + 1u, last);
+    vec2 t = fract(pos);
+    float a = mix(sampleAt(lo, q.z), sampleAt(uvec2(hi.x, lo.y), q.z), t.x);
+    float b = mix(sampleAt(uvec2(lo.x, hi.y), q.z), sampleAt(hi, q.z), t.x);
+    buffer_st1(result, i + q.z * p.outputStride, afp(mix(a, b, t.y)));
+}

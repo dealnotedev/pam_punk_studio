@@ -12,6 +12,7 @@ import '../media/video_engine.dart';
 import '../media/video_effects.dart';
 import '../media/video_overlay.dart';
 import 'encoding_plan.dart';
+import 'frame_interpolation.dart';
 
 enum ExportStatus { ready, running, cancelling, cancelled, succeeded, failed }
 
@@ -54,6 +55,7 @@ final class ExportSession extends ChangeNotifier {
     required Directory outputDirectory,
     List<VideoOverlay> overlays = const [],
     TimePlan? timing,
+    FrameInterpolation interpolation = FrameInterpolation.repeat,
     VideoEffects? effects,
     AudioMix? audio,
     Future<void> Function()? prepare,
@@ -87,6 +89,7 @@ final class ExportSession extends ChangeNotifier {
           outputPath: path,
           overlays: overlays,
           timing: timing,
+          interpolation: interpolation,
           effects: effects,
           audio: audio,
           plan: plan,

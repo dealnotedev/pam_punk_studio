@@ -82,12 +82,23 @@ typedef FramePass = ({
   int start,
   int output,
   double phase,
+  bool canInterpolate,
 });
 
 final class TimePlan {
   TimePlan(List<TimePass> passes) : passes = List.unmodifiable(passes);
   final List<TimePass> passes;
   Duration get duration => passes.last.end;
+
+  /// Use the same pass boundaries as export when offering interpolation.
+  bool canInterpolate({required double sourceFps, required double outputFps}) {
+    final grid = FrameGrid(Duration.zero, duration, outputFps);
+    for (final (slot, pass) in passes.indexed) {
+      if (pass.mode != PassMode.forward) continue;
+      if (frames(slot, grid, sourceFps: sourceFps).canInterpolate) return true;
+    }
+    return false;
+  }
 
   /// Preview and export allocate each pass on the same absolute output
   /// grid. A short pass may have no output frames. Never round its duration
@@ -140,6 +151,15 @@ final class TimePlan {
       start: start,
       output: output,
       phase: phase,
+      // A rounded boundary can give a 120 → 60 half-speed pass an extra
+      // output slot even though the recording already supplies every frame.
+      canInterpolate:
+          pass.mode == PassMode.forward &&
+          !pass.ramp &&
+          pass.initial < 1 &&
+          input >= 2 &&
+          output > input &&
+          standardFrameRate(rate) * pass.initial < grid.fps,
     );
   }
 

@@ -28,6 +28,9 @@ cp -a -- "$source_dir/." src/
 # starts from the original Makefile and registry, including after a retry.
 cp -- "$recipe_dir/vf_pamfx.c" src/libavfilter/
 cp -- "$recipe_dir/vf_pamloop.c" src/libavfilter/
+cp -- "$recipe_dir/vf_pamrife.c" "$recipe_dir/pam_rife.h" src/libavfilter/
+sed -i '/^extern const FFFilter ff_vf_pad;$/a extern const FFFilter ff_vf_pamrife;' src/libavfilter/allfilters.c
+printf '\nOBJS-$(CONFIG_PAMRIFE_FILTER) += vf_pamrife.o\n' >> src/libavfilter/Makefile
 sed -i '/^extern const FFFilter ff_vf_pad;$/a extern const FFFilter ff_vf_pamloop;' src/libavfilter/allfilters.c
 printf '\nOBJS-$(CONFIG_PAMLOOP_FILTER) += vf_pamloop.o\n' >> src/libavfilter/Makefile
 sed -i '/^extern const FFFilter ff_vf_pad;$/a extern const FFFilter ff_vf_pamfx;' src/libavfilter/allfilters.c
@@ -51,7 +54,7 @@ TMPDIR=. sh ./src/configure \
   --disable-muxers --enable-muxer=mp4,null,image2pipe,pcm_s16le \
   --disable-protocols --enable-protocol=file,pipe \
   --disable-filters \
-  --enable-filter=split,concat,reverse,areverse,asetrate,tpad,settb,pamloop \
+  --enable-filter=split,concat,reverse,areverse,asetrate,tpad,settb,pamloop,pamrife \
   --enable-filter=scale,setsar,pad,fps,aresample,premultiply_dynamic,setpts,scale_cuda,pad_cuda,testsrc2,nullsrc,overlay,pamfx \
   --enable-filter=amix,amultiply,aformat,asetpts,apad,alimiter,atempo,volume,adelay,afade,anull,asplit,pan
 
@@ -66,7 +69,7 @@ for feature in \
   SCALE_FILTER SETSAR_FILTER PAD_FILTER FPS_FILTER ARESAMPLE_FILTER \
   PREMULTIPLY_DYNAMIC_FILTER SETPTS_FILTER SCALE_CUDA_FILTER PAD_CUDA_FILTER \
   TESTSRC2_FILTER NULLSRC_FILTER TRIM_FILTER ATRIM_FILTER TRANSPOSE_FILTER \
-  OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER \
+  OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER PAMRIFE_FILTER \
   SPLIT_FILTER CONCAT_FILTER REVERSE_FILTER AREVERSE_FILTER ASETRATE_FILTER TPAD_FILTER SETTB_FILTER PAMLOOP_FILTER \
   PCM_S16LE_ENCODER PCM_S16LE_MUXER PCM_S16LE_DEMUXER PCM_S16LE_DECODER \
   AMIX_FILTER AMULTIPLY_FILTER AFORMAT_FILTER ASETPTS_FILTER APAD_FILTER ALIMITER_FILTER ATEMPO_FILTER

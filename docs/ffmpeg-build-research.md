@@ -8,7 +8,7 @@ The initial December 9 profile at `980103e` measured **50.38 MiB**, down from **
 
 On a cache miss, CMake downloads and checks SHA-256 for the FFmpeg 9.1, NVIDIA codec headers, and MSYS2 base archives. The build updates a temporary UCRT64 toolchain and installs compiler and codec dependencies through MSYS2's package signature checks. A successful build caches the staged runtime under `build/windows/x64/ffmpeg-runtime/runtime` and removes the temporary work directory. The preparation script checks the cache against the build scripts and file inventory. Each application install replaces the managed `ffmpeg` directory and clears cached files from the previous Gyan fetch. [Preparation and caching](../windows/ffmpeg/prepare-runtime.cmake) · [Install rules](../windows/CMakeLists.txt#L82)
 
-- `ffmpeg/bin/` contains `ffmpeg.exe`, `ffprobe.exe`, `pam_preview.dll` and their Windows x64 dependencies. The staging script walks the PE import graph and validates both executables with a system-only `PATH`.
+- `ffmpeg/bin/` contains `ffmpeg.exe`, `ffprobe.exe`, `pam_preview.dll`, `pam_rife.dll` and their Windows x64 dependencies. The staging script walks the PE import graph and validates both executables with a system-only `PATH`.
 - `ffmpeg/licenses/` contains FFmpeg license files and the installed license files for the external packages supplying runtime DLLs.
 - `ffmpeg/BUILD-MANIFEST.txt` records the FFmpeg configuration, staged files, package ownership, and exact versions of the MSYS2 packages used for that build. [Staging and manifest generation](../windows/ffmpeg/stage-runtime.sh)
 
@@ -17,6 +17,50 @@ The December 15 runtime contains two executables and 17 DLLs totaling 52,862,683
 The former player and its dependencies occupied 55.59 MiB unpacked and 23.01 MiB compressed in the local 1.5.4 `Release.zip`. These figures sum just the relevant archive entries. The change in total download size also depends on other changes since that release.
 
 On December 15, `dumpbin /dependents` found no remaining direct imports of those DLLs in the Windows Release folder. With `PATH` restricted to the Windows system directory, the bundled FFmpeg decoded the [audio demo](images/sound-demo.mp4) through the ordinary playback filter chain at 0.25×, 0.5×, 1.5× and 2×. This check discarded the PCM output before the audio device.
+
+## Slow motion on export
+
+The export menu offers **No frame generation**, **Smooth (balanced)** and **Smooth (high quality)**. The two smooth options use the RIFE Balanced and Max Quality presets, respectively. Both use a single embedded model. Only the RIFE library needs Vulkan, and it works with either software or hardware HEVC encoding.
+
+### RIFE
+
+The filter accepts `preset=balanced` (the default) or `preset=max_quality`. Each slow section owns its input pair and preset. Balanced predicts a frame at time `t`. Max Quality predicts the same instant again with the sources reversed at `1 − t`, then takes the rounded mean of the RGB values before converting to YUV. Its additional RGB24 buffer costs three bytes per pixel per active section. Recorded frames, identical pairs and detected scene cuts bypass inference.
+
+The [RIFE build recipe](../windows/ffmpeg/rife/prepare.cmake) verifies the SHA-256 hashes of [ncnn](https://github.com/Tencent/ncnn/tree/20261020), its glslang submodule and the [ncnn conversion of RIFE 4.26](https://github.com/styler00dollar/VapourSynth-RIFE-ncnn-Vulkan/tree/c3ec6aabc07c8fa37a4f58d7fed9e2ad1fc1b13f/models/rife-v4.26_ensembleFalse). Visual C++ builds a single x64 DLL with a static runtime, both libraries, the model graph and weights, and the [warp shader](../windows/ffmpeg/rife/warp.comp). It embeds only the standard model. The runtime includes notices for the [original weights](https://github.com/hzwer/Practical-RIFE#trained-model) and the conversion under `licenses/rife/`, and local sources under `licenses/ffmpeg/pamfx/`. The build needs internet access on a cache miss. Export runs offline.
+
+The bridge pads the right and bottom edges of both RGB frames to multiples of 64 to match the model's coarsest scale. It supplies a matching timestep plane, then crops each prediction back to the requested dimensions before converting to YUV. The portrait regression test checks motion, chroma and the cropped corner with 62 pixels of padding on each axis.
+
+The [pamrife filter](../windows/ffmpeg/vf_pamrife.c) loads the DLL beside `ffmpeg.exe` when it encounters the first moving pair. It shares one network across active passes. The [inference library](../windows/ffmpeg/rife/pam_rife.cpp) opens the system Vulkan loader and uses the default hardware device selected by ncnn. Ordinary exports and playback can run without Vulkan. Frames pass through memory with no intermediate image files. See [slow motion on export](speed-and-time.md#smooth-slow-motion-on-export) for eligibility and [the integration test](../test/time_export_test.dart) for timing and motion checks.
+
+#### Preset experiments
+
+These experiments used four Hunt Showdown AV1 recordings at 3840×2160 and about 60 fps on a GeForce RTX 4080. Each scene contributed 57 frames scaled to 1920×1080 with Lanczos. Keeping every fourth or eighth frame left 168 or 196 known frames for comparison across the four scenes.
+
+The table reports the mean absolute error in 8-bit luma, averaged equally across scenes. Lower is better. The motion columns cover pixels where the two retained frames differ by more than 12 luma levels. This test deliberately widens the gap between input frames. Actual slow motion interpolates adjacent frames, so the scores cannot predict perceived smoothness or ghosting in a particular export.
+
+| Method | All, 4× | Motion, 4× | All, 8× | Motion, 8× |
+| --- | ---: | ---: | ---: | ---: |
+| 4.6 | 16.05 | 21.54 | 20.75 | 25.40 |
+| 4.25 Lite | 16.38 | 22.07 | 21.06 | 25.98 |
+| 4.26 | 16.22 | 21.75 | 20.87 | 25.62 |
+| 4.26 with FP16 arithmetic | 16.27 | 21.84 | 20.96 | 25.75 |
+| 4.26 Large | 16.18 | 21.73 | 20.91 | 25.72 |
+| 4.26 recursive midpoints | 16.08 | 21.57 | 20.70 | 25.40 |
+| 4.26 bidirectional average | 15.82 | 21.23 | 20.34 | 24.99 |
+
+Recursive interpolation repeatedly predicts midpoints, using synthetic pictures as inputs. Bidirectional interpolation predicts the same instant twice, with inputs A and B at time `t` and B and A at `1 − t`. The score averages the two luma predictions. This improved the motion score in every scene at both intervals. Averaging can also soften details or produce double edges when the predictions disagree. The 4.26 Large variant did not consistently improve either score.
+
+A separate end-to-end test exported one second of the first recording through VideoEngine at 1080p60 with HEVC NVENC and AAC. Each cell is a single timed run in seconds, including FFmpeg startup and encoding. The GPU and the driver cache can affect these timings. The resulting clips have 240 and 480 frames and matching audio duration.
+
+| Method | 0.25× | 0.125× |
+| --- | ---: | ---: |
+| 4.6 | 14.61 | 30.08 |
+| 4.25 Lite | 17.09 | 33.81 |
+| 4.26 | 16.88 | 33.08 |
+| 4.26 with FP16 arithmetic | 18.12 | 31.12 |
+| 4.26 bidirectional average | 27.49 | 57.75 |
+
+The bidirectional prototype used for Max Quality reduced motion error by about 2.4% relative to Balanced in the reconstruction test, at 1.63–1.75 times the export time on this clip. Version 4.6 saved 9–13% of export time but retaining both models would add about 10.14 MiB of uncompressed model data. FP16 arithmetic and Lite did not consistently shorten export time.
 
 ## December 8 package measurements
 
@@ -56,7 +100,7 @@ The experimental software-only package contained two EXE files and 14 DLLs. Its 
 | Effects | The local [`pamfx` filter](../windows/ffmpeg/vf_pamfx.c) reads [frame parameters](../lib/src/media/video_effects.dart) from the private export directory. It processes RGB0 in parallel after crop and scale, before foreground overlays. The build registers it in an isolated source copy and stages the C source and recipes in `ffmpeg/licenses/ffmpeg/pamfx`. [Measurements and reproduction](effects.md) |
 | Video playback | [FrameDecoder](../lib/src/editor/time/frame_decoder.dart) loads `pam_preview.dll` on a worker isolate. The DLL uses the bundled libavformat, libavcodec, libswscale and libavutil. D3D11VA decoding and [D3D11 processing](../windows/ffmpeg/pam_surface.h) feed a shared DXGI texture to Flutter. Unsupported inputs or devices fall back to software decoding. [Preview quality](preview-quality.md) |
 | Audio playback | [LinearPcm](../lib/src/editor/time/linear_pcm.dart) reads the first audio track as 48 kHz stereo PCM through a continuous FFmpeg pipe. The `atempo` filter preserves pitch when changing the monitoring speed during ordinary playback. [The audio worker](../lib/src/editor/time/live_audio_worker.dart) mixes sound cues and feeds the Windows audio device. |
-| Speed & Time | The player reuses the video decoder and reads audio in [cached pages](../lib/src/editor/time/live_pcm.dart) for time edits. Export uses [TimeFilters](../lib/src/media/time_filters.dart) and the local [pamloop filter](../windows/ffmpeg/vf_pamloop.c) for large reverse and repeat intervals. The decoder and both local filter sources ship under `ffmpeg/licenses/ffmpeg/pamfx`. [Timing and measurements](speed-and-time.md) |
+| Speed & Time | The player reuses the video decoder and reads audio in [cached pages](../lib/src/editor/time/live_pcm.dart) for time edits. [TimeFilters](../lib/src/media/time_filters.dart) uses [pamloop](../windows/ffmpeg/vf_pamloop.c) for large reverse and repeat intervals. Slow motion can repeat frames or use [pamrife](../windows/ffmpeg/vf_pamrife.c) on export. [Timing and measurements](speed-and-time.md) |
 | Sound FX | The local runtime decodes MP3 and WAV imports to signed 16-bit stereo PCM. [AudioMix](../lib/src/media/audio_mix.dart) prepares a single sound track with an optional gain envelope. FFmpeg handles resampling, ducking, mixing, limiting and AAC encoding. [Validation](sound-fx.md) |
 | Animated stickers | The bundled `concat` and `png_pipe` demuxers read a generated list of transparent frames. Entrance and exit transforms get separate samples. The repeating section reuses one PNG per distinct frame. Durations are differences between rounded output timestamps, keeping fractional rates aligned across loops. Input names are generated by the encoder. [Runtime tests](../test/caption_export_test.dart) |
 
@@ -119,7 +163,7 @@ The measured files were `ffmpeg.exe`, `ffprobe.exe`, and the DLLs in their verif
 - Test encoder and decoder detection on NVIDIA, Intel, and AMD, including a host that falls back to software. Check GPU decoding for AV1, CUDA scaling with and without padding, rotated sources using CPU filters, bitrate retries, and fallback from Fast to Quality. [Hardware probe test cases](../test/hardware_detection_test.dart) · [Export test cases](../test/export_session_test.dart)
 - After a Windows x64 build, run `flutter test --dart-define=PAM_TEST_CAPTION_EXPORT=true test/caption_export_test.dart`. The tests use a full FFmpeg on PATH to create a synthetic source and read the final pixels. The project's compact runtime encodes the trimmed clip with overlapping text, audio, fades and a still interval. Checks cover two-pass x265 and a vertical crop using the detected encoder.
 - Check capped CRF, both x265 passes with shared statistics, a retry that reuses the first-pass statistics, and cancellation. Verify the `hvc1` tag, trimmed duration, audio sync, progress reporting, and a file size below 20,000,000 bytes. [Export and retry handling](../lib/src/media/video_engine.dart#L748)
-- Install the candidate archive on a clean Windows x64 machine without MSYS2 or a system-wide FFmpeg installation. Check `ffmpeg/bin/ffmpeg.exe -hide_banner -filters` for `atempo`, `pamfx` and `pamloop`. Play a gallery preview, seek in the editor, change speed, pause and resume, then play the finished export. Repeat with software decoding. Measure export times for the same clips. [Moving the Release build](../README.md#build) · [Building FFmpeg for Windows](https://ffmpeg.org/platform.html#Windows)
+- Install the candidate archive on a clean Windows x64 machine without MSYS2 or a system-wide FFmpeg installation. Check `ffmpeg/bin/ffmpeg.exe -hide_banner -filters` for `atempo`, `pamfx`, `pamloop` and `pamrife`. Check `-h filter=pamrife` for both presets. Play a gallery preview, seek in the editor, change speed, pause and resume, then play the finished export. Repeat with software decoding. Export a slow section with each supported mode. Measure export times for the same clips. [Moving the Release build](../README.md#build) · [Building FFmpeg for Windows](https://ffmpeg.org/platform.html#Windows)
 
 ## Distribution
 

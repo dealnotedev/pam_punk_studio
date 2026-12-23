@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pam_punk_studio/l10n/app_localizations_en.dart';
+import 'package:pam_punk_studio/src/app/ui/localized_failure.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export/export_session.dart';
+import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 import 'package:pam_punk_studio/src/media/time_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -188,10 +191,10 @@ void main() {
   );
 
   for (final (crop, dimensions, x, y) in [
-    (null, '3840:2160', 0, 0),
-    (VideoCrop.vertical, '1206:2144', 1317, 8),
-    (VideoCrop.square.positioned(.75, .5), '2160:2160', 1260, 0),
-    (VideoCrop.wide, '3840:2160', 0, 0),
+    (null, '1920:1080', 0, 0),
+    (VideoCrop.vertical, '1080:1920', 1317, 8),
+    (VideoCrop.square.positioned(.75, .5), '1080:1080', 1260, 0),
+    (VideoCrop.wide, '1920:1080', 0, 0),
   ]) {
     final name = crop?.aspectRatioLabel ?? 'original';
     for (final (speed, encoder) in [
@@ -260,16 +263,19 @@ void main() {
               filter,
               contains(
                 encoder.isHardware
-                    ? 'scale_cuda=w=3840:h=2160'
-                    : 'pad=3840:2160:',
+                    ? 'scale_cuda=w=1920:h=1080'
+                    : 'pad=$dimensions:',
               ),
             );
           }
           if (encoder.isHardware) {
             final rates = plan.hardwareRateControl;
             expect(_argument(arguments, '-rc'), 'vbr');
-            expect(_argument(arguments, '-tier:v'), 'high');
-            expect(_argument(arguments, '-level:v'), '5.1');
+            expect(_argument(arguments, '-tier:v'), 'main');
+            expect(
+              _argument(arguments, '-level:v'),
+              name == '1:1' ? '5' : '5.1',
+            );
             expect(_argument(arguments, '-b:v'), '${rates.targetBitRate}');
             expect(_argument(arguments, '-maxrate'), '${rates.maxBitRate}');
             expect(_argument(arguments, '-bufsize'), '${rates.bufferBits}');
@@ -898,6 +904,132 @@ void main() {
       },
     );
   }
+
+  ExportSession slowMotionSession(
+    FrameInterpolation mode,
+    EncodeProcessStarter startProcess, {
+    ExportPlan plan = _gpuPlan,
+    double speed = .25,
+  }) {
+    const input = Duration(seconds: 1);
+    final session = ExportSession.forClip(
+      engine: VideoEngine.withTools(
+        ffmpeg: 'ffmpeg',
+        ffprobe: 'ffprobe',
+        hardware: _nvidia,
+        startEncodeProcess: startProcess,
+      ),
+      video: _gpuVideo,
+      start: Duration.zero,
+      end: input,
+      timing: TimePlan([
+        TimePass(
+          from: Duration.zero,
+          to: input,
+          start: Duration.zero,
+          end: input * (1 / speed),
+          initial: speed,
+          finalRate: speed,
+        ),
+      ]),
+      interpolation: mode,
+      plan: plan,
+      outputDirectory: outputDirectory,
+    );
+    addTearDown(session.dispose);
+    return session;
+  }
+
+  Future<String> readGraph(List<String> arguments, String work) {
+    final path = _argument(arguments, '-/filter_complex');
+    return File.fromUri(Directory(work).uri.resolve(path)).readAsString();
+  }
+
+  for (final (mode, preset) in [
+    (FrameInterpolation.rifeBalanced, 'balanced'),
+    (FrameInterpolation.rifeMaxQuality, 'max_quality'),
+  ]) {
+    for (final message in [
+      '[Parsed_pamrife_1] PAM_RIFE_ERROR: no Vulkan device',
+      "[AVFilterGraph] No such filter: 'pamrife'",
+      "Error applying option 'preset' to filter 'pamrife': Option not found",
+    ]) {
+      test('$mode reports $message without silently retrying', () async {
+        final graphs = <String>[];
+        final session = slowMotionSession(mode, (
+          _,
+          arguments, {
+          workingDirectory,
+        }) async {
+          graphs.add(await readGraph(arguments, workingDirectory!));
+          return _EncodeProcess(diagnostics: message)..finish(1);
+        });
+        await session.start();
+        expect(
+          graphs.single,
+          contains(
+            'pamrife=input_frames=60:output_frames=240:fps=60:preset=$preset',
+          ),
+        );
+        expect(session.status, ExportStatus.failed);
+        final error = session.error as VideoEncodingFailure;
+        expect(error.issue, ExportIssue.rife);
+        expect(
+          localizedFailure(error, AppLocalizationsEn()),
+          contains('No frame generation'),
+        );
+        expect(await outputDirectory.list().toList(), isEmpty);
+      });
+    }
+
+    test('$mode survives a switch from NVENC to x265', () async {
+      final encoders = <String>[];
+      final session = slowMotionSession(mode, (
+        _,
+        arguments, {
+        workingDirectory,
+      }) async {
+        final graph = await readGraph(arguments, workingDirectory!);
+        expect(
+          graph,
+          contains(
+            'pamrife=input_frames=60:output_frames=240:fps=60:preset=$preset',
+          ),
+        );
+        final encoder = _argument(arguments, '-c:v');
+        encoders.add(encoder);
+        if (encoder == 'hevc_nvenc') {
+          return _EncodeProcess(diagnostics: 'No capable devices found')
+            ..finish(1);
+        }
+        _writeOutput(arguments, workingDirectory);
+        return _EncodeProcess()..finish();
+      });
+      await session.start();
+      expect(session.status, ExportStatus.succeeded);
+      expect(encoders.first, 'hevc_nvenc');
+      expect(encoders.last, 'libx265');
+    });
+  }
+
+  test(
+    'a saved RIFE preset is skipped when half speed already supplies 30 fps',
+    () async {
+      final session = slowMotionSession(
+        FrameInterpolation.rifeMaxQuality,
+        (_, arguments, {workingDirectory}) async {
+          final graph = await readGraph(arguments, workingDirectory!);
+          expect(graph, isNot(contains('pamrife')));
+          _writeOutput(arguments, workingDirectory);
+          return _EncodeProcess()..finish();
+        },
+        plan: _plan,
+        speed: .5,
+      );
+      await session.start();
+      expect(session.status, ExportStatus.succeeded);
+    },
+  );
 
   test('a full disk stops the first encode even with a GPU fallback', () async {
     var launches = 0;

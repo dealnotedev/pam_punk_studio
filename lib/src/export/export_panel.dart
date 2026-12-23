@@ -5,11 +5,13 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/menu.dart';
 import '../app/ui/themes.dart';
 import 'encoding_plan.dart';
 import 'export_card.dart';
 import 'export_plan_summary.dart';
 import 'export_speed_toggle.dart';
+import 'frame_interpolation.dart';
 
 /// Shared encoding controls followed by the selected profile's export action.
 class ExportPanel extends StatelessWidget {
@@ -19,6 +21,8 @@ class ExportPanel extends StatelessWidget {
     required this.speed,
     required this.onSpeedChanged,
     required this.onExport,
+    this.interpolation,
+    this.onInterpolationChanged,
     this.postOptionsBuilder,
     this.encoderLabel,
     this.fastUnavailableReason,
@@ -36,6 +40,10 @@ class ExportPanel extends StatelessWidget {
   final ExportSpeed speed;
   final ValueChanged<ExportSpeed>? onSpeedChanged;
   final VoidCallback? onExport;
+
+  /// Null when the edit has no slow-motion frames to fill for this plan.
+  final FrameInterpolation? interpolation;
+  final ValueChanged<FrameInterpolation>? onInterpolationChanged;
 
   /// Publishing requires a valid plan and an idle encoder.
   final Widget Function(bool enabled)? postOptionsBuilder;
@@ -59,6 +67,12 @@ class ExportPanel extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final plan = this.plan;
+    final smoothing = withoutLayers || plan == null ? null : interpolation;
+    final smoothingHint = switch (smoothing) {
+      null || FrameInterpolation.repeat => null,
+      FrameInterpolation.rifeBalanced => l10n.exportRifeBalancedHint,
+      FrameInterpolation.rifeMaxQuality => l10n.exportRifeMaxQualityHint,
+    };
     final sendToPhone =
         !withoutLayers && (plan?.destination ?? profile) == ExportProfile.phone;
     final reason = fastUnavailableReason;
@@ -84,6 +98,32 @@ class ExportPanel extends StatelessWidget {
       fastUnavailableReason: reason,
       onChanged: onSpeedChanged,
     );
+    Widget slowMotionChoice(FrameInterpolation selected) => Wrap(
+      spacing: 12,
+      runSpacing: 6,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(l10n.exportSlowMotion, style: theme.textTheme.labelLarge),
+        PunkMenu<FrameInterpolation>.choice(
+          value: selected,
+          tooltip: l10n.exportSlowMotionTooltip,
+          onSelected: starting ? null : onInterpolationChanged,
+          items: [
+            for (final mode in FrameInterpolation.values)
+              PunkMenuItem(
+                value: mode,
+                label: switch (mode) {
+                  FrameInterpolation.repeat => l10n.exportNoFrameGeneration,
+                  FrameInterpolation.rifeBalanced => l10n.exportRifeBalanced,
+                  FrameInterpolation.rifeMaxQuality =>
+                    l10n.exportRifeMaxQuality,
+                },
+              ),
+          ],
+        ),
+      ],
+    );
     final summary = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -94,7 +134,7 @@ class ExportPanel extends StatelessWidget {
           Text(switch (profile) {
             ExportProfile.discord => l10n.errorSegmentTooLong,
             ExportProfile.phone => l10n.phoneExportSizeLimit,
-            ExportProfile.tiktok => l10n.tiktokFrameSize,
+            ExportProfile.tiktok => l10n.tiktokExportFrameSize,
           }, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
         if (starting && postOptionsBuilder != null)
           Text(l10n.exportCheckingGpu, style: secondary),
@@ -132,6 +172,7 @@ class ExportPanel extends StatelessWidget {
           final scaler = MediaQuery.textScalerOf(context);
           final rowWidth = constraints.maxWidth - panelPadding.horizontal;
           if (withoutLayers ||
+              smoothing != null ||
               sendToPhone ||
               postOptionsBuilder != null ||
               rowWidth < 400) {
@@ -151,6 +192,14 @@ class ExportPanel extends StatelessWidget {
                         builder: (context, space) =>
                             speedToggle(space.maxWidth < scaler.scale(165)),
                       ),
+                      if (smoothing != null) ...[
+                        const Gap(12),
+                        slowMotionChoice(smoothing),
+                        if (smoothingHint != null) ...[
+                          const Gap(6),
+                          Text(smoothingHint, style: secondary),
+                        ],
+                      ],
                     ],
                   ),
                 ),

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../export/export_speed.dart';
+import '../export/frame_interpolation.dart';
 import 'preview_quality.dart';
 
 /// Loads the saved settings once and owns their values for the session.
@@ -14,6 +15,7 @@ final class AppSettings {
   AppSettings._(this._foldersReady) : _choicesReady = _foldersReady;
 
   static const _exportSpeedKey = 'export_speed';
+  static const _frameInterpolationKey = 'frame_interpolation';
   static const _previewQualityKey = 'preview_quality';
   static const _themeModeKey = 'theme_mode';
   static const _recentEmojiKey = 'recent_emoji';
@@ -28,6 +30,7 @@ final class AppSettings {
 
   SharedPreferencesAsync? _preferences;
   final _exportSpeed = ValueNotifier(ExportSpeed.fast);
+  final _frameInterpolation = ValueNotifier(FrameInterpolation.repeat);
   final _previewQuality = ValueNotifier(PreviewQuality.auto);
   final _themeMode = ValueNotifier(ThemeMode.system);
   final _chosenBeforeLoad = <String>{};
@@ -41,6 +44,8 @@ final class AppSettings {
   Future<void>? _restoringQuality;
 
   ValueListenable<ExportSpeed> get exportSpeed => _exportSpeed;
+  ValueListenable<FrameInterpolation> get frameInterpolation =>
+      _frameInterpolation;
   ValueListenable<PreviewQuality> get previewQuality => _previewQuality;
   ValueListenable<ThemeMode> get themeMode => _themeMode;
   List<String> get recentEmoji => _recentEmoji;
@@ -67,6 +72,7 @@ final class AppSettings {
       final values = await preferences.getAll(
         allowList: {
           _exportSpeedKey,
+          _frameInterpolationKey,
           _previewQualityKey,
           _themeModeKey,
           _recentEmojiKey,
@@ -114,7 +120,7 @@ final class AppSettings {
     void loadChoice<T extends Enum>(
       String key,
       ValueNotifier<T> choice,
-      List<T> options,
+      Map<String, T> options,
     ) {
       if (_chosenBeforeLoad.remove(key)) {
         final save = _saveChoice(key, choice.value);
@@ -125,13 +131,22 @@ final class AppSettings {
           }),
         );
       } else {
-        choice.value = options.asNameMap()[values[key]] ?? choice.value;
+        choice.value = options[values[key]] ?? choice.value;
       }
     }
 
-    loadChoice(_exportSpeedKey, _exportSpeed, ExportSpeed.values);
-    loadChoice(_previewQualityKey, _previewQuality, PreviewQuality.values);
-    loadChoice(_themeModeKey, _themeMode, ThemeMode.values);
+    loadChoice(_exportSpeedKey, _exportSpeed, ExportSpeed.values.asNameMap());
+    loadChoice(_frameInterpolationKey, _frameInterpolation, {
+      ...FrameInterpolation.values.asNameMap(),
+      // The original RIFE option used a single pass.
+      'rife': FrameInterpolation.rifeBalanced,
+    });
+    loadChoice(
+      _previewQualityKey,
+      _previewQuality,
+      PreviewQuality.values.asNameMap(),
+    );
+    loadChoice(_themeModeKey, _themeMode, ThemeMode.values.asNameMap());
   }
 
   static List<String>? _stringList(Object? value) {
@@ -144,6 +159,9 @@ final class AppSettings {
 
   Future<void> setExportSpeed(ExportSpeed speed) =>
       _setChoice(_exportSpeedKey, _exportSpeed, speed);
+
+  Future<void> setFrameInterpolation(FrameInterpolation value) =>
+      _setChoice(_frameInterpolationKey, _frameInterpolation, value);
 
   Future<void> setPreviewQuality(PreviewQuality quality) async {
     final deferred = !_choicesReady;

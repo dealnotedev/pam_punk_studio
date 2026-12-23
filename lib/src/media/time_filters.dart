@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../export/frame_interpolation.dart';
 import 'audio_mix.dart';
 import 'frame_grid.dart';
 import 'time_plan.dart';
@@ -7,8 +8,12 @@ import 'time_plan.dart';
 /// FFmpeg graphs for export. All endpoints are rounded
 /// on the absolute grid so adjacent edits cannot accumulate a frame of drift.
 final class TimeFilters {
-  const TimeFilters(this.plan);
+  const TimeFilters(
+    this.plan, {
+    this.interpolation = FrameInterpolation.repeat,
+  });
   final TimePlan plan;
+  final FrameInterpolation interpolation;
 
   String video(
     String rate,
@@ -28,6 +33,11 @@ final class TimeFilters {
     final grid = FrameGrid(Duration.zero, plan.duration, fps);
     final sourceRate = sourceFps ?? fps;
     final parts = <String>[];
+    final preset = switch (interpolation) {
+      FrameInterpolation.repeat => null,
+      FrameInterpolation.rifeBalanced => 'balanced',
+      FrameInterpolation.rifeMaxQuality => 'max_quality',
+    };
     var scratchBytes = 0;
     var i = 0;
     while (i < plan.passes.length) {
@@ -36,6 +46,15 @@ final class TimeFilters {
       final frames = plan.frames(slot, grid, sourceFps: sourceRate);
       final first = frames.first;
       final length = frames.input;
+      final trim = 'trim=start_frame=$first:end_frame=${first + length}';
+      // Give RIFE the recorded frames before retiming introduces duplicates.
+      if (preset != null && frames.canInterpolate) {
+        parts.add(
+          '$trim,pamrife=input_frames=$length:output_frames=${frames.output}'
+          ':fps=$rate:preset=$preset',
+        );
+        continue;
+      }
       // Three 803 ms plays at 30 fps take 25, 24 and 23 frames, 72 in all.
       var n = frames.output;
       final spans = [n];
@@ -52,8 +71,10 @@ final class TimeFilters {
               next.to != pass.to) {
             break;
           }
+          final nextFrames = plan.frames(i, grid, sourceFps: sourceRate);
+          if (preset != null && nextFrames.canInterpolate) break;
           if (next.reverse) backwards |= 1 << spans.length;
-          final count = plan.frames(i, grid, sourceFps: sourceRate).output;
+          final count = nextFrames.output;
           spans.add(count);
           n += count;
           i++;
@@ -64,7 +85,7 @@ final class TimeFilters {
       final onDisk = large && (pass.reverse || plays > 1);
       if (onDisk) scratchBytes += length * pixels * 3 ~/ 2;
       final filters = [
-        'trim=start_frame=$first:end_frame=${first + length}',
+        trim,
         if (onDisk)
           'pamloop=slot=$slot:plays=$plays:backwards=$backwards'
         else if (pass.reverse)

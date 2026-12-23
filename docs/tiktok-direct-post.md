@@ -21,14 +21,16 @@ The [offline catalog](../assets/emoji/catalog.json) uses [Unicode Emoji 18.0](ht
 
 In either editor, click a frame icon near the trim controls to apply the format immediately. Hover over an icon to see its name. For a vertical post, choose **Portrait · 9:16**. Click the highlighted portrait icon again to [reposition the crop](../README.md#crop-the-video), then click the same icon once more to apply the new position. **Original** restores the full frame. Both export profiles use the framing shown in the preview while this clip is open.
 
-| Format | Preview and export | Output from 3840 × 2160 |
-| --- | --- | --- |
-| Original | Full frame within UHD | 3840 × 2160 |
-| 1:1 | Square | 2160 × 2160 |
-| 16:9 | Landscape | 3840 × 2160 |
-| 9:16 | Portrait | 1206 × 2144 |
+For both **Draft** and **Direct Post**, the [TikTok export plan](../lib/src/export/encoding_plan.dart) preserves the selected aspect ratio and caps the short edge at 1080 pixels and the long edge at 1920. The app only enlarges a crop to meet TikTok’s 360-pixel minimum. If scaling an ultrawide recording to 1920 pixels wide would leave it under 360 pixels tall, choose a crop to export it.
 
-The editor uses the largest even rectangle of the selected ratio in display coordinates. For TikTok, only crops with a short edge outside 360–2160 pixels need resizing. The encoder separates NV12 chroma into planar YUV before cropping so an odd horizontal offset such as 1317 preserves the U and V channels. The same filter runs in Fast and Quality, including after a GPU fallback.
+| Format | Framing | TikTok output from 3840 × 2160 |
+| --- | --- | --- |
+| Original | Full frame | 1920 × 1080 |
+| 1:1 | Square | 1080 × 1080 |
+| 16:9 | Landscape | 1920 × 1080 |
+| 9:16 | Portrait | 1080 × 1920 |
+
+The editor uses the largest even rectangle of the selected ratio in display coordinates. In the portrait example, the encoder crops to 1206 × 2144 before scaling to 1080 × 1920. It separates NV12 chroma into planar YUV before cropping so an odd horizontal offset such as 1317 preserves the U and V channels. The same filter runs in Fast and Quality, including after a GPU fallback.
 
 ## Implementation map
 
@@ -75,11 +77,11 @@ For **Direct Post**, the Windows editor follows [Query Creator Info](https://dev
 - [x] Populate the audience dropdown from `privacy_level_options`. Require a manual choice with no default, even for **Only me**. In audited mode allow the supported options returned for that creator, including **Everyone**, **Friends**, **Followers** and **Only me**. Disable unavailable choices with an explanation while unaudited. Start Comment, Duet and Stitch unchecked. Grey out prohibited options and invert the allowed choices into the API's `disable_*` flags.
 - [x] Start commercial disclosure off. When enabled, disable **Post to TikTok** and show a tooltip until the creator selects a brand option. Send both `brand_organic_toggle` and `brand_content_toggle`. Show **Promotional content** for **Your brand** alone. **Branded content** requires **Everyone** or **Friends** and displays **Paid partnership** and the [Branded Content Policy](https://www.tiktok.com/legal/page/global/bc-policy/en), including when both options are selected. Disable conflicting choices in either order without changing the audience automatically.
 - [x] Immediately above **Post to TikTok**, show TikTok's prescribed consent with a link to **Music Usage Confirmation**. Explain automatic upload and processing delays. Require explicit confirmation for each post. Stop if conversion fails or the creator cancels it.
-- [x] After encoding, recheck the creator and probe the file. Require a readable, nonempty MP4, supported codec, 23–60 fps, 360–4096 pixels on each axis and duration within `max_video_post_duration_sec`. Verify the file size and modification time again before sending. Test very short clips because [the editor permits 100 ms](../lib/src/editor/editor_view_model.dart#L55). Keep any unsupported export accessible locally and explain the issue. [Media requirements](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide)
+- [x] After encoding, recheck the creator and probe the file. Require a readable, nonempty MP4, supported codec, 23–60 fps, 360–4096 pixels on each axis and duration within `max_video_post_duration_sec`. Verify the file size and modification time again before sending. Test very short clips because [the editor permits 100 ms](../lib/src/editor/editor_view_model.dart#L55). Keep any unsupported export accessible locally and explain the issue. [Media requirements](https://developers.tiktok.com/docs/en/content-posting-api-media-requirements)
 
-TikTok accepts H.265 and recommends H.264. The [TikTok export plan](../lib/src/export/encoding_plan.dart) fits the selected frame within UHD. It preserves frame rates from 23 through 60 fps, converts lower rates to 24 fps and caps faster recordings at 60 or 59.94 fps. Audio uses AAC at a target of 256 kb/s when present. Both modes enforce the 4 GB transfer limit. [Media Transfer Guide](https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide)
+TikTok accepts H.265 and recommends H.264. The [TikTok export plan](../lib/src/export/encoding_plan.dart) preserves frame rates from 23 through 60 fps, converts lower rates to 24 fps and caps faster recordings at 60 or 59.94 fps. Audio uses AAC at a target of 256 kb/s when present. Both modes enforce the 4 GB transfer limit. [Media requirements](https://developers.tiktok.com/docs/en/content-posting-api-media-requirements)
 
-**Fast** encodes HEVC with NVENC, Quick Sync or AMF. Its variable bitrate target scales with frame size and frame rate, reaching 80 Mb/s at UHD60 for short clips. **Quality** uses x265 CRF 14 with the slow preset. A hardware failure falls back to Quality. Peaks above 40 Mb/s use HEVC Level 5.1 High tier. The ceiling reaches 100 Mb/s for short UHD60 clips and drops to about 50.3 Mb/s for ten minutes with audio. Planning reserves 5% for rate variation and allows for audio, MP4 overhead and the encoder buffer. The engine checks the actual file and retries at a lower rate above 4,000,000,000 bytes.
+**Fast** encodes HEVC with NVENC, Quick Sync or AMF. Its variable bitrate target scales with frame size and frame rate. At 1080p60 it targets 20 Mb/s with a peak of 40 Mb/s. A hardware failure falls back to **Quality**, which uses x265 CRF 14 with the slow preset. The Quality ceiling reaches 100 Mb/s for short clips and drops to about 50.3 Mb/s for ten minutes with audio. Peaks above 40 Mb/s use HEVC Level 5.1 High tier. Planning reserves 5% for rate variation and allows for audio, MP4 overhead and the encoder buffer. The engine checks the actual file and retries at a lower rate above 4,000,000,000 bytes.
 
 ## 4. Upload once and track the result
 

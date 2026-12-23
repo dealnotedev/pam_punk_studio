@@ -13,6 +13,7 @@ import 'package:pam_punk_studio/src/editor/time/playback_clock.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
+import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 import 'package:pam_punk_studio/src/media/audio_mix.dart';
 import 'package:pam_punk_studio/src/media/frame_grid.dart';
 import 'package:pam_punk_studio/src/media/time_filters.dart';
@@ -50,11 +51,318 @@ List<int> _range(int from, int to) => [for (var i = from; i < to; i++) i];
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const testRife = bool.fromEnvironment('PAM_TEST_RIFE');
+  for (final (name, mode) in const [
+    ('RIFE Balanced', FrameInterpolation.rifeBalanced),
+    ('RIFE Max Quality', FrameInterpolation.rifeMaxQuality),
+  ]) {
+    test(
+      '$name generates motion at 0.25x and 0.125x and preserves timing',
+      () => _verifyInterpolation(mode),
+      skip: !testRife,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+  test(
+    'RIFE keeps static background brightness at a fractional frame rate',
+    _verifyRifeBackground,
+    skip: !testRife,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+  test(
+    'RIFE moves a colored patch at each timestep on a padded portrait frame',
+    _verifyRifePortrait,
+    skip: !testRife,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+  test(
+    'RIFE Max Quality averages both directions at the same instant',
+    _verifyRifeDirections,
+    skip: !testRife,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
   group(
     'Time export',
     _cases,
     skip: !const bool.fromEnvironment('PAM_TEST_TIME_EXPORT'),
   );
+}
+
+Future<String> _renderLosslessRife(
+  String fixture, {
+  required int inputFrames,
+  required int outputFrames,
+  String preset = 'balanced',
+}) async {
+  final work = await Directory.systemTemp.createTemp('rife color ');
+  addTearDown(() => work.delete(recursive: true));
+  final source = '${work.path}/source.mp4';
+  final output = '${work.path}/slow.mp4';
+  await _run(_generator, [
+    '-f',
+    'lavfi',
+    '-i',
+    fixture,
+    '-colorspace',
+    'bt709',
+    '-c:v',
+    'libx264',
+    '-crf',
+    '0',
+    source,
+  ]);
+  await _run(_encoder, [
+    '-i',
+    source,
+    '-vf',
+    'pamrife=input_frames=$inputFrames:output_frames=$outputFrames:fps=60000/1001:preset=$preset',
+    '-c:v',
+    'libx265',
+    '-x265-params',
+    'lossless=1',
+    output,
+  ]);
+  await _verifyStreams(output, outputFrames, audio: false, fps: 60000 / 1001);
+  return output;
+}
+
+Future<void> _verifyRifeBackground() async {
+  // A moving patch forces inference. Use unaligned dimensions to exercise
+  // RGB row strides and model padding. The right half should stay constant.
+  final output = await _renderLosslessRife(
+    'nullsrc=size=318x178:rate=30:duration=0.2,'
+    "geq=lum='if(between(X,12+8*N,67+8*N)*between(Y,54,125),224,110)'"
+    ':cb=118:cr=136',
+    inputFrames: 6,
+    outputFrames: 23,
+  );
+  final pixels = await _run(_generator, [
+    '-i',
+    output,
+    '-vf',
+    'crop=64:2:180:88,extractplanes=y',
+    '-fps_mode',
+    'passthrough',
+    '-f',
+    'rawvideo',
+    '-',
+  ]);
+  expect(pixels, hasLength(23 * 128));
+  for (var i = 0; i < 23; i++) {
+    final row = Uint8List.sublistView(pixels, i * 128, (i + 1) * 128);
+    final mean = row.reduce((a, b) => a + b) / row.length;
+    expect(mean, closeTo(110, .5), reason: 'Output frame $i');
+  }
+}
+
+Future<void> _verifyRifePortrait() async {
+  // Each dimension is two pixels past a multiple of 64. An orange patch
+  // moves down 16 pixels per source frame against a blue background.
+  const width = 194, height = 322;
+  const patch = 'between(X/SW,102,173)*between(Y/SH,202+16*N,265+16*N)';
+  final output = await _renderLosslessRife(
+    'nullsrc=size=${width}x$height:rate=30:duration=0.1,'
+    "geq=lum='if($patch,165,73)':cb='if($patch,78,174)':cr='if($patch,166,110)'",
+    inputFrames: 3,
+    outputFrames: 12,
+    preset: 'max_quality',
+  );
+  final pixels = await _run(_generator, [
+    '-i',
+    output,
+    '-fps_mode',
+    'passthrough',
+    '-pix_fmt',
+    'yuv420p',
+    '-f',
+    'rawvideo',
+    '-',
+  ]);
+  const luma = width * height;
+  const frameSize = luma * 3 ~/ 2;
+  expect(pixels, hasLength(12 * frameSize));
+  for (var i = 0; i < 12; i++) {
+    final start = i * frameSize;
+    // The quarter and three-quarter positions distinguish a reversed pair
+    // or a stale timestep from a correctly interpolated midpoint.
+    final top = 202 + 4 * math.min(i, 8);
+    var y = 0;
+    while (y < height && pixels[start + y * width + 138] < 120) {
+      y++;
+    }
+    expect(y, closeTo(top, 2), reason: 'Top edge at frame $i');
+
+    // Inspect both chroma planes inside the patch and near the padded corner.
+    for (final (x, row, cb, cr) in [
+      (138, top + 32, 78, 166),
+      (186, 314, 174, 110),
+    ]) {
+      final u = start + luma + (row ~/ 2) * (width ~/ 2) + x ~/ 2;
+      final v = u + luma ~/ 4;
+      expect(pixels[u], closeTo(cb, 8), reason: 'Cb at ($x, $row) in frame $i');
+      expect(pixels[v], closeTo(cr, 8), reason: 'Cr at ($x, $row) in frame $i');
+    }
+  }
+}
+
+Future<void> _verifyRifeDirections() async {
+  // A -> B -> A exposes both single-pass predictions in one render.
+  // At 4x the corresponding samples are 1 and 7, 2 and 6, 3 and 5.
+  const width = 192, height = 128, size = width * height;
+  Future<Uint8List> render(String preset) async {
+    final output = await _renderLosslessRife(
+      'nullsrc=size=${width}x$height:rate=30:duration=0.1,'
+      "geq=lum='if(between(X,48+20*eq(N,1),107+20*eq(N,1))*between(Y,31,96),"
+      "200,64+mod(X+Y,48))':cb=128:cr=128",
+      inputFrames: 3,
+      outputFrames: 12,
+      preset: preset,
+    );
+    return _run(_generator, [
+      '-i',
+      output,
+      '-vf',
+      'extractplanes=y',
+      '-fps_mode',
+      'passthrough',
+      '-f',
+      'rawvideo',
+      '-',
+    ]);
+  }
+
+  final single = await render('balanced');
+  final both = await render('max_quality');
+  expect(single, hasLength(12 * size));
+  expect(both, hasLength(single.length));
+  var asymmetric = 0;
+  for (var frame = 1; frame <= 3; frame++) {
+    var maxError = 0;
+    for (var i = 0; i < size; i++) {
+      final a = frame * size + i;
+      final b = (8 - frame) * size + i;
+      final mean = (single[a] + single[b] + 1) ~/ 2;
+      if ((single[a] - single[b]).abs() > 6) asymmetric++;
+      maxError = math.max(maxError, (both[a] - mean).abs());
+      maxError = math.max(maxError, (both[b] - mean).abs());
+    }
+    // RIFE averages in RGB before swscale rounds the result to 8-bit luma.
+    expect(maxError, lessThanOrEqualTo(2), reason: 'Frame $frame');
+  }
+  expect(asymmetric, greaterThan(0), reason: 'The two predictions must differ');
+}
+
+Future<void> _verifyInterpolation(FrameInterpolation mode) async {
+  final work = await Directory.systemTemp.createTemp('${mode.name} export ');
+  addTearDown(() => work.delete(recursive: true));
+  final source = '${work.path}/source.mp4';
+  final output = '${work.path}/slow.mp4';
+  // Move a rectangle by eight pixels per frame. Invert the whole image
+  // on frame 12 to simulate a hard cut during the second slow segment.
+  await _run(_generator, [
+    '-f',
+    'lavfi',
+    '-i',
+    'nullsrc=size=320x180:rate=30:duration=1,'
+        "geq=lum='if(between(X,12+8*N,67+8*N)*between(Y,54,125),"
+        "if(lt(N,12),224,32),if(lt(N,12),32,224))':cb=128:cr=128",
+    '-f',
+    'lavfi',
+    '-i',
+    "aevalsrc='0.16*sin(2*PI*800*t)|0.13*sin(2*PI*400*t)':s=48000:d=1",
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '0',
+    '-c:a',
+    'aac',
+    source,
+  ]);
+  final engine = VideoEngine.withTools(
+    ffmpeg: File(_encoder).absolute.path,
+    ffprobe: File(_probe(_encoder)).absolute.path,
+    hardware: HardwareSupport.none,
+  );
+  final input = await engine.probe(source);
+  final map = TimeMap(
+    layers: [
+      _edit(
+        const TimeEdit(kind: TimeKind.slowMotion, speed: .25),
+        from: 100,
+        to: 300,
+      ),
+      _edit(
+        const TimeEdit(kind: TimeKind.slowMotion, speed: .125),
+        from: 300,
+        to: 500,
+      ),
+    ],
+    start: Duration.zero,
+    end: _ms(1000),
+    sourceFrame: testSourceFrame,
+  );
+  final task = engine.encode(
+    video: input,
+    start: map.start,
+    end: map.end,
+    outputPath: output,
+    timing: map.plan,
+    interpolation: mode,
+    plan: ExportPlan.forClip(
+      duration: map.duration,
+      frameSize: input.frameSize,
+      frameRate: input.averageFrameRate,
+      hasAudio: true,
+    )!,
+  );
+  try {
+    await task.result;
+  } on VideoEncodingFailure catch (e) {
+    fail(e.diagnostics);
+  }
+  // Three normal frames, six at 4x length, six at 8x and fifteen normal.
+  await _verifyStreams(output, 90, audio: true);
+  final pcm = Int16List.sublistView(
+    await _run(_generator, ['-i', output, '-map', '0:a:0', '-f', 's16le', '-']),
+  );
+  _checkTone(pcm, 400, 200, .16);
+  _checkTone(pcm, 1400, 100, .16);
+  _checkTone(pcm, 2700, 800, .16);
+  final rows = await _frameRows(output);
+  expect(rows, hasLength(90 * 640));
+  void check(int frame, double at, {double tolerance = 1}) {
+    final row = Uint8List.sublistView(rows, frame * 640, frame * 640 + 320);
+    expect(
+      row.first,
+      closeTo(at < 12 ? 32 : 224, 12),
+      reason: 'Background at frame $frame',
+    );
+    final x = row.indexWhere((p) => at < 12 ? p > 128 : p < 128);
+    expect(x, closeTo(12 + 8 * at, tolerance), reason: 'Output frame $frame');
+  }
+
+  var frame = 0;
+  for (var i = 0; i < 30; i++) {
+    check(frame, i.toDouble());
+    frame += i < 3 || i >= 15 ? 1 : (i < 9 ? 4 : 8);
+  }
+  // At both midpoints the edge must travel four pixels. Repeating either
+  // source picture or blending their edges would leave it at an endpoint.
+  check(5, 3.5, tolerance: 2);
+  check(31, 9.5, tolerance: 2);
+  // Each pass holds its own final picture until the next pass begins.
+  for (var i = 24; i < 27; i++) {
+    check(i, 8);
+  }
+  for (var i = 68; i < 75; i++) {
+    check(i, 14);
+  }
+  // Both presets must hold the earlier picture at a hard cut.
+  for (var i = 44; i < 51; i++) {
+    check(i, 11);
+  }
 }
 
 void _cases() {
@@ -1163,22 +1471,24 @@ Future<void> _verifyStreams(
   }
 }
 
+Future<Uint8List> _frameRows(String output) => _run(_generator, [
+  '-i',
+  output,
+  '-vf',
+  'crop=320:2:0:88,extractplanes=y',
+  '-fps_mode',
+  'passthrough',
+  '-f',
+  'rawvideo',
+  '-',
+]);
+
 Future<void> _verifyFrames(
   String output,
   List<int> expected, {
   required bool ramp,
 }) async {
-  final rows = await _run(_generator, [
-    '-i',
-    output,
-    '-vf',
-    'crop=320:2:0:88,extractplanes=y',
-    '-fps_mode',
-    'passthrough',
-    '-f',
-    'rawvideo',
-    '-',
-  ]);
+  final rows = await _frameRows(output);
   expect(rows, hasLength(expected.length * 640));
   for (final (i, number) in expected.indexed) {
     var actual = 0;

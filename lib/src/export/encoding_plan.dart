@@ -3,7 +3,10 @@ import 'dart:math' as math;
 import 'package:pam_punk_phone_transfer/pam_punk_phone_transfer.dart'
     show phoneMaxBytes;
 
+import '../media/frame_grid.dart';
 import '../tiktok/video_limits.dart';
+
+const _fullHd = (shortEdge: 1080, longEdge: 1920);
 
 /// HEVC encoders that exports can use.
 enum HevcEncoder {
@@ -82,12 +85,13 @@ final class VideoCrop {
     );
   }
 
-  /// TikTok accepts a short edge from 360 pixels up to our UHD ceiling.
+  /// At 1080 pixels on the short edge, 9:16 and 16:9 both reach 1920
+  /// on the long edge. Only small crops need scaling up for TikTok.
   ({int width, int height}) outputSize(({int width, int height}) source) {
     final size = sourceSize(source);
     final edge = math
         .min(size.width, size.height)
-        .clamp(TikTokVideoLimits.minEdge, 2160);
+        .clamp(TikTokVideoLimits.minEdge, _fullHd.shortEdge);
     final units = edge ~/ math.min(_width, _height);
     return (width: units * _width, height: units * _height);
   }
@@ -189,7 +193,7 @@ final class ExportPlan {
     return '$frameRate';
   }
 
-  /// Keep the original or selected crop within UHD. The posting flow
+  /// Keep the original or selected crop within Full HD. The posting flow
   /// checks the creator's duration limit independently of the encoder.
   static ExportPlan? forTikTok({
     required Duration duration,
@@ -205,9 +209,7 @@ final class ExportPlan {
         frameSize.height < TikTokVideoLimits.minEdge) {
       return null;
     }
-    final frame =
-        crop?.outputSize(frameSize) ??
-        _fit(frameSize, shortEdge: 2160, longEdge: 3840);
+    final frame = crop?.outputSize(frameSize) ?? _fit(frameSize, _fullHd);
     // Do not crop or stretch very wide sources to meet the upload minimum.
     if (frame.width < TikTokVideoLimits.minEdge ||
         frame.height < TikTokVideoLimits.minEdge) {
@@ -318,7 +320,7 @@ final class ExportPlan {
           audioBitRate,
     );
 
-    final high = _fit(region, shortEdge: 1080, longEdge: 1920);
+    final high = _fit(region, _fullHd);
     final highRateFloor = _minimumBitRateFor(
       high,
       fps,
@@ -331,7 +333,7 @@ final class ExportPlan {
     final hasHighResolutionBudget = videoBudget >= highRateFloor;
     final frame = hasHighResolutionBudget
         ? high
-        : _fit(region, shortEdge: 720, longEdge: 1280);
+        : _fit(region, (shortEdge: 720, longEdge: 1280));
     final reduceFrameRate =
         !hasHighResolutionBudget &&
         (fps == 60 || fps == 60000 / 1001) &&
@@ -526,8 +528,8 @@ final class ExportPlan {
     ),
   ];
 
-  // Scale the VBR target with pixels per second (about 20 Mb/s at 1080p60
-  // and 80 Mb/s at UHD60). Reserve peak headroom for complex frames.
+  // Scale the VBR target with pixels per second (about 20 Mb/s at 1080p60).
+  // Reserve peak headroom for complex frames.
   static int _tikTokGpuTarget(int width, int height, double fps) =>
       (width * height * fps * 0.16 / 1000000).round().clamp(4, 80) * 1000000;
 
@@ -555,7 +557,7 @@ final class ExportPlan {
 
   static double _sourceFrameRate(double? frameRate) =>
       frameRate != null && frameRate.isFinite && frameRate > 0
-      ? _standardFrameRate(frameRate)
+      ? standardFrameRate(frameRate)
       : 30.0;
 
   static double _outputFrameRate(double sourceFps) {
@@ -565,25 +567,6 @@ final class ExportPlan {
     return _isNtscRate(sourceFps) ? 60000 / 1001 : 60.0;
   }
 
-  // Recorders report averages such as 59.99977 for 60 fps captures; NVIDIA
-  // recordings deviate from 60 by up to 0.016%. A standard rate keeps the
-  // output time base clean. The 0.05% window cannot reach from 60 to 59.94,
-  // which are 0.1% apart.
-  static double _standardFrameRate(double fps) {
-    const tolerance = 0.0005;
-    final integer = fps.roundToDouble();
-    if ((fps - integer).abs() <= fps * tolerance) return integer;
-    final ntscBase = (fps * 1.001).round();
-    final ntsc = ntscBase * 1000 / 1001;
-    if (_ntscBases.contains(ntscBase) &&
-        (fps - ntsc).abs() <= fps * tolerance) {
-      return ntsc;
-    }
-    return fps;
-  }
-
-  static const _ntscBases = {24, 30, 48, 60, 120, 240};
-
   static bool _isNtscRate(double fps) {
     final base = (fps * 1.001).roundToDouble();
     return fps != fps.roundToDouble() &&
@@ -591,13 +574,12 @@ final class ExportPlan {
   }
 
   static ({int width, int height}) _fit(
-    ({int width, int height}) source, {
-    required int shortEdge,
-    required int longEdge,
-  }) {
+    ({int width, int height}) source,
+    ({int shortEdge, int longEdge}) bounds,
+  ) {
     final landscape = source.width >= source.height;
-    final maxWidth = landscape ? longEdge : shortEdge;
-    final maxHeight = landscape ? shortEdge : longEdge;
+    final maxWidth = landscape ? bounds.longEdge : bounds.shortEdge;
+    final maxHeight = landscape ? bounds.shortEdge : bounds.longEdge;
     var width = source.width;
     var height = source.height;
 
