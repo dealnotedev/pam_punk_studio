@@ -95,6 +95,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
   ClipTimeline get _clip => widget.filmstrip;
   TimelineWindow? _view;
   TimelineWindow? _dragWindow;
+  bool _resizingSpeed = false;
+  Duration? _edgeSeek;
   // A drag that ends where it started sends no notification. Never let its
   // frozen scale outlive the gesture.
   TimelineWindow get _window =>
@@ -115,7 +117,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
     }
     setState(() {
       _dragWindow = null;
-      _view = window;
+      _view = window == fullTimeline(_clip.duration) ? null : window;
     });
   }
 
@@ -139,8 +141,13 @@ class _EditingTimelineState extends State<EditingTimeline> {
     final previous = _followed;
     _followed = position;
     if (previous == null || previous == position) return;
+    // A preview seek can arrive after pointer-up. The handle owns the
+    // viewport for this edit, even when its last frame is just off screen.
+    final preview = _edgeSeek;
+    _edgeSeek = null;
+    if (_resizingSpeed || preview == position) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _followed != position) return;
+      if (!mounted || _followed != position || _resizingSpeed) return;
       final window = _window;
       if (window.containsTime(position)) {
         _userMoved = false;
@@ -183,13 +190,33 @@ class _EditingTimelineState extends State<EditingTimeline> {
     return fitTimeline(_clip.duration, _clip.start, _clip.end);
   }
 
-  // Layer bars pan the view during a drag near the edge and after a
-  // keyboard step out of view. The scale never changes. A whole ruler that
-  // grew during a drag is shown whole again after release.
+  // A speed handle can change the duration and finish between two builds.
+  // Keep the previous manual view intact until the handle commits, so
+  // cancelling also rolls back any scrolling during the drag.
+  void _startSpeedResize() {
+    _dragWindow = _view ?? fullTimeline(_clip.duration);
+    _resizingSpeed = true;
+  }
+
+  void _endSpeedResize(bool changed) {
+    if (!_resizingSpeed) return;
+    setState(() {
+      if (changed) _view = _dragWindow;
+      _resizingSpeed = false;
+      _dragWindow = null;
+    });
+  }
+
+  void _seekLayer(Duration position) {
+    _edgeSeek = _resizingSpeed ? position : null;
+    widget.onSeek(position);
+  }
+
+  // Auto-pan and Shift+wheel must share the same visible window.
   void _panView(TimelineWindow window) {
     if (!_clip.enabled || window == _window) return;
     setState(() {
-      if (_view == null && _controller.gestureActive) {
+      if (_resizingSpeed || _view == null && _controller.gestureActive) {
         _dragWindow = window;
       } else {
         _view = window;
@@ -199,6 +226,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
   }
 
   void _zoom(double factor, [double? anchor]) {
+    if (factor >= 1 && _window.span >= _clip.duration) return;
     _userMoved = true;
     final position =
         context.getInheritedWidgetOfExactType<TimelinePlayhead>()?.position ??
@@ -286,6 +314,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
         oldWidget.controller != _controller) {
       _view = _fitCut();
       _dragWindow = null;
+      _resizingSpeed = false;
+      _edgeSeek = null;
     } else if (oldWidget.filmstrip.duration != _clip.duration) {
       // Resizing a hold or rate interval changes the ruler itself. Keep
       // pixels per second fixed under the pointer until the drag finishes.
@@ -316,7 +346,13 @@ class _EditingTimelineState extends State<EditingTimeline> {
   }
 
   void _prune() {
-    if (_dragWindow != null && !_controller.gestureActive) {
+    if (_resizingSpeed) {
+      // Arrow keys and accessibility actions apply synchronously within
+      // withTimelineSeek, without starting a pointer gesture.
+      if (!_controller.gestureActive && !_controller.timelineSeekPending) {
+        _endSpeedResize(false);
+      }
+    } else if (_dragWindow != null && !_controller.gestureActive) {
       setState(() {
         _dragWindow = null;
         _fitView();
@@ -327,10 +363,12 @@ class _EditingTimelineState extends State<EditingTimeline> {
 
   void _fitView() {
     final view = _view;
-    if (view == null) return;
+    // An explicit view may extend past the new media end. Only bring it
+    // back if an edit or a history change would leave it completely empty.
+    if (view == null || view.start < _clip.duration) return;
     _view = view.span >= _clip.duration
         ? null
-        : view.pan(Duration.zero, _clip.duration);
+        : view.pan(_clip.duration - view.end, _clip.duration);
   }
 
   List<PunkMenuItem<_LayerMenu>> _menuItems(BuildContext context) {
@@ -517,7 +555,9 @@ class _EditingTimelineState extends State<EditingTimeline> {
                       position: TimelinePlayhead.of(context, _clip.position),
                       frameRate: _clip.frameRate,
                       enabled: _clip.enabled,
-                      onSeek: widget.onSeek,
+                      onSeek: _seekLayer,
+                      onSpeedResizeStart: _startSpeedResize,
+                      onSpeedResizeEnd: _endSpeedResize,
                       onScrub: widget.onScrub,
                       onSelect: widget.onSelect,
                       onSelectGroup: widget.onSelectGroup,
@@ -843,7 +883,12 @@ class _EditingTimelineState extends State<EditingTimeline> {
     final fitted = fitTimeline(_clip.duration, _clip.start, _clip.end);
     final view = _window;
     final actions = [
-      (PunkGlyph.zoomOut, l10n.timelineZoomOut, view != full, () => _zoom(2)),
+      (
+        PunkGlyph.zoomOut,
+        l10n.timelineZoomOut,
+        view.span < _clip.duration,
+        () => _zoom(2),
+      ),
       (
         PunkGlyph.fitSelection,
         l10n.timelineFit,
@@ -1029,7 +1074,8 @@ class _TimelineLabels extends StatelessWidget {
     final step = window.tickStep(width);
     final ms = step < const Duration(seconds: 1);
     final labelWidth = (ms ? 80.0 : 58.0).clamp(0.0, width);
-    final zoomed = window.span < duration;
+    final visible = window.media(duration);
+    final zoomed = visible.span < duration;
     final scale = fullTimeline(duration);
     Widget label(Duration time) {
       final x = window.fraction(time) * width;
@@ -1065,7 +1111,7 @@ class _TimelineLabels extends StatelessWidget {
             Positioned(
               left: scale.fraction(window.start) * width,
               width:
-                  width * window.span.inMicroseconds / duration.inMicroseconds,
+                  width * visible.span.inMicroseconds / duration.inMicroseconds,
               height: 2,
               bottom: 0,
               child: ColoredBox(color: theme.accentColor),

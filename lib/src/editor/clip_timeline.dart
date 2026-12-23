@@ -177,6 +177,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
   FilmstripLayout? _layout;
   (int, TimelineWindow, List<Duration>?)? _request;
   late TimelineWindow _window;
+  // Resizing a time edit can leave some of the ruler past the recording.
+  // Only the part with footage has tiles and draggable trim margins.
+  late TimelineWindow _media;
   late Duration _position;
   (List<Uint8List?>, int, ThemeData, FilmstripLayout?, TimelineWindow)?
   _tileInputs;
@@ -241,6 +244,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   int _thumbnailCountFor(double trackWidth) {
+    if (_media.span <= Duration.zero) return 0;
     final size = widget.frameSize;
     final tileWidth = size == null || size.width <= 0 || size.height <= 0
         ? _maxTileWidth
@@ -254,18 +258,31 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final fps = widget.frameRate;
     if (fps == null || !fps.isFinite || fps <= 0) return count;
     final frames =
-        _window.span.inMicroseconds * fps / Duration.microsecondsPerSecond;
+        _media.span.inMicroseconds * fps / Duration.microsecondsPerSecond;
     return frames.round().clamp(1, count);
   }
 
   void _requestThumbnails(int count) {
     final map = _map;
-    final inputs = (count, _window, map, widget.frameRate);
+    final inputs = (count, _media, map, widget.frameRate);
     if (inputs == _layoutInputs) return;
     _layoutInputs = inputs;
+    if (count == 0) {
+      _layout = null;
+      _request = null;
+      _previousStrip = null;
+      _resizeTimer?.cancel();
+      return;
+    }
     _layout = map == null || map.plan == null
         ? null
-        : FilmstripLayout(map, _window, count, widget.frameRate);
+        : FilmstripLayout(
+            map,
+            _media,
+            count,
+            widget.frameRate,
+            timelineDuration: _duration,
+          );
     final positions = _layout?.positions;
     if (positions == null
         ? widget.onThumbnailsRequested == null
@@ -275,11 +292,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final previous = _request;
     if (previous != null &&
         previous.$1 == count &&
-        previous.$2 == _window &&
+        previous.$2 == _media &&
         listEquals(positions, previous.$3)) {
       return;
     }
-    final next = _request = (count, _window, positions);
+    final next = _request = (count, _media, positions);
     void request() {
       if (mounted && _request == next) {
         if (positions == null) {
@@ -304,7 +321,13 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final pointer = (x - _edge - _pointerOffset) / trackWidth;
     final portion = pointer.clamp(0.0, 1.0);
     if (_target == TimelineTarget.playhead) {
-      widget.onSeek(_window.timeAt(portion));
+      widget.onSeek(
+        clampTimelinePosition(
+          _window.timeAt(portion),
+          Duration.zero,
+          _duration,
+        ),
+      );
       return;
     }
     if (!_draggingHandle && (x - _pointerDownX).abs() < _handleDragSlop) {
@@ -328,7 +351,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
     _draggingHandle = true;
     _edgeX = x;
     _edgeWidth = trackWidth;
-    if (pointer < 0 || pointer > 1) {
+    if (pointer < 0 && _trimWindow.start > Duration.zero ||
+        pointer > 1 && _trimWindow.end < _trimAxis.duration) {
       _edgePan ??= Timer.periodic(
         const Duration(milliseconds: 16),
         (_) => _panPastEdge(),
@@ -336,7 +360,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
     } else {
       _stopEdgePan();
     }
-    final pointed = _trimWindow.timeAt(portion);
+    final pointed = clampTimelinePosition(
+      _trimWindow.timeAt(portion),
+      Duration.zero,
+      _trimAxis.duration,
+    );
     final map = _trimMap;
     final Duration edge;
     if (map == null) {
@@ -577,6 +605,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
       _trimWindow = viewport;
     }
     _window = _draggingHandle ? _trimWindow : viewport;
+    _media = _window.media(_duration);
     _position = TimelinePlayhead.of(context, widget.position);
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -590,14 +619,20 @@ class _ClipTimelineState extends State<ClipTimeline> {
           1.0,
           double.infinity,
         );
-        final thumbnailCount = _thumbnailCountFor(trackWidth);
+        final padding = EdgeInsets.only(
+          left: _window.fraction(_media.start) * trackWidth,
+          right: (1 - _window.fraction(_media.end)) * trackWidth,
+        );
+        final mediaWidth = trackWidth - padding.horizontal;
+        final thumbnailCount = _thumbnailCountFor(mediaWidth);
         _requestThumbnails(thumbnailCount);
         final left = _edge + _window.fraction(_start) * trackWidth;
         final right = _edge + _window.fraction(_end) * trackWidth;
         final playhead = _edge + _window.fraction(_position) * trackWidth;
         final showStart = _window.containsTime(_start);
         final showEnd = _window.containsTime(_end);
-        final showPosition = _window.containsTime(_position);
+        final showPosition =
+            _window.containsTime(_position) && _media.containsTime(_position);
         final focusedPosition = switch (_focusedMarker) {
           TimelineTarget.start when showStart => left,
           TimelineTarget.playhead when showPosition => playhead,
@@ -625,9 +660,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 if (!widget.enabled || _pointer != null || event.buttons != 1) {
                   return;
                 }
-                _pointer = event.pointer;
                 final x = event.localPosition.dx;
-                _pointerDownX = x;
                 // The ruler band above the strip always scrubs, even when
                 // the playhead sits on a handle. A handle only takes a press
                 // on its own grip.
@@ -639,6 +672,17 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 final distanceToEnd = showEnd && strip
                     ? (x - right).abs()
                     : double.infinity;
+                // A grip extends a few pixels past its edge. The remaining
+                // empty ruler never takes focus or starts a scrub or trim.
+                if (distanceToStart > grip &&
+                    distanceToEnd > grip &&
+                    !_media.containsTime(
+                      _window.timeAt((x - _edge) / trackWidth),
+                    )) {
+                  return;
+                }
+                _pointer = event.pointer;
+                _pointerDownX = x;
                 // Any press on the filmstrip takes the arrow keys from a
                 // layer bar. A trim grip keeps them while it is dragged.
                 if (distanceToStart <= grip &&
@@ -693,13 +737,19 @@ class _ClipTimelineState extends State<ClipTimeline> {
                         ),
                       ),
                       _filmstrip(
-                        left,
-                        right,
                         theme,
                         accent,
                         thumbnailCount,
-                        trackWidth,
+                        padding,
+                        mediaWidth,
                       ),
+                      if (padding.right > 0)
+                        Positioned.fill(
+                          left: _edge + trackWidth - padding.right,
+                          child: const MouseRegion(
+                            cursor: SystemMouseCursors.basic,
+                          ),
+                        ),
                       // Markers outside a zoomed view stay mounted, so a
                       // focused one keeps focus while the view follows it.
                       if (_duration > Duration.zero) ...[
@@ -733,13 +783,14 @@ class _ClipTimelineState extends State<ClipTimeline> {
   }
 
   Widget _filmstrip(
-    double left,
-    double right,
     ThemeData theme,
     Color accent,
     int thumbnailCount,
-    double trackWidth,
+    EdgeInsets padding,
+    double mediaWidth,
   ) {
+    final left = _media.fraction(_start) * mediaWidth;
+    final right = _media.fraction(_end) * mediaWidth;
     final margin = context.l10n.timelineMargin;
     return Positioned.fill(
       left: _edge,
@@ -747,8 +798,12 @@ class _ClipTimelineState extends State<ClipTimeline> {
       top: _trackTop,
       bottom: _trackBottom,
       child: Container(
+        padding: padding,
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(6)),
+        decoration: BoxDecoration(
+          color: theme.surfaceSecondary,
+          borderRadius: BorderRadius.circular(6),
+        ),
         foregroundDecoration: BoxDecoration(
           border: Border.all(color: theme.border),
           borderRadius: BorderRadius.circular(6),
@@ -756,23 +811,23 @@ class _ClipTimelineState extends State<ClipTimeline> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _frameRow(thumbnailCount, theme),
+            if (thumbnailCount > 0) _frameRow(thumbnailCount, theme),
             if (_layout case final layout? when layout.holds.isNotEmpty)
               CustomPaint(
                 painter: _HeldFrames(
                   layout.holds,
                   layout.skips,
-                  _window,
+                  _media,
                   accent,
                 ),
               ),
             if (_layout case final layout?)
               for (final band in layout.bands)
-                _band(band, trackWidth, theme, accent),
-            if (_duration > Duration.zero) ...[
+                _band(band, mediaWidth, theme, accent),
+            if (left > 0)
               Positioned(
                 left: 0,
-                width: left - _edge,
+                width: left,
                 top: 0,
                 bottom: 0,
                 child: Tooltip(
@@ -781,8 +836,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
                   child: const ColoredBox(color: Colors.black54),
                 ),
               ),
+            if (right < mediaWidth)
               Positioned(
-                left: right - _edge,
+                left: right,
                 right: 0,
                 top: 0,
                 bottom: 0,
@@ -792,8 +848,9 @@ class _ClipTimelineState extends State<ClipTimeline> {
                   child: const ColoredBox(color: Colors.black54),
                 ),
               ),
+            if (right > left)
               Positioned(
-                left: left - _edge,
+                left: left,
                 width: right - left,
                 top: 0,
                 bottom: 0,
@@ -805,7 +862,6 @@ class _ClipTimelineState extends State<ClipTimeline> {
                   ),
                 ),
               ),
-            ],
           ],
         ),
       ),
@@ -816,9 +872,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final loaded = widget.framePositions;
     final requested = _layout?.positions;
     final frames = widget.thumbnails;
-    if (loaded != null && frames.length != loaded.length) return const [];
+    if (loaded != null && frames.isNotEmpty && frames.length != loaded.length) {
+      return const [];
+    }
     final window = widget.frameWindow ?? fullTimeline(widget.duration);
-    final current = window == _window && listEquals(loaded, requested);
+    final current = window == _media && listEquals(loaded, requested);
     if (current && frames.isNotEmpty && !frames.contains(null)) {
       _previousStrip = null;
       return frames;
@@ -828,7 +886,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
     // samples arrive. These placeholders never enter the source cache.
     List<Duration> centers(TimelineWindow view, int n) =>
         List.generate(n, (i) => view.timeAt((i + .5) / n));
-    if (!window.intersects(_window.start, _window.end)) {
+    if (!window.intersects(_media.start, _media.end)) {
       _previousStrip = null;
     } else if (!current &&
         (loaded != null || requested != null) &&
@@ -838,7 +896,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
     }
     final previous = _previousStrip;
     if (previous == null) return current ? frames : const [];
-    final targets = requested ?? centers(_window, count);
+    final targets = requested ?? centers(_media, count);
     return [
       for (final (i, position) in targets.indexed)
         (current ? frames.elementAtOrNull(i) : null) ??
@@ -862,7 +920,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
 
   Widget _frameRow(int count, ThemeData theme) {
     // A playhead tick leaves the immutable snapshot, layout and colors intact.
-    final inputs = (widget.thumbnails, count, theme, _layout, _window);
+    final inputs = (widget.thumbnails, count, theme, _layout, _media);
     if (_tileInputs != inputs) {
       _tileInputs = inputs;
       final frames = _frames(count);
@@ -928,8 +986,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
   Widget _band(TimeBand band, double width, ThemeData theme, Color color) {
     final l10n = context.l10n;
     final kind = band.edit.kind;
-    final left = _window.fraction(band.start) * width;
-    final right = _window.fraction(band.end) * width;
+    final left = _media.fraction(band.start) * width;
+    final right = _media.fraction(band.end) * width;
     // In a zoomed view a band can start before the view. Keep its label on
     // the part that is in view.
     final hidden = left < 0 ? -left : 0.0;

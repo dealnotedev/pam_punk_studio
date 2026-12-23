@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerScrollEvent, kSecondaryMouseButton;
 import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
@@ -1016,6 +1018,211 @@ void main() {
 
   TimelineWindow window(WidgetTester tester) =>
       tester.widget<TimelineViewport>(find.byType(TimelineViewport)).window;
+
+  group('speed handle viewport', () {
+    Finder endHandle() => find.bySemanticsLabel('Time edit end · Speed Up');
+    double usable(WidgetTester tester) =>
+        tester.getSize(find.byType(ClipTimeline)).width -
+        2 * ClipTimeline.trackInset;
+
+    Future<void> addSpeed(WidgetTester tester, {double rate = 2}) async {
+      expect(
+        controller.addTime(
+          timing: TimeEdit(kind: TimeKind.speedUp, speed: rate),
+          start: const Duration(seconds: 2),
+          end: const Duration(seconds: 4),
+        ),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'no oscillation at the recording limit, even after an odd tick',
+      (tester) async {
+        final end = endHandle();
+        await show(tester, width: 1280);
+        await addSpeed(tester);
+        final view = window(tester);
+        final drag = await tester.startGesture(
+          tester.getCenter(end),
+          kind: PointerDeviceKind.mouse,
+        );
+        await drag.moveBy(Offset(usable(tester) * 7.9 / 11, 0));
+        await tester.pump();
+        final stopped = tester.getCenter(end);
+        for (var i = 0; i < 9; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(window(tester), view);
+          expect(tester.getCenter(end), stopped);
+        }
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(controller.timelineDuration, const Duration(seconds: 7));
+        expect(window(tester), view);
+        expect(tester.getCenter(end), stopped);
+        await controller.flush();
+      },
+    );
+
+    testWidgets(
+      'repeated trims keep their scale, ignore blank space and allow an explicit fit',
+      (tester) async {
+        final end = endHandle();
+        final scrubs = <Duration>[];
+        await show(tester, width: 1280, scrub: scrubs.add);
+        await addSpeed(tester, rate: 4);
+        final view = window(tester);
+        final original = controller.selected;
+        final step = Offset(usable(tester) / 21, 0);
+        final origin = tester.getCenter(end);
+        for (var i = 1; i <= 2; i++) {
+          final drag = await tester.startGesture(
+            tester.getCenter(end),
+            kind: PointerDeviceKind.mouse,
+          );
+          await drag.moveBy(step);
+          // A move and release can both arrive before the first rebuild.
+          if (i == 2) await tester.pump();
+          await drag.up();
+          await tester.pumpAndSettle();
+          expect(window(tester), view);
+          expect(tester.getCenter(end).dx, closeTo(origin.dx + i * step.dx, 1));
+        }
+        final last = controller.selected;
+        final strip = tester.getRect(find.byType(ClipTimeline));
+        final tail = Offset(
+          strip.right - ClipTimeline.trackInset - 40,
+          origin.dy,
+        );
+        await tester.tapAt(tail);
+        await tester.pumpAndSettle();
+        expect(scrubs, isEmpty);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            position: strip.center,
+            scrollDelta: const Offset(0, 120),
+          ),
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(window(tester), view);
+        controller.undo();
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(end).dx, closeTo(origin.dx + step.dx, 1));
+        controller.undo();
+        await tester.pumpAndSettle();
+        expect(controller.selected, original);
+        controller.redo();
+        controller.redo();
+        await tester.pumpAndSettle();
+        expect(controller.selected, last);
+        expect(window(tester), view);
+        await tester.tap(find.byTooltip('Show full recording'));
+        await tester.pumpAndSettle();
+        expect(window(tester), fullTimeline(controller.timelineDuration));
+        await controller.flush();
+      },
+    );
+
+    testWidgets('Esc restores a panned speed trim and the original edit', (
+      tester,
+    ) async {
+      final end = endHandle();
+      await show(tester, width: 1280);
+      await addSpeed(tester);
+      await tester.tap(find.byTooltip('Zoom in (Ctrl+wheel)'));
+      await tester.pumpAndSettle();
+      final view = window(tester);
+      final original = controller.selected;
+      final strip = tester.getRect(find.byType(ClipTimeline));
+      final start = tester.getCenter(end);
+      final drag = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(
+        Offset(strip.right - ClipTimeline.trackInset - 8, start.dy),
+      );
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(window(tester), view);
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(window(tester).start, greaterThan(view.start));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(controller.selected, original);
+      expect(window(tester), view);
+      expect(controller.gestureActive, isFalse);
+      await controller.flush();
+    });
+
+    testWidgets('keyboard and screen reader steps keep one scale', (
+      tester,
+    ) async {
+      final end = endHandle();
+      await show(tester, width: 1280);
+      await addSpeed(tester);
+      final before = controller.timelineDuration;
+      final view = window(tester);
+      await tester.tap(end);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(controller.timelineDuration, lessThan(before));
+      expect(window(tester), view);
+      final stepped = controller.timelineDuration;
+      tester.semantics.performAction(
+        find.semantics.byLabel('Time edit end · Speed Up'),
+        SemanticsAction.increase,
+      );
+      await tester.pumpAndSettle();
+      expect(controller.timelineDuration, lessThan(stepped));
+      expect(window(tester), view);
+      await controller.flush();
+    });
+
+    testWidgets(
+      'a touch trim keeps its final pan through release and a delayed frame',
+      (tester) async {
+        final clock = ValueNotifier(Duration.zero);
+        addTearDown(clock.dispose);
+        final seeks = <Duration>[];
+        await show(tester, width: 1280, clock: clock, seek: seeks.add);
+        controller.addTime(
+          timing: TimeEdit.defaults(TimeKind.slowMotion),
+          start: const Duration(seconds: 6),
+          end: const Duration(seconds: 9),
+        );
+        await tester.pumpAndSettle();
+        final full = window(tester);
+        final edge = find.bySemanticsLabel('Time edit end · Slow Motion');
+        final drag = await tester.startGesture(tester.getCenter(edge));
+        await drag.moveBy(Offset(usable(tester) * 2.8 / 15, 0));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final panned = window(tester);
+        final last = tester.getCenter(edge);
+        expect(panned.start, greaterThan(Duration.zero));
+        expect(panned.span, full.span);
+        await drag.up();
+        await tester.pumpAndSettle();
+        clock.value = seeks.last;
+        await tester.pumpAndSettle();
+        expect(window(tester), panned);
+        expect(tester.getCenter(edge).dx, closeTo(last.dx, 1));
+        await tester.tap(find.byTooltip('Fit selection'));
+        await tester.pumpAndSettle();
+        expect(window(tester), fullTimeline(controller.timelineDuration));
+        await controller.flush();
+      },
+    );
+  });
 
   Future<void> zoomIn(WidgetTester tester, {int times = 2}) async {
     for (var i = 0; i < times; i++) {

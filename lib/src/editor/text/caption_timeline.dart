@@ -288,6 +288,8 @@ class CaptionTimeline extends StatefulWidget {
     this.onSelectGroup,
     this.onContextMenu,
     this.onPan,
+    this.onSpeedResizeStart,
+    this.onSpeedResizeEnd,
     this.onPointerSignal,
   });
 
@@ -319,6 +321,11 @@ class CaptionTimeline extends StatefulWidget {
   /// near the edge of the track and a keyboard step out of view use it.
   final ValueChanged<TimelineWindow>? onPan;
 
+  /// Hold the shared view during a speed handle edit. Commit the final
+  /// window only when the handle changed the edit.
+  final VoidCallback? onSpeedResizeStart;
+  final ValueChanged<bool>? onSpeedResizeEnd;
+
   /// Wheel events over a row arrive here before the list sees them, so a
   /// handler that claims one, such as Ctrl+wheel zoom, keeps the list still.
   final ValueChanged<PointerSignalEvent>? onPointerSignal;
@@ -328,6 +335,8 @@ class CaptionTimeline extends StatefulWidget {
 }
 
 typedef _FocusKey = ({int id, LayerHandle part, int span});
+
+enum _LayerResizeLimit { recordingStart, recordingEnd, neighbor, minimum }
 
 /// One pointer owns the bar, its original scale and snap targets, the
 /// current readout and any pending auto-pan. A different drag starts clean.
@@ -362,9 +371,13 @@ final class _BarDrag {
       if (part != LayerHandle.end) row.layer.start,
       if (part != LayerHandle.start) row.end,
     ]) {
-      for (final target in targets) {
+      for (final pickup in targets) {
+        final target = speedResize ? _contact(pickup) : pickup;
+        if (target == null) continue;
         final delta = target.time - edge;
         if (target.playhead && delta.abs() <= frame) continue;
+        // A second grab can immediately pull away from a shared cut.
+        if (speedResize && delta == Duration.zero) continue;
         _candidates.add((delta: delta, target: target));
       }
     }
@@ -380,11 +393,72 @@ final class _BarDrag {
   TimelineWindow window;
   double x, trackWidth;
   PointerEvent? lastMove;
+  bool? lastAlt;
   Timer? autoPan;
   Offset? point;
   bool get moved => point != null;
   int? blockedBy;
   _SnapTarget? snapped;
+  bool get speedResize => timing.speedHandle(part);
+  _LayerResizeLimit? _stop;
+  _LayerResizeLimit? get limit => snapped == null ? _stop : null;
+
+  late final _bounds = timing.bounds(part);
+  late final _first = timing.speedEdgeAt(part, _bounds.min);
+  late final _last = timing.speedEdgeAt(part, _bounds.max);
+  late final originalEdge = part == LayerHandle.start
+      ? row.layer.start
+      : row.end;
+  late Duration _position = originalEdge;
+
+  /// A speed change moves the footage under every later target. A join is
+  /// possible where the handle and that footage meet on the *new* ruler.
+  /// Project the recording edge once, then verify its identity after ripple.
+  _SnapTarget? _contact(_SnapTarget target) {
+    final layer = target.layer;
+    if (target.playhead) {
+      return target.time >= _first && target.time <= _last ? target : null;
+    }
+    if (layer != null && layer.isCue && target.end) {
+      // A recorded cue keeps its length as its start follows the footage.
+      final length = layer.end - layer.start;
+      final pickup = target.time - length;
+      final anchor = layer.outputTime
+          ? timing.map.timelineSource(pickup)
+          : layer.start;
+      final fullLength = layer.uncut?.length ?? length;
+      final at = pickup <= row.layer.start
+          ? pickup + fullLength
+          : timing.speedCueEnd(part, anchor, fullLength);
+      if (at < _first || at > _last) return null;
+      return _SnapTarget(at, target.label, layer: layer, end: true);
+    }
+    final Duration source;
+    if (layer != null && !layer.outputTime) {
+      source = target.end ? layer.end : layer.start;
+      // Only the facing edge of the immediately adjacent reservation can
+      // touch this handle. Bypassed edits reserve their ranges too.
+      if (layer.isTime && target.end != (part == LayerHandle.start)) {
+        return null;
+      }
+    } else {
+      source = timing.map.timelineSource(target.time);
+    }
+    if (source < _bounds.min || source > _bounds.max) return null;
+    return _SnapTarget(
+      timing.speedEdgeAt(part, source),
+      target.label,
+      layer: layer,
+      end: target.end,
+      source: source,
+    );
+  }
+
+  /// Never scroll past the last reachable handle position, even when the
+  /// pointer is outside the track and the viewport still has room to pan.
+  Duration panBy(Duration by) => speedResize
+      ? clampTimelinePosition(by, _first - _position, _last - _position)
+      : by;
 
   void stopAutoPan() {
     autoPan?.cancel();
@@ -408,7 +482,8 @@ final class _BarDrag {
   /// Snap first, then keep a grip on the bar inside a zoomed viewport.
   /// The right edge of a hold can grow the ruler itself.
   Caption change(double dx, {required bool alt}) {
-    final requested = _snap(window.span * (dx / trackWidth), alt: alt);
+    final raw = window.span * (dx / trackWidth);
+    final requested = _snap(raw, alt: alt);
     const us = Duration(microseconds: 1);
     final lower = part == LayerHandle.start
         ? window.start - row.layer.start
@@ -424,18 +499,62 @@ final class _BarDrag {
     final delta = grows
         ? requested
         : clampTimelinePosition(requested, lower, upper);
+    if (speedResize) return _resize(raw, delta);
     return timing.adjust(part, delta);
+  }
+
+  Caption _resize(Duration raw, Duration delta) {
+    _stop = null;
+    if (raw == Duration.zero) {
+      // The pickup may be between output frames, including after a ramp.
+      _position = originalEdge;
+      return timing.original;
+    }
+    final backward = raw.isNegative;
+    final bound = backward ? _bounds.min : _bounds.max;
+    final edge = backward ? _first : _last;
+    final at = originalEdge + raw;
+    final beyond = backward ? at < edge : at > edge;
+    final Caption next;
+    if (window.containsTime(edge) &&
+        (beyond || at == edge && snapped == null)) {
+      // A hard stop takes precedence over nearby magnets and frame rounding.
+      snapped = null;
+      next = timing.trim(part, bound);
+    } else if (snapped?.source case final source?) {
+      // Several source microseconds can land on one output timestamp.
+      next = timing.trim(part, source);
+    } else {
+      next = timing.adjust(part, delta);
+    }
+    final left = part == LayerHandle.start;
+    final source = left ? next.start : next.end;
+    _position = timing.speedEdgeAt(part, source);
+    if (source == bound) {
+      _stop = switch (part) {
+        _ when left != backward => _LayerResizeLimit.minimum,
+        LayerHandle.start when source == Duration.zero =>
+          _LayerResizeLimit.recordingStart,
+        LayerHandle.end when source == timing.map.timelineSource(duration) =>
+          _LayerResizeLimit.recordingEnd,
+        _ => _LayerResizeLimit.neighbor,
+      };
+    }
+    return next;
   }
 
   Duration _snap(Duration requested, {required bool alt}) {
     snapped = null;
-    if (timing.pause && requested == Duration.zero) return Duration.zero;
+    if ((timing.pause || speedResize) && requested == Duration.zero) {
+      return Duration.zero;
+    }
     if (!alt && trackWidth > 0) {
       const snapDistance = 8.0;
       final reach = window.span * (snapDistance / trackWidth);
       var closest = reach.inMicroseconds + 1;
       Duration? best;
       for (final (:target, :delta) in _candidates) {
+        if (speedResize && !window.containsTime(target.time)) continue;
         final distance = (delta.inMicroseconds - requested.inMicroseconds)
             .abs();
         if (distance >= closest) continue;
@@ -466,12 +585,39 @@ final class _BarDrag {
       LayerHandle.span ||
       LayerHandle.group => at(bounds.start) || at(bounds.end),
     };
-    if (!reached) snapped = null;
+    if (!reached) {
+      snapped = null;
+    } else if (speedResize && target.layer != null) {
+      final current = controller.layers
+          .where((layer) => layer.id == target.layer!.id)
+          .firstOrNull;
+      if (current == null ||
+          !controller.timeMap
+              .timelineSpans(current)
+              .any((span) => at(target.end ? span.end : span.start))) {
+        snapped = null;
+      }
+    }
   }
 }
 
-/// A time a dragged edge can snap to, and what to call it.
-typedef _SnapTarget = ({Duration time, String label, bool playhead});
+/// A named snap position and, for a layer, the edge it refers to.
+final class _SnapTarget {
+  const _SnapTarget(
+    this.time,
+    this.label, {
+    this.playhead = false,
+    this.layer,
+    this.end = false,
+    this.source,
+  });
+
+  final Duration time;
+  final String label;
+  final bool playhead, end;
+  final Caption? layer;
+  final Duration? source;
+}
 
 class _CaptionTimelineState extends State<CaptionTimeline> {
   // Auto-pan starts this close to either end of the track while dragging.
@@ -633,7 +779,14 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     _nudging = true;
     try {
       if (!_activate(row, part)) return;
+      final speed = timing.speedHandle(part);
+      if (speed) widget.onSpeedResizeStart?.call();
       _apply(timing, next, part);
+      if (speed) {
+        widget.onSpeedResizeEnd?.call(
+          widget.controller.selected != timing.original,
+        );
+      }
     } finally {
       _nudging = false;
     }
@@ -734,11 +887,15 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     }
     final speed = _panSpeed(drag, event);
     if (speed == 0) return drag.stopAutoPan();
+    // Briefly crossing the last 24 px while lining up a speed edge should
+    // not move the ruler. Dragging beyond the track scrolls immediately.
+    if (drag.speedResize && speed.abs() < _panStep && drag.autoPan!.tick < 6) {
+      return;
+    }
     final window = drag.window;
-    final next = window.pan(
-      window.span * (speed / drag.trackWidth),
-      widget.controller.timelineDuration,
-    );
+    final by = drag.panBy(window.span * (speed / drag.trackWidth));
+    if (by == Duration.zero) return drag.stopAutoPan();
+    final next = window.pan(by, widget.controller.timelineDuration);
     if (!drag.follow(next)) return drag.stopAutoPan();
     pan(next);
     _move(event, drag.trackWidth);
@@ -788,7 +945,13 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
   /// Keeps what the drag changed, on pointer up or when its pointer went
   /// missing.
   void _finishDrag() {
-    if (_stopDrag() == null) return;
+    final drag = _stopDrag();
+    if (drag == null) return;
+    if (drag.speedResize) {
+      widget.onSpeedResizeEnd?.call(
+        drag.moved && widget.controller.selected != drag.timing.original,
+      );
+    }
     // A drag back to its origin commits no change and sends no controller
     // notification. Hide the readout anyway.
     setState(() {});
@@ -826,6 +989,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final drag = _stopDrag();
     final controller = widget.controller;
     if (drag == null || !controller.gestureActive) return;
+    if (drag.speedResize) widget.onSpeedResizeEnd?.call(false);
     // The bar began this gesture. Release it even when the selection moved.
     if (!widget.enabled || !_selected(drag.row)) {
       return controller.cancelGesture();
@@ -843,18 +1007,19 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final trim = widget.selection ?? fullTimeline(widget.duration);
     final group = row.isGroup ? row.layer.groupId : null;
     return <_SnapTarget>[
-      (time: widget.position, label: l10n.timelineSnapPlayhead, playhead: true),
-      (time: trim.start, label: l10n.timelineSnapVideoStart, playhead: false),
-      (time: trim.end, label: l10n.timelineSnapVideoEnd, playhead: false),
+      _SnapTarget(widget.position, l10n.timelineSnapPlayhead, playhead: true),
+      _SnapTarget(trim.start, l10n.timelineSnapVideoStart),
+      _SnapTarget(trim.end, l10n.timelineSnapVideoEnd, end: true),
       for (final layer in controller.layers)
         if (layer.id != row.source.id &&
             (group == null || layer.groupId != group))
           for (final span in controller.timeMap.timelineSpans(layer))
-            for (final time in [span.start, span.end])
-              (
-                time: time,
-                label: l10n.timelineSnapLayer(layerFullName(context, layer)),
-                playhead: false,
+            for (final end in [false, true])
+              _SnapTarget(
+                end ? span.end : span.start,
+                l10n.timelineSnapLayer(layerFullName(context, layer)),
+                layer: layer,
+                end: end,
               ),
     ];
   }
@@ -874,21 +1039,37 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       _cancel();
       return;
     }
+    final alt = HardwareKeyboard.instance.isAltPressed;
+    if (drag.speedResize &&
+        event is PointerUpEvent &&
+        drag.lastMove?.position.dx == event.position.dx &&
+        drag.lastAlt == alt) {
+      return;
+    }
     drag.lastMove = event;
-    drag.trackWidth = trackWidth;
+    drag.lastAlt = alt;
+    if (!drag.speedResize) drag.trackWidth = trackWidth;
     final dx = event.position.dx - drag.x;
     // On long videos even a one-pixel wobble can mean multiple seconds.
     if (!drag.moved && dx.abs() < 3) return;
-    _followPointer(drag, event);
     final snapped = drag.snapped;
-    final next = drag.change(dx, alt: HardwareKeyboard.instance.isAltPressed);
+    final limit = drag.limit;
+    final next = drag.change(dx, alt: alt);
+    _followPointer(drag, event);
     // An edge at a limit, such as the end of a cut sound, must keep the
     // original layer intact. Its guide can still change when Alt is pressed.
     final original = drag.timing.original;
     if (!drag.moved && next.unmoved(original) == original ||
         drag.timing.unchanged(next, current)) {
       drag.keepReachedSnap(widget.controller);
-      if (drag.moved && drag.snapped != snapped) setState(() {});
+      if (drag.limit != null && !drag.moved) {
+        drag.point = (context.findRenderObject() as RenderBox).globalToLocal(
+          event.position,
+        );
+      }
+      if (drag.moved && (drag.snapped != snapped || drag.limit != limit)) {
+        setState(() {});
+      }
       return;
     }
     drag.point = (context.findRenderObject() as RenderBox).globalToLocal(
@@ -919,12 +1100,28 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         final current = point != null && controller.gestureActive
             ? controller.selectionBounds()
             : null;
+        final resize = current != null && drag?.speedResize == true
+            ? drag
+            : null;
         return _LayerTracks(
           timeline: widget,
           onSelect: _selectLayer,
           onSelectGroup: _selectGroup,
           track: _track,
           snap: current == null ? null : drag?.snapped,
+          originalEdge: resize?.originalEdge,
+          videoDelta: resize == null
+              ? null
+              : controller.timelineDuration - resize.duration,
+          limitLabel: switch (resize?.limit) {
+            _LayerResizeLimit.recordingStart =>
+              context.l10n.timelineLimitRecordingStart,
+            _LayerResizeLimit.recordingEnd =>
+              context.l10n.timelineLimitRecordingEnd,
+            _LayerResizeLimit.neighbor => context.l10n.timelineLimitNeighbor,
+            _LayerResizeLimit.minimum => context.l10n.timelineLimitMinimum,
+            null => null,
+          },
           readout: point != null && current != null
               ? (point: point, start: current.start, end: current.end)
               : null,
@@ -939,7 +1136,8 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     final accent = row.color(theme, widget.enabled);
     final trim = widget.selection ?? fullTimeline(widget.duration);
     final before = x(trim.start) - inset;
-    final after = width + inset - x(trim.end);
+    final mediaEnd = x(widget.duration);
+    final after = mediaEnd - x(trim.end);
     // Handles of touching passes meet at the shared boundary. Others may
     // reach as far as the ends of the track.
     final total = width + 2 * inset;
@@ -957,7 +1155,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
         children: [
           Positioned(
             left: inset,
-            right: inset,
+            width: mediaEnd - inset,
             top: 3,
             bottom: 3,
             child: _trackBackground(theme, width),
@@ -976,7 +1174,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 high: boundary(i),
               ),
           if (before > 0) _excluded(left: inset, width: before),
-          if (after > 0) _excluded(right: inset, width: after),
+          if (after > 0) _excluded(left: x(trim.end), width: after),
         ],
       ),
     );
@@ -1278,7 +1476,8 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     if (!widget.enabled) return background;
     void seek(Offset point) {
       if (!mounted || !widget.enabled || _drag != null) return;
-      (widget.onScrub ?? widget.onSeek)(_window.timeAt(point.dx / width));
+      final time = _window.timeAt(point.dx / width);
+      if (time <= widget.duration) (widget.onScrub ?? widget.onSeek)(time);
     }
 
     // Only the exposed track can start scrubbing. Dragging across the bar
@@ -1392,10 +1591,6 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
     // end of the video, is not offered.
     final up = timing.stepInterval(widget.controller, increased);
     final down = timing.stepInterval(widget.controller, decreased);
-    void apply(Caption next) {
-      if (_activate(row, part)) _apply(timing, next, part);
-    }
-
     String value(TimelineWindow interval) {
       final clock = VideoClock.of(widget.controller);
       final (:start, :end) = interval;
@@ -1489,6 +1684,7 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 _watchPointer,
               );
               widget.controller.beginGesture();
+              if (_drag!.speedResize) widget.onSpeedResizeStart?.call();
             }
 
             // Let a vertical swipe scroll across a bar without selecting it,
@@ -1516,9 +1712,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
               hint: row.isGroup ? null : labels.hint,
               increasedValue: up == null ? null : spoken(up),
               decreasedValue: down == null ? null : spoken(down),
-              onIncrease: enabled && up != null ? () => apply(increased) : null,
+              onIncrease: enabled && up != null
+                  ? () => _nudge(row, timing, part, increased, 1)
+                  : null,
               onDecrease: enabled && down != null
-                  ? () => apply(decreased)
+                  ? () => _nudge(row, timing, part, decreased, -1)
                   : null,
               child: MouseRegion(
                 cursor: !enabled

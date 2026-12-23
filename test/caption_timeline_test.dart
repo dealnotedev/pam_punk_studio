@@ -47,6 +47,7 @@ void main() {
     List<double>? Function(String)? soundPeaks,
     TimelineWindow? zoom,
     bool fixedView = false,
+    bool showCut = false,
     Duration duration = _duration,
   }) async {
     seeks.clear();
@@ -96,6 +97,12 @@ void main() {
                           duration: controller.timelineDuration,
                           position: position,
                           frameRate: 30,
+                          selection: showCut
+                              ? (
+                                  start: controller.timeMap.start,
+                                  end: controller.timeMap.timelineEnd,
+                                )
+                              : null,
                           enabled: enabled,
                           onSeek: seeks.add,
                           onSelect: onSelect,
@@ -491,6 +498,308 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.selected!.end, const Duration(seconds: 5));
     expect(controller.historyRevision, before);
+    await controller.flush();
+  });
+
+  testWidgets('returning an off-frame speed edge restores the exact pickup', (
+    tester,
+  ) async {
+    await show(tester);
+    controller.addTime(
+      timing: TimeEdit.defaults(TimeKind.speedUp),
+      start: const Duration(seconds: 1),
+      end: const Duration(milliseconds: 3020),
+    );
+    await tester.pumpAndSettle();
+    final original = controller.layers;
+    final revision = controller.historyRevision;
+    final pickup = at(tester, 2.01, row: 'Speed Up');
+    final drag = await tester.startGesture(pickup);
+    await drag.moveBy(const Offset(35, 0));
+    await tester.pump();
+    expect(controller.layers, isNot(original));
+    await drag.moveTo(pickup);
+    await tester.pump();
+    expect(controller.layers, original);
+    await drag.up();
+    expect(controller.historyRevision, revision);
+    await controller.flush();
+  });
+
+  for (final (kind, original, contact) in [
+    (TimeKind.slowMotion, 6.0, 8.0),
+    (TimeKind.speedUp, 3.0, 3.5),
+    (TimeKind.speedRamp, 3.6, 4.4),
+  ]) {
+    testWidgets('${kind.label} joins the actual neighboring recording edge', (
+      tester,
+    ) async {
+      await show(tester, zoom: fullTimeline(_duration));
+      controller.remove();
+      addTiming(5, 6);
+      // Even an inactive neighbor reserves its source interval.
+      if (kind == TimeKind.speedRamp) {
+        controller.update(controller.selected!.copyWith(bypassed: true));
+      }
+      final neighbor = controller.selected!;
+      addTiming(7, 8, kind: TimeKind.replay);
+      addTiming(2, 4, kind: kind);
+      await tester.pumpAndSettle();
+      Offset edge(double seconds) => at(tester, seconds, row: kind.label);
+      final drag = await tester.startGesture(edge(original));
+      final guide = find.textContaining('Snapped to Reverse');
+      if (kind == TimeKind.slowMotion) {
+        // The neighbor was here at pickup, but it has since moved.
+        await drag.moveTo(edge(7));
+        await tester.pump();
+        expect(guide, findsNothing);
+        expect(controller.selected!.end, const Duration(milliseconds: 4500));
+      }
+      await drag.moveTo(edge(contact - .05));
+      await tester.pump();
+      expect(controller.selected!.end, neighbor.start);
+      expect(
+        controller.selectionBounds()!.end,
+        controller.timeMap.timelineSpans(neighbor).single.start,
+      );
+      expect(guide, findsOneWidget);
+      await drag.moveTo(edge(contact + .5));
+      await tester.pump();
+      expect(controller.selected!.end, neighbor.start);
+      expect(guide, findsNothing);
+      expect(find.textContaining('Adjacent time edit'), findsOneWidget);
+      await drag.up();
+      await tester.pump();
+      // Another grab must be able to leave contact inside the snap radius.
+      final again = await tester.startGesture(edge(contact));
+      await again.moveBy(const Offset(-5, 0));
+      await again.up();
+      expect(controller.selected!.end, lessThan(neighbor.start));
+      await controller.flush();
+    });
+  }
+
+  testWidgets('speed trim projects rippling titles and the end of the video', (
+    tester,
+  ) async {
+    await show(tester, zoom: fullTimeline(const Duration(seconds: 20)));
+    controller.remove();
+    addTiming(2, 4, kind: TimeKind.slowMotion);
+    final speed = controller.selected!;
+    controller.add(
+      text: 'Marker',
+      start: const Duration(seconds: 7),
+      end: const Duration(seconds: 8),
+      outputTime: true,
+    );
+    controller.select(speed.id);
+    await tester.pumpAndSettle();
+    Offset edge(double seconds) => at(tester, seconds, row: 'Slow Motion');
+    final drag = await tester.startGesture(edge(6));
+    await drag.moveTo(edge(7));
+    await tester.pump();
+    expect(find.textContaining('Snapped to Marker'), findsNothing);
+    await drag.moveTo(edge(7.9));
+    await tester.pump();
+    expect(find.textContaining('Snapped to Marker'), findsOneWidget);
+    expect(controller.selectionBounds()!.end, controller.layers.last.start);
+    await drag.moveTo(edge(12.1));
+    await tester.pump();
+    expect(find.textContaining('Snapped to the video end'), findsNothing);
+    expect(controller.selected!.end, const Duration(milliseconds: 7050));
+    await drag.moveTo(edge(17.9));
+    await tester.pump();
+    expect(find.textContaining('Snapped to the video end'), findsOneWidget);
+    expect(controller.selected!.end, _duration);
+    await drag.moveTo(edge(19));
+    await tester.pump();
+    expect(find.textContaining('End of recording'), findsOneWidget);
+    await drag.up();
+    await controller.flush();
+  });
+
+  for (final outputTime in [false, true]) {
+    testWidgets(
+      'a speed handle follows a fixed-length cue on the ${outputTime ? 'video' : 'recording'} clock',
+      (tester) async {
+        await show(tester, zoom: fullTimeline(_duration));
+        controller.remove();
+        addTiming(2, 4, kind: TimeKind.slowMotion);
+        final speed = controller.selected!;
+        final start = Duration(seconds: outputTime ? 7 : 5);
+        controller.addSound(
+          id: 'pop',
+          label: 'Pop',
+          start: start,
+          end: start + const Duration(seconds: 1),
+          duration: const Duration(seconds: 1),
+          outputTime: outputTime,
+        );
+        controller.select(speed.id);
+        await tester.pumpAndSettle();
+        final drag = await tester.startGesture(
+          at(tester, 6, row: 'Slow Motion'),
+        );
+        await drag.moveTo(at(tester, 8.9, row: 'Slow Motion'));
+        await tester.pump();
+        final cue = controller.timelineSpan(controller.layers.last);
+        expect(cue.start, const Duration(seconds: 8));
+        expect(cue.end, const Duration(seconds: 9));
+        expect(controller.selectionBounds()!.end, cue.end);
+        expect(find.textContaining('Snapped to Pop'), findsOneWidget);
+        await drag.up();
+        await controller.flush();
+      },
+    );
+  }
+
+  for (final (initial, finalRate, anchor, length) in [
+    (.5, 2.0, 4, 1),
+    (2.0, .5, 5, 1),
+    (.5, 2.0, 4, 2),
+  ]) {
+    testWidgets(
+      'a $initial to $finalRate ramp meets a moving ${length}s cue tail',
+      (tester) async {
+        await show(tester, zoom: fullTimeline(_duration), showCut: true);
+        controller.remove();
+        if (length == 2) {
+          // The ramp can grow to 3 video seconds before the trailing margin.
+          controller.setFraming(
+            start: Duration.zero,
+            end: const Duration(milliseconds: 5750),
+            crop: null,
+          );
+        }
+        controller.addTime(
+          timing: TimeEdit(
+            kind: TimeKind.speedRamp,
+            speed: initial,
+            endSpeed: finalRate,
+          ),
+          start: const Duration(seconds: 2),
+          end: const Duration(seconds: 4),
+        );
+        final speed = controller.selected!;
+        controller.addSound(
+          id: 'pop',
+          label: 'Pop',
+          start: Duration(seconds: anchor),
+          end: Duration(seconds: anchor + length),
+          duration: Duration(seconds: length),
+        );
+        controller.select(speed.id);
+        await tester.pumpAndSettle();
+        // In a 3 second ramp the cue starts 2 seconds in, at video time 4.
+        // Stop 5 px short of contact to distinguish a snap from free trim.
+        Offset edge(double time) => at(tester, time, row: 'Speed Ramp');
+        final drag = await tester.startGesture(edge(3.6));
+        await drag.moveTo(edge(4 + length - .1));
+        await tester.pump();
+        final cue = controller.timelineSpan(controller.layers.last);
+        expect(cue.start, const Duration(seconds: 4));
+        expect(controller.selectionBounds()!.end, cue.end);
+        expect(find.textContaining('Snapped to Pop'), findsOneWidget);
+        await drag.up();
+        await controller.flush();
+      },
+    );
+  }
+
+  testWidgets('edge scrolling stops at a neighboring speed trim limit', (
+    tester,
+  ) async {
+    const zoom = (
+      start: Duration(seconds: 1),
+      end: Duration(milliseconds: 3700),
+    );
+    await show(tester, zoom: zoom);
+    addTiming(5, 6);
+    addTiming(2, 4, kind: TimeKind.speedUp);
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(at(tester, 3, row: 'Speed Up'));
+    await drag.moveTo(at(tester, 4, row: 'Speed Up'));
+    await tester.pump();
+    final held = controller.selected!;
+    expect(held.end, const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(view!.value, zoom);
+    await drag.up();
+    expect(controller.selected, held);
+    await controller.flush();
+  });
+
+  testWidgets('a speed start stops at the previous edit or minimum length', (
+    tester,
+  ) async {
+    await show(tester, zoom: fullTimeline(_duration));
+    controller.remove();
+    addTiming(1, 2);
+    addTiming(3, 5, kind: TimeKind.speedUp);
+    await tester.pumpAndSettle();
+    Offset edge(double seconds) => at(tester, seconds, row: 'Speed Up');
+    final drag = await tester.startGesture(edge(3));
+    await drag.moveTo(edge(2.05));
+    await tester.pump();
+    expect(controller.selected!.start, const Duration(seconds: 2));
+    expect(find.textContaining('Snapped to Reverse'), findsOneWidget);
+    await drag.moveTo(edge(5.1));
+    await tester.pump();
+    expect(find.textContaining('Minimum length'), findsOneWidget);
+    expect(controller.selected!.start, const Duration(microseconds: 4966667));
+    await drag.up();
+    await controller.flush();
+  });
+
+  testWidgets('speed contact keeps both margins at recording speed', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      zoom: fullTimeline(const Duration(seconds: 15)),
+      showCut: true,
+    );
+    controller.remove();
+    controller.setFraming(
+      start: const Duration(seconds: 2),
+      end: const Duration(seconds: 6),
+      crop: null,
+    );
+    addTiming(7, 8);
+    addTiming(1, 4, kind: TimeKind.slowMotion);
+    await tester.pumpAndSettle();
+    Offset edge(double seconds) => at(tester, seconds, row: 'Slow Motion');
+    final drag = await tester.startGesture(edge(6));
+    await drag.moveTo(edge(8.1));
+    await tester.pump();
+    expect(find.textContaining('Snapped to the video end'), findsNothing);
+    await drag.moveTo(edge(9.9));
+    await tester.pump();
+    expect(controller.selected!.end, const Duration(seconds: 6));
+    expect(find.textContaining('Snapped to the video end'), findsOneWidget);
+    await drag.moveTo(edge(10.9));
+    await tester.pump();
+    expect(controller.selected!.end, const Duration(seconds: 7));
+    expect(find.textContaining('Snapped to Reverse'), findsOneWidget);
+    await drag.up();
+    await controller.flush();
+  });
+
+  testWidgets('Alt at release can still free a stationary speed handle', (
+    tester,
+  ) async {
+    await show(tester, position: const Duration(seconds: 4));
+    addTiming(2, 4, kind: TimeKind.speedUp);
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(at(tester, 3, row: 'Speed Up'));
+    await drag.moveTo(at(tester, 4.1, row: 'Speed Up'));
+    await tester.pump();
+    expect(find.textContaining('Snapped to the playhead'), findsOneWidget);
+    expect(controller.selected!.end, const Duration(seconds: 6));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await drag.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(controller.selected!.end, const Duration(milliseconds: 6200));
     await controller.flush();
   });
 

@@ -1,3 +1,4 @@
+import '../../media/time_plan.dart';
 import '../time/time_edit.dart';
 import '../time/time_map.dart';
 import '../timeline_position.dart';
@@ -51,6 +52,8 @@ final class LayerTiming {
 
   TimeEdit? get _edit => group ? null : original.timing;
   bool get pause => _edit?.kind == TimeKind.pause;
+  bool speedHandle(LayerHandle part) =>
+      !part.moves && _edit?.kind.isSpeedChange == true;
 
   /// A hold moves by its left edge. Only the right edge edits the hold.
   /// A Freeze & Skip outside the cut shows its recording interval instead.
@@ -107,6 +110,57 @@ final class LayerTiming {
   Caption trim(LayerHandle edge, Duration time) => edge == LayerHandle.start
       ? original.trimTo(time, original.end)
       : original.trimTo(original.start, time);
+
+  /// Where the dragged speed handle will be when it reaches a recording
+  /// timestamp. Only the part of the range inside the cut changes speed.
+  Duration speedEdgeAt(LayerHandle edge, Duration source) =>
+      edge == LayerHandle.start
+      ? bar.start + (source - original.start)
+      : bar.start + map.editBarLength(trim(edge, source));
+
+  /// A cue plays for [length] starting at [anchor] on the recording.
+  Duration speedCueEnd(LayerHandle edge, Duration anchor, Duration length) {
+    final edit = _edit!;
+    final from = original.start < map.start ? map.start : original.start;
+    final until = gap.max < map.end ? gap.max : map.end;
+    if (edge != LayerHandle.end ||
+        original.bypassed ||
+        edit.kind != TimeKind.speedRamp ||
+        anchor <= from ||
+        anchor >= until) {
+      return speedEdgeAt(edge, anchor) + length;
+    }
+
+    // Extending the ramp also moves the cue's start. The output remaining
+    // after that start grows monotonically. Find the shortest ramp that
+    // fits the cue, using the same curve as preview and export.
+    final start = bar.start + (from - original.start);
+    TimePass ramp(int endUs) {
+      final to = Duration(microseconds: endUs);
+      return TimePass(
+        from: from,
+        to: to,
+        start: start,
+        end: start + edit.outputDuration(to - from),
+        initial: edit.speed,
+        finalRate: edit.endSpeed,
+      );
+    }
+
+    var low = anchor.inMicroseconds;
+    var high = until.inMicroseconds;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      final pass = ramp(mid);
+      if (pass.end - pass.outputAt(anchor) < length) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    // Past the cut the ramp stops growing. The cue can end in the margin.
+    return ramp(low).outputAt(anchor) + length;
+  }
 
   Caption moveTo(Duration start) =>
       original.copyWith(start: start, end: start + _length);
