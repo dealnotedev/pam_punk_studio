@@ -45,6 +45,8 @@ The gallery looks for your recording folders at startup. In wide windows, openin
 
 Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** on the editor background to play or pause the selection. With a button focused, **Space** activates that button. For a still image, pause on a frame and choose **Copy frame**.
 
+Look for a peak in the **original audio waveform** below the thumbnails to find a shot or a spoken line. Click there to seek, then use **Left** and **Right** to step by frame. The waveform loads in the background in both editors. It follows speed changes, reverses and repeats. Muted sections turn gray, and pauses leave a gap. Added sounds have their own layer rows.
+
 To remove the recording’s audio, click the speaker beside the crop controls or beside the source time in **Edit video**. This mutes the original audio in the editor and in every export profile. Added sounds still play. If there are no audible sounds in the selection, the MP4 has no audio track. The volume control over the picture only affects preview playback.
 
 Choose **Export** above the preview. If you’re editing layers, choose **Done** in the title bar first. The panel shows the source range and **Edited length** including speed changes, freezes and repeats. Press **Esc** to dismiss it.
@@ -143,6 +145,8 @@ The **0.25×–2×** controls above the video only change playback. To change th
 1. Stop at the action and choose **+ → Speed & Time**. Choose **Slow Motion**, **Speed Up**, **Speed Ramp**, **Pause**, **Freeze & Skip**, **Reverse**, **Replay**, **Boomerang** or **Stutter**. Each tile says what it does. If there is less room than usual, for example just before another time edit or at the end of the video, a message tells you that the edit is shorter or where it starts, and the playhead moves there.
 2. Drag the edit's bar in its layer row to move it, or type the **Start** you read on the ruler. The edit keeps the same amount of footage. The ruler, filmstrip and layer bars show the result. Labelled bands on the filmstrip, such as **0.5×**, **Replay 2/2** or **Pause 1 s**, show what each part of the video does. Hover over a band, a striped hold or a dimmed margin to see what it means. Slowing down stretches the section, speeding up shortens it and repeated passes appear in playback order. For a ramp, drag either endpoint of the graph to change speed during playback. To choose the exact footage, open **Exact frames in the recording**.
 3. One line under the times sums up the change, such as "1.25 s of gameplay becomes 2.5 s in your video". Use **Preview edit** to play the section. Press **Space** to play the edited selection from the playhead. **Turn off (keep settings)** excludes the edit from playback and export while keeping its settings. Turn it back on and the layers inside it return to where they were. **Mute original audio** appears only for recordings with sound.
+
+In **Speed Ramp**, choose a [speed curve](docs/speed-and-time.md#choose-a-speed-curve). **Linear** changes speed steadily. **Ease In** makes most of the change near the end, **Ease Out** near the start and **Ease In-Out** in the middle. Check the length below the time fields as you try each curve.
 
 **Speed Up** and **Slow Motion** keep voices and music at their original pitch by default. Turn off **Preserve pitch** for a higher voice when speeding up or a lower voice when slowing down. Preview at **1×** to hear the effect as it will sound in the export.
 

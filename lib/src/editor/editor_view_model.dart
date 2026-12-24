@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+import '../catalog/clip_file_key.dart';
+import '../media/source_waveform.dart';
 import '../media/timeline_thumbnails.dart';
 import '../media/video_engine.dart';
 import 'observable_value.dart';
@@ -18,12 +20,14 @@ final class PreviewProject {
   const PreviewProject({
     required this.selection,
     required this.layers,
+    this.sourceKey,
     this.sounds = const {},
     this.sourceMuted = false,
   });
 
   final TimeMap selection;
   final List<Caption> layers;
+  final ClipFileKey? sourceKey;
   final Map<String, SoundSource> sounds;
   final bool sourceMuted;
 }
@@ -66,6 +70,7 @@ final class EditorState {
     this.error,
     this.previewError,
     this.frames = const [],
+    this.waveform,
     this.frameWindow,
     this.framePositions,
     this.start = Duration.zero,
@@ -80,6 +85,7 @@ final class EditorState {
   final Object? error;
   final Object? previewError;
   final List<Uint8List?> frames;
+  final SourceWaveform? waveform;
   final TimelineWindow? frameWindow;
   final List<Duration>? framePositions;
   final Duration start;
@@ -125,6 +131,7 @@ final class EditorViewModel {
     required this._readThumbnail,
     this._openProject,
     this._readThumbnailBatch,
+    this._readWaveform,
     this._isBlocked,
     this._confirmLeave,
   }) {
@@ -150,6 +157,7 @@ final class EditorViewModel {
     ThumbnailCancellation cancellation,
   )?
   _readThumbnailBatch;
+  final SourceWaveformTask Function(VideoInfo video)? _readWaveform;
   final bool Function()? _isBlocked;
 
   /// Asked before the open clip closes or another clip replaces it, for
@@ -168,6 +176,12 @@ final class EditorViewModel {
   int _previewRevision = 0;
   int? _retrying;
   TimelineThumbnails? _thumbnails;
+  SourceWaveformTask? _waveformTask;
+  SourceWaveform? _waveform;
+  ClipFileKey? _waveformKey;
+  // Reuse recent scans only for the same file version. Each index is at
+  // most 4 MiB, so the four most recent recordings take at most 16 MiB.
+  final _recentWaveforms = <ClipFileKey, SourceWaveform>{};
   int _thumbnailCount = 0;
   TimelineWindow? _frameWindow;
   List<Duration>? _framePositions;
@@ -185,7 +199,7 @@ final class EditorViewModel {
   ({Duration position, _SeekPlayback playback})? _requestedSeek;
   Future<void>? _seekWork;
   Future<void> _playbackWork = Future.value();
-  final _frameLoads = <Future<void>, String>{};
+  final _sourceReads = <Future<void>, String>{};
 
   Observable<EditorState> get state => _state;
 
@@ -263,6 +277,7 @@ final class EditorViewModel {
       } catch (error) {
         if (!_disposed) _setPreviewError(error);
       }
+      if (!_disposed) _startWaveform(video);
     } catch (error) {
       if (!_disposed) {
         final current = _video;
@@ -318,16 +333,18 @@ final class EditorViewModel {
     _publish();
     final video = _video;
     var resumeFrames = false;
+    var resumeWaveform = false;
     var stopAttempted = false;
     var wasPlaying = false;
     var position = Duration.zero;
     try {
-      final key = _sourceKey(path);
-      final activeKey = video == null ? null : _sourceKey(video.path);
+      final key = clipPathKey(path);
+      final activeKey = video == null ? null : clipPathKey(video.path);
       final selected = video != null && await _isSource(video, path);
       if (selected) {
         _requestedSeek = null;
         resumeFrames = _cancelFrameLoad();
+        resumeWaveform = _cancelWaveform();
         await _playbackWork;
         await _seekWork;
         if (_disposed) return false;
@@ -337,7 +354,7 @@ final class EditorViewModel {
         await _playback.stop();
       }
       await Future.wait([
-        for (final entry in _frameLoads.entries)
+        for (final entry in _sourceReads.entries)
           if (entry.value == key || (selected && entry.value == activeKey))
             entry.key,
       ]);
@@ -364,6 +381,7 @@ final class EditorViewModel {
         }
       }
       if (resumeFrames && !_disposed) _startFrameLoad(video!);
+      if (resumeWaveform && !_disposed) _startWaveform(video!);
       rethrow;
     } finally {
       _finishLoading();
@@ -390,26 +408,24 @@ final class EditorViewModel {
   }
 
   static Future<bool> _isSource(VideoInfo video, String path) async =>
-      _sourceKey(video.path) == _sourceKey(path) ||
+      clipPathKey(video.path) == clipPathKey(path) ||
       await _sameResolvedSource(video.path, path);
 
   static Future<bool> _sameResolvedSource(String first, String second) async {
     try {
       final firstPath = await File(first).resolveSymbolicLinks();
       final secondPath = await File(second).resolveSymbolicLinks();
-      return _sourceKey(firstPath) == _sourceKey(secondPath);
+      return clipPathKey(firstPath) == clipPathKey(secondPath);
     } on FileSystemException {
       return false;
     }
   }
 
-  static String _sourceKey(String path) {
-    final absolute = File(path).absolute.uri.normalizePath().toFilePath();
-    return Platform.isWindows ? absolute.toLowerCase() : absolute;
-  }
-
   Future<PreviewProject?> _replaceClip(VideoInfo? video) async {
     _cancelFrameLoad();
+    _cancelWaveform();
+    _waveform = null;
+    _waveformKey = null;
     _previewRevision++;
     _video = video;
     _selectedPath = video?.path;
@@ -429,6 +445,13 @@ final class EditorViewModel {
     if (project != null) {
       _start = project.selection.start;
       _end = project.selection.end;
+      final key = _waveformKey = project.sourceKey;
+      if (key != null && video != null && video.hasAudio) {
+        final cached = _recentWaveforms.remove(key);
+        if (cached != null && cached.duration == video.duration) {
+          _waveform = _recentWaveforms[key] = cached;
+        }
+      }
     }
     return project;
   }
@@ -457,14 +480,61 @@ final class EditorViewModel {
     if (!_loading) _startFrameLoad(video);
   }
 
+  // A cancelled decoder may still be closing its file. Recycling waits
+  // for every reader of that recording, including a previous open.
+  void _trackRead(VideoInfo video, Future<void> load) {
+    _sourceReads[load] = clipPathKey(video.path);
+    unawaited(
+      load.whenComplete(() {
+        _sourceReads.remove(load);
+      }),
+    );
+  }
+
+  void _startWaveform(VideoInfo video) {
+    final read = _readWaveform;
+    if (!video.hasAudio || read == null || _waveform != null) return;
+    _trackRead(video, _loadWaveform(video, read));
+  }
+
+  Future<void> _loadWaveform(
+    VideoInfo video,
+    SourceWaveformTask Function(VideoInfo) read,
+  ) async {
+    SourceWaveformTask? task;
+    try {
+      task = _waveformTask = read(video);
+      final waveform = await task.result;
+      if (!identical(_waveformTask, task) || waveform == null) return;
+      if (_waveformKey case final key?) {
+        _recentWaveforms[key] = waveform;
+        if (_recentWaveforms.length > 4) {
+          _recentWaveforms.remove(_recentWaveforms.keys.first);
+        }
+      }
+      _waveform = waveform;
+      _publish();
+    } catch (_) {
+      // Keep the filmstrip usable if the audio cannot be decoded.
+    } finally {
+      if (identical(_waveformTask, task)) _waveformTask = null;
+    }
+  }
+
+  bool _cancelWaveform() {
+    final task = _waveformTask;
+    _waveformTask = null;
+    task?.cancel();
+    return task != null;
+  }
+
   void _startFrameLoad(VideoInfo video) {
     _cancelFrameLoad();
     final cancellation = _frameCancellation = ThumbnailCancellation();
     final load = _loadFrames(video, cancellation);
-    _frameLoads[load] = _sourceKey(video.path);
+    _trackRead(video, load);
     unawaited(
       load.then((_) {
-        _frameLoads.remove(load);
         if (identical(_frameCancellation, cancellation)) {
           _frameCancellation = null;
         }
@@ -802,6 +872,7 @@ final class EditorViewModel {
         error: _error,
         previewError: _previewError,
         frames: _frames,
+        waveform: _waveform,
         frameWindow: _frameWindow,
         framePositions: _framePositions,
         start: _start,
@@ -815,6 +886,8 @@ final class EditorViewModel {
     if (_disposed) return;
     _disposed = true;
     _cancelFrameLoad();
+    _cancelWaveform();
+    _recentWaveforms.clear();
     _requestedSeek = null;
     unawaited(_positions.cancel());
     unawaited(_playerErrors.cancel());

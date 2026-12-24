@@ -77,6 +77,7 @@ class EditingTimeline extends StatefulWidget {
 
 class _EditingTimelineState extends State<EditingTimeline> {
   static const _verticalInset = 3.0;
+  static const _toolbarHeight = 42.0;
 
   /// Leaving and reopening the layer editor keeps the view of the same cut.
   static final _views =
@@ -501,6 +502,18 @@ class _EditingTimelineState extends State<EditingTimeline> {
         box.maxWidth - 44 - (crop == null ? 0 : CropControls.width + 6);
     final gap = box.maxHeight >= 196 ? 4.0 : 0.0;
     final divider = Divider(height: 1, color: theme.border);
+    // Keep room for a layer row when the user shrinks the timeline. In a
+    // short panel the waveform takes part of the thumbnails' height.
+    const reserved =
+        _toolbarHeight +
+        _TimelineLabels.height +
+        CaptionTimeline.rowHeight +
+        2 * _verticalInset +
+        2; // Two dividers.
+    final clipHeight = (box.maxHeight - reserved - 4 * gap).clamp(
+      ClipTimeline.baseHeight,
+      _clip.height,
+    );
     const inset = ClipTimeline.trackInset;
     // The layer rows leave a strip at the right for their scrollbar.
     final trackWidth =
@@ -510,14 +523,14 @@ class _EditingTimelineState extends State<EditingTimeline> {
         CaptionTimeline.scrollGutter;
     return ListenableBuilder(
       listenable: _controller,
-      child: _video(context, cropByClip ? widget.crop : null),
+      child: _video(context, cropByClip ? widget.crop : null, clipHeight),
       builder: (context, video) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Follow(fallback: _clip.position, onPosition: _follow),
           const Gap(_verticalInset),
           SizedBox(
-            height: 42,
+            height: _toolbarHeight,
             child: IgnorePointer(
               ignoring: !_clip.enabled,
               child: ExcludeFocus(
@@ -941,12 +954,12 @@ class _EditingTimelineState extends State<EditingTimeline> {
     );
   }
 
-  Widget _video(BuildContext context, CropControls? crop) {
+  Widget _video(BuildContext context, CropControls? crop, double clipHeight) {
     return Row(
       children: [
         SizedBox(
           width: CaptionTimeline.labelWidth,
-          height: 82,
+          height: _TimelineLabels.height + clipHeight,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1013,7 +1026,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
                             : null,
                       ),
                     ),
-                    _clip,
+                    SizedBox(height: clipHeight, child: _clip),
                   ],
                 ),
               );
@@ -1053,6 +1066,8 @@ class _Follow extends StatelessWidget {
 }
 
 class _TimelineLabels extends StatelessWidget {
+  static const height = 16.0;
+
   const _TimelineLabels({
     required this.window,
     required this.width,
@@ -1070,7 +1085,7 @@ class _TimelineLabels extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (width <= 0) return const SizedBox(height: 16);
+    if (width <= 0) return const SizedBox(height: height);
     final step = window.tickStep(width);
     final ms = step < const Duration(seconds: 1);
     final labelWidth = (ms ? 80.0 : 58.0).clamp(0.0, width);
@@ -1104,7 +1119,7 @@ class _TimelineLabels extends StatelessWidget {
     }
 
     final labels = SizedBox(
-      height: 16,
+      height: height,
       child: Stack(
         children: [
           if (zoomed)

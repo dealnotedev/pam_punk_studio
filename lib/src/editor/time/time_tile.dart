@@ -217,9 +217,7 @@ class _Flight extends CustomPainter {
     TimeKind.pause when t < .25 => 2 * t,
     TimeKind.pause when t > .75 => 2 * t - 1,
     TimeKind.pause => .5,
-    // Integrate the linear rate curve and normalize by the mean speed.
-    TimeKind.speedRamp =>
-      t * (edit.speed + edit.speedAt(t)) / (edit.speed + edit.endSpeed),
+    TimeKind.speedRamp => edit.sourceFraction(t),
     _ => t,
   };
 

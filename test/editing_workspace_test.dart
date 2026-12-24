@@ -21,6 +21,7 @@ import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/trim_controls.dart';
+import 'package:pam_punk_studio/src/media/source_waveform.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 class _MemoryStore extends CaptionStore {
@@ -76,6 +77,8 @@ void main() {
       end: controller.duration,
       enabled: true,
       thumbnails: const [],
+      hasAudio: true,
+      waveform: SourceWaveform(duration: controller.duration, peaks: [.5, 1]),
       onStart: (_) {},
       onEnd: (_) {},
       onSeek: (_) {},
@@ -733,6 +736,37 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     },
   );
+
+  testWidgets('a short timeline keeps the waveform and first layer usable', (
+    tester,
+  ) async {
+    controller.add(
+      text: 'Title',
+      start: Duration.zero,
+      end: controller.duration,
+    );
+    for (final height in [168.0, 196.0, 204.0, 300.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.dark,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: SizedBox(height: height, child: timeline((_) {})),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final waveform = tester.getRect(
+        find.byTooltip('Original audio waveform'),
+      );
+      final layer = tester.getRect(find.byType(PunkCheckbox).first);
+      expect(waveform.height, ClipTimeline.waveformHeight);
+      expect(layer.top, greaterThan(waveform.bottom));
+      expect(layer.bottom, lessThanOrEqualTo(height));
+      expect(find.byType(PunkCheckbox).first.hitTestable(), findsOneWidget);
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+  });
 
   testWidgets('precise trim stays reachable above a short timeline', (
     tester,

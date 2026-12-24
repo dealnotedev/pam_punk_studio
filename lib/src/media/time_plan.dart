@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'frame_grid.dart';
+import 'speed_curve.dart';
 
 /// An edit uses its own recording interval, even when it plays at 1×.
 /// Uninterrupted footage instead keeps the recording's frame cadence across
@@ -21,6 +22,7 @@ final class TimePass {
     this.preservePitch = false,
     this.initial = 1,
     this.finalRate = 1,
+    this.curve = SpeedCurve.linear,
   }) : mute = mute || mode == PassMode.freeze;
 
   final Duration from, to, start, end;
@@ -28,6 +30,7 @@ final class TimePass {
   final bool mute;
   final bool preservePitch;
   final double initial, finalRate;
+  final SpeedCurve curve;
 
   bool get reverse => mode == PassMode.reverse;
   bool get freeze => mode == PassMode.freeze;
@@ -36,16 +39,11 @@ final class TimePass {
   Duration get input => to - from;
   Duration get output => end - start;
 
-  /// Integrate the linear velocity curve then normalize to the exact endpoints.
   double sourceFraction(double t) =>
-      t * (2 * initial + (finalRate - initial) * t) / (initial + finalRate);
+      curve.sourceFraction(t, initial, finalRate);
 
-  /// Rationalized inverse avoids cancellation for almost constant speeds.
   double outputFraction(double s) =>
-      s *
-      (initial + finalRate) /
-      (initial +
-          math.sqrt(initial * initial * (1 - s) + finalRate * finalRate * s));
+      curve.outputFraction(s, initial, finalRate);
 
   Duration sourceAt(Duration position) {
     if (freeze) return from;

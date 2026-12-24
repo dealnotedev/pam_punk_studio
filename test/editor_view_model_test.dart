@@ -7,12 +7,139 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
+import 'package:pam_punk_studio/src/media/source_waveform.dart';
 import 'package:pam_punk_studio/src/media/timeline_thumbnails.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'source_frame.dart';
 
 void main() {
+  group('Original audio waveform', () {
+    late EditorViewModel model;
+    late List<_WaveformRead> reads;
+    late int modified;
+    final peaks = SourceWaveform(
+      duration: const Duration(seconds: 10),
+      peaks: [0, 1],
+    );
+    setUp(() {
+      reads = [];
+      modified = 1;
+      model = _editor(
+        _FakePlayback(),
+        probe: (path) async => VideoInfo(
+          path: path,
+          duration: peaks.duration,
+          hasAudio: path != 'silent.mp4',
+        ),
+        openProject: (video) async => video == null
+            ? null
+            : PreviewProject(
+                sourceKey: (
+                  pathKey: video.path,
+                  sizeBytes: 10,
+                  modifiedAtUs: modified,
+                ),
+                selection: TimeMap(
+                  start: Duration.zero,
+                  end: video.duration,
+                  layers: const [],
+                  sourceFrame: video.sourceFrame,
+                ),
+                layers: const [],
+              ),
+        readWaveform: (video) {
+          final read = _WaveformRead();
+          reads.add(read);
+          return read;
+        },
+      );
+    });
+
+    test(
+      'loads once per source and ignores late peaks after a switch',
+      () async {
+        await model.loadClip('first.mp4');
+        expect(model.state.current.loading, isFalse);
+        expect(model.state.current.waveform, isNull);
+        await model.loadClip('second.mp4');
+        expect(reads.first.cancelled, isTrue);
+        reads.first.done.complete(peaks);
+        await pumpEventQueue();
+        expect(model.state.current.waveform, isNull);
+        reads.last.done.complete(peaks);
+        await pumpEventQueue();
+        model.setStart(const Duration(seconds: 2));
+        model.setThumbnailCount(8);
+        expect(model.state.current.waveform, same(peaks));
+        await model.loadClip('silent.mp4');
+        expect(model.state.current.waveform, isNull);
+        expect(reads, hasLength(2));
+      },
+    );
+
+    test(
+      'reuses the four most recent scans until the recording changes',
+      () async {
+        for (var i = 1; i <= 4; i++) {
+          await model.loadClip('$i.mp4');
+          reads.last.done.complete(peaks);
+          await pumpEventQueue();
+        }
+        await model.returnToGallery();
+        await model.loadClip('1.mp4');
+        expect(model.state.current.waveform, same(peaks));
+        expect(reads, hasLength(4));
+        await model.loadClip('5.mp4');
+        reads.last.done.complete(peaks);
+        await pumpEventQueue();
+        await model.loadClip('2.mp4');
+        expect(model.state.current.waveform, isNull);
+        reads.last.done.complete(peaks);
+        await pumpEventQueue();
+        modified++;
+        await model.loadClip('2.mp4');
+        expect(model.state.current.waveform, isNull);
+        expect(reads, hasLength(7));
+        reads.last.done.complete(null);
+        await pumpEventQueue();
+      },
+    );
+
+    test('recycling waits for the reader and restarts it on failure', () async {
+      await model.loadClip('first.mp4');
+      var recycled = false;
+      final moving = model.recycleClip('first.mp4', () async {
+        recycled = true;
+        throw StateError('Could not move recording');
+      });
+      await pumpEventQueue();
+      expect(reads.single.cancelled, isTrue);
+      expect(recycled, isFalse);
+      reads.single.done.complete(null);
+      await expectLater(moving, throwsStateError);
+      expect(recycled, isTrue);
+      expect(reads, hasLength(2));
+      reads.last.done.complete(peaks);
+      await pumpEventQueue();
+      expect(model.state.current.waveform, same(peaks));
+    });
+
+    test('gallery navigation and disposal release pending readers', () async {
+      await model.loadClip('first.mp4');
+      await model.returnToGallery();
+      expect(reads.single.cancelled, isTrue);
+      reads.single.done.complete(peaks);
+      await pumpEventQueue();
+      expect(model.state.current.waveform, isNull);
+      await model.loadClip('second.mp4');
+      model.dispose();
+      expect(reads.last.cancelled, isTrue);
+      reads.last.done.complete(peaks);
+      await pumpEventQueue();
+    });
+  });
+
   test(
     'opening waits for saved edits before revealing or playing the clip',
     () async {
@@ -1122,6 +1249,7 @@ EditorViewModel _editor(
   Future<VideoInfo> Function(String path)? probe,
   Future<PreviewProject?> Function(VideoInfo? video)? openProject,
   _ThumbnailReader? thumbnails,
+  SourceWaveformTask Function(VideoInfo)? readWaveform,
   Future<bool> Function()? confirmLeave,
 }) {
   final model = EditorViewModel(
@@ -1129,6 +1257,7 @@ EditorViewModel _editor(
     openProject: openProject,
     probe: probe ?? (path) async => _video(path, duration: duration),
     readThumbnail: thumbnails?.read ?? (_, _, _) async => null,
+    readWaveform: readWaveform,
     confirmLeave: confirmLeave,
   );
   addTearDown(() async {
@@ -1142,6 +1271,17 @@ VideoInfo _video(
   String path, {
   Duration duration = const Duration(seconds: 10),
 }) => VideoInfo(path: path, duration: duration, hasAudio: false);
+
+final class _WaveformRead implements SourceWaveformTask {
+  final done = Completer<SourceWaveform?>();
+  bool cancelled = false;
+
+  @override
+  Future<SourceWaveform?> get result => done.future;
+
+  @override
+  void cancel() => cancelled = true;
+}
 
 final class _ThumbnailReader {
   _ThumbnailReader() {

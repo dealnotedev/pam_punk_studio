@@ -26,6 +26,10 @@ enum PunkGlyph {
   comedy,
   copy,
   crosshair,
+  curveEaseIn,
+  curveEaseInOut,
+  curveEaseOut,
+  curveLinear,
   delete,
   diamond,
   document,
@@ -285,6 +289,12 @@ class _GlyphCanvas {
 
   void checkMark() => line([(8, 12.5), (10.7, 15.2), (16, 9.3)]);
 
+  void speedCurve(List<(double, double)> points) {
+    line([(3, 20), ...points, (21, 4)]);
+    bar(1, 18, 4, 4);
+    bar(19, 2, 4, 4);
+  }
+
   void exclamation({double offset = 0}) {
     bar(11, 7.5 + offset, 2, 5.5);
     bar(11, 15 + offset, 2, 2);
@@ -523,6 +533,14 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.line([(2, 12), (7, 12)]);
       draw.line([(17, 12), (22, 12)]);
       draw.bar(11, 11, 2, 2);
+    case PunkGlyph.curveEaseIn:
+      draw.speedCurve([(8, 19), (12, 16), (17, 10)]);
+    case PunkGlyph.curveEaseInOut:
+      draw.speedCurve([(7, 19), (10, 15), (14, 9), (17, 5)]);
+    case PunkGlyph.curveEaseOut:
+      draw.speedCurve([(7, 14), (12, 8), (16, 5)]);
+    case PunkGlyph.curveLinear:
+      draw.speedCurve([]);
     case PunkGlyph.delete:
       draw.line([(3, 6.5), (21, 6.5)]);
       draw.line([(9, 6), (9, 3), (15, 3), (15, 6)]);

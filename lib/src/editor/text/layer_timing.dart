@@ -144,6 +144,7 @@ final class LayerTiming {
         end: start + edit.outputDuration(to - from),
         initial: edit.speed,
         finalRate: edit.endSpeed,
+        curve: edit.curve,
       );
     }
 

@@ -9,6 +9,8 @@ import '../../../l10n/l10n.dart';
 import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/units.dart';
+import '../../export/export_toggle.dart';
+import '../../media/speed_curve.dart';
 import '../text/caption_controller.dart';
 import 'time_edit.dart';
 import 'time_rate_scale.dart';
@@ -258,6 +260,105 @@ class TimeChoices extends StatelessWidget {
   }
 }
 
+class _CurvePicker extends StatelessWidget {
+  const _CurvePicker({required this.timing, required this.onChanged});
+  final TimeEdit timing;
+  final ValueChanged<TimeEdit> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final choices = {
+      SpeedCurve.linear: (
+        label: l10n.timeCurveLinear,
+        hint: l10n.timeCurveLinearHint,
+        icon: PunkGlyph.curveLinear,
+      ),
+      SpeedCurve.easeIn: (
+        label: l10n.timeCurveEaseIn,
+        hint: l10n.timeCurveEaseInHint,
+        icon: PunkGlyph.curveEaseIn,
+      ),
+      SpeedCurve.easeOut: (
+        label: l10n.timeCurveEaseOut,
+        hint: l10n.timeCurveEaseOutHint,
+        icon: PunkGlyph.curveEaseOut,
+      ),
+      SpeedCurve.easeInOut: (
+        label: l10n.timeCurveEaseInOut,
+        hint: l10n.timeCurveEaseInOutHint,
+        icon: PunkGlyph.curveEaseInOut,
+      ),
+    };
+    return LayoutBuilder(
+      builder: (context, box) {
+        final compact =
+            box.maxWidth < MediaQuery.textScalerOf(context).scale(286);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 4,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      Text(l10n.timeRamp, style: theme.textTheme.labelMedium),
+                      if (compact)
+                        Text(
+                          choices[timing.curve]!.label,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.accentColor,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                RippleIcon(
+                  tooltip: l10n.timeSwap,
+                  iconWidget: const PunkIcon(PunkGlyph.swap, size: 16),
+                  size: 16,
+                  padding: 6,
+                  background: theme.inputBackground,
+                  borderRadius: BorderRadius.circular(4),
+                  onTap: () => onChanged(
+                    timing.copyWith(
+                      speed: timing.endSpeed,
+                      endSpeed: timing.speed,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            ExportToggle(
+              label: l10n.timeRamp,
+              options: [
+                for (final MapEntry(key: curve, value: option)
+                    in choices.entries)
+                  ExportToggleOption(
+                    icon: option.icon,
+                    iconAboveLabel: true,
+                    dense: true,
+                    compact: compact,
+                    label: option.label,
+                    tooltip: compact
+                        ? '${option.label}\n${option.hint}'
+                        : option.hint,
+                    selected: curve == timing.curve,
+                    onTap: () => onChanged(timing.copyWith(curve: curve)),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class RampGraph extends StatefulWidget {
   const RampGraph({
     super.key,
@@ -299,24 +400,7 @@ class _RampGraphState extends State<RampGraph> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 4,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(l10n.timeRamp, style: theme.textTheme.labelMedium),
-            ),
-            RippleIcon(
-              tooltip: l10n.timeSwap,
-              iconWidget: const PunkIcon(PunkGlyph.swap, size: 16),
-              size: 16,
-              padding: 6,
-              background: theme.inputBackground,
-              borderRadius: BorderRadius.circular(4),
-              onTap: () => widget.onChanged(
-                timing.copyWith(speed: timing.endSpeed, endSpeed: timing.speed),
-              ),
-            ),
-          ],
-        ),
+        _CurvePicker(timing: timing, onChanged: widget.onChanged),
         Container(
           height: math.max(82, MediaQuery.textScalerOf(context).scale(55)),
           decoration: BoxDecoration(

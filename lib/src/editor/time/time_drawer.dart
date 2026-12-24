@@ -308,7 +308,9 @@ class _TimeSettings extends StatelessWidget {
         ),
         const Divider(height: 4),
         Text(
-          timeEditHint(context, _edit.kind),
+          _edit.kind == TimeKind.speedRamp
+              ? l10n.timeCurveDragHint
+              : timeEditHint(context, _edit.kind),
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.textColorSecondary,
           ),

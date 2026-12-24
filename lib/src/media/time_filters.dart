@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../export/frame_interpolation.dart';
 import 'audio_mix.dart';
 import 'frame_grid.dart';
+import 'speed_curve.dart';
 import 'time_plan.dart';
 
 /// FFmpeg graphs for export. All endpoints are rounded
@@ -98,8 +99,6 @@ final class TimeFilters {
       if (!pass.freeze && (pass.ramp || spans.any((s) => s != length))) {
         // Place each sample at the first output frame that reaches it.
         // Duplicate timestamps discard intervening samples at high speeds.
-        final a = pass.initial;
-        final b = pass.finalRate;
         final String position;
         if (plays > 1) {
           // pamloop streams equal-length copies from one scratch file.
@@ -115,8 +114,7 @@ final class TimeFilters {
           position =
               'max(0,(N-${frames.phase.toStringAsFixed(9)})*$fps/$sourceRate)';
         } else if (pass.ramp) {
-          position =
-              'N*$n*($a+$b)/($length*($a+sqrt($a*$a*(1-N/$length)+$b*$b*N/$length)))';
+          position = _rampPosition(pass, length, n);
         } else {
           position = 'N*$n/$length';
         }
@@ -137,6 +135,34 @@ final class TimeFilters {
         'format=yuv420p,tpad=stop_mode=clone:stop=1,'
         '${_join(parts, audio: false)},settb=expr=1/($rate),setpts=N,fps=$rate';
     return (graph: graph, scratchBytes: scratchBytes);
+  }
+
+  static String _rampPosition(TimePass pass, int input, int output) {
+    final a = pass.initial;
+    final b = pass.finalRate;
+    // Find the first output frame that reaches input frame N. Search
+    // integer frames so exact ties use the same tolerance as TimePlan.
+    // Each iteration halves [low, high] in registers 0 and 1. Register 2
+    // holds the midpoint frame, and register 3 its normalized video time.
+    const t = 'ld(3)';
+    final String progress;
+    switch (pass.curve) {
+      case SpeedCurve.linear:
+        // The linear ramp has a direct inverse.
+        return 'N*$output*($a+$b)/($input*($a+sqrt($a*$a*(1-N/$input)+$b*$b*N/$input)))';
+      case SpeedCurve.easeIn:
+        progress = '$t*$t/3';
+      case SpeedCurve.easeOut:
+        progress = '$t*(1-$t/3)';
+      case SpeedCurve.easeInOut:
+        progress = '$t*$t*(1-$t/2)';
+    }
+    final mean = pass.curve.meanSpeed(a, b);
+    final source = '$t*($a+($b-$a)*($progress))/$mean*$input';
+    return 'st(0,0);st(1,$output);'
+        'while(lt(ld(0),ld(1)),'
+        'st(2,floor((ld(0)+ld(1))/2));st(3,ld(2)/$output);'
+        'if(lt($source+0.000001,N),st(0,ld(2)+1),st(1,ld(2))));ld(0)';
   }
 
   /// Keep every stage within atempo's overlap range. Ratios above 2 skip

@@ -17,6 +17,7 @@ import 'package:pam_punk_studio/src/editor/text/caption_drawer.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
 import 'package:pam_punk_studio/src/editor/time/time_rate.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
+import 'package:pam_punk_studio/src/media/speed_curve.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 import 'punk_glyph_finder.dart';
@@ -352,6 +353,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Video length'), findsOneWidget);
+    expect(find.text('Speed curve'), findsNothing);
     expect(
       find.text('1.25 s of gameplay becomes 2.5 s in your video'),
       findsOneWidget,
@@ -701,6 +703,42 @@ void main() {
     await controller.flush();
   });
 
+  testWidgets(
+    'speed curves change the result while keeping the chosen footage',
+    (tester) async {
+      await load(tester, mode: LayerToolMode.insert);
+      await tap(tester, find.text('Speed Ramp'));
+      final original = controller.selected!;
+      for (final (choice, curve, length) in [
+        ('Ease In', SpeedCurve.easeIn, '1.8'),
+        ('Ease Out', SpeedCurve.easeOut, '1.2'),
+        ('Ease In-Out', SpeedCurve.easeInOut, '1.44'),
+        ('Linear', SpeedCurve.linear, '1.44'),
+      ]) {
+        await tap(tester, find.text(choice));
+        expect(controller.selected!.start, original.start);
+        expect(controller.selected!.end, original.end);
+        expect(
+          controller.selected!.timing,
+          original.timing!.copyWith(curve: curve),
+        );
+        expect(
+          find.text('1.8 s of gameplay becomes $length s in your video'),
+          findsOneWidget,
+        );
+      }
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(controller.selected!.timing!.curve, SpeedCurve.easeInOut);
+      await tap(tester, find.byTooltip('Swap start and end speeds'));
+      expect(controller.selected!.timing!.curve, SpeedCurve.easeInOut);
+      expect(controller.selected!.timing!.speed, 2);
+      await tap(tester, find.byTooltip('Reset time edit'));
+      expect(controller.selected!.timing, original.timing);
+      await controller.flush();
+    },
+  );
+
   testWidgets('both ramp sliders and graph handles snap to the same speeds', (
     tester,
   ) async {
@@ -904,6 +942,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(tester.widget<TimeThumbnail>(sample).active, isFalse);
       await tap(tester, find.text('Speed Ramp'));
+      final ease = findPunkGlyph(PunkGlyph.curveEaseInOut);
+      await tester.ensureVisible(ease);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Ease In-Out'), findsOneWidget);
+      Focus.of(tester.element(ease)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(find.text('Ease In-Out'), findsOneWidget);
+      expect(controller.selected!.timing!.curve, SpeedCurve.easeInOut);
+      expect(playback, 0);
       await tap(
         tester,
         find.descendant(
@@ -912,6 +961,7 @@ void main() {
         ),
       );
       expect(controller.selected!.timing!.speed, 2);
+      expect(controller.selected!.timing!.curve, SpeedCurve.easeInOut);
       await tap(tester, find.text('Preview edit'));
       expect(previews, 1);
       await controller.flush();

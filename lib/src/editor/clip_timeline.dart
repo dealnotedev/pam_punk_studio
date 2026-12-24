@@ -10,11 +10,13 @@ import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../app/ui/units.dart';
+import '../media/source_waveform.dart';
 import 'filmstrip_layout.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
 import 'time/time_tile.dart';
 import 'timeline_position.dart';
+import 'timeline_waveform.dart';
 import 'timeline_window.dart';
 
 /// The layer editor supplies one window for the filmstrip and all its tracks.
@@ -79,9 +81,15 @@ class TimelinePlayhead extends InheritedWidget {
       position != oldWidget.position;
 }
 
+const _trackTop = 12.0;
+const _trackBottom = 3.0;
+const _filmstripHeight = 51.0;
+
 class ClipTimeline extends StatefulWidget {
   /// Shared origin for the filmstrip, playhead and text timing row.
   static const trackInset = 9.0;
+  static const waveformHeight = 22.0;
+  static const baseHeight = _trackTop + _filmstripHeight + _trackBottom;
 
   const ClipTimeline({
     super.key,
@@ -90,6 +98,9 @@ class ClipTimeline extends StatefulWidget {
     required this.end,
     required this.position,
     required this.thumbnails,
+    this.hasAudio = false,
+    this.waveform,
+    this.sourceMuted = false,
     required this.enabled,
     required this.onStart,
     required this.onEnd,
@@ -117,7 +128,12 @@ class ClipTimeline extends StatefulWidget {
   final Duration end;
   final Duration position;
   final List<Uint8List?> thumbnails;
+  final bool hasAudio, sourceMuted;
+  final SourceWaveform? waveform;
   final bool enabled;
+
+  // Reserve space before the peaks arrive so the editor stays still.
+  double get height => baseHeight + (hasAudio ? waveformHeight : 0);
 
   /// The recording edges already resolved on the ruler frozen at drag start.
   final ValueChanged<Duration> onStart;
@@ -164,9 +180,6 @@ class ClipTimeline extends StatefulWidget {
 class _ClipTimelineState extends State<ClipTimeline> {
   static const double _edge = ClipTimeline.trackInset;
   static const double _handleWidth = 14;
-  static const double _trackTop = 12;
-  static const double _trackBottom = 3;
-  static const _filmstripHeight = 51.0;
   static const _maxTileWidth = 64.0;
   static const _bandHeight = 13.0;
   static const double _handleDragSlop = 3;
@@ -718,7 +731,7 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 if (_pointer == event.pointer) _finishPointer(canceled: true);
               },
               child: SizedBox(
-                height: _trackTop + _filmstripHeight + _trackBottom,
+                height: widget.height,
                 child: FocusTraversalGroup(
                   policy: _focusOrder,
                   child: Stack(
@@ -792,6 +805,8 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final left = _media.fraction(_start) * mediaWidth;
     final right = _media.fraction(_end) * mediaWidth;
     final margin = context.l10n.timelineMargin;
+    final waveform = widget.waveform;
+    final audioHeight = waveform == null ? 0.0 : ClipTimeline.waveformHeight;
     return Positioned.fill(
       left: _edge,
       right: _edge,
@@ -811,14 +826,49 @@ class _ClipTimelineState extends State<ClipTimeline> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (thumbnailCount > 0) _frameRow(thumbnailCount, theme),
+            if (thumbnailCount > 0)
+              Positioned.fill(
+                bottom: audioHeight,
+                child: _frameRow(thumbnailCount, theme),
+              ),
             if (_layout case final layout? when layout.holds.isNotEmpty)
-              CustomPaint(
-                painter: _HeldFrames(
-                  layout.holds,
-                  layout.skips,
-                  _media,
-                  accent,
+              Positioned.fill(
+                bottom: audioHeight,
+                child: CustomPaint(
+                  painter: _HeldFrames(
+                    layout.holds,
+                    layout.skips,
+                    _media,
+                    accent,
+                  ),
+                ),
+              ),
+            if (waveform != null && mediaWidth > 0)
+              Positioned(
+                left: 0,
+                right: 0,
+                height: audioHeight,
+                bottom: 3,
+                child: RepaintBoundary(
+                  child: Tooltip(
+                    message: widget.sourceMuted
+                        ? context.l10n.timelineMutedWaveform
+                        : context.l10n.timelineSourceWaveform,
+                    child: ColoredBox(
+                      color: theme.inputBackground,
+                      child: CustomPaint(
+                        painter: TimelineWaveform(
+                          source: waveform,
+                          window: _media,
+                          map: _map,
+                          color: widget.sourceMuted
+                              ? theme.textColorDisabled
+                              : theme.layerSoundColor,
+                          mutedColor: theme.textColorDisabled,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             if (_layout case final layout?)
@@ -854,10 +904,12 @@ class _ClipTimelineState extends State<ClipTimeline> {
                 width: right - left,
                 top: 0,
                 bottom: 0,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border.symmetric(
-                      horizontal: BorderSide(color: accent, width: 3),
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border.symmetric(
+                        horizontal: BorderSide(color: accent, width: 3),
+                      ),
                     ),
                   ),
                 ),

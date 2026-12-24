@@ -10,7 +10,9 @@ import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/time/time_map.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
+import 'package:pam_punk_studio/src/editor/timeline_waveform.dart';
 import 'package:pam_punk_studio/src/editor/timeline_window.dart';
+import 'package:pam_punk_studio/src/media/source_waveform.dart';
 
 import 'source_frame.dart';
 
@@ -18,6 +20,62 @@ void main() {
   final png = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEklEQVR4nGP4y8CAFWEXJUsCAE2eH6EtU7PFAAAAAElFTkSuQmCC',
   );
+
+  testWidgets('peaks load without shifting the strip and share its gestures', (
+    tester,
+  ) async {
+    final timeline = _TimelineFixture();
+    const window = (start: Duration(seconds: 2), end: Duration(seconds: 8));
+    final audio = SourceWaveform(
+      duration: _TimelineFixture.duration,
+      peaks: [0, .5, 1, .75],
+    );
+    final wave = find.byWidgetPredicate(
+      (widget) => widget is CustomPaint && widget.painter is TimelineWaveform,
+    );
+    await timeline.mount(tester, window: window);
+    expect(wave, findsNothing);
+    final silent = tester.getSize(find.byType(ClipTimeline));
+    await timeline.mount(tester, window: window, hasAudio: true);
+    final bounds = tester.getRect(find.byType(ClipTimeline));
+    expect(bounds.height, silent.height + ClipTimeline.waveformHeight);
+    expect(wave, findsNothing);
+    await timeline.mount(
+      tester,
+      window: window,
+      hasAudio: true,
+      waveform: audio,
+    );
+    expect(tester.getRect(find.byType(ClipTimeline)), bounds);
+    expect(find.byTooltip('Original audio waveform'), findsOneWidget);
+    final strip = tester.getRect(wave);
+    expect(strip.left, bounds.left + ClipTimeline.trackInset);
+    expect(strip.right, bounds.right - ClipTimeline.trackInset);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: strip.center);
+    await mouse.moveTo(strip.center);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Original audio waveform'), findsOneWidget);
+    await mouse.removePointer();
+    await tester.tapAt(strip.center);
+    expect(timeline.seeks.single, const Duration(seconds: 5));
+    final painter =
+        tester.widget<CustomPaint>(wave).painter! as TimelineWaveform;
+    expect(painter.window, window);
+    await timeline.mount(
+      tester,
+      window: window,
+      hasAudio: true,
+      waveform: audio,
+      sourceMuted: true,
+    );
+    expect(find.byTooltip('Original audio waveform (muted)'), findsOneWidget);
+    final muted = tester.widget<CustomPaint>(wave).painter! as TimelineWaveform;
+    expect(muted.color, painter.mutedColor);
+    expect(muted.shouldRepaint(painter), isTrue);
+    expect(timeline.requests, [window]);
+  });
 
   testWidgets('the empty end ignores presses but the last trim grip works', (
     tester,
@@ -775,6 +833,9 @@ class _TimelineFixture {
     TimeMap? timeMap,
     List<Duration>? framePositions,
     List<Uint8List?> frames = const [],
+    bool hasAudio = false,
+    SourceWaveform? waveform,
+    bool sourceMuted = false,
     ValueChanged<List<Duration>>? onEdited,
     Duration minimumRange = Duration.zero,
     Duration position = Duration.zero,
@@ -796,6 +857,9 @@ class _TimelineFixture {
       end: end,
       position: position,
       thumbnails: frames,
+      hasAudio: hasAudio,
+      waveform: waveform,
+      sourceMuted: sourceMuted,
       framePositions: framePositions,
       frameWindow: frameWindow,
       enabled: enabled,

@@ -42,6 +42,7 @@ import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
 import '../gallery/missing_clips_controller.dart';
 import '../media/frame_grid.dart';
+import '../media/source_waveform.dart';
 import '../media/video_engine.dart';
 import '../phone_transfer/phone_transfer_dialog.dart';
 import '../phone_transfer/phone_transfer_session.dart';
@@ -195,6 +196,7 @@ class _ClipEditorState extends State<ClipEditor> {
   Set<String> _activeStickers = const {};
   late final _projectStore = CaptionStore(database: _catalogStore.database);
   ProjectLoadState _lastLoad = ProjectLoadState.closed;
+  bool _lastSourceMuted = false;
   late final _captions =
       CaptionController(
           store: _projectStore,
@@ -337,6 +339,8 @@ class _ClipEditorState extends State<ClipEditor> {
         if (!mounted) throw StateError('The editor is closed.');
         return engine.probe(path);
       },
+      readWaveform: (video) =>
+          SourceWaveformTask(ffmpegPath: _engine!.ffmpegPath, video: video),
       readThumbnailBatch: (video, positions, cancellation) =>
           readTimelineFrames(
             video,
@@ -787,6 +791,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _framing.restore(frame.crop);
     if (!_captions.ready) return null;
     return PreviewProject(
+      sourceKey: _captions.sourceKey,
       selection: _captions.timeMap,
       layers: _captions.layers,
       sounds: _sources,
@@ -1341,9 +1346,11 @@ class _ClipEditorState extends State<ClipEditor> {
 
   void _syncFraming() {
     if (!mounted || _exiting) return;
-    if (_lastLoad != _captions.loadState) {
+    if (_lastLoad != _captions.loadState ||
+        _lastSourceMuted != _captions.sourceMuted) {
       setState(() {
         _lastLoad = _captions.loadState;
+        _lastSourceMuted = _captions.sourceMuted;
         // Recovery only allows an explicitly confirmed, local plain export.
         if (_lastLoad.failed) _profile = ExportProfile.discord;
       });
@@ -3327,6 +3334,9 @@ class _ClipEditorState extends State<ClipEditor> {
       clockOrigin: map.start,
       position: position,
       thumbnails: state.frames,
+      waveform: state.waveform,
+      hasAudio: video.hasAudio,
+      sourceMuted: _captions.sourceMuted,
       frameWindow: state.frameWindow,
       framePositions: state.framePositions,
       onEditedThumbnailsRequested: _viewModel.setEditedThumbnails,

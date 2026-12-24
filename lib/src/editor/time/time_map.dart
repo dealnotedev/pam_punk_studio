@@ -47,6 +47,7 @@ List<TimePass> _editPasses(
         preservePitch: kind.supportsPreservePitch && edit.preservePitch,
         initial: speed,
         finalRate: kind == TimeKind.speedRamp ? edit.endSpeed : speed,
+        curve: edit.curve,
       ),
   ]);
 }

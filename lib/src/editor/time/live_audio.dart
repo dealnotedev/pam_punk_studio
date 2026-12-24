@@ -45,7 +45,8 @@ final class _AudioPass {
       clock.preservePitch == other.clock.preservePitch &&
       clock.reverse == other.clock.reverse &&
       clock.initial == other.clock.initial &&
-      clock.finalRate == other.clock.finalRate;
+      clock.finalRate == other.clock.finalRate &&
+      clock.curve == other.clock.curve;
 
   double at(double frame) {
     final t = (frame - begin) / (end - begin);
