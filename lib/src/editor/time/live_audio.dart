@@ -34,7 +34,9 @@ final class _AudioPass {
   // unedited stretches on either side of an effect.
   bool needsStream(double rate) =>
       (clock.uninterrupted && rate != 1) ||
-      (clock.mode == PassMode.forward && !clock.ramp && clock.initial != 1);
+      (clock.mode == PassMode.forward &&
+          clock.initial != 1 &&
+          clock.initial == clock.finalRate);
 
   bool matches(_AudioPass other) =>
       begin == other.begin &&
@@ -46,7 +48,8 @@ final class _AudioPass {
       clock.reverse == other.clock.reverse &&
       clock.initial == other.clock.initial &&
       clock.finalRate == other.clock.finalRate &&
-      clock.curve == other.clock.curve;
+      clock.curve == other.clock.curve &&
+      clock.slowCurve == other.clock.slowCurve;
 
   double at(double frame) {
     final t = (frame - begin) / (end - begin);

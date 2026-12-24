@@ -3,9 +3,11 @@
  */
 
 #include <windows.h>
+#include <math.h>
 #include <wchar.h>
 
 #include "libavutil/common.h"
+#include "libavutil/eval.h"
 #include "libavutil/mem.h"
 #include "libavutil/opt.h"
 #include "libswscale/swscale.h"
@@ -18,8 +20,11 @@ typedef struct PamRifeContext {
     const AVClass *class;
     int input_frames, output_frames, preset;
     AVRational fps;
+    char *position;
+    AVExpr *curve;
 
-    int index, next, eof;
+    int index, next, eof, target;
+    float timestep;
     AVFrame *left, *right;
     int interpolate, left_converted, new_pair;
 
@@ -37,6 +42,7 @@ static const AVOption pamrife_options[] = {
     { "input_frames", "source pictures in this pass", OFFSET(input_frames), AV_OPT_TYPE_INT, {.i64=1}, 1, INT_MAX, FLAGS },
     { "output_frames", "pictures on the output grid", OFFSET(output_frames), AV_OPT_TYPE_INT, {.i64=1}, 1, INT_MAX, FLAGS },
     { "fps", "output frame rate", OFFSET(fps), AV_OPT_TYPE_VIDEO_RATE, {.str="60"}, 0, INT_MAX, FLAGS },
+    { "position", "normalized input position at output fraction t", OFFSET(position), AV_OPT_TYPE_STRING, {.str=NULL}, 0, 0, FLAGS },
     { "preset", "RIFE inference preset", OFFSET(preset), AV_OPT_TYPE_INT, {.i64=PAM_RIFE_BALANCED},
       PAM_RIFE_BALANCED, PAM_RIFE_MAX_QUALITY, FLAGS, .unit = "preset" },
     { "balanced", "predict each missing picture once", 0, AV_OPT_TYPE_CONST,
@@ -47,16 +53,43 @@ static const AVOption pamrife_options[] = {
 };
 AVFILTER_DEFINE_CLASS(pamrife);
 
+/* Evaluate once per output picture, even when several input requests are
+ * needed to reach it. A curve can skip frames on the way into slow motion. */
+static int sample_position(PamRifeContext *s)
+{
+    if (s->curve) {
+        const double t = (double)s->next / s->output_frames;
+        double at = av_expr_eval(s->curve, &t, NULL) * s->input_frames;
+        if (!isfinite(at))
+            return AVERROR(EINVAL);
+        at = av_clipd(at, 0, s->input_frames - 1);
+        /* Match the preview's tolerance at integral source positions. */
+        s->target = (int)(at + 0.000001);
+        s->timestep = at - s->target <= 0.000001 ? 0 : (float)(at - s->target);
+    } else {
+        const int64_t numerator = (int64_t)s->next * s->input_frames;
+        s->target = numerator / s->output_frames;
+        s->timestep = (float)(numerator % s->output_frames) / s->output_frames;
+    }
+    return s->target < s->index ? AVERROR(EINVAL) : 0;
+}
+
 static int config_output(AVFilterLink *outlink)
 {
     PamRifeContext *s = outlink->src->priv;
-    if (s->output_frames < s->input_frames) {
+    if (s->position) {
+        static const char *const names[] = { "t", NULL };
+        int ret = av_expr_parse(&s->curve, s->position, names, NULL, NULL,
+                                NULL, NULL, 0, outlink->src);
+        if (ret < 0)
+            return ret;
+    } else if (s->output_frames < s->input_frames) {
         av_log(outlink->src, AV_LOG_ERROR, "pamrife expects a slow motion pass.\n");
         return AVERROR(EINVAL);
     }
     ff_filter_link(outlink)->frame_rate = s->fps;
     outlink->time_base = av_inv_q(s->fps);
-    return 0;
+    return sample_position(s);
 }
 
 /* Do not search the export directory or PATH for the inference library. */
@@ -83,6 +116,8 @@ static HMODULE load_library(void)
 static void uninit(AVFilterContext *ctx)
 {
     PamRifeContext *s = ctx->priv;
+    av_expr_free(s->curve);
+    s->curve = NULL;
     if (s->model) {
         s->close(s->model);
         s->model = NULL;
@@ -166,7 +201,7 @@ static int moving_pair(const AVFrame *a, const AVFrame *b)
 static int prepare_pair(PamRifeContext *s)
 {
     int ret;
-    s->interpolate = s->output_frames > s->input_frames && moving_pair(s->left, s->right);
+    s->interpolate = moving_pair(s->left, s->right);
     if (!s->interpolate)
         return 0;
     s->new_pair = 1;
@@ -197,15 +232,26 @@ static int activate(AVFilterContext *ctx)
     PamRifeContext *s = ctx->priv;
     AVFilterLink *inlink = ctx->inputs[0], *outlink = ctx->outputs[0];
     AVFrame *out;
-    int ret, status, remainder;
+    int ret, status;
     int64_t pts;
 
     FF_FILTER_FORWARD_STATUS_BACK(outlink, inlink);
     if (!ff_outlink_frame_wanted(outlink))
         return FFERROR_NOT_READY;
 
-    while (!s->eof && (!s->left || (!s->right && s->index + 1 < s->input_frames))) {
+    while (!s->eof && (!s->left || s->index < s->target ||
+           (s->timestep && !s->right && s->index + 1 < s->input_frames))) {
         AVFrame *frame;
+        if (s->right) {
+            av_frame_free(&s->left);
+            s->left = s->right;
+            s->right = NULL;
+            s->index++;
+            FFSWAP(AVFrame *, s->rgb[0], s->rgb[1]);
+            s->left_converted = s->interpolate;
+            s->interpolate = 0;
+            continue;
+        }
         ret = ff_inlink_consume_frame(inlink, &frame);
         if (ret < 0)
             return ret;
@@ -224,6 +270,8 @@ static int activate(AVFilterContext *ctx)
             s->left = frame;
         } else {
             s->right = frame;
+            if (s->index < s->target)
+                continue;
             ret = prepare_pair(s);
             if (ret < 0) {
                 av_log(ctx, AV_LOG_ERROR, "PAM_RIFE_ERROR: cannot prepare interpolation: %s\n",
@@ -233,14 +281,12 @@ static int activate(AVFilterContext *ctx)
         }
     }
 
-    /* Use the exact ratio of the two pass lengths. At an integral source
-     * position the picture never makes a round trip through RGB. */
-    remainder = (int64_t)s->next * s->input_frames % s->output_frames;
-    if (remainder && s->interpolate) {
+    /* Exact source pictures never make a round trip through RGB. */
+    if (s->timestep && s->interpolate) {
         out = ff_get_video_buffer(outlink, outlink->w, outlink->h);
         if (!out)
             return AVERROR(ENOMEM);
-        ret = render(s, out, (float)remainder / s->output_frames);
+        ret = render(s, out, s->timestep);
         if (ret < 0) {
             av_frame_free(&out);
             av_log(ctx, AV_LOG_ERROR, "PAM_RIFE_ERROR: cannot render frame %d: %s\n",
@@ -256,14 +302,9 @@ static int activate(AVFilterContext *ctx)
     out->time_base = outlink->time_base;
     out->duration = 1;
 
-    if (s->right && (int64_t)s->next * s->input_frames / s->output_frames > s->index) {
-        av_frame_free(&s->left);
-        s->left = s->right;
-        s->right = NULL;
-        s->index++;
-        FFSWAP(AVFrame *, s->rgb[0], s->rgb[1]);
-        s->left_converted = s->interpolate;
-        s->interpolate = 0;
+    if (s->next < s->output_frames && (ret = sample_position(s)) < 0) {
+        av_frame_free(&out);
+        return ret;
     }
     ret = ff_filter_frame(outlink, out);
     if (ret >= 0 && s->next == s->output_frames) {

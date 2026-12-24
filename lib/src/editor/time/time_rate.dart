@@ -260,37 +260,88 @@ class TimeChoices extends StatelessWidget {
   }
 }
 
-class _CurvePicker extends StatelessWidget {
-  const _CurvePicker({required this.timing, required this.onChanged});
+class TimeCurvePicker extends StatelessWidget {
+  const TimeCurvePicker({
+    super.key,
+    required this.timing,
+    required this.onChanged,
+  });
   final TimeEdit timing;
   final ValueChanged<TimeEdit> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    if (timing.kind == TimeKind.slowMotion) {
+      return _picker(
+        context,
+        selected: timing.slowCurve,
+        onSelected: (curve) => onChanged(timing.copyWith(slowCurve: curve)),
+        choices: {
+          SlowMotionCurve.constant: (
+            label: l10n.timeCurveConstant,
+            hint: l10n.timeSlowConstantHint,
+            icon: PunkGlyph.curveSlowConstant,
+          ),
+          SlowMotionCurve.easeIn: (
+            label: l10n.timeCurveEaseIn,
+            hint: l10n.timeSlowInHint,
+            icon: PunkGlyph.curveSlowIn,
+          ),
+          SlowMotionCurve.easeOut: (
+            label: l10n.timeCurveEaseOut,
+            hint: l10n.timeSlowOutHint,
+            icon: PunkGlyph.curveSlowOut,
+          ),
+          SlowMotionCurve.easeInOut: (
+            label: l10n.timeCurveEaseInOut,
+            hint: l10n.timeSlowInOutHint,
+            icon: PunkGlyph.curveSlowInOut,
+          ),
+        },
+      );
+    }
+    return _picker(
+      context,
+      selected: timing.curve,
+      onSelected: (curve) => onChanged(timing.copyWith(curve: curve)),
+      onSwap: () => onChanged(
+        timing.copyWith(speed: timing.endSpeed, endSpeed: timing.speed),
+      ),
+      choices: {
+        SpeedCurve.linear: (
+          label: l10n.timeCurveLinear,
+          hint: l10n.timeCurveLinearHint,
+          icon: PunkGlyph.curveLinear,
+        ),
+        SpeedCurve.easeIn: (
+          label: l10n.timeCurveEaseIn,
+          hint: l10n.timeCurveEaseInHint,
+          icon: PunkGlyph.curveEaseIn,
+        ),
+        SpeedCurve.easeOut: (
+          label: l10n.timeCurveEaseOut,
+          hint: l10n.timeCurveEaseOutHint,
+          icon: PunkGlyph.curveEaseOut,
+        ),
+        SpeedCurve.easeInOut: (
+          label: l10n.timeCurveEaseInOut,
+          hint: l10n.timeCurveEaseInOutHint,
+          icon: PunkGlyph.curveEaseInOut,
+        ),
+      },
+    );
+  }
+
+  Widget _picker<T extends Enum>(
+    BuildContext context, {
+    required T selected,
+    required ValueChanged<T> onSelected,
+    required Map<T, ({String label, String hint, PunkGlyph icon})> choices,
+    VoidCallback? onSwap,
+  }) {
+    final l10n = context.l10n;
     final theme = Theme.of(context);
-    final choices = {
-      SpeedCurve.linear: (
-        label: l10n.timeCurveLinear,
-        hint: l10n.timeCurveLinearHint,
-        icon: PunkGlyph.curveLinear,
-      ),
-      SpeedCurve.easeIn: (
-        label: l10n.timeCurveEaseIn,
-        hint: l10n.timeCurveEaseInHint,
-        icon: PunkGlyph.curveEaseIn,
-      ),
-      SpeedCurve.easeOut: (
-        label: l10n.timeCurveEaseOut,
-        hint: l10n.timeCurveEaseOutHint,
-        icon: PunkGlyph.curveEaseOut,
-      ),
-      SpeedCurve.easeInOut: (
-        label: l10n.timeCurveEaseInOut,
-        hint: l10n.timeCurveEaseInOutHint,
-        icon: PunkGlyph.curveEaseInOut,
-      ),
-    };
     return LayoutBuilder(
       builder: (context, box) {
         final compact =
@@ -308,7 +359,7 @@ class _CurvePicker extends StatelessWidget {
                       Text(l10n.timeRamp, style: theme.textTheme.labelMedium),
                       if (compact)
                         Text(
-                          choices[timing.curve]!.label,
+                          choices[selected]!.label,
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: theme.accentColor,
                             fontWeight: FontWeight.w800,
@@ -317,20 +368,16 @@ class _CurvePicker extends StatelessWidget {
                     ],
                   ),
                 ),
-                RippleIcon(
-                  tooltip: l10n.timeSwap,
-                  iconWidget: const PunkIcon(PunkGlyph.swap, size: 16),
-                  size: 16,
-                  padding: 6,
-                  background: theme.inputBackground,
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: () => onChanged(
-                    timing.copyWith(
-                      speed: timing.endSpeed,
-                      endSpeed: timing.speed,
-                    ),
+                if (onSwap != null)
+                  RippleIcon(
+                    tooltip: l10n.timeSwap,
+                    iconWidget: const PunkIcon(PunkGlyph.swap, size: 16),
+                    size: 16,
+                    padding: 6,
+                    background: theme.inputBackground,
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: onSwap,
                   ),
-                ),
               ],
             ),
             ExportToggle(
@@ -347,8 +394,8 @@ class _CurvePicker extends StatelessWidget {
                     tooltip: compact
                         ? '${option.label}\n${option.hint}'
                         : option.hint,
-                    selected: curve == timing.curve,
-                    onTap: () => onChanged(timing.copyWith(curve: curve)),
+                    selected: curve == selected,
+                    onTap: () => onSelected(curve),
                   ),
               ],
             ),
@@ -400,7 +447,7 @@ class _RampGraphState extends State<RampGraph> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 4,
       children: [
-        _CurvePicker(timing: timing, onChanged: widget.onChanged),
+        TimeCurvePicker(timing: timing, onChanged: widget.onChanged),
         Container(
           height: math.max(82, MediaQuery.textScalerOf(context).scale(55)),
           decoration: BoxDecoration(

@@ -23,27 +23,36 @@ final class TimePass {
     this.initial = 1,
     this.finalRate = 1,
     this.curve = SpeedCurve.linear,
+    this.slowCurve = SlowMotionCurve.constant,
   }) : mute = mute || mode == PassMode.freeze;
 
   final Duration from, to, start, end;
   final PassMode mode;
   final bool mute;
   final bool preservePitch;
+
+  /// Speed Ramp stores both endpoints. Slow Motion stores its target speed
+  /// in both fields, with optional transitions to normal speed at the edges.
   final double initial, finalRate;
   final SpeedCurve curve;
+  final SlowMotionCurve slowCurve;
 
   bool get reverse => mode == PassMode.reverse;
   bool get freeze => mode == PassMode.freeze;
   bool get uninterrupted => mode == PassMode.uninterrupted;
-  bool get ramp => initial != finalRate;
+  bool get curvedSlowMotion =>
+      slowCurve != SlowMotionCurve.constant && initial != 1;
+  bool get ramp => initial != finalRate || curvedSlowMotion;
   Duration get input => to - from;
   Duration get output => end - start;
 
-  double sourceFraction(double t) =>
-      curve.sourceFraction(t, initial, finalRate);
+  double sourceFraction(double t) => curvedSlowMotion
+      ? slowCurve.sourceFraction(t, initial)
+      : curve.sourceFraction(t, initial, finalRate);
 
-  double outputFraction(double s) =>
-      curve.outputFraction(s, initial, finalRate);
+  double outputFraction(double s) => curvedSlowMotion
+      ? slowCurve.outputFraction(s, initial)
+      : curve.outputFraction(s, initial, finalRate);
 
   Duration sourceAt(Duration position) {
     if (freeze) return from;
@@ -153,12 +162,14 @@ final class TimePlan {
       phase: phase,
       // A rounded boundary can give a 120 → 60 half-speed pass an extra
       // output slot even though the recording already supplies every frame.
+      // Curved slow motion can need interpolation in the middle even when
+      // the transitions together skip more pictures than the middle adds.
       canInterpolate:
           pass.mode == PassMode.forward &&
-          !pass.ramp &&
+          pass.initial == pass.finalRate &&
           pass.initial < 1 &&
           input >= 2 &&
-          output > input &&
+          (output > input || pass.curvedSlowMotion && output >= 2) &&
           standardFrameRate(rate) * pass.initial < grid.fps,
     );
   }

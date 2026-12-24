@@ -353,7 +353,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Video length'), findsOneWidget);
-    expect(find.text('Speed curve'), findsNothing);
+    expect(find.text('Speed curve'), findsOneWidget);
+    expect(find.text('Constant'), findsOneWidget);
+    expect(find.byTooltip('Swap start and end speeds'), findsNothing);
     expect(
       find.text('1.25 s of gameplay becomes 2.5 s in your video'),
       findsOneWidget,
@@ -702,6 +704,78 @@ void main() {
     expect(controller.selected!.timing, original);
     await controller.flush();
   });
+
+  testWidgets(
+    'slow motion curves change the duration without moving the footage',
+    (tester) async {
+      await load(tester, mode: LayerToolMode.insert);
+      await tap(tester, find.text('Slow Motion'));
+      final original = controller.selected!;
+      for (final (choice, curve, length) in [
+        ('Ease In', SlowMotionCurve.easeIn, '2.22'),
+        ('Ease Out', SlowMotionCurve.easeOut, '2.22'),
+        ('Ease In-Out', SlowMotionCurve.easeInOut, '2'),
+        ('Constant', SlowMotionCurve.constant, '2.5'),
+      ]) {
+        await tap(tester, find.text(choice));
+        expect(controller.selected!.start, original.start);
+        expect(controller.selected!.end, original.end);
+        expect(
+          controller.selected!.timing,
+          original.timing!.copyWith(slowCurve: curve),
+        );
+        expect(
+          find.text('1.25 s of gameplay becomes $length s in your video'),
+          findsOneWidget,
+        );
+      }
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(controller.selected!.timing!.slowCurve, SlowMotionCurve.easeInOut);
+      await tap(tester, find.text('0.25×'));
+      expect(controller.selected!.timing!.slowCurve, SlowMotionCurve.easeInOut);
+      await tap(tester, find.text('1×'));
+      expect(controller.selected!.timing!.slowCurve, SlowMotionCurve.easeInOut);
+      expect(find.textContaining('Choose a speed below 1×'), findsOneWidget);
+      await tap(tester, find.text('2×'));
+      expect(controller.selected!.timing!.kind, TimeKind.speedUp);
+      expect(controller.selected!.timing!.slowCurve, SlowMotionCurve.constant);
+      expect(find.text('Speed curve'), findsNothing);
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(controller.selected!.timing!.slowCurve, SlowMotionCurve.easeInOut);
+      await tap(tester, find.byTooltip('Reset time edit'));
+      expect(controller.selected!.timing, original.timing);
+      await controller.flush();
+    },
+  );
+
+  testWidgets(
+    'compact slow motion curves keep their names and keyboard actions',
+    (tester) async {
+      await load(
+        tester,
+        mode: LayerToolMode.insert,
+        width: 240,
+        height: 460,
+        scale: 1.5,
+        reducedMotion: true,
+      );
+      await tap(tester, find.text('Slow Motion'));
+      final ease = findPunkGlyph(PunkGlyph.curveSlowInOut);
+      await tester.ensureVisible(ease);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Ease In-Out'), findsOneWidget);
+      Focus.of(tester.element(ease)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(controller.selected!.timing!.slowCurve, SlowMotionCurve.easeInOut);
+      expect(find.text('Ease In-Out'), findsOneWidget);
+      expect(playback, 0);
+      await controller.flush();
+    },
+  );
 
   testWidgets(
     'speed curves change the result while keeping the chosen footage',

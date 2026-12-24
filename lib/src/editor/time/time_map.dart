@@ -48,6 +48,7 @@ List<TimePass> _editPasses(
         initial: speed,
         finalRate: kind == TimeKind.speedRamp ? edit.endSpeed : speed,
         curve: edit.curve,
+        slowCurve: edit.slowCurve,
       ),
   ]);
 }

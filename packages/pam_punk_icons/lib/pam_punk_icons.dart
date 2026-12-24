@@ -30,6 +30,10 @@ enum PunkGlyph {
   curveEaseInOut,
   curveEaseOut,
   curveLinear,
+  curveSlowConstant,
+  curveSlowIn,
+  curveSlowInOut,
+  curveSlowOut,
   delete,
   diamond,
   document,
@@ -295,6 +299,18 @@ class _GlyphCanvas {
     bar(19, 2, 4, 4);
   }
 
+  void slowCurve({bool enter = false, bool exit = false}) {
+    final start = enter ? 5.0 : 17.0;
+    final end = exit ? 5.0 : 17.0;
+    final path = Path()..moveTo(3, start);
+    if (enter) path.cubicTo(6, 5, 6, 17, 9, 17);
+    path.lineTo(exit ? 15 : 21, 17);
+    if (exit) path.cubicTo(18, 17, 18, 5, 21, 5);
+    canvas.drawPath(path, _stroke);
+    bar(1, start - 2, 4, 4);
+    bar(19, end - 2, 4, 4);
+  }
+
   void exclamation({double offset = 0}) {
     bar(11, 7.5 + offset, 2, 5.5);
     bar(11, 15 + offset, 2, 2);
@@ -541,6 +557,14 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.speedCurve([(7, 14), (12, 8), (16, 5)]);
     case PunkGlyph.curveLinear:
       draw.speedCurve([]);
+    case PunkGlyph.curveSlowConstant:
+      draw.slowCurve();
+    case PunkGlyph.curveSlowIn:
+      draw.slowCurve(enter: true);
+    case PunkGlyph.curveSlowInOut:
+      draw.slowCurve(enter: true, exit: true);
+    case PunkGlyph.curveSlowOut:
+      draw.slowCurve(exit: true);
     case PunkGlyph.delete:
       draw.line([(3, 6.5), (21, 6.5)]);
       draw.line([(9, 6), (9, 3), (15, 3), (15, 6)]);

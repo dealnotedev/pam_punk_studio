@@ -308,9 +308,12 @@ class _TimeSettings extends StatelessWidget {
         ),
         const Divider(height: 4),
         Text(
-          _edit.kind == TimeKind.speedRamp
-              ? l10n.timeCurveDragHint
-              : timeEditHint(context, _edit.kind),
+          switch (_edit.kind) {
+            TimeKind.speedRamp => l10n.timeCurveDragHint,
+            TimeKind.slowMotion when _edit.speed >= 1 =>
+              l10n.timeSlowNormalHint,
+            _ => timeEditHint(context, _edit.kind),
+          },
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.textColorSecondary,
           ),
@@ -419,6 +422,8 @@ class _TimeSettings extends StatelessWidget {
             value: edit.speed,
             onChanged: _changeRate,
           ),
+          if (edit.kind == TimeKind.slowMotion && edit.speed <= 1)
+            TimeCurvePicker(timing: edit, onChanged: _update),
         ];
       case TimeKind.speedRamp:
         return [

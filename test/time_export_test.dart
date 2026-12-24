@@ -16,6 +16,7 @@ import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 import 'package:pam_punk_studio/src/media/audio_mix.dart';
 import 'package:pam_punk_studio/src/media/frame_grid.dart';
+import 'package:pam_punk_studio/src/media/speed_curve.dart';
 import 'package:pam_punk_studio/src/media/time_filters.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
@@ -123,6 +124,12 @@ void main() {
     test(
       '$name generates motion at 0.25x and 0.125x and preserves timing',
       () => _verifyInterpolation(mode),
+      skip: !testRife,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+    test(
+      '$name follows both ends of a Slow Motion curve from 120 to 30 fps',
+      () => _verifyCurvedInterpolation(mode),
       skip: !testRife,
       timeout: const Timeout(Duration(minutes: 2)),
     );
@@ -315,6 +322,65 @@ Future<void> _verifyRifeDirections() async {
     expect(maxError, lessThanOrEqualTo(2), reason: 'Frame $frame');
   }
   expect(asymmetric, greaterThan(0), reason: 'The two predictions must differ');
+}
+
+Future<void> _verifyCurvedInterpolation(FrameInterpolation mode) async {
+  final work = await Directory.systemTemp.createTemp('rife curve ');
+  addTearDown(() => work.delete(recursive: true));
+  final source = '${work.path}/source.mp4';
+  final output = '${work.path}/slow.mp4';
+  await _run(_generator, [
+    '-f',
+    'lavfi',
+    '-i',
+    'nullsrc=size=320x180:rate=120:duration=0.25,'
+        "geq=lum='if(between(X,12+8*N,67+8*N)*between(Y,54,125),224,32)':cb=128:cr=128",
+    '-c:v',
+    'libx264',
+    '-crf',
+    '0',
+    source,
+  ]);
+  const edit = TimeEdit(
+    kind: TimeKind.slowMotion,
+    speed: .125,
+    slowCurve: SlowMotionCurve.easeInOut,
+  );
+  final plan = TimeMap(
+    layers: [_edit(edit, from: 0, to: 250)],
+    start: Duration.zero,
+    end: _ms(250),
+    sourceFrame: framePeriod(120),
+  ).plan!;
+  // The transitions skip input frames, while the middle needs generated
+  // pictures. The entire pass has fewer output frames than source frames.
+  const count = 22;
+  final graph = TimeFilters(
+    plan,
+    interpolation: mode,
+  ).video('30', 30, pixels: 320 * 180, sourceFps: 120);
+  await _run(_encoder, [
+    '-i',
+    source,
+    '-vf',
+    graph,
+    '-c:v',
+    'libx265',
+    '-x265-params',
+    'lossless=1',
+    output,
+  ]);
+  await _verifyStreams(output, count, audio: false);
+  final rows = await _frameRows(output);
+  for (var i = 0; i < count; i++) {
+    final row = Uint8List.sublistView(rows, i * 640, i * 640 + 320);
+    final at = edit.sourceFraction(i / count) * 30;
+    expect(
+      row.indexWhere((p) => p > 128),
+      closeTo(12 + 8 * at, 2),
+      reason: 'Output frame $i at source position $at',
+    );
+  }
 }
 
 Future<void> _verifyInterpolation(FrameInterpolation mode) async {

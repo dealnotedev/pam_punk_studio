@@ -125,7 +125,7 @@ final class LayerTiming {
     final until = gap.max < map.end ? gap.max : map.end;
     if (edge != LayerHandle.end ||
         original.bypassed ||
-        edit.kind != TimeKind.speedRamp ||
+        !edit.hasVariableSpeed ||
         anchor <= from ||
         anchor >= until) {
       return speedEdgeAt(edge, anchor) + length;
@@ -143,8 +143,9 @@ final class LayerTiming {
         start: start,
         end: start + edit.outputDuration(to - from),
         initial: edit.speed,
-        finalRate: edit.endSpeed,
+        finalRate: edit.kind == TimeKind.speedRamp ? edit.endSpeed : edit.speed,
         curve: edit.curve,
+        slowCurve: edit.slowCurve,
       );
     }
 

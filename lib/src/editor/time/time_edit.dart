@@ -43,6 +43,7 @@ final class TimeEdit {
     this.speed = 1,
     double? endSpeed,
     this.curve = SpeedCurve.linear,
+    this.slowCurve = SlowMotionCurve.constant,
     this.hold = const Duration(seconds: 1),
     this.repeats = 2,
     this.muteAudio = false,
@@ -67,6 +68,7 @@ final class TimeEdit {
   final TimeKind kind;
   final double speed, endSpeed;
   final SpeedCurve curve;
+  final SlowMotionCurve slowCurve;
   final Duration hold;
 
   /// Includes the first play of a replay or stutter.
@@ -78,6 +80,9 @@ final class TimeEdit {
   /// Keep the original audio's pitch during Slow Motion and Speed Up.
   final bool preservePitch;
 
+  bool get hasVariableSpeed =>
+      kind == TimeKind.speedRamp || slowCurve != SlowMotionCurve.constant;
+
   int get passCount => switch (kind) {
     TimeKind.boomerang => 3,
     TimeKind.replay || TimeKind.stutter => repeats,
@@ -86,6 +91,8 @@ final class TimeEdit {
 
   bool get isValid =>
       (kind == TimeKind.speedRamp || curve == SpeedCurve.linear) &&
+      (slowCurve == SlowMotionCurve.constant ||
+          kind == TimeKind.slowMotion && speed <= 1) &&
       speed >= minSpeed &&
       speed <= maxSpeed &&
       endSpeed >= minSpeed &&
@@ -99,7 +106,8 @@ final class TimeEdit {
   double speedAt(double progress, {Duration? input}) {
     final t = progress.clamp(0.0, 1.0);
     return switch (kind) {
-      TimeKind.slowMotion || TimeKind.speedUp => speed,
+      TimeKind.slowMotion => slowCurve.speedAt(t, speed),
+      TimeKind.speedUp => speed,
       TimeKind.speedRamp => curve.speedAt(t, speed, endSpeed),
       TimeKind.freezeFrame => 0,
       TimeKind.pause =>
@@ -111,8 +119,11 @@ final class TimeEdit {
   }
 
   /// Recording progress for a speed change on the normalized video clock.
-  double sourceFraction(double t) =>
-      kind == TimeKind.speedRamp ? curve.sourceFraction(t, speed, endSpeed) : t;
+  double sourceFraction(double t) => switch (kind) {
+    TimeKind.slowMotion => slowCurve.sourceFraction(t, speed),
+    TimeKind.speedRamp => curve.sourceFraction(t, speed, endSpeed),
+    _ => t,
+  };
 
   /// A ramp plays the recording at the mean speed of its curve.
   /// A freeze replaces the selected span, while a pause holds its first
@@ -120,7 +131,11 @@ final class TimeEdit {
   Duration outputDuration(Duration input) {
     if (input <= Duration.zero) return Duration.zero;
     return switch (kind) {
-      TimeKind.slowMotion || TimeKind.speedUp => Duration(
+      TimeKind.slowMotion => Duration(
+        microseconds: (input.inMicroseconds / slowCurve.meanSpeed(speed))
+            .round(),
+      ),
+      TimeKind.speedUp => Duration(
         microseconds: (input.inMicroseconds / speed).round(),
       ),
       TimeKind.speedRamp => Duration(
@@ -158,6 +173,7 @@ final class TimeEdit {
     double? speed,
     double? endSpeed,
     SpeedCurve? curve,
+    SlowMotionCurve? slowCurve,
     Duration? hold,
     int? repeats,
     bool? muteAudio,
@@ -166,7 +182,12 @@ final class TimeEdit {
     kind: kind ?? this.kind,
     speed: speed ?? this.speed,
     endSpeed: endSpeed ?? this.endSpeed,
-    curve: curve ?? this.curve,
+    curve: (kind ?? this.kind) == TimeKind.speedRamp
+        ? curve ?? this.curve
+        : SpeedCurve.linear,
+    slowCurve: (kind ?? this.kind) == TimeKind.slowMotion
+        ? slowCurve ?? this.slowCurve
+        : SlowMotionCurve.constant,
     hold: hold ?? this.hold,
     repeats: repeats ?? this.repeats,
     muteAudio: muteAudio ?? this.muteAudio,
@@ -178,6 +199,7 @@ final class TimeEdit {
     'speed': speed,
     'endSpeed': endSpeed,
     if (kind == TimeKind.speedRamp) 'curve': curve.name,
+    if (slowCurve != SlowMotionCurve.constant) 'slowCurve': slowCurve.name,
     'holdUs': hold.inMicroseconds,
     'repeats': repeats,
     'muteAudio': muteAudio,
@@ -197,15 +219,22 @@ final class TimeEdit {
       final curve = json.containsKey('curve')
           ? SpeedCurve.values.asNameMap()[json['curve']]
           : SpeedCurve.linear;
+      final slowCurve = json.containsKey('slowCurve')
+          ? SlowMotionCurve.values.asNameMap()[json['slowCurve']]
+          : SlowMotionCurve.constant;
       final preservePitch = json.containsKey('preservePitch')
           ? json['preservePitch']
           : true;
-      if (kind != null && curve != null && preservePitch is bool) {
+      if (kind != null &&
+          curve != null &&
+          slowCurve != null &&
+          preservePitch is bool) {
         final value = TimeEdit(
           kind: kind,
           speed: speed.toDouble(),
           endSpeed: endSpeed.toDouble(),
           curve: curve,
+          slowCurve: slowCurve,
           hold: Duration(microseconds: holdUs),
           repeats: repeats,
           muteAudio: muteAudio,
@@ -225,6 +254,7 @@ final class TimeEdit {
           speed == other.speed &&
           endSpeed == other.endSpeed &&
           curve == other.curve &&
+          slowCurve == other.slowCurve &&
           hold == other.hold &&
           repeats == other.repeats &&
           muteAudio == other.muteAudio &&
@@ -236,6 +266,7 @@ final class TimeEdit {
     speed,
     endSpeed,
     curve,
+    slowCurve,
     hold,
     repeats,
     muteAudio,

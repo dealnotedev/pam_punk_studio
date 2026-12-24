@@ -50,9 +50,12 @@ final class TimeFilters {
       final trim = 'trim=start_frame=$first:end_frame=${first + length}';
       // Give RIFE the recorded frames before retiming introduces duplicates.
       if (preset != null && frames.canInterpolate) {
+        final position = pass.curvedSlowMotion
+            ? ":position='${_slowPosition(pass, 't')}'"
+            : '';
         parts.add(
           '$trim,pamrife=input_frames=$length:output_frames=${frames.output}'
-          ':fps=$rate:preset=$preset',
+          ':fps=$rate:preset=$preset$position',
         );
         continue;
       }
@@ -137,6 +140,24 @@ final class TimeFilters {
     return (graph: graph, scratchBytes: scratchBytes);
   }
 
+  /// The same integral as SlowMotionCurve.sourceFraction. RIFE samples it
+  /// directly while repeated-frame export searches it for frame boundaries.
+  static String _slowPosition(TimePass pass, String t) {
+    final curve = pass.slowCurve;
+    final speed = pass.initial;
+    const width = SlowMotionCurve.transition;
+    String edge(String distance) {
+      final u = 'max(0,1-($distance)/$width)';
+      return 'pow($u,3)*(1-$u/2)';
+    }
+
+    final extra = [
+      if (curve.enter) '0.5-${edge(t)}',
+      if (curve.exit) edge('1-$t'),
+    ].join('+');
+    return '($t*$speed+(1-$speed)*$width*($extra))/${curve.meanSpeed(speed)}';
+  }
+
   static String _rampPosition(TimePass pass, int input, int output) {
     final a = pass.initial;
     final b = pass.finalRate;
@@ -145,20 +166,25 @@ final class TimeFilters {
     // Each iteration halves [low, high] in registers 0 and 1. Register 2
     // holds the midpoint frame, and register 3 its normalized video time.
     const t = 'ld(3)';
-    final String progress;
-    switch (pass.curve) {
-      case SpeedCurve.linear:
-        // The linear ramp has a direct inverse.
-        return 'N*$output*($a+$b)/($input*($a+sqrt($a*$a*(1-N/$input)+$b*$b*N/$input)))';
-      case SpeedCurve.easeIn:
-        progress = '$t*$t/3';
-      case SpeedCurve.easeOut:
-        progress = '$t*(1-$t/3)';
-      case SpeedCurve.easeInOut:
-        progress = '$t*$t*(1-$t/2)';
+    final String source;
+    if (pass.curvedSlowMotion) {
+      source = '${_slowPosition(pass, t)}*$input';
+    } else {
+      final String progress;
+      switch (pass.curve) {
+        case SpeedCurve.linear:
+          // The linear ramp has a direct inverse.
+          return 'N*$output*($a+$b)/($input*($a+sqrt($a*$a*(1-N/$input)+$b*$b*N/$input)))';
+        case SpeedCurve.easeIn:
+          progress = '$t*$t/3';
+        case SpeedCurve.easeOut:
+          progress = '$t*(1-$t/3)';
+        case SpeedCurve.easeInOut:
+          progress = '$t*$t*(1-$t/2)';
+      }
+      final mean = pass.curve.meanSpeed(a, b);
+      source = '$t*($a+($b-$a)*($progress))/$mean*$input';
     }
-    final mean = pass.curve.meanSpeed(a, b);
-    final source = '$t*($a+($b-$a)*($progress))/$mean*$input';
     return 'st(0,0);st(1,$output);'
         'while(lt(ld(0),ld(1)),'
         'st(2,floor((ld(0)+ld(1))/2));st(3,ld(2)/$output);'
@@ -236,29 +262,78 @@ final class TimeFilters {
     'asetpts=N/SR/TB',
   ];
 
-  /// Retime the original soundtrack only. Each ramp is integrated over
-  /// small output windows with exact 48 kHz boundaries. Repeated sounds and
-  /// ducking are mixed after this step, on the output clock.
-  String get audio {
+  /// Bound the preview graph and keep the steady part of Slow Motion in
+  /// one continuous filter. Equal recording intervals on each curved edge
+  /// give atempo enough input even near the slowest point of a transition.
+  static Iterable<double> _audioStops(TimePass pass) sync* {
+    if (pass.mute || !pass.ramp) {
+      yield 1;
+      return;
+    }
+    final curve = pass.slowCurve;
+    if (!pass.curvedSlowMotion) {
+      final count = (pass.output.inMicroseconds / 30000).ceil().clamp(1, 64);
+      for (var i = 1; i <= count; i++) {
+        yield i / count;
+      }
+      return;
+    }
+    if (audioFrame(pass.input) <= 1024) {
+      // A fragment shorter than half an atempo window is repeated whole.
+      yield 1;
+      return;
+    }
+    const edge = SlowMotionCurve.transition;
+    final fraction = curve.enter
+        ? pass.sourceFraction(edge)
+        : 1 - pass.sourceFraction(1 - edge);
+    final samples = audioFrame(pass.input) * fraction;
+    final count = (samples / (pass.preservePitch ? 2048 : 1440)).round().clamp(
+      1,
+      16,
+    );
+    if (curve.enter) {
+      for (var i = 1; i < count; i++) {
+        yield pass.outputFraction(fraction * i / count);
+      }
+      yield edge;
+    }
+    if (curve.exit) {
+      yield 1 - edge;
+      for (var i = count - 1; i > 0; i--) {
+        yield pass.outputFraction(1 - fraction * i / count);
+      }
+    }
+    yield 1;
+  }
+
+  /// A preview seek can start within a window. Keep all later boundaries
+  /// on the same absolute 48 kHz grid as export.
+  static ({int origin, List<String> parts}) _audioParts(
+    TimePass pass, {
+    int? previewSkip,
+  }) {
     final parts = <String>[];
-    for (final pass in plan.passes) {
-      final count = pass.ramp && !pass.mute
-          ? (pass.output.inMicroseconds / 30000).ceil().clamp(1, 64)
-          : 1;
-      for (var i = 0; i < count; i++) {
-        final a = i / count;
-        final b = (i + 1) / count;
-        final from = audioFrame(
-          pass.from + pass.input * pass.sourceFraction(a),
-        );
-        final to = audioFrame(pass.from + pass.input * pass.sourceFraction(b));
-        final length =
-            audioFrame(pass.start + pass.output * b) -
-            audioFrame(pass.start + pass.output * a);
-        if (length <= 0) continue;
+    var from = audioFrame(pass.from);
+    var start = audioFrame(pass.start);
+    final seek = start + (previewSkip ?? 0);
+    var origin = previewSkip == null ? 0 : from;
+    for (final t in _audioStops(pass)) {
+      final to = audioFrame(pass.from + pass.input * pass.sourceFraction(t));
+      final end = audioFrame(pass.start + pass.output * t);
+      if (end > seek && end > start) {
+        if (previewSkip != null && parts.isEmpty) {
+          final skipped = ((seek - start) * (to - from) / (end - start))
+              .round();
+          origin = math.max(from, math.min(to - 1, from + skipped));
+          from = origin;
+          start = seek;
+        }
+        final length = end - start;
+        final last = pass.mute ? from + 1 : math.max(from + 1, to);
         parts.add(
           [
-            'atrim=start_sample=$from:end_sample=${pass.mute ? from + 1 : math.max(from + 1, to)}',
+            'atrim=start_sample=${from - origin}:end_sample=${last - origin}',
             'asetpts=PTS-STARTPTS',
             if (pass.mute) ...[
               'volume=0',
@@ -268,14 +343,44 @@ final class TimeFilters {
               ...speedFilters(
                 inputLength: to - from,
                 length: length,
-                rate: pass.initial,
+                rate: pass.ramp ? (to - from) / length : pass.initial,
                 preservePitch: pass.preservePitch,
               ),
             ],
           ].join(','),
         );
       }
+      from = to;
+      start = end;
     }
+    return (origin: origin, parts: parts);
+  }
+
+  /// Start at most one second before the playhead for tempo history.
+  static ({int skippedInput, List<String> filters}) previewAudio(
+    TimePass pass,
+    int offset,
+  ) {
+    final skip = math.max(0, offset - 48000);
+    final (:origin, :parts) = _audioParts(pass, previewSkip: skip);
+    final remaining = audioFrame(pass.to) - origin;
+    return (
+      skippedInput: origin - audioFrame(pass.from),
+      filters: [
+        'apad=whole_len=$remaining',
+        _join(parts, audio: true),
+        if (offset > skip) ...[
+          'atrim=start_sample=${offset - skip}',
+          'asetpts=PTS-STARTPTS',
+        ],
+      ],
+    );
+  }
+
+  /// Retime the original soundtrack only. Repeated sounds and ducking are
+  /// mixed after this step, on the output clock.
+  String get audio {
+    final parts = [for (final pass in plan.passes) ..._audioParts(pass).parts];
     final samples = audioFrame(plan.passes.last.to) + 1;
     return '[0:a:0]atrim=start=0,aresample=48000:first_pts=0,'
         'aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_len=$samples,'

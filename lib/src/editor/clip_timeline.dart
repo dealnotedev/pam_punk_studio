@@ -1018,6 +1018,11 @@ class _ClipTimelineState extends State<ClipTimeline> {
     final l10n = context.l10n;
     final edit = band.edit;
     return switch (edit.kind) {
+      TimeKind.slowMotion when edit.hasVariableSpeed && edit.speed < 1 => [
+        if (edit.slowCurve.enter) formatRate(l10n, 1),
+        formatRate(l10n, edit.speed),
+        if (edit.slowCurve.exit) formatRate(l10n, 1),
+      ].reduce(l10n.timelineBandRamp),
       TimeKind.slowMotion || TimeKind.speedUp => formatRate(l10n, edit.speed),
       TimeKind.speedRamp => l10n.timelineBandRamp(
         formatRate(l10n, edit.speed),

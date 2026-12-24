@@ -48,12 +48,8 @@ final class LinearPcm {
   }) {
     final begin = audioFrame(pass.start);
     final length = audioFrame(pass.end) - begin;
-    final input = math.max(1, audioFrame(pass.to) - audioFrame(pass.from));
     final offset = (position - begin).clamp(0, length - 1);
-    // Keep the same filter origin as export on a normal play-through.
-    final skip = math.max(0, offset - 48000);
-    final skippedInput = math.min(input - 1, (skip * input / length).round());
-    final remaining = input - skippedInput;
+    final (:skippedInput, :filters) = TimeFilters.previewAudio(pass, offset);
     return LinearPcm(
       ffmpeg: ffmpeg,
       path: path,
@@ -62,21 +58,7 @@ final class LinearPcm {
       previous: previous,
       sourceStart: sourceStart + skippedInput,
       videoDelay: videoDelay,
-      filters: [
-        'apad=whole_len=$remaining',
-        'atrim=end_sample=$remaining',
-        'asetpts=PTS-STARTPTS',
-        ...TimeFilters.speedFilters(
-          inputLength: remaining,
-          length: length - skip,
-          rate: pass.initial,
-          preservePitch: pass.preservePitch,
-        ),
-        if (offset > skip) ...[
-          'atrim=start_sample=${offset - skip}',
-          'asetpts=PTS-STARTPTS',
-        ],
-      ],
+      filters: filters,
     );
   }
 
