@@ -6,11 +6,13 @@ import 'themes.dart';
 
 /// A labeled checkbox. Only the indicator is interactive.
 class PunkCheckbox extends _PunkToggle {
+  /// A mixed checkbox shows a dash and clears the selection on activation.
   const PunkCheckbox({
     super.key,
     required super.label,
     required super.value,
     required super.onChanged,
+    super.mixed,
     super.dense,
   }) : super(isSwitch: false);
 
@@ -21,27 +23,29 @@ class PunkCheckbox extends _PunkToggle {
     required super.label,
     required super.value,
     required super.onChanged,
+    super.mixed,
   }) : super(isSwitch: false, iconOnly: true);
 
   @override
   Widget _indicator(ThemeData theme, Duration duration) {
+    final active = value || mixed;
     return AnimatedContainer(
       width: 19,
       height: 19,
       duration: duration,
       decoration: _bevel(
         4,
-        value ? theme.accentColor : theme.inputBackground,
+        active ? theme.accentColor : theme.inputBackground,
         side: BorderSide(
-          color: value ? theme.accentColor : theme.textColorSecondary,
+          color: active ? theme.accentColor : theme.textColorSecondary,
           width: .75,
         ),
       ),
       child: AnimatedScale(
-        scale: value ? 1 : 0,
+        scale: active ? 1 : 0,
         duration: duration,
         child: PunkIcon(
-          PunkGlyph.check,
+          mixed ? PunkGlyph.minus : PunkGlyph.check,
           size: 16,
           color: theme.colorScheme.onPrimary,
         ),
@@ -131,6 +135,7 @@ sealed class _PunkToggle extends StatelessWidget {
     required this.value,
     required this.onChanged,
     required this.isSwitch,
+    this.mixed = false,
     this.dense = false,
     this.padding,
     this.iconOnly = false,
@@ -140,6 +145,7 @@ sealed class _PunkToggle extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
   final bool isSwitch;
+  final bool mixed;
   final bool dense;
   final EdgeInsetsGeometry? padding;
   final bool iconOnly;
@@ -161,7 +167,8 @@ sealed class _PunkToggle extends StatelessWidget {
       child: Semantics(
         container: true,
         label: label,
-        checked: isSwitch ? null : value,
+        checked: isSwitch ? null : value && !mixed,
+        mixed: isSwitch ? null : mixed,
         toggled: isSwitch ? value : null,
         enabled: change != null,
         child: Stack(
@@ -181,7 +188,7 @@ sealed class _PunkToggle extends StatelessWidget {
                 shape: _shape(isSwitch ? 6 : 4),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: change == null ? null : () => change(!value),
+                  onTap: change == null ? null : () => change(!value && !mixed),
                   mouseCursor: WidgetStateMouseCursor.clickable,
                   hoverColor: theme.textColorPrimary.withValues(alpha: .14),
                   focusColor: theme.accentColor.withValues(alpha: .32),

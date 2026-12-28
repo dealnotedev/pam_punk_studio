@@ -37,80 +37,136 @@ void main() {
     return result.path;
   }
 
+  CatalogClip otherClip(String name, int size) {
+    final path = File.fromUri(directory.uri.resolve('original/$name')).path;
+    return (
+      id: null,
+      path: path,
+      key: clipFileKey(path, size, modified),
+      createdAtUs: null,
+      rating: null,
+      tags: const [],
+      recycledAt: null,
+    );
+  }
+
   test(
-    'finds nested candidates and ranks the matching name and time first',
+    'one recursive scan returns only unique matches for selected versions',
     () async {
-      final strongest = await file('archive/rounds/CLIP.MP4');
-      final renamed = await file('Archive export.mkv');
-      final copied = await file(
-        'copies/Clip.mp4',
-        modifiedOffset: const Duration(days: 1),
-      );
-
-      final matches = await searchMissingClipFolder(directory, missing);
-
-      expect(matches, [
-        (
-          path: strongest,
-          key: clipFileKey(strongest, 3, modified),
-          sameName: true,
-          sameModifiedTime: true,
+      final second = otherClip('Second.mp4', 3);
+      final otherSize = otherClip('Other.mp4', 4);
+      final absent = otherClip('Absent.mp4', 5);
+      final firstPath = await file('nested/Clip.mp4');
+      final secondPath = await file('Second.mp4');
+      final otherPath = await file('copies/Other.mp4', bytes: [1, 2, 3, 4]);
+      final clips = [missing, second, otherSize, absent, missing];
+      final matches = await findMissingClipsInFolder(directory, clips);
+      expect(matches, {
+        missing.key: (
+          path: firstPath,
+          key: clipFileKey(firstPath, 3, modified),
         ),
-        (
-          path: copied,
-          key: clipFileKey(copied, 3, modified.add(const Duration(days: 1))),
-          sameName: true,
-          sameModifiedTime: false,
+        second.key: (
+          path: secondPath,
+          key: clipFileKey(secondPath, 3, modified),
         ),
-        (
-          path: renamed,
-          key: clipFileKey(renamed, 3, modified),
-          sameName: false,
-          sameModifiedTime: true,
+        otherSize.key: (
+          path: otherPath,
+          key: clipFileKey(otherPath, 4, modified),
         ),
-      ]);
+      });
     },
   );
 
+  test('cancelling a batch discards partially collected candidates', () async {
+    await file('Clip.mp4');
+    await file('Second.mp4');
+    var checks = 0;
+    final matches = await findMissingClipsInFolder(directory, [
+      missing,
+      otherClip('Second.mp4', 3),
+    ], isCancelled: () => ++checks >= 3);
+    expect(matches, isEmpty);
+  });
+
+  test('skips weak matches, unsupported files and directories', () async {
+    await file('renamed.mp4');
+    await file('wrong-size/Clip.mp4', bytes: [1, 2, 3, 4]);
+    await file('not-video.txt');
+    await file('copies/Clip.mp4', modifiedOffset: const Duration(seconds: 3));
+    await Directory.fromUri(directory.uri.resolve('Clip.mp4/')).create();
+    expect(
+      await findMissingClipsInFolder(directory, [
+        missing,
+        otherClip('not-video.txt', 3),
+      ]),
+      isEmpty,
+    );
+  });
+
   test(
-    'requires a supported file of the same size with matching evidence',
+    'names ignore case and file times allow a two-second difference',
     () async {
       final withinTolerance = await file(
-        'renamed/clip-other-name.mp4',
+        'archive/rounds/CLIP.MP4',
         modifiedOffset: const Duration(seconds: 2),
       );
-      await file('wrong/clip.mp4', bytes: [1, 2, 3, 4]);
-      await file('not-video.txt');
       await file(
-        'outside-tolerance.mp4',
+        'older/Clip.mp4',
         modifiedOffset: const Duration(seconds: 2, milliseconds: 100),
       );
-      await Directory.fromUri(directory.uri.resolve('Clip.mp4/')).create();
-
-      expect(await searchMissingClipFolder(directory, missing), [
-        (
+      expect(await findMissingClipsInFolder(directory, [missing]), {
+        missing.key: (
           path: withinTolerance,
           key: clipFileKey(
             withinTolerance,
             3,
             modified.add(const Duration(seconds: 2)),
           ),
-          sameName: false,
-          sameModifiedTime: true,
         ),
-      ]);
+      });
     },
   );
 
-  test('keeps ambiguous matches in a stable order', () async {
-    final second = await file('z/Clip.mp4');
-    final first = await file('a/Clip.mp4');
+  test(
+    'skips multiple copies but still returns other unique matches',
+    () async {
+      await file('z/Clip.mp4');
+      await file('a/Clip.mp4');
+      await file('b/Clip.mp4');
+      final other = otherClip('Second.mp4', 3);
+      final path = await file('Second.mp4');
+      expect(await findMissingClipsInFolder(directory, [missing, other]), {
+        other.key: (path: path, key: clipFileKey(path, 3, modified)),
+      });
+    },
+  );
 
-    for (var attempt = 0; attempt < 2; attempt++) {
-      final matches = await searchMissingClipFolder(directory, missing);
-      expect(matches.map((match) => match.path), [first, second]);
-    }
+  test('never assigns a single candidate to competing originals', () async {
+    final other = otherClip('archive/Clip.mp4', 3);
+    await file('new/Clip.mp4');
+    expect(
+      await findMissingClipsInFolder(directory, [missing, other]),
+      isEmpty,
+    );
+    expect(
+      await findMissingClipsInFolder(directory, [other, missing]),
+      isEmpty,
+    );
   });
+
+  test(
+    'distinguishes recordings with the same name and different sizes',
+    () async {
+      final other = otherClip('archive/Clip.mp4', 4);
+      final chosen = await file('new/Clip.mp4');
+      final larger = await file('older/Clip.mp4', bytes: [1, 2, 3, 4]);
+      expect(await findMissingClipsInFolder(directory, [missing, other]), {
+        missing.key: (path: chosen, key: clipFileKey(chosen, 3, modified)),
+        other.key: (path: larger, key: clipFileKey(larger, 4, modified)),
+      });
+    },
+  );
 
   test('does not follow directory links outside the selected folder', () async {
     final outside = await file('outside/Clip.mp4');
@@ -125,18 +181,21 @@ void main() {
       return;
     }
 
-    expect(await searchMissingClipFolder(selected, missing), isEmpty);
+    expect(await findMissingClipsInFolder(selected, [missing]), isEmpty);
   });
 
   test('reports a missing selected folder and supports cancellation', () async {
     final absent = Directory.fromUri(directory.uri.resolve('absent/'));
     await expectLater(
-      searchMissingClipFolder(absent, missing),
+      findMissingClipsInFolder(absent, [missing]),
       throwsA(isA<FileSystemException>()),
     );
     expect(
-      await searchMissingClipFolder(absent, missing, isCancelled: () => true),
+      await findMissingClipsInFolder(absent, [
+        missing,
+      ], isCancelled: () => true),
       isEmpty,
     );
+    expect(await findMissingClipsInFolder(absent, []), isEmpty);
   });
 }

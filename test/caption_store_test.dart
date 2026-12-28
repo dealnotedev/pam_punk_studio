@@ -293,17 +293,180 @@ void main() {
       expect(catalog.ratings.value, {original.key: 5});
     });
 
-    test('protects a destination project without annotations', () async {
-      final other = layer.copyWith(text: 'Other');
+    test('the latest edit opens and an autosave only changes its own project', () async {
+      final older = CaptionProject(layers: [layer], sourceMuted: true);
+      final newer = CaptionProject(
+        layers: [
+          layer.copyWith(text: 'Other'),
+          layer.copyWith(id: 2, text: 'Second'),
+        ],
+      );
+      await store.writeProject(destination.fileKey, older);
+      final otherWindow = CaptionStore(database: catalog.database);
+      final otherEdit = (await otherWindow.readProject(destination.fileKey))!;
+      await store.writeProject(original.key, newer);
+      // Set explicit timestamps to cover the case where the moved edit wins.
+      await catalog.database.use(
+        (db) => db.rawUpdate(
+          'UPDATE projects SET updated_at_us = ? WHERE project_id = ?',
+          [DateTime.utc(2099).microsecondsSinceEpoch, newer.projectId],
+        ),
+      );
+      final before = (await snapshot()).projects;
+      await move();
+      await store.refreshProjects();
+      final saved = store.projects.value[destination.fileKey]!;
+      expect(saved.projects, [
+        before[original.key]!.projects.single,
+        before[destination.fileKey]!.projects.single,
+      ]);
+      expect(saved.layerCount, 2);
+      expect((await snapshot()).projects, store.projects.value);
+      expect(await store.readProject(original.key), isNull);
+      final separate = ClipRatingStore(
+        databasePath: await catalog.database.path,
+      );
+      addTearDown(separate.close);
+      final reopened = CaptionStore(database: separate.database);
+      expect(
+        (await reopened.readProject(destination.fileKey))!.projectId,
+        newer.projectId,
+      );
+      expect(catalog.ratings.value, {destination.fileKey: 5});
+      expect(
+        await otherWindow.isLatest(destination.fileKey, older.projectId),
+        isFalse,
+      );
+
+      // Saving the older, still-open edit must not overwrite its newer sibling.
+      await otherWindow.writeProject(
+        destination.fileKey,
+        CaptionProject(
+          projectId: otherEdit.projectId,
+          layers: [layer.copyWith(text: 'Changed')],
+        ),
+      );
+      final latest = (await reopened.readProject(destination.fileKey))!;
+      expect(latest.projectId, older.projectId);
+      expect(latest.layers.single.text, 'Changed');
+      final after = (await snapshot()).projects[destination.fileKey]!;
+      expect(after.projects, hasLength(2));
+      expect(after.projects.last, saved.projects.first);
+      expect(after.updatedAtUs, greaterThan(saved.updatedAtUs));
+      expect(after.layerCount, 1);
+    });
+
+    test(
+      'a newer trim-only edit opens without hiding a layered project',
+      () async {
+        final first = CaptionProject(layers: [layer]);
+        final trim = CaptionProject(
+          layers: const [],
+          start: const Duration(seconds: 1),
+        );
+        await store.writeProject(original.key, first);
+        await store.writeProject(destination.fileKey, trim);
+        await catalog.database.use(
+          (db) => db.rawUpdate(
+            'UPDATE projects SET updated_at_us = 1 WHERE project_id = ?',
+            [first.projectId],
+          ),
+        );
+        await move();
+        await store.refreshProjects();
+        expect(
+          (await store.readProject(destination.fileKey))!.projectId,
+          trim.projectId,
+        );
+        final cards = store.projects.value;
+        expect(cards.keys, [destination.fileKey]);
+        expect(cards.values.single.hasLayers, isTrue);
+        expect(cards.values.single.layerCount, 0);
+        store.applySnapshot(await snapshot());
+        expect(store.projects.value, cards);
+        expect(store.projectSources.value.keys, [destination.fileKey]);
+      },
+    );
+
+    test(
+      'ties are deterministic and a second move carries all projects',
+      () async {
+        await store.writeProject(
+          destination.fileKey,
+          CaptionProject(projectId: 'b', layers: [layer]),
+        );
+        await store.writeProject(
+          original.key,
+          CaptionProject(
+            projectId: 'a',
+            layers: [layer, layer.copyWith(id: 2)],
+          ),
+        );
+        await catalog.database.use(
+          (db) => db.update('projects', {'updated_at_us': 42}),
+        );
+        await move();
+        original = catalog.annotatedClips.value.single;
+        destination = source('moved-again.mp4');
+        await move();
+        expect((await store.readProject(destination.fileKey))!.projectId, 'b');
+        final saved = (await snapshot()).projects;
+        expect(saved.keys, [destination.fileKey]);
+        expect(saved.values.single.projects.map((p) => p.id), ['b', 'a']);
+        expect(saved.values.single.layerCount, 1);
+        expect(saved.values.single.updatedAtUs, 42);
+      },
+    );
+
+    test(
+      'an incompatible older project prevents a partial second move',
+      () async {
+        await store.writeProject(original.key, CaptionProject(layers: [layer]));
+        await store.writeProject(
+          destination.fileKey,
+          CaptionProject(layers: const [], sourceMuted: true),
+        );
+        await move();
+        original = catalog.annotatedClips.value.single;
+        destination = source('short.mp4', seconds: 1);
+        final previous = await snapshot();
+        await expectLater(move(), throwsFormatException);
+        final current = await snapshot();
+        expect(current.projects, previous.projects);
+        expect(current.projects[original.key]!.projects, hasLength(2));
+        expect(current.clips[original.key]!.tags, ['Favorite']);
+        expect(current.clips.containsKey(destination.fileKey), isFalse);
+      },
+    );
+
+    test('resetting a damaged active project preserves its sibling', () async {
+      final intact = CaptionProject(projectId: 'a', layers: [layer]);
+      await store.writeProject(original.key, intact);
       await store.writeProject(
         destination.fileKey,
-        CaptionProject(layers: [layer]),
+        CaptionProject(projectId: 'b', layers: [layer]),
       );
-      await store.writeProject(original.key, CaptionProject(layers: [other]));
-      await expectLater(move(), throwsA(isA<ProjectConflictException>()));
-      expect((await store.readProject(destination.fileKey))!.layers, [layer]);
-      expect((await store.readProject(original.key))!.layers, [other]);
-      expect(catalog.ratings.value, {original.key: 5});
+      await move();
+      await catalog.database.use(
+        (db) => db.update('projects', {'updated_at_us': 42}),
+      );
+      await catalog.database.use(
+        (db) => db.update(
+          'layers',
+          {'params_json': 'broken'},
+          where: 'project_id = ?',
+          whereArgs: ['b'],
+        ),
+      );
+      await expectLater(
+        store.readProject(destination.fileKey),
+        throwsFormatException,
+      );
+      await store.startFresh(destination.fileKey, video: destination.video);
+      final remaining = (await store.readProject(destination.fileKey))!;
+      expect(remaining.projectId, intact.projectId);
+      expect(remaining.layers, [layer]);
+      expect(store.projects.value[destination.fileKey]!.projects, hasLength(1));
     });
   });
 

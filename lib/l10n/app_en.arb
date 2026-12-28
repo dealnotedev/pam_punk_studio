@@ -492,7 +492,7 @@
   "projectRelinkIncompatible": "The saved project could not be opened with this recording. The original project and catalog entry are unchanged.",
   "projectDamaged": "The saved edits for this recording could not be read. Retry or start fresh.",
   "projectStartFresh": "Start fresh",
-  "projectFreshPrompt": "Delete all saved layers, trim, crop and audio settings for this recording? This cannot be undone. The original video will stay intact.",
+  "projectFreshPrompt": "Delete the damaged project, including its layers, trim, crop and audio settings? This cannot be undone. The original video will stay intact.",
   "projectDeleteEdits": "Delete saved edits",
   "projectResetFailed": "Could not reset this project. The saved edits are unchanged.",
   "projectUnsaved": "Some edits are still unsaved",
@@ -500,7 +500,6 @@
   "projectChangesUnsaved": "Your latest changes are not saved",
   "projectChangesUnsavedPrompt": "The project would not open again with them, so they were not saved. Leave now to keep the last saved version, or cancel and undo the latest change to keep editing.",
   "projectLeaveWithoutChanges": "Leave without them",
-  "projectRelinkConflict": "The selected recording already has a project. Choose another recording to keep both edits.",
   "projectSourceChanged": "The recording or selection changed. Reopen the recording and try again.",
   "projectExportPlain": "Export without layers",
   "projectExportDetails": "Save a local MP4 from {start} to {end} with {crop} framing. This export includes the original audio even if you muted it in the project. All saved layers, time edits and effects will be excluded. Your project will stay unchanged.",
@@ -1147,18 +1146,69 @@
   "highlightsCollapseSection": "Collapse section",
   "highlightsExpandSection": "Expand section",
   "highlightsMissingClips": "Missing clips",
+  "missingSelectClip": "Select clip · {name}",
+  "@missingSelectClip": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "missingSelectedCount": "{selected} of {total} selected",
+  "@missingSelectedCount": {
+    "placeholders": {
+      "selected": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "missingFindSelected": "Find selected clips in a folder",
+  "missingDeleteSelected": "Delete saved data for selected clips",
+  "missingSelectHint": "Select at least one clip",
+  "missingDeleteTitle": "{count, plural, one{Delete data for 1 clip?} other{Delete data for {count} clips?}}",
+  "@missingDeleteTitle": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "missingDeleteProjects": "{count, plural, one{1 clip has saved layers.} other{{count} clips have saved layers.}}",
+  "@missingDeleteProjects": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "missingDeleteAllProjects": "All {count} saved projects will be deleted.",
+  "@missingDeleteAllProjects": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "missingDeletePrompt": "This permanently deletes saved edits, ratings, tags and viewing history. Your video files stay intact.",
+  "missingSearching": "Searching for missing clips…",
+  "missingRelinking": "Relinking clips…",
+  "missingDeleting": "Deleting saved clip data…",
+  "missingDeletedCount": "{count, plural, =0{No clip data deleted.} one{Deleted data for 1 clip.} other{Deleted data for {count} clips.}}",
+  "@missingDeletedCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "missingFoundCount": "{total, plural, =1{Found and relinked {count} of 1 clip.} other{Found and relinked {count} of {total} clips.}}",
+  "@missingFoundCount": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "missingSkippedCount": "{count, plural, one{Skipped 1 clip.} other{Skipped {count} clips.}}",
+  "@missingSkippedCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "highlightsLocateMissingClip": "Locate file",
   "highlightsLocateMissingClipTooltip": "Choose the video file to relink this clip.",
   "highlightsFindMissingClipInFolder": "Find in…",
   "highlightsFindMissingClipInFolderTooltip": "Search a folder and its subfolders for this video.",
   "highlightsSearchMissingClipFolder": "Search folder",
-  "highlightsSearchMissingClipNoMatches": "No matching video found in that folder.",
   "highlightsSearchMissingClipError": "Could not search that folder. Choose another folder and try again.",
-  "highlightsSearchMissingClipChoose": "Choose a matching file",
-  "highlightsSearchMissingClipSameFile": "Same name, size, and modification time",
-  "highlightsSearchMissingClipSameName": "Same name and size",
-  "highlightsSearchMissingClipSameTime": "Same size and modification time",
-  "highlightsSearchMissingClipChanged": "The matching file changed. Search again.",
   "highlightsRemoveMissingClip": "Delete saved clip data",
   "highlightsRemoveMissingClipTooltip": "Delete all saved data for this clip.",
   "highlightsRemoveMissingClipTitle": "Delete saved clip data?",
@@ -1168,7 +1218,6 @@
   "highlightsMissingClipUpdating": "Updating catalog entry",
   "highlightsMissingClipRelinked": "Clip relinked.",
   "highlightsMissingClipRelinkError": "Could not relink the clip. Choose a readable video file and try again.",
-  "highlightsMissingClipRelinkConflict": "The selected video already has a catalog entry.",
   "highlightsMissingClipRemoved": "Saved clip data deleted.",
   "highlightsMissingClipNotVerified": "Could not confirm that this clip is still missing. No data was deleted.",
   "highlightsMissingClipRemoveError": "Could not delete saved clip data. Try again.",

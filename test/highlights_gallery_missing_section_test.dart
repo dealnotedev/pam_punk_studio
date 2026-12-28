@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/punk_toggle.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/catalog/clip_rating_store.dart';
@@ -287,7 +288,9 @@ void main() {
     final missingClips = ValueNotifier([first, second]);
     final projects = ValueNotifier(<ClipFileKey, ProjectSummary>{
       for (final (index, clip) in missingClips.value.indexed)
-        clip.key: (path: clip.path, updatedAtUs: 1, layerCount: index + 1),
+        clip.key: ProjectSummary(clip, [
+          (id: 'project-$index', updatedAtUs: 1, layerCount: index + 1),
+        ]),
     });
     final recordings = _StaticGalleryController()
       ..value = const GameplayRecordingScan(
@@ -365,6 +368,218 @@ void main() {
     expect(inCard(second, remove), findsOneWidget);
     await selectLibrarySection(tester, 'Projects');
     expect(find.text('Add a layer to a video to see it here.'), findsOneWidget);
+  });
+
+  group('Missing clips selection', () {
+    late ValueNotifier<List<CatalogClip>> missing;
+    late _StaticGalleryController recordings;
+    late List<List<CatalogClip>> searches;
+    late List<List<CatalogClip>> deletions;
+
+    CatalogClip clip(int index, {int size = 100}) {
+      final path = File('Recording $index.mp4').absolute.path;
+      return (
+        id: null,
+        path: path,
+        key: clipFileKey(path, size, DateTime(2026, 8, 1)),
+        createdAtUs: null,
+        rating: null,
+        tags: const [],
+        recycledAt: null,
+      );
+    }
+
+    setUp(() {
+      missing = ValueNotifier(List.generate(3, clip));
+      recordings = _StaticGalleryController()
+        ..value = const GameplayRecordingScan(
+          hasUnreadableFolders: false,
+          folders: [],
+        );
+      searches = [];
+      deletions = [];
+      addTearDown(recordings.dispose);
+      addTearDown(missing.dispose);
+    });
+
+    Future<void> show(WidgetTester tester, {bool enabled = true}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            theme: Themes.light,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: HighlightsGallery(
+                controller: recordings,
+                enabled: enabled,
+                missingClips: missing,
+                onOpen: (_) => fail('A missing recording cannot be opened'),
+                onSearchMissingClips: searches.add,
+                onRemoveMissingClips: deletions.add,
+              ),
+            ),
+          ),
+        );
+
+    Finder header() => find.descendant(
+      of: find.byType(MissingClipsSection),
+      matching: find.byType(GallerySectionHeader),
+    );
+    Finder card(CatalogClip clip) => find.byKey(ValueKey(clip.key));
+    Finder groupCheckbox() =>
+        find.descendant(of: header(), matching: find.byType(PunkCheckbox));
+    Finder checkbox(CatalogClip clip) =>
+        find.descendant(of: card(clip), matching: find.byType(PunkCheckbox));
+
+    testWidgets('all actions stay on the header row without shifting cards', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await show(tester);
+      final first = missing.value.first;
+      for (final width in [1200.0, 800.0, 620.0, 396.0]) {
+        tester.view.physicalSize = Size(width, 940);
+        await tester.pumpAndSettle();
+        final buttons = find.descendant(
+          of: header(),
+          matching: find.byType(InkWell),
+        );
+        expect(buttons, findsNWidgets(4));
+        final bounds = tester.getRect(header());
+        final checkboxBounds = tester.getRect(groupCheckbox());
+        final positions = missing.value
+            .map((c) => tester.getRect(card(c)))
+            .toList();
+
+        void expectStableLayout() {
+          expect(tester.getRect(header()), bounds);
+          final y = tester.getCenter(buttons.first).dy;
+          expect(tester.getRect(groupCheckbox()), checkboxBounds);
+          for (var i = 1; i < 4; i++) {
+            expect(tester.getCenter(buttons.at(i)).dy, closeTo(y, .01));
+          }
+          expect(missing.value.map((c) => tester.getRect(card(c))), positions);
+          expect(tester.takeException(), isNull);
+        }
+
+        expectStableLayout();
+        void expectState({required bool value, required bool mixed}) {
+          final control = tester.widget<PunkCheckbox>(groupCheckbox());
+          expect(control.value, value);
+          expect(control.mixed, mixed);
+          expect(find.text(control.label), findsNothing);
+          final hint = find.ancestor(
+            of: groupCheckbox(),
+            matching: find.byType(Tooltip),
+          );
+          expect(tester.widget<Tooltip>(hint.first).message, control.label);
+          expect(
+            control.label,
+            value || mixed ? 'Clear selection' : 'Select all',
+          );
+        }
+
+        expectState(value: false, mixed: false);
+        await tester.tap(find.text('Recording 0.mp4'));
+        await tester.pump();
+        expect(tester.widget<PunkCheckbox>(checkbox(first)).value, isFalse);
+        expect(
+          tester.widget<PunkCheckbox>(checkbox(first)).label,
+          'Select clip · Recording 0.mp4',
+        );
+        await tester.tap(checkbox(first));
+        await tester.pumpAndSettle();
+        expect(find.text('1 of 3 selected'), findsOneWidget);
+        expectState(value: false, mixed: true);
+        expectStableLayout();
+        await tester.tap(groupCheckbox());
+        await tester.pumpAndSettle();
+        expectState(value: false, mixed: false);
+        expect(tester.widget<PunkCheckbox>(checkbox(first)).value, isFalse);
+        expectStableLayout();
+        await tester.tap(groupCheckbox());
+        await tester.pumpAndSettle();
+        expect(find.text('3 of 3 selected'), findsOneWidget);
+        expectState(value: true, mixed: false);
+        expectStableLayout();
+        await tester.tap(groupCheckbox());
+        await tester.pumpAndSettle();
+        expectState(value: false, mixed: false);
+        expect(tester.widget<PunkCheckbox>(checkbox(first)).value, isFalse);
+        expectStableLayout();
+      }
+    });
+
+    testWidgets('selection follows exact versions and keeps unresolved clips', (
+      tester,
+    ) async {
+      await show(tester);
+      final first = missing.value.first;
+      final second = missing.value[1];
+      final third = missing.value.last;
+      final replacement = clip(0, size: 101);
+      final search = find.byTooltip('Find selected clips in a folder');
+      final remove = find.byTooltip('Delete saved data for selected clips');
+      await tester.tap(groupCheckbox());
+      await tester.pump();
+      missing.value = [third, replacement, second];
+      await tester.pump();
+      expect(find.text('2 of 3 selected'), findsOneWidget);
+      expect(tester.widget<PunkCheckbox>(checkbox(replacement)).value, isFalse);
+      await tester.tap(search);
+      await tester.pump();
+      expect(searches.single, [third, second]);
+      missing.value = [second, first];
+      await tester.pump();
+      expect(find.text('1 of 2 selected'), findsOneWidget);
+      await show(tester, enabled: false);
+      await tester.tap(groupCheckbox());
+      await tester.tap(checkbox(first));
+      await tester.tap(search);
+      await tester.tap(remove);
+      expect(deletions, isEmpty);
+      expect(searches, hasLength(1));
+      await show(tester);
+      await tester.tap(remove);
+      expect(deletions.single, [second]);
+      expect(searches.single, [third, second]);
+    });
+
+    testWidgets('Ctrl+A and Escape act on the focused missing list', (
+      tester,
+    ) async {
+      await show(tester);
+      await tester.tap(checkbox(missing.value.first));
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(find.text('3 of 3 selected'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.text('3 of 3 selected'), findsNothing);
+      for (final item in missing.value) {
+        expect(tester.widget<PunkCheckbox>(checkbox(item)).value, isFalse);
+      }
+    });
+
+    testWidgets('the pinned toolbar selects clips beyond the viewport', (
+      tester,
+    ) async {
+      missing.value = List.generate(40, clip);
+      await show(tester);
+      await tester.drag(card(missing.value.first), const Offset(0, -360));
+      await tester.pumpAndSettle();
+      expect(groupCheckbox().hitTestable(), findsOneWidget);
+      await tester.tap(groupCheckbox());
+      await tester.pump();
+      expect(find.text('40 of 40 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Find selected clips in a folder'));
+      expect(searches.single, missing.value);
+    });
   });
 
   testWidgets('a fresh gallery shows an existing cover for a missing clip', (

@@ -38,7 +38,7 @@ final class CatalogSnapshot {
     );
   }
 
-  /// The caller supplies a transaction so all five reads share a snapshot.
+  /// The caller supplies a transaction so all reads share a snapshot.
   static Future<CatalogSnapshot> read(DatabaseExecutor db) async {
     final tagNamesByKey = <String, String>{};
     final tagNamesById = <int, String>{};
@@ -77,26 +77,7 @@ final class CatalogSnapshot {
       }
     }
 
-    final counts = await db.rawQuery('''
-      SELECT project_id, COUNT(*) AS layer_count FROM layers GROUP BY project_id
-    ''');
-    final layerCounts = {
-      for (final row in counts)
-        row['project_id'] as String: row['layer_count'] as int,
-    };
-    final projects = <ClipFileKey, ProjectSummary>{};
-    final summaries = await db.rawQuery('''
-      SELECT project_id, path_key, size_bytes, modified_at_us, updated_at_us
-      FROM projects
-    ''');
-    for (final row in summaries) {
-      final key = clipFileKeyFromRow(row);
-      projects[key] = (
-        path: clips[key]?.path ?? key.pathKey,
-        updatedAtUs: row['updated_at_us'] as int,
-        layerCount: layerCounts[row['project_id']] ?? 0,
-      );
-    }
+    final projects = await ProjectSummary.read(db);
 
     return CatalogSnapshot._(
       UnmodifiableMapView(clips),

@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
+import '../app/ui/buttons.dart';
 import '../app/ui/clip_tag_chip.dart';
+import '../app/ui/punk_toggle.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../catalog/clip_file_key.dart';
@@ -30,6 +32,9 @@ class MissingClipsSection extends StatefulWidget {
     required this.onLocate,
     required this.onSearch,
     required this.onRemove,
+    this.onSearchSelected,
+    this.onRemoveSelected,
+    this.enabled = true,
     this.cachedCover,
     this.busyClipKey,
   });
@@ -39,6 +44,9 @@ class MissingClipsSection extends StatefulWidget {
   final ValueChanged<CatalogClip>? onLocate;
   final ValueChanged<CatalogClip>? onSearch;
   final ValueChanged<CatalogClip>? onRemove;
+  final ValueChanged<List<CatalogClip>>? onSearchSelected;
+  final ValueChanged<List<CatalogClip>>? onRemoveSelected;
+  final bool enabled;
   final Future<File?>? Function(CatalogClip)? cachedCover;
   final ClipFileKey? busyClipKey;
 
@@ -48,6 +56,44 @@ class MissingClipsSection extends StatefulWidget {
 
 class _MissingClipsSectionState extends State<MissingClipsSection> {
   bool _expanded = true;
+  final _selected = <ClipFileKey>{};
+  final _focus = FocusNode(debugLabel: 'Missing clips', skipTraversal: true);
+
+  bool get _selectable =>
+      widget.onSearchSelected != null || widget.onRemoveSelected != null;
+
+  @override
+  void didUpdateWidget(MissingClipsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_selectable) {
+      _selected.clear();
+    } else if (_selected.isNotEmpty && widget.clips != oldWidget.clips) {
+      _selected.retainAll(widget.clips.map((clip) => clip.key));
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _changeSelection(VoidCallback change) {
+    // Pointer activation need not focus the tapped control on desktop.
+    if (!_focus.hasFocus) _focus.requestFocus();
+    setState(change);
+  }
+
+  void _selectAll() => _changeSelection(
+    () => _selected.addAll(widget.clips.map((clip) => clip.key)),
+  );
+
+  void _clearSelection() => _changeSelection(_selected.clear);
+
+  List<CatalogClip> _selection() => [
+    for (final clip in widget.clips)
+      if (_selected.contains(clip.key)) clip,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -56,18 +102,57 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
     final clips = widget.clips;
     if (clips.isEmpty) return const SliverToBoxAdapter();
 
-    final onLocate = widget.busyClipKey == null ? widget.onLocate : null;
-    final onSearch = widget.busyClipKey == null ? widget.onSearch : null;
-    final onRemove = widget.busyClipKey == null ? widget.onRemove : null;
-    return SliverMainAxisGroup(
+    final enabled = widget.enabled && widget.busyClipKey == null;
+    final onLocate = enabled ? widget.onLocate : null;
+    final onSearch = enabled ? widget.onSearch : null;
+    final onRemove = enabled ? widget.onRemove : null;
+    final searchSelected = widget.onSearchSelected;
+    final removeSelected = widget.onRemoveSelected;
+    final canApply = enabled && _selected.isNotEmpty;
+    final section = SliverMainAxisGroup(
       slivers: [
-        SliverToBoxAdapter(
-          child: GallerySectionHeader.collapsible(
-            expanded: _expanded,
-            onToggle: () => setState(() => _expanded = !_expanded),
-            foregroundColor: _missingClipAccent(theme),
-            title: Text(l10n.highlightsMissingClips),
-            subtitle: Text(l10n.highlightsFolderVideoCount(clips.length)),
+        PinnedHeaderSliver(
+          child: ColoredBox(
+            color: theme.surfacePrimary,
+            child: LayoutBuilder(
+              builder: (context, constraints) =>
+                  GallerySectionHeader.collapsible(
+                    expanded: _expanded,
+                    onToggle: () => setState(() => _expanded = !_expanded),
+                    foregroundColor: _missingClipAccent(theme),
+                    title: Text(l10n.highlightsMissingClips),
+                    subtitle: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _selected.isEmpty
+                            ? l10n.highlightsFolderVideoCount(clips.length)
+                            : l10n.missingSelectedCount(
+                                _selected.length,
+                                clips.length,
+                              ),
+                      ),
+                    ),
+                    trailing: _expanded && _selectable
+                        ? _MissingClipToolbar(
+                            width: constraints.maxWidth,
+                            allSelected: _selected.length == clips.length,
+                            mixed:
+                                _selected.isNotEmpty &&
+                                _selected.length < clips.length,
+                            onChanged: enabled
+                                ? (select) =>
+                                      select ? _selectAll() : _clearSelection()
+                                : null,
+                            onSearch: canApply && searchSelected != null
+                                ? () => searchSelected(_selection())
+                                : null,
+                            onRemove: canApply && removeSelected != null
+                                ? () => removeSelected(_selection())
+                                : null,
+                          )
+                        : null,
+                  ),
+            ),
           ),
         ),
         if (_expanded)
@@ -95,6 +180,16 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
                   layerCount: widget.projects[clip.key]?.layerCount,
                   cover: widget.cachedCover?.call(clip),
                   busy: clip.key == widget.busyClipKey,
+                  selected: _selectable ? _selected.contains(clip.key) : null,
+                  onSelect: enabled && _selectable
+                      ? (value) => _changeSelection(() {
+                          if (value) {
+                            _selected.add(clip.key);
+                          } else {
+                            _selected.remove(clip.key);
+                          }
+                        })
+                      : null,
                   onLocate: onLocate == null ? null : () => onLocate(clip),
                   onSearch: onSearch == null ? null : () => onSearch(clip),
                   onRemove: onRemove == null ? null : () => onRemove(clip),
@@ -102,6 +197,143 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
               },
             ),
           ),
+      ],
+    );
+    if (!_selectable) return section;
+    return Focus(
+      focusNode: _focus,
+      includeSemantics: false,
+      onKeyEvent: (_, event) {
+        const selectAll = SingleActivator(
+          LogicalKeyboardKey.keyA,
+          control: true,
+        );
+        const clear = SingleActivator(LogicalKeyboardKey.escape);
+        if (_expanded &&
+            enabled &&
+            selectAll.accepts(event, HardwareKeyboard.instance)) {
+          _selectAll();
+          return KeyEventResult.handled;
+        }
+        if (canApply && clear.accepts(event, HardwareKeyboard.instance)) {
+          _clearSelection();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: section,
+    );
+  }
+}
+
+/// Keep the same controls in one row regardless of selection. Only the
+/// available width and text scale change which buttons need compact icons.
+class _MissingClipToolbar extends StatelessWidget {
+  const _MissingClipToolbar({
+    required this.width,
+    required this.allSelected,
+    required this.mixed,
+    required this.onChanged,
+    required this.onSearch,
+    required this.onRemove,
+  });
+
+  final double width;
+  final bool allSelected;
+  final bool mixed;
+  final ValueChanged<bool>? onChanged;
+  final VoidCallback? onSearch;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final hasSelection = allSelected || mixed;
+    final selectLabel = hasSelection ? l10n.funSelectNone : l10n.funSelectAll;
+    final tight = width < 330;
+    final spacing = tight ? 2.0 : 6.0;
+    final padding = tight ? 4.0 : 8.0;
+    const buttonPadding = EdgeInsets.symmetric(vertical: 7, horizontal: 8);
+    final labelStyle = DefaultTextStyle.of(context).style.copyWith(
+      fontSize: CustomButton.labelSize,
+      fontWeight: FontWeight.w600,
+    );
+    double textWidth(String text) => TextPainter.computeWidth(
+      text: TextSpan(text: text, style: labelStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    ).ceilToDouble();
+
+    // Leave space for the heading, the group checkbox and the gaps.
+    final available = width - 208 - 24 - 3 * spacing;
+    final buttonWidths =
+        textWidth(l10n.highlightsFindMissingClipInFolder) +
+        textWidth(l10n.highlightsDeleteClipDataAction) +
+        2 * (buttonPadding.horizontal + 16 + 8);
+    final labels = buttonWidths <= available;
+
+    Widget action({
+      required String label,
+      required PunkGlyph icon,
+      required VoidCallback? onTap,
+      required String tooltip,
+    }) {
+      if (labels) {
+        return CustomButton(
+          style: CustomButtonStyle.secondary,
+          padding: buttonPadding,
+          prefixIcon: icon,
+          text: label,
+          tooltip: tooltip,
+          onTap: onTap,
+        );
+      }
+      return RippleIcon(
+        size: 16,
+        padding: padding,
+        borderRadius: BorderRadius.circular(6),
+        tooltip: tooltip,
+        disabledReason: !hasSelection ? l10n.missingSelectHint : null,
+        background: theme.surfaceSecondary,
+        iconWidget: PunkIcon(
+          icon,
+          size: 16,
+          color: icon == PunkGlyph.delete
+              ? theme.colorScheme.error
+              : theme.accentColor,
+        ),
+        onTap: onTap,
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: selectLabel,
+          excludeFromSemantics: true,
+          child: PunkCheckbox.iconOnly(
+            label: selectLabel,
+            value: allSelected,
+            mixed: mixed,
+            onChanged: onChanged,
+          ),
+        ),
+        Gap(2 * spacing),
+        action(
+          label: l10n.highlightsFindMissingClipInFolder,
+          tooltip: l10n.missingFindSelected,
+          icon: PunkGlyph.folderOpen,
+          onTap: onSearch,
+        ),
+        Gap(spacing),
+        action(
+          label: l10n.highlightsDeleteClipDataAction,
+          tooltip: l10n.missingDeleteSelected,
+          icon: PunkGlyph.delete,
+          onTap: onRemove,
+        ),
       ],
     );
   }
@@ -114,6 +346,8 @@ class _MissingClipCard extends StatelessWidget {
     required this.layerCount,
     required this.cover,
     required this.busy,
+    required this.selected,
+    required this.onSelect,
     required this.onLocate,
     required this.onSearch,
     required this.onRemove,
@@ -123,6 +357,8 @@ class _MissingClipCard extends StatelessWidget {
   final int? layerCount;
   final Future<File?>? cover;
   final bool busy;
+  final bool? selected;
+  final ValueChanged<bool>? onSelect;
   final VoidCallback? onLocate;
   final VoidCallback? onSearch;
   final VoidCallback? onRemove;
@@ -136,6 +372,14 @@ class _MissingClipCard extends StatelessWidget {
     final annotated = clip.rating != null || clip.tags.isNotEmpty;
     final details = Row(
       children: [
+        if (selected case final checked?) ...[
+          PunkCheckbox.iconOnly(
+            label: l10n.missingSelectClip(name),
+            value: checked,
+            onChanged: onSelect,
+          ),
+          const Gap(8),
+        ],
         if (cover == null)
           const _MissingClipCover()
         else
@@ -236,8 +480,12 @@ class _MissingClipCard extends StatelessWidget {
       container: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: theme.galleryCardSurface,
-          border: Border.all(color: theme.border),
+          color: selected == true
+              ? Color.lerp(theme.galleryCardSurface, theme.accentColor, .06)
+              : theme.galleryCardSurface,
+          border: Border.all(
+            color: selected == true ? theme.accentColor : theme.border,
+          ),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Padding(

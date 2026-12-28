@@ -64,6 +64,8 @@ class HighlightsGallery extends StatefulWidget {
     this.onLocateMissingClip,
     this.onSearchMissingClip,
     this.onRemoveMissingClip,
+    this.onSearchMissingClips,
+    this.onRemoveMissingClips,
     this.busyMissingClipKey,
     this.onPickVideo,
     this.homeNotice,
@@ -108,6 +110,8 @@ class HighlightsGallery extends StatefulWidget {
   final ValueChanged<CatalogClip>? onLocateMissingClip;
   final ValueChanged<CatalogClip>? onSearchMissingClip;
   final ValueChanged<CatalogClip>? onRemoveMissingClip;
+  final ValueChanged<List<CatalogClip>>? onSearchMissingClips;
+  final ValueChanged<List<CatalogClip>>? onRemoveMissingClips;
   final ClipFileKey? busyMissingClipKey;
   final VoidCallback? onPickVideo;
   final Widget? homeNotice;
@@ -1136,6 +1140,9 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                             : const [],
                         projects: _projects,
                         cachedCover: _cachedMissingCover,
+                        enabled: widget.enabled,
+                        onSearchSelected: widget.onSearchMissingClips,
+                        onRemoveSelected: widget.onRemoveMissingClips,
                         onLocate: widget.enabled
                             ? widget.onLocateMissingClip
                             : null,

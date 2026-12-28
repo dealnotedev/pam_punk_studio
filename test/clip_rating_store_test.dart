@@ -85,7 +85,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 8);
+      expect(await database.getVersion(), 9);
       await expectCatalogTables(database);
       final row = (await database.query('clips')).single;
       expect(row, {
@@ -359,7 +359,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 8);
+      expect(await upgraded.getVersion(), 9);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
@@ -435,7 +435,7 @@ void main() {
       );
       addTearDown(upgraded.close);
       // Release 1.7.0 opens catalogs up to version 6 and would misread these.
-      expect(await upgraded.getVersion(), 8);
+      expect(await upgraded.getVersion(), 9);
     },
   );
 
@@ -460,7 +460,7 @@ void main() {
 
       final upgraded = openStore();
       await upgraded.database.use((db) async {
-        expect(await db.getVersion(), 8);
+        expect(await db.getVersion(), 9);
         expect(await db.query('clips', orderBy: 'id'), before);
         await expectCatalogTables(db);
       });
@@ -797,24 +797,142 @@ void main() {
     expect((await store.readMetadata(newFile)).tags, ['Archive', 'Favorites']);
   });
 
-  test('relink protects existing annotations at the destination', () async {
-    final oldFile = await ClipRatingSource.fromVideo(
-      await createVideo('old.mp4'),
-    );
-    final newFile = await ClipRatingSource.fromVideo(
-      await createVideo('new.mp4'),
-    );
-    final store = openStore();
-    await store.toggleRating(oldFile, 7);
-    final original = store.annotatedClips.value.single;
-    await store.saveTags(newFile, ['Existing']);
+  group('relinking to a cataloged recording', () {
+    late ClipRatingStore store;
+    late ClipRatingSource oldFile;
+    late ClipRatingSource newFile;
 
-    await expectLater(
-      store.relink(original, newFile),
-      throwsA(isA<CatalogRelinkConflict>()),
-    );
-    expect((await store.readMetadata(oldFile)).rating, 7);
-    expect((await store.readMetadata(newFile)).tags, ['Existing']);
+    setUp(() async {
+      store = openStore();
+      oldFile = await ClipRatingSource.fromVideo(await createVideo('old.mp4'));
+      newFile = await ClipRatingSource.fromVideo(await createVideo('new.mp4'));
+    });
+
+    test('merges current tags and ratings from both windows once', () async {
+      await store.toggleRating(oldFile, 3);
+      await store.saveTags(oldFile, ['Shared', 'Old']);
+      await store.toggleRating(newFile, 7);
+      await store.saveTags(newFile, ['Found']);
+      final original = (await store.loadSnapshot()).clips[oldFile.fileKey]!;
+      final other = openStore();
+      await other.toggleRating(oldFile, 9);
+      await other.saveTags(oldFile, ['Old', 'Shared', 'Extra']);
+      await other.saveTags(newFile, ['Found', 'SHARED', 'New']);
+      var updates = 0;
+      store.annotatedClips.addListener(() => updates++);
+      await store.relink(original, newFile);
+
+      const merged = ['Found', 'Shared', 'New', 'Old', 'Extra'];
+      expect(updates, 1);
+      expect(store.annotatedClips.value.single.id, original.id);
+      expect(store.ratings.value, {newFile.fileKey: 9});
+      expect(store.tags.value, {newFile.fileKey: merged});
+      expect(store.viewedChanges.value, {
+        oldFile.fileKey: false,
+        newFile.fileKey: true,
+      });
+      expect(store.wasViewed(oldFile.fileKey), isFalse);
+      expect(store.wasViewed(newFile.fileKey), isTrue);
+      expect((await store.readMetadata(newFile)).tags, merged);
+      final persisted = await other.loadSnapshot();
+      expect(persisted.clips.keys, [newFile.fileKey]);
+      expect(persisted.clips.values.single.rating, 9);
+      expect(persisted.clips.values.single.tags, merged);
+      final suggestions = await other.readTagSuggestions();
+      expect(suggestions, hasLength(merged.length));
+      expect(suggestions.map((tag) => tag.usageCount), everyElement(1));
+    });
+
+    for (final (oldRating, newRating, expected) in [
+      (null, null, null),
+      (null, 8, 8),
+      (7, null, 7),
+      (3, 9, 9),
+      (5, 5, 5),
+    ]) {
+      test('combines ratings $oldRating and $newRating as $expected', () async {
+        await store.saveTags(oldFile, ['First']);
+        if (oldRating != null) await store.toggleRating(oldFile, oldRating);
+        final original = store.annotatedClips.value.single;
+        await store.saveTags(newFile, ['Second']);
+        if (newRating != null) await store.toggleRating(newFile, newRating);
+        await store.relink(original, newFile);
+        final saved = (await store.loadSnapshot()).clips.values.single;
+        expect(saved.rating, expected);
+        expect(saved.tags, ['Second', 'First']);
+      });
+    }
+
+    test('a project alone keeps the found clip and its metadata', () async {
+      final projects = CaptionStore(database: store.database);
+      final edit = CaptionProject(layers: const [], sourceMuted: true);
+      await projects.writeProject(oldFile.fileKey, edit);
+      await store.toggleRating(newFile, 8);
+      await store.saveTags(newFile, ['Found']);
+      final snapshot = await store.loadSnapshot();
+      final old = snapshot.projectSource(oldFile.fileKey);
+      expect(old.id, isNull);
+      await store.relink(
+        old,
+        newFile,
+        relinkProject: (txn) => projects.relink(
+          txn,
+          old.key,
+          newFile.fileKey,
+          video: newFile.video,
+        ),
+      );
+      final saved = store.annotatedClips.value.single;
+      expect(saved.id, snapshot.clips[newFile.fileKey]!.id);
+      expect(saved.rating, 8);
+      expect(saved.tags, ['Found']);
+      expect(store.wasViewed(newFile.fileKey), isTrue);
+      expect(await projects.readProject(old.key), isNull);
+      final project = await projects.readProject(newFile.fileKey);
+      expect(project!.projectId, edit.projectId);
+    });
+
+    test('a failed merge restores tags, ratings and project', () async {
+      final projects = CaptionStore(database: store.database);
+      await projects.writeProject(
+        oldFile.fileKey,
+        CaptionProject(layers: const [], sourceMuted: true),
+      );
+      await store.saveTags(oldFile, ['Original']);
+      await store.toggleRating(oldFile, 5);
+      final original = store.annotatedClips.value.single;
+      await store.saveTags(newFile, ['Found']);
+      await store.toggleRating(newFile, 8);
+      final annotations = store.annotatedClips.value;
+      final viewed = store.viewedChanges.value;
+      await store.database.use(
+        (db) => db.execute('''
+          CREATE TRIGGER fail_relink BEFORE UPDATE ON clips
+          BEGIN SELECT RAISE(ABORT, 'failed'); END
+        '''),
+      );
+      await expectLater(
+        store.relink(
+          original,
+          newFile,
+          relinkProject: (txn) => projects.relink(
+            txn,
+            oldFile.fileKey,
+            newFile.fileKey,
+            video: newFile.video,
+          ),
+        ),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect(store.annotatedClips.value, same(annotations));
+      expect(store.viewedChanges.value, same(viewed));
+      final after = await store.loadSnapshot();
+      expect(after.clips[oldFile.fileKey]!.tags, ['Original']);
+      expect(after.clips[oldFile.fileKey]!.rating, 5);
+      expect(after.clips[newFile.fileKey]!.tags, ['Found']);
+      expect(after.clips[newFile.fileKey]!.rating, 8);
+      expect(after.projects.keys, [oldFile.fileKey]);
+    });
   });
 
   test('deletion keeps the video file and reusable tag names', () async {
@@ -844,6 +962,199 @@ void main() {
     expect(await store.readTagSuggestions(), [
       (name: 'Archive', usageCount: 0),
     ]);
+  });
+
+  group('batch deletion', () {
+    late ClipRatingStore catalog;
+    late CaptionStore projects;
+
+    setUp(() {
+      catalog = openStore();
+      projects = CaptionStore(database: catalog.database);
+    });
+
+    Future<ClipRatingSource> source(String name) async =>
+        ClipRatingSource.fromVideo(await createVideo('$name.mp4'));
+
+    test('mixed cards commit together and notify once', () async {
+      final tagged = await source('tagged');
+      final edited = await source('edited');
+      final trimmed = await source('trimmed');
+      final other = await source('other');
+      await catalog.saveTags(tagged, ['Shared', 'Favorite']);
+      await catalog.saveTags(other, ['Shared']);
+      await catalog.toggleRating(trimmed, 5);
+      const layer = Caption(
+        id: 1,
+        text: 'Intro',
+        start: Duration.zero,
+        end: Duration(seconds: 1),
+      );
+      await projects.writeProject(
+        edited.fileKey,
+        CaptionProject(layers: [layer]),
+      );
+      await projects.writeProject(
+        trimmed.fileKey,
+        CaptionProject(layers: const [], start: const Duration(seconds: 1)),
+      );
+      final snapshot = await catalog.loadSnapshot();
+      final selected = [
+        snapshot.clips[tagged.fileKey]!,
+        snapshot.projectSource(edited.fileKey),
+        snapshot.clips[trimmed.fileKey]!,
+      ];
+      final updates = await catalog.projectUpdatesForRemoval(
+        selected,
+        displayedProjects: projects.projects.value,
+      );
+      expect(updates.keys, unorderedEquals([edited.fileKey, trimmed.fileKey]));
+      var annotations = 0;
+      var history = 0;
+      catalog.annotatedClips.addListener(() => annotations++);
+      catalog.viewedChanges.addListener(() => history++);
+
+      final removed = await catalog.removeClipsFromCatalog([
+        ...selected,
+        selected.first,
+      ], expectedProjectUpdates: updates);
+
+      expect(removed, {for (final clip in selected) clip.key});
+      expect(annotations, 1);
+      expect(history, 1);
+      expect(catalog.viewedChanges.value, {
+        for (final key in removed) key: false,
+      });
+      expect(catalog.annotatedClips.value.single.key, other.fileKey);
+      expect(catalog.ratings.value, isEmpty);
+      expect(catalog.wasViewed(trimmed.fileKey), isFalse);
+      expect(catalog.wasViewed(other.fileKey), isTrue);
+      expect(await catalog.readTagSuggestions(), [
+        (name: 'Shared', usageCount: 1),
+        (name: 'Favorite', usageCount: 0),
+      ]);
+      final after = await catalog.loadSnapshot();
+      expect(after.projects, isEmpty);
+      expect(after.clips.keys, [other.fileKey]);
+      for (final clip in selected) {
+        expect(await File(clip.path).exists(), isTrue);
+      }
+    });
+
+    test('skips changed selections without blocking other deletions', () async {
+      final safe = await source('safe');
+      final tagged = await source('tagged');
+      final recycled = await source('recycled');
+      final newEdit = await source('new-edit');
+      final updated = await source('updated');
+      final projectOnly = await source('project-only');
+      for (final clip in [safe, tagged, recycled, newEdit, updated]) {
+        await catalog.toggleRating(clip, 7);
+      }
+      final cut = CaptionProject(layers: const [], sourceMuted: true);
+      await projects.writeProject(updated.fileKey, cut);
+      await projects.writeProject(
+        projectOnly.fileKey,
+        CaptionProject(layers: const [], sourceMuted: true),
+      );
+      final snapshot = await catalog.loadSnapshot();
+      final selected = [
+        ...snapshot.clips.values,
+        snapshot.projectSource(projectOnly.fileKey),
+      ];
+      final revisions = await catalog.projectUpdatesForRemoval(
+        selected,
+        displayedProjects: projects.projects.value,
+      );
+      await catalog.saveTags(tagged, ['New']);
+      await catalog.markRecycled(recycled.fileKey);
+      await catalog.markViewed(projectOnly);
+      await projects.writeProject(
+        newEdit.fileKey,
+        CaptionProject(layers: const [], sourceMuted: true),
+      );
+      await projects.writeProject(
+        updated.fileKey,
+        CaptionProject(projectId: cut.projectId, layers: const []),
+      );
+
+      final removed = await catalog.removeClipsFromCatalog(
+        selected,
+        expectedProjectUpdates: revisions,
+      );
+      expect(removed, {safe.fileKey});
+      final after = await catalog.loadSnapshot();
+      expect(
+        after.clips.keys,
+        unorderedEquals([
+          tagged.fileKey,
+          recycled.fileKey,
+          newEdit.fileKey,
+          updated.fileKey,
+          projectOnly.fileKey,
+        ]),
+      );
+      expect(
+        after.projects.keys,
+        unorderedEquals([
+          newEdit.fileKey,
+          updated.fileKey,
+          projectOnly.fileKey,
+        ]),
+      );
+      expect(after.clips[tagged.fileKey]!.tags, ['New']);
+      expect(after.clips[recycled.fileKey]!.recycledAt, isNotNull);
+    });
+
+    test(
+      'a database error rolls back all changes before notification',
+      () async {
+        final first = await source('first');
+        final second = await source('second');
+        await catalog.toggleRating(first, 9);
+        await catalog.toggleRating(second, 8);
+        await projects.writeProject(
+          first.fileKey,
+          CaptionProject(layers: const [], sourceMuted: true),
+        );
+        final before = await catalog.loadSnapshot();
+        final annotations = catalog.annotatedClips.value;
+        // The second deletion must fail after the first SQL batch completed.
+        final selected = [
+          before.clips[first.fileKey]!,
+          for (var i = 0; i < 300; i++)
+            before.projectSource((
+              pathKey: 'stale-$i',
+              sizeBytes: 3,
+              modifiedAtUs: 1,
+            )),
+          before.clips[second.fileKey]!,
+        ];
+        final revisions = await catalog.projectUpdatesForRemoval(
+          selected,
+          displayedProjects: projects.projects.value,
+        );
+        final changes = catalog.viewedChanges.value;
+        await catalog.database.use(
+          (db) => db.execute('''
+            CREATE TRIGGER fail_delete BEFORE DELETE ON clips
+            WHEN OLD.rating = 8 BEGIN SELECT RAISE(ABORT, 'failed'); END
+          '''),
+        );
+        await expectLater(
+          catalog.removeClipsFromCatalog(
+            selected,
+            expectedProjectUpdates: revisions,
+          ),
+          throwsA(isA<DatabaseException>()),
+        );
+        expect(catalog.viewedChanges.value, same(changes));
+        expect(catalog.annotatedClips.value, same(annotations));
+        final after = await catalog.loadSnapshot();
+        expect(after.clips.keys, before.clips.keys);
+        expect(after.projects, before.projects);
+      },
+    );
   });
 
   test('deletion affects only the selected version at the same path', () async {

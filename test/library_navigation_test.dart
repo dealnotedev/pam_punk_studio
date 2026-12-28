@@ -78,11 +78,27 @@ void main() {
   final yesterday = clip('Earlier', -1440);
   ClipFileKey key(GameplayRecordingClip clip) =>
       clipFileKey(clip.path, clip.size, clip.modified);
-  ProjectSummary project(String path, {int minutes = 0, int layers = 2}) => (
-    path: path,
-    updatedAtUs: today.add(Duration(minutes: minutes)).microsecondsSinceEpoch,
-    layerCount: layers,
-  );
+  ProjectSummary project(String path, {int minutes = 0, int layers = 2}) =>
+      ProjectSummary(
+        (
+          path: path,
+          key: clipFileKey(path, 20, today),
+          id: null,
+          createdAtUs: null,
+          rating: null,
+          tags: const [],
+          recycledAt: null,
+        ),
+        [
+          (
+            id: path,
+            updatedAtUs: today
+                .add(Duration(minutes: minutes))
+                .microsecondsSinceEpoch,
+            layerCount: layers,
+          ),
+        ],
+      );
   ClipRatingSource source(GameplayRecordingClip clip) => ClipRatingSource(
     video: VideoInfo(
       path: clip.path,

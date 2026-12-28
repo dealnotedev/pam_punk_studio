@@ -10,6 +10,7 @@ import 'catalog_snapshot.dart';
 import 'clip_file_check.dart';
 import 'clip_file_key.dart';
 import 'clip_tags.dart';
+import 'project_summary.dart';
 
 export 'catalog_clip.dart' show CatalogClip;
 
@@ -71,6 +72,9 @@ class ClipRatingStore {
   Set<ClipFileKey>? _viewed;
   int? _snapshotVersion;
   final _viewedChanges = ValueNotifier<Map<ClipFileKey, bool>>(const {});
+  final _pendingViews = <ClipFileKey, bool>{};
+  int _batchDepth = 0;
+  bool _annotationsChanged = false;
   Map<String, String>? _tagNamesByKey;
   bool _annotationsLoaded = false;
   Future<void>? _closing;
@@ -107,6 +111,27 @@ class ClipRatingStore {
   /// Committed local changes, including relinks with no rating or tags.
   ValueListenable<Map<ClipFileKey, bool>> get viewedChanges => _viewedChanges;
 
+  /// Relinks commit independently. Notify the gallery once so it does not
+  /// rescan every remaining source after each successful match.
+  Future<T> batchNotifications<T>(Future<T> Function() work) async {
+    _batchDepth++;
+    try {
+      return await work();
+    } finally {
+      if (--_batchDepth == 0) {
+        if (_pendingViews.isNotEmpty) {
+          final changes = Map<ClipFileKey, bool>.unmodifiable(_pendingViews);
+          _pendingViews.clear();
+          _viewedChanges.value = changes;
+        }
+        if (_annotationsChanged) {
+          _annotationsChanged = false;
+          _publishAnnotations();
+        }
+      }
+    }
+  }
+
   void _updateViewed(Map<ClipFileKey, bool> changes) {
     if (changes.isEmpty) return;
     for (final MapEntry(:key, :value) in changes.entries) {
@@ -116,7 +141,11 @@ class ClipRatingStore {
         _viewed?.remove(key);
       }
     }
-    _viewedChanges.value = Map.unmodifiable(changes);
+    if (_batchDepth > 0) {
+      _pendingViews.addAll(changes);
+    } else {
+      _viewedChanges.value = Map.unmodifiable(changes);
+    }
   }
 
   Future<CatalogSnapshot> loadSnapshot({
@@ -146,23 +175,36 @@ class ClipRatingStore {
 
   // Keep candidates on the outside of the join. Each one has a direct
   // lookup in the covering (path_key, size_bytes, modified_at_us) index.
-  @visibleForTesting
-  static String viewedSql(int count) =>
+  static String _candidateKeys(int count) =>
       '''
     WITH candidates(path_key, size_bytes, modified_at_us) AS (
       VALUES ${List.filled(count, '(?, ?, ?)').join(', ')}
     )
+  ''';
+
+  // Keep three SQL parameters per key below SQLite's variable limit.
+  static Iterable<Iterable<ClipFileKey>> _keyBatches(
+    List<ClipFileKey> keys,
+  ) sync* {
+    const batchSize = 300;
+    for (var start = 0; start < keys.length; start += batchSize) {
+      yield keys.skip(start).take(batchSize);
+    }
+  }
+
+  @visibleForTesting
+  static String viewedSql(int count) =>
+      '''
+    ${_candidateKeys(count)}
     SELECT path_key, size_bytes, modified_at_us
     FROM candidates CROSS JOIN clips
     USING (path_key, size_bytes, modified_at_us)
   ''';
 
   Future<Set<ClipFileKey>> readViewed(List<ClipFileKey> keys) async {
-    // Three parameters per key. Yield the shared connection between batches.
-    const batchSize = 300;
+    // Yield the shared connection between batches.
     final matches = <ClipFileKey>{};
-    for (var start = 0; start < keys.length; start += batchSize) {
-      final batch = keys.skip(start).take(batchSize);
+    for (final batch in _keyBatches(keys)) {
       final rows = await database.use(
         (db) => db.rawQuery(
           viewedSql(batch.length),
@@ -460,7 +502,7 @@ class ClipRatingStore {
     return to;
   });
 
-  /// Attaches this clip's annotations to a replacement file version.
+  /// Combines both recordings' saved tags and keeps the higher rating.
   /// [relinkProject] moves any edits in the same transaction as the tags
   /// and reports whether the original recording had a project.
   Future<void> relink(
@@ -468,75 +510,189 @@ class ClipRatingStore {
     ClipRatingSource source, {
     Future<bool> Function(Transaction txn)? relinkProject,
   }) => _useDatabase((db) async {
-    final relinked = await db.transaction((txn) async {
-      final clipId = clip.id;
-      if (clipId == null) {
-        // Only the project moves. Keep any existing destination clip intact.
-        if (await _findClip(txn, clip.key) != null ||
-            await relinkProject?.call(txn) != true) {
-          throw StateError('The catalog entry has changed.');
-        }
-        return null;
+    final (viewed, relinked) = await db.transaction((txn) async {
+      // Read both rows under the same lock. Either rating or tag list may
+      // have changed since the gallery first displayed the missing clip.
+      final original = await _findClip(txn, clip.key);
+      if (original?['id'] != clip.id) {
+        throw StateError('The catalog entry has changed.');
       }
       final destination = await _findClip(txn, source.fileKey);
-      if (destination case {'id': final int id} when id != clipId) {
-        if (await _readAnnotation(txn, id) != null) {
-          throw CatalogRelinkConflict(source.path);
-        }
-        await txn.delete('clips', where: 'id = ?', whereArgs: [id]);
+      final destinationId = destination?['id'] as int?;
+      final id = clip.id ?? destinationId;
+      final hadProject = await relinkProject?.call(txn);
+      if (clip.id == null && hadProject != true) {
+        throw StateError('The catalog entry has changed.');
       }
-      await relinkProject?.call(txn);
+      // A project can exist without either recording having been viewed.
+      if (id == null) return (false, null);
+      final values = _videoProperties(source)
+        ..['recycled_at_us'] = null
+        ..['absent_since_us'] = null;
+      if (destinationId != null && destinationId != id) {
+        final rating = destination?['rating'] as int?;
+        final previous = original?['rating'] as int?;
+        if (rating != null && (previous == null || rating > previous)) {
+          values['rating'] = rating;
+        }
+        await _mergeClipTags(txn, id, destinationId);
+        await txn.delete('clips', where: 'id = ?', whereArgs: [destinationId]);
+      }
       final count = await txn.update(
         'clips',
-        _videoProperties(source)
-          ..['recycled_at_us'] = null
-          ..['absent_since_us'] = null,
-        where: _clipMatch(clip),
-        whereArgs: _clipArguments(clip),
+        values,
+        where: clip.id == null ? 'id = ?' : _clipMatch(clip),
+        whereArgs: clip.id == null ? [id] : _clipArguments(clip),
       );
       if (count == 0) throw StateError('The catalog entry has changed.');
-      return _readAnnotation(txn, clipId);
+      return (true, await _readAnnotation(txn, id));
     });
-    if (clip.id != null) {
-      _updateViewed({clip.key: false, source.fileKey: true});
+    _updateViewed({clip.key: false, source.fileKey: viewed});
+    final removed =
+        clip.key != source.fileKey && _updateAnnotation(clip.key, null);
+    if (_updateAnnotation(source.fileKey, relinked) || removed) {
+      _publishAnnotations();
     }
-    _replaceAnnotation(clip.key, relinked);
   });
 
-  /// Delete both records for this file version. Foreign keys remove their
-  /// layers and tag links while leaving reusable tag names intact.
+  static Future<void> _mergeClipTags(
+    Transaction txn,
+    int originalId,
+    int destinationId,
+  ) async {
+    // A tag's normalized name is unique in the catalog. Keep the found
+    // file's display order and append only previously unseen tag IDs.
+    final rows = await txn.rawQuery(
+      '''
+      SELECT tag_id FROM clip_tags WHERE clip_id IN (?, ?)
+      ORDER BY (clip_id = ?) DESC, position
+    ''',
+      [originalId, destinationId, destinationId],
+    );
+    final tags = {for (final row in rows) row['tag_id'] as int};
+    if (tags.isEmpty) return;
+    final batch = txn.batch();
+    batch.delete('clip_tags', where: 'clip_id = ?', whereArgs: [originalId]);
+    for (final (position, tag) in tags.indexed) {
+      batch.insert('clip_tags', {
+        'clip_id': originalId,
+        'tag_id': tag,
+        'position': position,
+      });
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Capture every project, including those without layers. For visible cards
+  /// use the revisions the user saw, even if another window has since saved.
+  Future<Map<ClipFileKey, ProjectSummary>> projectUpdatesForRemoval(
+    List<CatalogClip> clips, {
+    required Map<ClipFileKey, ProjectSummary> displayedProjects,
+  }) => database.use((db) async {
+    final revisions = <ClipFileKey, ProjectSummary>{};
+    final hidden = <ClipFileKey>[];
+    for (final clip in clips) {
+      final project = displayedProjects[clip.key];
+      if (project == null) {
+        hidden.add(clip.key);
+      } else {
+        revisions[clip.key] = project;
+      }
+    }
+    for (final batch in _keyBatches(hidden)) {
+      final saved = await ProjectSummary.read(db, batch);
+      for (final entry in saved.entries) {
+        if (!entry.value.hasLayers) revisions[entry.key] = entry.value;
+      }
+    }
+    return revisions;
+  });
+
   Future<void> removeFromCatalog(
     CatalogClip clip, {
     int? expectedProjectUpdatedAtUs,
+  }) async {
+    final removed = await _deleteClips([
+      clip,
+    ], expectedProjectUpdatedAtUs: expectedProjectUpdatedAtUs);
+    if (removed.isEmpty) throw StateError('The catalog entry has changed.');
+  }
+
+  /// Skip stale selections while committing the remaining clips together.
+  /// A missing revision allows deletion only if there is no project.
+  Future<Set<ClipFileKey>> removeClipsFromCatalog(
+    List<CatalogClip> clips, {
+    required Map<ClipFileKey, ProjectSummary> expectedProjectUpdates,
+  }) => _deleteClips(clips, expectedProjectUpdates: expectedProjectUpdates);
+
+  Future<Set<ClipFileKey>> _deleteClips(
+    List<CatalogClip> clips, {
+    Map<ClipFileKey, ProjectSummary>? expectedProjectUpdates,
+    int? expectedProjectUpdatedAtUs,
   }) => _useDatabase((db) async {
+    final selected = {for (final clip in clips) clip.key: clip};
+    final removed = <ClipFileKey>{};
     await db.transaction((txn) async {
-      final projects = await txn.delete(
-        'projects',
-        where: expectedProjectUpdatedAtUs == null
-            ? _keyMatch
-            : '$_keyMatch AND updated_at_us = ?',
-        whereArgs: [..._keyArguments(clip.key), ?expectedProjectUpdatedAtUs],
-      );
-      if (projects == 0 &&
-          (clip.id == null || expectedProjectUpdatedAtUs != null)) {
-        throw StateError('The project has changed.');
-      }
-      if (clip.id == null) {
-        // A catalog row added since the card was shown was never confirmed.
-        if (await _findClip(txn, clip.key) != null) {
-          throw StateError('The catalog entry has changed.');
+      for (final batch in _keyBatches(selected.keys.toList())) {
+        // Read projects separately to avoid multiplying tag rows by project count.
+        final projects = await ProjectSummary.read(txn, batch);
+        final rows = await txn.rawQuery('''
+          ${_candidateKeys(batch.length)}
+          SELECT candidates.*, c.id, c.rating, c.recycled_at_us, t.name
+          FROM candidates
+          LEFT JOIN clips c USING (path_key, size_bytes, modified_at_us)
+          LEFT JOIN clip_tags ct ON ct.clip_id = c.id
+          LEFT JOIN tags t ON t.id = ct.tag_id
+          ORDER BY ct.position
+        ''', batch.expand(_keyArguments).toList());
+        final byKey = <ClipFileKey, List<Map<String, Object?>>>{};
+        for (final row in rows) {
+          (byKey[clipFileKeyFromRow(row)] ??= []).add(row);
         }
-        return;
+        final deletes = txn.batch();
+        for (final MapEntry(key: key, value: records) in byKey.entries) {
+          final clip = selected[key]!;
+          final row = records.first;
+          final project = projects[key];
+          if (clip.recycledAt != null ||
+              row['recycled_at_us'] != null ||
+              row['id'] != clip.id ||
+              row['rating'] != clip.rating ||
+              !listEquals(_tagNames(records), clip.tags) ||
+              (clip.id == null && project == null) ||
+              (expectedProjectUpdates != null &&
+                  !listEquals(
+                    project?.projects,
+                    expectedProjectUpdates[key]?.projects,
+                  )) ||
+              (expectedProjectUpdatedAtUs != null &&
+                  (project?.projects.length != 1 ||
+                      project?.updatedAtUs != expectedProjectUpdatedAtUs))) {
+            continue;
+          }
+          // Foreign keys remove layers and tag links. Keep reusable tag names.
+          if (project != null) {
+            deletes.delete(
+              'projects',
+              where: _keyMatch,
+              whereArgs: _keyArguments(key),
+            );
+          }
+          if (clip.id case final id?) {
+            deletes.delete('clips', where: 'id = ?', whereArgs: [id]);
+          }
+          removed.add(key);
+        }
+        if (deletes.length > 0) await deletes.commit(noResult: true);
       }
-      final count = await txn.delete(
-        'clips',
-        where: _clipMatch(clip),
-        whereArgs: _clipArguments(clip),
-      );
-      if (count == 0) throw StateError('The catalog entry has changed.');
     });
-    _updateViewed({clip.key: false});
-    _replaceAnnotation(clip.key, null);
+    _updateViewed({for (final key in removed) key: false});
+    var changed = false;
+    for (final key in removed) {
+      if (_updateAnnotation(key, null)) changed = true;
+    }
+    if (changed) _publishAnnotations();
+    return removed;
   });
 
   void _replaceAnnotation(ClipFileKey key, CatalogClip? clip) {
@@ -570,6 +726,10 @@ class ClipRatingStore {
   }
 
   void _publishAnnotations() {
+    if (_batchDepth > 0) {
+      _annotationsChanged = true;
+      return;
+    }
     final clips = _clipsByKey.values;
     final ratings = <ClipFileKey, int>{};
     final paths = <ClipFileKey, String>{};

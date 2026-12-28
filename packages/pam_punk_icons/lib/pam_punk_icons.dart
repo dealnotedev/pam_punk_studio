@@ -61,6 +61,7 @@ enum PunkGlyph {
   lock,
   maximize,
   minimize,
+  minus,
   movie,
   musicNote,
   openVideo,
@@ -723,6 +724,8 @@ void _drawGlyph(_GlyphCanvas draw, PunkGlyph glyph, double blink) {
       draw.beveledBox(5, 5, 19, 19, 2.5);
     case PunkGlyph.minimize:
       draw.line([(5.5, 16), (18.5, 16)]);
+    case PunkGlyph.minus:
+      draw.line([(5, 12), (19, 12)]);
     case PunkGlyph.movie:
       draw.outline([(3, 10), (19, 10), (21, 12), (21, 20), (5, 20), (3, 18)]);
       draw.outline([(3, 10), (3, 6.5), (19, 3), (20, 7), (6, 10)]);

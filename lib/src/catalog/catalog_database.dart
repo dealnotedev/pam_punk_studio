@@ -51,7 +51,7 @@ final class CatalogDatabase {
     return (_factory ?? _defaultFactory).openDatabase(
       await path,
       options: OpenDatabaseOptions(
-        version: 8,
+        version: 9,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
@@ -72,9 +72,7 @@ final class CatalogDatabase {
               'ALTER TABLE clips ADD COLUMN created_at_us INTEGER',
             );
           }
-          if (oldVersion < 5) {
-            await _createProjectSchema(db);
-          } else if (oldVersion < 6) {
+          if (oldVersion == 5) {
             await db.execute(
               'ALTER TABLE projects ADD COLUMN $_sourceMuteColumn',
             );
@@ -84,6 +82,9 @@ final class CatalogDatabase {
             await db.execute(
               'ALTER TABLE clips ADD COLUMN absent_since_us INTEGER',
             );
+          }
+          if (oldVersion < 9) {
+            await _createProjectSchema(db, copyLegacy: oldVersion >= 5);
           }
         },
         onCreate: (db, _) async {
@@ -143,7 +144,16 @@ final class CatalogDatabase {
   static const _sourceMuteColumn =
       'source_muted INTEGER NOT NULL DEFAULT 0 CHECK (source_muted IN (0, 1))';
 
-  static Future<void> _createProjectSchema(Database db) async {
+  static Future<void> _createProjectSchema(
+    Database db, {
+    bool copyLegacy = false,
+  }) async {
+    if (copyLegacy) {
+      // The old unique constraint was part of the table definition. Rebuild
+      // both tables in the upgrade transaction, keeping foreign keys enabled.
+      await db.execute('ALTER TABLE projects RENAME TO legacy_projects');
+      await db.execute('ALTER TABLE layers RENAME TO legacy_layers');
+    }
     // Projects can exist without a corresponding row in clips.
     await db.execute('''
       CREATE TABLE projects (
@@ -157,8 +167,7 @@ final class CatalogDatabase {
         crop_x REAL,
         crop_y REAL,
         updated_at_us INTEGER NOT NULL,
-        $_sourceMuteColumn,
-        UNIQUE (path_key, size_bytes, modified_at_us)
+        $_sourceMuteColumn
       )
     ''');
     await db.execute('''
@@ -171,6 +180,26 @@ final class CatalogDatabase {
         end_us INTEGER NOT NULL,
         params_json TEXT NOT NULL,
         PRIMARY KEY (project_id, layer_id)
+      )
+    ''');
+    if (copyLegacy) {
+      await db.execute('''
+        INSERT INTO projects
+        SELECT project_id, path_key, size_bytes, modified_at_us, start_us,
+               end_us, crop_ratio, crop_x, crop_y, updated_at_us, source_muted
+        FROM legacy_projects
+      ''');
+      await db.execute('''
+        INSERT INTO layers
+        SELECT project_id, layer_id, position, kind, start_us, end_us, params_json
+        FROM legacy_layers
+      ''');
+      await db.execute('DROP TABLE legacy_layers');
+      await db.execute('DROP TABLE legacy_projects');
+    }
+    await db.execute('''
+      CREATE INDEX projects_by_source ON projects (
+        path_key, size_bytes, modified_at_us, updated_at_us DESC, project_id DESC
       )
     ''');
     await db.execute(

@@ -117,6 +117,35 @@ void main() {
     expect(checked, isTrue);
   });
 
+  testWidgets('a mixed checkbox clears the selection on activation', (
+    tester,
+  ) async {
+    final changes = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.dark,
+        home: Scaffold(
+          body: PunkCheckbox(
+            label: 'Select all',
+            value: false,
+            mixed: true,
+            onChanged: changes.add,
+          ),
+        ),
+      ),
+    );
+    final control = find.bySemanticsLabel('Select all');
+    expect(tester.getSemantics(control), isSemantics(isCheckStateMixed: true));
+    await tester.tap(find.text('Select all'));
+    expect(changes, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(changes, [false]);
+    await tester.tap(control);
+    expect(changes, [false, false]);
+  });
+
   testWidgets('disabled controls have no tap action or keyboard focus', (
     tester,
   ) async {

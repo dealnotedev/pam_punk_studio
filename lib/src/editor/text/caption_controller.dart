@@ -181,7 +181,10 @@ final class CaptionController extends ChangeNotifier {
   Future<void> get pendingWrite => _writes;
   Set<ClipFileKey> get conflictedKeys => Set.unmodifiable(_conflicts);
   bool get hasRetryableWrites => _unsaved.length > _conflicts.length;
-  bool hasUnsavedEdits(ClipFileKey key) => _unsaved.containsKey(key);
+  bool hasUnsavedEdits(ClipFileKey key) =>
+      _unsaved.containsKey(key) ||
+      (_sourceKey == key &&
+          (_unreadable || _gesture != null && _gesture != _current));
   bool get dirty =>
       _unsaved.isNotEmpty || _gesture != null && _gesture != _current;
 
@@ -456,6 +459,16 @@ final class CaptionController extends ChangeNotifier {
   }
 
   static bool _normalized(double value) => value >= 0 && value <= 1;
+
+  /// A relink can attach a newer project to the video already open here.
+  Future<void> reloadIfChanged() async {
+    final key = _sourceKey;
+    final generation = _generation;
+    if (key == null || !ready || hasUnsavedEdits(key)) return;
+    if (await _store.isLatest(key, _projectId)) return;
+    if (generation != _generation || hasUnsavedEdits(key)) return;
+    await open(_video, reload: true);
+  }
 
   Future<void> open(VideoInfo? video, {bool reload = false}) async {
     if (_disposed || !reload && identical(video, _video) && ready) return;

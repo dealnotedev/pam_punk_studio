@@ -23,7 +23,7 @@ final class ProjectConflictException implements Exception {
   const ProjectConflictException();
 }
 
-/// One project per recording version. The gallery owns the shared connection.
+/// Several projects can share a recording. The gallery owns the shared connection.
 class CaptionStore {
   CaptionStore({CatalogDatabase? database})
     : _database = database ?? CatalogDatabase();
@@ -49,18 +49,25 @@ class CaptionStore {
   Future<T> _transaction<T>(Future<T> Function(Transaction) action) =>
       _database.use((db) => db.transaction(action));
 
-  /// Only layered projects get cards. Cleanup uses the full snapshot, which
-  /// also includes projects with only a cut, crop or audio setting.
-  void applySnapshot(CatalogSnapshot snapshot) {
-    final projects = <ClipFileKey, ProjectSummary>{};
-    final sources = <ClipFileKey, CatalogClip>{};
-    for (final MapEntry(key: key, value: project)
-        in snapshot.projects.entries) {
-      if (project.layerCount == 0) continue;
-      projects[key] = project;
-      sources[key] = snapshot.projectSource(key);
+  /// Keep a single card if any saved project has layers, even when the most
+  /// recently edited project has only a cut, crop or audio setting.
+  void applySnapshot(CatalogSnapshot snapshot) =>
+      _applyProjects(snapshot.projects);
+
+  void _applyProjects(
+    Map<ClipFileKey, ProjectSummary> summaries, [
+    ClipFileKey? key,
+  ]) {
+    final projects = key == null
+        ? <ClipFileKey, ProjectSummary>{}
+        : (Map.of(_projects.value)..remove(key));
+    for (final entry in summaries.entries) {
+      if (entry.value.hasLayers) projects[entry.key] = entry.value;
     }
-    _publishProjects(projects, sources);
+    _publishProjects(
+      projects,
+      projects.map((key, project) => MapEntry(key, project.source)),
+    );
   }
 
   void _publishProjects(
@@ -79,36 +86,16 @@ class CaptionStore {
   Future<void> refreshProjects([ClipFileKey? key]) async {
     try {
       await _database.use((db) async {
-        final rows = await db.rawQuery('''
-          SELECT p.path_key, p.size_bytes, p.modified_at_us,
-                 COALESCE(c.path, p.path_key) AS path, p.updated_at_us,
-                 c.id, c.created_at_us, c.recycled_at_us,
-                 COUNT(*) AS layer_count
-          FROM projects p
-          JOIN layers l ON l.project_id = p.project_id
-          LEFT JOIN clips c USING (path_key, size_bytes, modified_at_us)
-          ${key == null ? '' : 'WHERE p.path_key = ? AND p.size_bytes = ? AND p.modified_at_us = ?'}
-          GROUP BY p.project_id
-        ''', key == null ? [] : [key.pathKey, key.sizeBytes, key.modifiedAtUs]);
-        if (key != null && rows.isEmpty && !_projects.value.containsKey(key)) {
+        final summaries = await ProjectSummary.read(
+          db,
+          key == null ? null : [key],
+        );
+        if (key != null &&
+            summaries.isEmpty &&
+            !_projects.value.containsKey(key)) {
           return;
         }
-        final next = key == null
-            ? <ClipFileKey, ProjectSummary>{}
-            : (Map.of(_projects.value)..remove(key));
-        final sources = key == null
-            ? <ClipFileKey, CatalogClip>{}
-            : (Map.of(_projectSources.value)..remove(key));
-        for (final row in rows) {
-          final source = catalogClipFromRow(row);
-          sources[source.key] = source;
-          next[source.key] = (
-            path: source.path,
-            updatedAtUs: row['updated_at_us'] as int,
-            layerCount: row['layer_count'] as int,
-          );
-        }
-        _publishProjects(next, sources);
+        _applyProjects(summaries, key);
       });
     } catch (error) {
       // A failed gallery refresh must not turn a committed edit into a failed save.
@@ -116,14 +103,34 @@ class CaptionStore {
     }
   }
 
-  static Future<_Row?> _header(Transaction txn, ClipFileKey key) async {
-    final rows = await txn.query(
+  static const _sourceMatch =
+      'path_key = ? AND size_bytes = ? AND modified_at_us = ?';
+
+  static List<Object> _sourceArgs(ClipFileKey key) => [
+    key.pathKey,
+    key.sizeBytes,
+    key.modifiedAtUs,
+  ];
+
+  static Future<_Row?> _header(DatabaseExecutor db, ClipFileKey key) async {
+    final rows = await db.query(
       'projects',
-      where: 'path_key = ? AND size_bytes = ? AND modified_at_us = ?',
-      whereArgs: [key.pathKey, key.sizeBytes, key.modifiedAtUs],
+      where: _sourceMatch,
+      whereArgs: _sourceArgs(key),
+      orderBy: latestProjectOrder,
+      limit: 1,
     );
     return rows.singleOrNull;
   }
+
+  /// Query only the header. Reading a sibling must not mark an open edit
+  /// as up to date or discard its undo history.
+  Future<bool> isLatest(ClipFileKey key, String? projectId) =>
+      _database.use((db) async {
+        final current = await _header(db, key);
+        return current?['project_id'] == projectId &&
+            current?['updated_at_us'] == _lastSeen[projectId];
+      });
 
   static Future<CaptionProject> _load(Transaction txn, _Row header) async {
     final layers = await txn.query(
@@ -147,16 +154,31 @@ class CaptionStore {
   Future<void> writeProject(ClipFileKey key, CaptionProject project) async {
     final id = project.projectId;
     final updated = await _transaction((txn) async {
-      final previous = await _header(txn, key);
+      final latest = await _header(txn, key);
       final seen = _lastSeen[id];
-      if (previous?['updated_at_us'] != seen ||
-          (previous != null && previous['project_id'] != id)) {
-        throw const ProjectConflictException();
+      if (seen == null) {
+        // A new edit may not silently replace a project saved by another window.
+        if (latest != null) throw const ProjectConflictException();
+      } else {
+        // A relink may have added a newer sibling while this project was open.
+        // Only update the specific version this editor loaded.
+        final rows = await txn.query(
+          'projects',
+          columns: ['updated_at_us'],
+          where: 'project_id = ? AND $_sourceMatch',
+          whereArgs: [id, ..._sourceArgs(key)],
+        );
+        if (rows.singleOrNull?['updated_at_us'] != seen) {
+          throw const ProjectConflictException();
+        }
       }
-      final stamp = max(DateTime.now().microsecondsSinceEpoch, (seen ?? 0) + 1);
+      final stamp = max(
+        DateTime.now().microsecondsSinceEpoch,
+        (latest?['updated_at_us'] as int? ?? 0) + 1,
+      );
       final header = project._header(key, stamp);
       final batch = txn.batch();
-      if (previous == null) {
+      if (seen == null) {
         batch.insert('projects', header);
       } else {
         batch.update(
@@ -185,19 +207,25 @@ class CaptionStore {
     ClipFileKey to, {
     required VideoInfo video,
   }) async {
-    final header = await _header(txn, from);
-    if (header == null) return false;
+    final headers = await txn.query(
+      'projects',
+      where: _sourceMatch,
+      whereArgs: _sourceArgs(from),
+    );
+    if (headers.isEmpty) return false;
     if (from == to) return true;
-    if (await _header(txn, to) != null) throw const ProjectConflictException();
-    final project = await _load(txn, header);
-    if (!project.fits(video)) {
-      throw const FormatException('Project does not fit the relink target');
+    for (final header in headers) {
+      final project = await _load(txn, header);
+      if (!project.fits(video)) {
+        throw const FormatException('Project does not fit the relink target');
+      }
     }
+    // Moving the recording is not an edit. Preserve every ID and timestamp.
     await txn.update(
       'projects',
       _sourceFields(to),
-      where: 'project_id = ?',
-      whereArgs: [project.projectId],
+      where: _sourceMatch,
+      whereArgs: _sourceArgs(from),
     );
     return true;
   }
