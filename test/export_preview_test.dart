@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -147,6 +149,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(_seek.hitTestable(), findsOneWidget);
   });
+
+  testWidgets(
+    'Starting accessibility during playback keeps both sliders attached',
+    (tester) async {
+      await tester.pumpWidget(_preview(playing: true));
+      await tester.pumpAndSettle();
+      expect(_seek.hitTestable(), findsNothing);
+
+      // Windows can request its first semantics tree while the bar is hidden.
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpAndSettle();
+        final sliders = find.semantics.byPredicate(
+          (node) => node.getSemanticsData().flagsCollection.isSlider,
+        );
+        expect(sliders, findsExactly(2));
+        final ids = sliders.evaluate().map((node) => node.id).toList();
+        expect(_seek.hitTestable(), findsNothing);
+
+        await tester.pumpWidget(_preview());
+        await tester.pumpAndSettle();
+        expect(_seek.hitTestable(), findsOneWidget);
+        expect(sliders.evaluate().map((node) => node.id), ids);
+        expect(
+          find.semantics.byAction(SemanticsAction.increase),
+          findsExactly(2),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+    semanticsEnabled: false,
+  );
 
   testWidgets(
     'Scrubbing outside the frame keeps the bar visible until release',

@@ -394,13 +394,16 @@ void main() {
     final context = tester.element(find.byType(Scaffold));
     final dialog = showExportSheet(context, session: session);
     final encoding = session.start();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     task.completion.complete(File('exported.mp4'));
     await encoding;
     // Simulate an inaccessible runtime without invoking external tools.
-    await IOOverrides.runZoned(
-      () => tester.pumpAndSettle(),
-      createFile: (path) => throw FileSystemException('Unavailable', path),
-    );
+    await IOOverrides.runZoned(() async {
+      await tester.pump();
+      expect(find.semantics.byLabel('Preview volume'), findsOne);
+      await tester.pumpAndSettle();
+    }, createFile: (path) => throw FileSystemException('Unavailable', path));
     expect(find.text('Export complete'), findsOneWidget);
     expect(find.text('exported.mp4'), findsOneWidget);
     expect(
@@ -412,6 +415,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(await dialog, isNull);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a saved preview exposes its slider on the first dialog frame', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: const Scaffold(),
+      ),
+    );
+    final dialog = showSavedExportSheet(
+      tester.element(find.byType(Scaffold)),
+      output: File('saved.mp4'),
+      sizeBytes: 1234,
+    );
+    await IOOverrides.runZoned(
+      () => tester.pump(),
+      createFile: (path) => throw FileSystemException('Unavailable', path),
+    );
+    expect(find.byType(ExportPreview), findsOneWidget);
+    expect(find.semantics.byLabel('Preview volume'), findsOne);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await dialog;
   });
 
   testWidgets('saved exports can be sent manually from the preview dialog', (

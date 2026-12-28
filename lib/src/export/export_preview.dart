@@ -131,6 +131,9 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
                 ignoring: !visible,
                 child: AnimatedOpacity(
                   opacity: visible ? 1 : 0,
+                  // Windows can first request semantics while the bar is hidden.
+                  // Keep the slider overlays attached to their parent nodes.
+                  alwaysIncludeSemantics: true,
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
                       : const Duration(milliseconds: 140),

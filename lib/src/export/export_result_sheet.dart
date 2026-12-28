@@ -69,13 +69,16 @@ Future<void> showSavedExportSheet(
 }
 
 Future<bool?> _showExportDialog(BuildContext context, _ExportSheet sheet) {
+  // The default dialog fade drops the sliders' semantics on its first frame
+  // while their overlays are already in the Windows accessibility tree.
+  final skipFade =
+      MediaQuery.disableAnimationsOf(context) ||
+      WidgetsBinding.instance.semanticsEnabled;
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
     useRootNavigator: false,
-    animationStyle: MediaQuery.disableAnimationsOf(context)
-        ? AnimationStyle.noAnimation
-        : null,
+    animationStyle: skipFade ? AnimationStyle.noAnimation : null,
     builder: (context) {
       if (sheet.sendToPhone == null) return sheet;
       // A snackbar on the editor's scaffold would sit behind the modal barrier.
@@ -363,6 +366,7 @@ class _ExportSheetState extends State<_ExportSheet> {
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
                   : const Duration(milliseconds: 180),
+              transitionBuilder: _fadeMedia,
               child: media,
             ),
             _footer(l10n, output),
@@ -399,6 +403,15 @@ class _ExportSheetState extends State<_ExportSheet> {
           ),
         ),
       ),
+    );
+  }
+
+  static Widget _fadeMedia(Widget child, Animation<double> animation) {
+    return FadeTransition(
+      key: ValueKey(child.key),
+      opacity: animation,
+      alwaysIncludeSemantics: child is _ExportPlayer,
+      child: child,
     );
   }
 
