@@ -23,7 +23,7 @@ Future<BuildContext> _gallery(WidgetTester tester, ThemeData theme) async {
 }
 
 void main() {
-  testWidgets('long filenames wrap inside a compact catalog confirmation', (
+  testWidgets('deletion warns about permanent data loss and wraps filenames', (
     tester,
   ) async {
     const name = 'Hunt Showdown 2026.12.11 - 02.34.51.15.Hunter killed.DVR.mp4';
@@ -31,7 +31,7 @@ void main() {
     final result = confirmMissingClipRemoval(context, name);
     await tester.pumpAndSettle();
 
-    final title = find.text('Remove from catalog?');
+    final title = find.text('Delete saved clip data?');
     final surface = find
         .ancestor(of: title, matching: find.byType(Material))
         .first;
@@ -39,29 +39,36 @@ void main() {
     expect(findPunkGlyph(PunkGlyph.movie), findsOneWidget);
     final filename = tester.renderObject<RenderParagraph>(find.text(name));
     expect(filename.didExceedMaxLines, isFalse);
-    expect(find.textContaining('rating and tags'), findsOneWidget);
     expect(
-      find.textContaining('video file and edits stay intact'),
+      find.textContaining('permanently deletes all saved data'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('edits, rating, tags and viewing history'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Your video file stays intact.'),
       findsOneWidget,
     );
 
     final cancel = find.widgetWithText(CustomButton, 'Cancel');
-    final remove = find.widgetWithText(CustomButton, 'Remove');
+    final delete = find.widgetWithText(CustomButton, 'Delete data');
     expect(
       tester.widget<CustomButton>(cancel).style,
       CustomButtonStyle.primary,
     );
     expect(
-      tester.widget<CustomButton>(remove).style,
+      tester.widget<CustomButton>(delete).style,
       CustomButtonStyle.outlined,
     );
-    expect(tester.getSize(cancel), tester.getSize(remove));
-    await tester.tap(remove);
+    expect(tester.getSize(cancel), tester.getSize(delete));
+    await tester.tap(delete);
     await tester.pumpAndSettle();
     expect(await result, isTrue);
   });
 
-  testWidgets('Cancel, Escape and outside clicks all keep the catalog entry', (
+  testWidgets('Cancel, Escape and outside clicks keep saved clip data', (
     tester,
   ) async {
     for (final dismiss in <Future<void> Function()>[
@@ -92,9 +99,9 @@ void main() {
     await tester.pumpAndSettle();
     final filename = tester.renderObject<RenderParagraph>(find.text(name));
     expect(filename.didExceedMaxLines, isFalse);
-    await tester.ensureVisible(find.text('Remove'));
+    await tester.ensureVisible(find.text('Delete data'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove'));
+    await tester.tap(find.text('Delete data'));
     await tester.pumpAndSettle();
     expect(await result, isTrue);
   });

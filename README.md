@@ -40,6 +40,7 @@ The gallery looks for your recording folders at startup. In wide windows, openin
 - **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag. **Search** opens across the whole library, whichever section you started in. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one.
 - **Find clips without tags.** Choose **Untagged** at the top of **Search tags**. Adding a tag removes the clip from these results and keeps it open in the editor.
 - **Reconnect a moved clip.** In **All recordings**, **Missing clips** lists missing videos with saved layers, a rating or tags. Choose **Locate file** or **Find in…** to reconnect a video. The project returns to **Projects** with its layers intact. If both recordings already have edits, the editor keeps them separate.
+- **Remove a missing clip.** Click the X on its card and confirm **Delete data**. This permanently deletes that recording’s saved edits, rating, tags and viewing history. The video file stays intact.
 
 ## Share a highlight
 

@@ -817,7 +817,7 @@ void main() {
     expect((await store.readMetadata(newFile)).tags, ['Existing']);
   });
 
-  test('removing a catalog entry retains the file, edits and tags', () async {
+  test('deletion keeps the video file and reusable tag names', () async {
     final source = await ClipRatingSource.fromVideo(
       await createVideo('clip.mp4'),
     );
@@ -838,14 +838,112 @@ void main() {
     final metadata = await store.readMetadata(source);
     expect(metadata.rating, isNull);
     expect(metadata.tags, isEmpty);
-    final restored = await projects.readProject(source.fileKey);
-    expect(restored!.projectId, edit.projectId);
-    expect(restored.start, edit.start);
+    expect(await projects.readProject(source.fileKey), isNull);
+    expect(await store.readViewed([source.fileKey]), isEmpty);
     expect(await File(source.path).exists(), isTrue);
     expect(await store.readTagSuggestions(), [
       (name: 'Archive', usageCount: 0),
     ]);
   });
+
+  test('deletion affects only the selected version at the same path', () async {
+    final video = await createVideo('clip.mp4');
+    final original = await ClipRatingSource.fromVideo(video);
+    await File(video.path).writeAsBytes([4, 5, 6, 7]);
+    final replacement = await ClipRatingSource.fromVideo(video);
+    final store = openStore();
+    final projects = CaptionStore(database: store.database);
+    const layer = Caption(
+      id: 1,
+      text: 'Intro',
+      start: Duration.zero,
+      end: Duration(seconds: 1),
+    );
+    for (final source in [original, replacement]) {
+      await store.toggleRating(source, 7);
+      await store.saveTags(source, ['Shared']);
+      await projects.writeProject(
+        source.fileKey,
+        CaptionProject(layers: [layer]),
+      );
+    }
+    final before = await store.loadSnapshot();
+    await store.removeFromCatalog(before.clips[original.fileKey]!);
+    expect(store.wasViewed(original.fileKey), isFalse);
+    expect(store.wasViewed(replacement.fileKey), isTrue);
+    expect(store.ratings.value, {replacement.fileKey: 7});
+    expect(store.tags.value, {
+      replacement.fileKey: ['Shared'],
+    });
+    expect(await projects.readProject(original.fileKey), isNull);
+    expect((await projects.readProject(replacement.fileKey))!.layers, [layer]);
+    await store.database.use((db) async {
+      expect(await db.query('layers'), hasLength(1));
+      expect(await db.query('clip_tags'), hasLength(1));
+    });
+    expect(await File(video.path).readAsBytes(), [4, 5, 6, 7]);
+  });
+
+  test(
+    'a stale project-only card cannot delete newly added clip data',
+    () async {
+      final source = await ClipRatingSource.fromVideo(
+        await createVideo('clip.mp4'),
+      );
+      final store = openStore();
+      final projects = CaptionStore(database: store.database);
+      final edit = CaptionProject(layers: const [], sourceMuted: true);
+      await projects.writeProject(source.fileKey, edit);
+      final stale = (await store.loadSnapshot()).projectSource(source.fileKey);
+      expect(stale.id, isNull);
+      await store.toggleRating(source, 8);
+      await expectLater(store.removeFromCatalog(stale), throwsStateError);
+      expect(store.ratings.value, {source.fileKey: 8});
+      expect(
+        (await projects.readProject(source.fileKey))!.projectId,
+        edit.projectId,
+      );
+    },
+  );
+
+  test(
+    'an edit made during confirmation protects the project and its rating',
+    () async {
+      final source = await ClipRatingSource.fromVideo(
+        await createVideo('clip.mp4'),
+      );
+      final store = openStore();
+      final projects = CaptionStore(database: store.database);
+      await store.toggleRating(source, 9);
+      const title = Caption(
+        id: 1,
+        text: 'Title',
+        start: Duration.zero,
+        end: Duration(seconds: 1),
+      );
+      final edit = CaptionProject(layers: [title]);
+      await projects.writeProject(source.fileKey, edit);
+      final previous = projects.projects.value[source.fileKey]!;
+      final clip = store.annotatedClips.value.single;
+      await projects.writeProject(
+        source.fileKey,
+        CaptionProject(
+          projectId: edit.projectId,
+          layers: [title],
+          sourceMuted: true,
+        ),
+      );
+      await expectLater(
+        store.removeFromCatalog(
+          clip,
+          expectedProjectUpdatedAtUs: previous.updatedAtUs,
+        ),
+        throwsStateError,
+      );
+      expect((await projects.readProject(source.fileKey))!.sourceMuted, isTrue);
+      expect((await store.loadSnapshot()).clips[source.fileKey]!.rating, 9);
+    },
+  );
 }
 
 const _versionOneClipsSchema = '''

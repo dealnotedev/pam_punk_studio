@@ -144,7 +144,7 @@ final class CatalogDatabase {
       'source_muted INTEGER NOT NULL DEFAULT 0 CHECK (source_muted IN (0, 1))';
 
   static Future<void> _createProjectSchema(Database db) async {
-    // Projects can exist without ratings or tags and survive catalog removal.
+    // Projects can exist without a corresponding row in clips.
     await db.execute('''
       CREATE TABLE projects (
         project_id TEXT PRIMARY KEY NOT NULL,

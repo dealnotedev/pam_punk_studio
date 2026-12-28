@@ -214,23 +214,22 @@ class _MissingClipCard extends StatelessWidget {
             ),
           ),
         _MissingClipSearchActions(onLocate: onLocate, onSearch: onSearch),
-        if (annotated)
-          Semantics(
-            label: l10n.highlightsRemoveMissingClip,
-            child: RippleIcon(
+        Semantics(
+          label: l10n.highlightsRemoveMissingClip,
+          child: RippleIcon(
+            size: 16,
+            padding: 8,
+            borderRadius: BorderRadius.circular(6),
+            tooltip: l10n.highlightsRemoveMissingClipTooltip,
+            hoverColor: theme.colorScheme.error.withValues(alpha: 0.10),
+            iconWidget: PunkIcon(
+              PunkGlyph.close,
               size: 16,
-              padding: 8,
-              borderRadius: BorderRadius.circular(6),
-              tooltip: l10n.highlightsRemoveMissingClipTooltip,
-              hoverColor: theme.colorScheme.error.withValues(alpha: 0.10),
-              iconWidget: PunkIcon(
-                PunkGlyph.close,
-                size: 16,
-                color: theme.textColorSecondary,
-              ),
-              onTap: onRemove,
+              color: theme.textColorSecondary,
             ),
+            onTap: onRemove,
           ),
+        ),
       ],
     );
     return Semantics(

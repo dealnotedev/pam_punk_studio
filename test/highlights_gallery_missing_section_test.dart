@@ -165,16 +165,16 @@ void main() {
       for (final tooltip in [
         'Choose the video file to relink this clip.',
         'Search a folder and its subfolders for this video.',
-        'Remove this catalog entry and its saved rating and tags.',
+        'Delete all saved data for this clip.',
       ]) {
         expect(inMissingSection(find.byTooltip(tooltip)), findsOneWidget);
       }
       final removeButton = inMissingSection(
-        find.bySemanticsLabel('Remove from catalog'),
+        find.bySemanticsLabel('Delete saved clip data'),
       );
       expect(removeButton, findsOneWidget);
       expect(inMissingSection(findPunkGlyph(PunkGlyph.close)), findsOneWidget);
-      expect(find.text('Remove from catalog'), findsNothing);
+      expect(find.text('Delete saved clip data'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await selectLibrarySection(tester, 'Rated');
@@ -266,7 +266,7 @@ void main() {
     }
   });
 
-  testWidgets('missing projects can be relinked without ratings or tags', (
+  testWidgets('missing projects can be relinked or deleted without tags', (
     tester,
   ) async {
     CatalogClip missing(String name) {
@@ -299,6 +299,7 @@ void main() {
     addTearDown(projects.dispose);
     final located = <ClipFileKey>[];
     final searched = <ClipFileKey>[];
+    final removed = <ClipFileKey>[];
     Future<void> show({ClipFileKey? busy}) => tester.pumpWidget(
       MaterialApp(
         theme: Themes.dark,
@@ -313,7 +314,13 @@ void main() {
             onOpen: (_) => fail('A missing recording cannot be opened'),
             onLocateMissingClip: (clip) => located.add(clip.key),
             onSearchMissingClip: (clip) => searched.add(clip.key),
-            onRemoveMissingClip: (_) => fail('There is no rating or tag'),
+            onRemoveMissingClip: (clip) {
+              removed.add(clip.key);
+              missingClips.value = [
+                for (final item in missingClips.value)
+                  if (item.key != clip.key) item,
+              ];
+            },
           ),
         ),
       ),
@@ -324,7 +331,15 @@ void main() {
         find.descendant(of: find.byKey(ValueKey(clip.key)), matching: matching);
     expect(inCard(first, find.text('1 layer')), findsOneWidget);
     expect(inCard(second, find.text('2 layers')), findsOneWidget);
-    expect(find.bySemanticsLabel('Remove from catalog'), findsNothing);
+    final remove = find.bySemanticsLabel('Delete saved clip data');
+    for (final clip in [first, second]) {
+      expect(inCard(clip, remove), findsOneWidget);
+      expect(inCard(clip, findPunkGlyph(PunkGlyph.close)), findsOneWidget);
+      expect(
+        inCard(clip, find.byTooltip('Delete all saved data for this clip.')),
+        findsOneWidget,
+      );
+    }
     final updating = find.byType(CircularProgressIndicator);
     expect(updating, findsNothing);
     await tester.tap(inCard(first, find.text('Locate file')));
@@ -340,7 +355,14 @@ void main() {
       tester.getSemantics(inCard(second, updating)).label,
       contains('Updating catalog entry'),
     );
+    await tester.tap(inCard(first, remove));
+    expect(removed, isEmpty);
     await show();
+    await tester.tap(inCard(first, remove));
+    await tester.pump();
+    expect(removed, [first.key]);
+    expect(find.text('Intro.mp4'), findsNothing);
+    expect(inCard(second, remove), findsOneWidget);
     await selectLibrarySection(tester, 'Projects');
     expect(find.text('Add a layer to a video to see it here.'), findsOneWidget);
   });

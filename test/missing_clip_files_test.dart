@@ -24,7 +24,7 @@ void main() {
   Future<File> createClip(String path) =>
       File.fromUri(root.uri.resolve(path)).writeAsBytes([1, 2, 3]);
 
-  test('missing projects appear once even without a catalog row', () async {
+  test('missing projects are deleted even without a catalog row', () async {
     final catalog = ClipRatingStore(
       databasePath: File.fromUri(root.uri.resolve('catalog.sqlite')).path,
     );
@@ -57,9 +57,11 @@ void main() {
     }
 
     final unlisted = await save('unlisted.mp4');
+    final viewed = await save('viewed.mp4');
+    await catalog.markViewed(viewed);
     final tagged = await save('tagged.mp4');
     await catalog.saveTags(tagged, ['Demo']);
-    await save('trim.mp4', trimOnly: true);
+    final trim = await save('trim.mp4', trimOnly: true);
     final reopened = CaptionStore(database: catalog.database);
     await reopened.refreshProjects();
     final scans = ChangeNotifier();
@@ -79,13 +81,44 @@ void main() {
     await detected.future.timeout(const Duration(seconds: 5));
     expect(
       missing.value.map((clip) => clip.key),
-      unorderedEquals([unlisted.fileKey, tagged.fileKey]),
+      unorderedEquals([unlisted.fileKey, viewed.fileKey, tagged.fileKey]),
     );
     expect(
       missing.value.singleWhere((clip) => clip.key == tagged.fileKey).tags,
       ['Demo'],
     );
     expect(catalog.annotatedClips.value.single.key, tagged.fileKey);
+
+    for (final source in [unlisted, viewed, tagged]) {
+      final key = source.fileKey;
+      final clip = missing.value.singleWhere((item) => item.key == key);
+      await catalog.removeFromCatalog(
+        clip,
+        expectedProjectUpdatedAtUs: reopened.projects.value[key]!.updatedAtUs,
+      );
+      await reopened.refreshProjects(key);
+      expect(missing.value.map((item) => item.key), isNot(contains(key)));
+      expect(await reopened.readProject(key), isNull);
+    }
+    expect(missing.value, isEmpty);
+    expect(catalog.annotatedClips.value, isEmpty);
+    expect(reopened.projects.value, isEmpty);
+    await reopened.refreshProjects();
+    expect(reopened.projectSources.value, isEmpty);
+
+    final catalogPath = await catalog.database.path;
+    await catalog.close();
+    final restarted = ClipRatingStore(databasePath: catalogPath);
+    addTearDown(restarted.close);
+    final projects = CaptionStore(database: restarted.database);
+    final snapshot = await restarted.loadSnapshot(
+      applyProjects: projects.applySnapshot,
+    );
+    expect(snapshot.clips, isEmpty);
+    expect(snapshot.projects.keys, [trim.fileKey]);
+    expect(restarted.annotatedClips.value, isEmpty);
+    expect(projects.projectSources.value, isEmpty);
+    expect(projects.projects.value, isEmpty);
   });
 
   Future<CatalogClip> record(

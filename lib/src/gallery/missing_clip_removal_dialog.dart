@@ -11,7 +11,7 @@ Future<bool> confirmMissingClipRemoval(BuildContext context, String fileName) {
     title: l10n.highlightsRemoveMissingClipTitle,
     item: PunkDialogItem(icon: PunkGlyph.movie, label: fileName),
     message: l10n.highlightsRemoveMissingClipPrompt,
-    action: l10n.removeAction,
+    action: l10n.highlightsDeleteClipDataAction,
     destructive: true,
   );
 }

@@ -24,6 +24,7 @@ import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../app/ui/workspace_toolbar.dart';
+import '../catalog/clip_file_check.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
 import '../export/encoding_plan.dart';
@@ -696,24 +697,46 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   });
 
-  Future<void> _removeMissingClip(
-    CatalogClip clip,
-  ) => _updateMissingClip(clip, () async {
-    final l10n = context.l10n;
-    final name = File(clip.path).uri.pathSegments.last;
-    final confirmed = await confirmMissingClipRemoval(context, name);
-    if (!confirmed || !mounted || _exiting) return;
-    try {
-      await _catalogStore.removeFromCatalog(clip);
-      await _projectStore.refreshProjects(clip.key);
-      if (!mounted || _exiting) return;
-      await _reloadSelectedCatalog({clip.key.pathKey});
-      if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoved);
-    } catch (error) {
-      debugPrint('Could not remove a missing clip from the catalog: $error');
-      if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoveError);
-    }
-  });
+  Future<void> _removeMissingClip(CatalogClip clip) => _updateMissingClip(
+    clip,
+    () async {
+      final l10n = context.l10n;
+      final name = File(clip.path).uri.pathSegments.last;
+      final project = _projectStore.projects.value[clip.key];
+      final confirmed = await confirmMissingClipRemoval(context, name);
+      if (!confirmed || !mounted || _exiting) return;
+      try {
+        await Future.wait([_captions.flush(), _catalog.pendingWrite]);
+        if (!mounted || _exiting) return;
+        if (_captions.hasUnsavedEdits(clip.key)) {
+          _notify(l10n.projectUnsaved);
+          return;
+        }
+        // The source may have returned while the confirmation was open.
+        final file = await ClipFileCheck().check(clip.path, clip.key);
+        if (!mounted || _exiting) return;
+        if (file.status != ClipFileStatus.absent) {
+          _missingClips.refresh();
+          _notify(l10n.highlightsMissingClipNotVerified);
+          return;
+        }
+        await _catalogStore.removeFromCatalog(
+          clip,
+          expectedProjectUpdatedAtUs: project?.updatedAtUs,
+        );
+        await _projectStore.refreshProjects(clip.key);
+        if (!mounted || _exiting) return;
+        await _reloadSelectedCatalog({clip.key.pathKey});
+        if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRemoved);
+      } catch (error) {
+        debugPrint('Could not remove a missing clip from the catalog: $error');
+        if (mounted && !_exiting) {
+          unawaited(_libraryHistory.refresh());
+          _notify(l10n.highlightsMissingClipRemoveError);
+        }
+      }
+    },
+  );
 
   Future<void> _updateMissingClip(
     CatalogClip clip,

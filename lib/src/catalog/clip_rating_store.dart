@@ -503,14 +503,38 @@ class ClipRatingStore {
     _replaceAnnotation(clip.key, relinked);
   });
 
-  /// Removes the catalog record and its tag links.
-  Future<void> removeFromCatalog(CatalogClip clip) => _useDatabase((db) async {
-    final count = await db.delete(
-      'clips',
-      where: _clipMatch(clip),
-      whereArgs: _clipArguments(clip),
-    );
-    if (count == 0) throw StateError('The catalog entry has changed.');
+  /// Delete both records for this file version. Foreign keys remove their
+  /// layers and tag links while leaving reusable tag names intact.
+  Future<void> removeFromCatalog(
+    CatalogClip clip, {
+    int? expectedProjectUpdatedAtUs,
+  }) => _useDatabase((db) async {
+    await db.transaction((txn) async {
+      final projects = await txn.delete(
+        'projects',
+        where: expectedProjectUpdatedAtUs == null
+            ? _keyMatch
+            : '$_keyMatch AND updated_at_us = ?',
+        whereArgs: [..._keyArguments(clip.key), ?expectedProjectUpdatedAtUs],
+      );
+      if (projects == 0 &&
+          (clip.id == null || expectedProjectUpdatedAtUs != null)) {
+        throw StateError('The project has changed.');
+      }
+      if (clip.id == null) {
+        // A catalog row added since the card was shown was never confirmed.
+        if (await _findClip(txn, clip.key) != null) {
+          throw StateError('The catalog entry has changed.');
+        }
+        return;
+      }
+      final count = await txn.delete(
+        'clips',
+        where: _clipMatch(clip),
+        whereArgs: _clipArguments(clip),
+      );
+      if (count == 0) throw StateError('The catalog entry has changed.');
+    });
     _updateViewed({clip.key: false});
     _replaceAnnotation(clip.key, null);
   });
