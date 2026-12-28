@@ -8,7 +8,24 @@ import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 
+import 'ripple_icon.dart';
 import 'themes.dart';
+
+part 'video_move_targets.dart';
+
+class VideoMoveDestination {
+  const VideoMoveDestination({
+    required this.name,
+    required this.path,
+    this.displayPath,
+  });
+
+  final String name;
+  final String path;
+  final String? displayPath;
+
+  String get _label => displayPath ?? path;
+}
 
 class VideoRecycleArea extends StatefulWidget {
   const VideoRecycleArea({
@@ -16,11 +33,19 @@ class VideoRecycleArea extends StatefulWidget {
     required this.child,
     required this.binLabel,
     required this.releaseLabel,
+    this.moveLabel = 'Move to',
+    this.previousFoldersLabel = 'Previous folders',
+    this.nextFoldersLabel = 'More folders',
+    this.cancelLabel = 'Cancel',
   });
 
   final Widget child;
   final String binLabel;
   final String releaseLabel;
+  final String moveLabel;
+  final String previousFoldersLabel;
+  final String nextFoldersLabel;
+  final String cancelLabel;
 
   @override
   State<VideoRecycleArea> createState() => _VideoRecycleAreaState();
@@ -31,10 +56,11 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
   final _windowKey = GlobalKey();
   final _overlayFocus = FocusNode(debugLabel: 'Video recycle overlay');
   final _pointer = ValueNotifier(Offset.zero);
-  final _open = ValueNotifier(false);
+  final _target = ValueNotifier<_Drop>(_noDrop);
   late final AppLifecycleListener _lifecycle;
   _RecycleDrag? _drag;
-  bool _recycling = false;
+  Timer? _scrollTimer;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -51,8 +77,9 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _overlayFocus.dispose();
+    _scrollTimer?.cancel();
     _pointer.dispose();
-    _open.dispose();
+    _target.dispose();
     super.dispose();
   }
 
@@ -61,28 +88,50 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
 
   bool _start(
     _VideoRecycleSourceState source, {
-    required Offset origin,
+    required Rect thumbnail,
     required Offset pointer,
     required FractionalOffset anchor,
     required bool keyboard,
   }) {
-    if (_drag != null || _recycling) return false;
+    if (_drag != null || _busy) return false;
     final window = _window;
-    final localOrigin = window.globalToLocal(origin);
-    final corner = _RecycleCorner.farthestFrom(localOrigin, window.size);
+    final folders = keyboard || source.widget.onMove == null
+        ? const <VideoMoveDestination>[]
+        : source.widget.destinations.toList(growable: false);
+    final layout = folders.isEmpty
+        ? null
+        : _MoveListLayout.fit(
+            window.size,
+            thumbnail,
+            _RecycleDrag.cardRect(
+              window.size,
+              window.globalToLocal(source._pressedAt),
+              anchor,
+            ),
+            folders.length,
+            MediaQuery.textScalerOf(context),
+          );
     final drag = _RecycleDrag(
       source: source,
       name: source.widget.name,
       preview: source.widget.preview,
       onRecycle: source.widget.onRecycle,
-      corner: corner,
+      onMove: source.widget.onMove,
+      folders: folders,
+      layout: layout,
+      bin:
+          layout?.bin ??
+          _RecycleCorner.farthestFrom(
+            thumbnail.center,
+            window.size,
+          ).targetIn(window.size),
       anchor: anchor,
       keyboard: keyboard,
       previousFocus: FocusManager.instance.primaryFocus,
     );
     _pointer.value = window.globalToLocal(pointer);
-    _open.value = keyboard || drag.overlapsBin(window.size, _pointer.value);
     setState(() => _drag = drag);
+    _updateTarget(drag, 0);
     // The focus node is attached when the overlay's first frame is built.
     _overlayFocus.requestFocus();
     return true;
@@ -91,18 +140,51 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
   void _move(_VideoRecycleSourceState source, Offset position) {
     final drag = _drag;
     if (drag == null || drag.source != source || drag.keyboard) return;
-    final window = _window;
-    _pointer.value = window.globalToLocal(position);
-    _open.value = drag.overlapsBin(window.size, _pointer.value);
+    _pointer.value = _window.globalToLocal(position);
+    _updateTarget(drag, _target.value.first);
+  }
+
+  void _updateTarget(_RecycleDrag drag, int first) {
+    final previous = _target.value;
+    final next = drag.hit(_window.size, _pointer.value, first, previous.folder);
+    _target.value = next;
+    if (next.step == previous.step && _scrollTimer != null) return;
+    _scrollTimer?.cancel();
+    _scrollTimer = null;
+    if (next.step == 0) return;
+    _scrollTimer = Timer(const Duration(milliseconds: 420), () {
+      _scrollTimer = Timer.periodic(
+        const Duration(milliseconds: 170),
+        (_) => _scroll(next.step),
+      );
+      _scroll(next.step);
+    });
+  }
+
+  void _scroll(int step) {
+    final drag = _drag;
+    final layout = drag?.layout;
+    if (drag == null || layout == null) return;
+    final first = (_target.value.first + step).clamp(
+      0,
+      drag.folders.length - layout.rows,
+    );
+    _updateTarget(drag, first);
   }
 
   void _release(_VideoRecycleSourceState source, Offset position) {
     final drag = _drag;
     if (drag == null || drag.source != source || drag.keyboard) return;
     final window = _window;
-    if (_open.value &&
-        drag.overlapsBin(window.size, window.globalToLocal(position))) {
-      unawaited(_recycle());
+    final selected = _target.value;
+    final drop = drag.hit(
+      window.size,
+      window.globalToLocal(position),
+      selected.first,
+      selected.folder,
+    );
+    if ((drop.bin || drop.folder != null) && selected == drop) {
+      unawaited(_accept(drop.folder));
     } else {
       _cancel();
     }
@@ -113,6 +195,8 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
   }
 
   void _end(_RecycleDrag drag) {
+    _scrollTimer?.cancel();
+    _scrollTimer = null;
     drag.source._activeArea = null;
     setState(() => _drag = null);
     final previous = drag.previousFocus;
@@ -128,15 +212,19 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
     if (drag != null) _end(drag);
   }
 
-  Future<void> _recycle() async {
+  Future<void> _accept(VideoMoveDestination? folder) async {
     final drag = _drag;
     if (drag == null || !drag.source.mounted) return;
-    _recycling = true;
+    _busy = true;
     _end(drag);
     try {
-      await drag.onRecycle();
+      if (folder == null) {
+        await drag.onRecycle();
+      } else {
+        await drag.onMove!(folder);
+      }
     } finally {
-      _recycling = false;
+      _busy = false;
     }
   }
 
@@ -147,7 +235,7 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
       } else if (_drag?.keyboard == true &&
           (event.logicalKey == LogicalKeyboardKey.enter ||
               event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-        unawaited(_recycle());
+        unawaited(_accept(null));
       }
     }
     return KeyEventResult.handled;
@@ -173,10 +261,13 @@ class _VideoRecycleAreaState extends State<VideoRecycleArea>
                   child: _VideoRecycleOverlay(
                     drag: drag,
                     pointer: _pointer,
-                    open: _open,
-                    binLabel: widget.binLabel,
-                    releaseLabel: widget.releaseLabel,
-                    confirm: drag.keyboard ? () => unawaited(_recycle()) : null,
+                    target: _target,
+                    labels: widget,
+                    onScroll: _scroll,
+                    onCancel: _cancel,
+                    confirm: drag.keyboard
+                        ? () => unawaited(_accept(null))
+                        : null,
                   ),
                 ),
               ),
@@ -207,6 +298,8 @@ class VideoRecycleSource extends StatefulWidget {
     required this.preview,
     required this.onRecycle,
     required this.child,
+    this.destinations = const [],
+    this.onMove,
     this.thumbnailBottomInset = 0,
     this.onDragStart,
   });
@@ -214,6 +307,8 @@ class VideoRecycleSource extends StatefulWidget {
   final String name;
   final Widget preview;
   final Future<void> Function() onRecycle;
+  final Iterable<VideoMoveDestination> destinations;
+  final Future<void> Function(VideoMoveDestination destination)? onMove;
   final Widget child;
   final double thumbnailBottomInset;
   final VoidCallback? onDragStart;
@@ -238,13 +333,18 @@ class _VideoRecycleSourceState extends State<VideoRecycleSource> {
       0.0,
       render.size.height - widget.thumbnailBottomInset,
     );
-    final origin = render.localToGlobal(
-      Offset(render.size.width / 2, thumbnailHeight / 2),
+    final window = area._window;
+    final thumbnail = Rect.fromPoints(
+      render.localToGlobal(Offset.zero, ancestor: window),
+      render.localToGlobal(
+        Offset(render.size.width, thumbnailHeight),
+        ancestor: window,
+      ),
     );
     if (area._start(
       this,
-      origin: origin,
-      pointer: position ?? origin,
+      thumbnail: thumbnail,
+      pointer: position ?? window.localToGlobal(thumbnail.center),
       anchor: position == null ? FractionalOffset.center : _pressAnchor,
       keyboard: position == null,
     )) {
@@ -376,13 +476,19 @@ final class _RecyclePanRecognizer extends PanGestureRecognizer {
       );
 }
 
+typedef _Drop = ({bool bin, VideoMoveDestination? folder, int first, int step});
+const _Drop _noDrop = (bin: false, folder: null, first: 0, step: 0);
+
 class _RecycleDrag {
   const _RecycleDrag({
     required this.source,
     required this.name,
     required this.preview,
     required this.onRecycle,
-    required this.corner,
+    required this.onMove,
+    required this.folders,
+    required this.layout,
+    required this.bin,
     required this.anchor,
     required this.keyboard,
     required this.previousFocus,
@@ -392,14 +498,17 @@ class _RecycleDrag {
   final String name;
   final Widget preview;
   final Future<void> Function() onRecycle;
-  final _RecycleCorner corner;
+  final Future<void> Function(VideoMoveDestination destination)? onMove;
+  final List<VideoMoveDestination> folders;
+  final _MoveListLayout? layout;
+  final Rect bin;
   final FractionalOffset anchor;
   final bool keyboard;
   final FocusNode? previousFocus;
 
   static const _clipSize = Size(164, 118);
 
-  Rect cardIn(Size window, Offset position) {
+  static Rect cardRect(Size window, Offset position, FractionalOffset anchor) {
     final size = Size(
       math.min(_clipSize.width, window.width),
       math.min(_clipSize.height, window.height),
@@ -407,8 +516,42 @@ class _RecycleDrag {
     return (position - anchor.alongSize(size)) & size;
   }
 
-  bool overlapsBin(Size window, Offset position) =>
-      cardIn(window, position).overlaps(corner.targetIn(window));
+  Rect cardIn(Size window, Offset position) =>
+      cardRect(window, position, anchor);
+
+  _Drop hit(
+    Size window,
+    Offset pointer,
+    int first,
+    VideoMoveDestination? previous,
+  ) {
+    final card = cardIn(window, pointer);
+    final tray = layout;
+    if (tray != null) {
+      if (!(Offset.zero & window).contains(pointer) ||
+          tray.cancel.contains(pointer)) {
+        return (bin: false, folder: null, first: first, step: 0);
+      }
+      if (tray.canScroll) {
+        if (tray.up.contains(pointer) || tray.down.contains(pointer)) {
+          final step = tray.up.contains(pointer)
+              ? (first > 0 ? -1 : 0)
+              : (first + tray.rows < folders.length ? 1 : 0);
+          return (bin: false, folder: null, first: first, step: step);
+        }
+      }
+      final folder = tray.overlappingFolder(card, folders, first, previous);
+      if (folder != null) {
+        return (bin: false, folder: folder, first: first, step: 0);
+      }
+    }
+    return (
+      bin: keyboard || card.overlaps(bin),
+      folder: null,
+      first: first,
+      step: 0,
+    );
+  }
 }
 
 enum _RecycleCorner {
@@ -424,12 +567,13 @@ enum _RecycleCorner {
   static const _inset = 14.0;
   static const _targetSize = Size(138, 108);
 
-  Rect targetIn(Size window) {
+  Rect targetIn(Size window, {bool compact = false}) {
     final bounds = (Offset.zero & window).deflate(_inset);
+    final target = compact ? const Size(106, 80) : _targetSize;
     return alignment.inscribe(
       Size(
-        math.min(_targetSize.width, math.max(0, bounds.width)),
-        math.min(_targetSize.height, math.max(0, bounds.height)),
+        math.min(target.width, math.max(0, bounds.width)),
+        math.min(target.height, math.max(0, bounds.height)),
       ),
       bounds,
     );
@@ -453,17 +597,19 @@ class _VideoRecycleOverlay extends StatelessWidget {
   const _VideoRecycleOverlay({
     required this.drag,
     required this.pointer,
-    required this.open,
-    required this.binLabel,
-    required this.releaseLabel,
+    required this.target,
+    required this.labels,
+    required this.onScroll,
+    required this.onCancel,
     this.confirm,
   });
 
   final _RecycleDrag drag;
   final ValueNotifier<Offset> pointer;
-  final ValueNotifier<bool> open;
-  final String binLabel;
-  final String releaseLabel;
+  final ValueNotifier<_Drop> target;
+  final VideoRecycleArea labels;
+  final ValueChanged<int> onScroll;
+  final VoidCallback onCancel;
   final VoidCallback? confirm;
 
   @override
@@ -478,55 +624,96 @@ class _VideoRecycleOverlay extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final window = constraints.biggest;
-            final target = drag.corner.targetIn(window);
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: ModalBarrier(color: scrim, dismissible: false),
-                ),
-                Positioned.fromRect(
-                  rect: target,
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: open,
-                    builder: (context, isOpen, _) => _RecycleTarget(
-                      binLabel: binLabel,
-                      releaseLabel: releaseLabel,
-                      open: isOpen,
-                      keyboard: drag.keyboard,
-                      confirm: confirm,
-                    ),
+            return Listener(
+              onPointerSignal: (event) {
+                if (event is PointerScrollEvent &&
+                    event.scrollDelta.dy != 0 &&
+                    drag.layout?.canScroll == true) {
+                  GestureBinding.instance.pointerSignalResolver.register(
+                    event,
+                    (_) {
+                      onScroll(event.scrollDelta.dy.sign.toInt());
+                    },
+                  );
+                }
+              },
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ModalBarrier(color: scrim, dismissible: false),
                   ),
-                ),
-                ValueListenableBuilder<Offset>(
-                  valueListenable: pointer,
-                  child: IgnorePointer(
-                    child: ExcludeSemantics(
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: open,
-                        child: _LiftedVideo(
-                          name: drag.name,
-                          preview: drag.preview,
-                        ),
-                        builder: (context, isOpen, child) => ColorFiltered(
-                          colorFilter: ColorFilter.mode(
-                            isOpen && !drag.keyboard
-                                ? theme.colorScheme.error.withValues(
-                                    alpha: 0.36,
-                                  )
-                                : Colors.transparent,
-                            BlendMode.srcATop,
-                          ),
-                          child: child,
-                        ),
+                  Positioned.fromRect(
+                    rect: drag.bin,
+                    child: ValueListenableBuilder<_Drop>(
+                      valueListenable: target,
+                      builder: (context, drop, _) => _RecycleTarget(
+                        binLabel: labels.binLabel,
+                        releaseLabel: labels.releaseLabel,
+                        compact: drag.layout != null,
+                        open: drop.bin,
+                        keyboard: drag.keyboard,
+                        confirm: confirm,
                       ),
                     ),
                   ),
-                  builder: (context, position, child) => Positioned.fromRect(
-                    rect: drag.cardIn(window, position),
-                    child: child!,
+                  ValueListenableBuilder<Offset>(
+                    valueListenable: pointer,
+                    child: IgnorePointer(
+                      child: ExcludeSemantics(
+                        child: ValueListenableBuilder<_Drop>(
+                          valueListenable: target,
+                          builder: (context, drop, _) => ColorFiltered(
+                            colorFilter: ColorFilter.mode(
+                              drop.bin && !drag.keyboard
+                                  ? theme.colorScheme.error.withValues(
+                                      alpha: 0.36,
+                                    )
+                                  : Colors.transparent,
+                              BlendMode.srcATop,
+                            ),
+                            child: _LiftedVideo(
+                              name: drag.name,
+                              preview: drag.preview,
+                              moving: drop.folder != null,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    builder: (context, position, child) => Positioned.fromRect(
+                      rect: drag.cardIn(window, position),
+                      child: child!,
+                    ),
                   ),
-                ),
-              ],
+                  // Keep the destination and its path legible under the pointer.
+                  if (drag.layout case final layout?) ...[
+                    Positioned.fromRect(
+                      rect: layout.rect,
+                      child: ValueListenableBuilder<_Drop>(
+                        valueListenable: target,
+                        builder: (context, drop, _) => _MoveList(
+                          layout: layout,
+                          folders: drag.folders,
+                          drop: drop,
+                          labels: labels,
+                          onScroll: onScroll,
+                          onCancel: onCancel,
+                        ),
+                      ),
+                    ),
+                    ValueListenableBuilder<_Drop>(
+                      valueListenable: target,
+                      builder: (context, drop, _) => drop.folder == null
+                          ? const SizedBox.shrink()
+                          : _MovePath(
+                              layout: layout,
+                              window: window,
+                              path: drop.folder!._label,
+                            ),
+                    ),
+                  ],
+                ],
+              ),
             );
           },
         ),
@@ -536,10 +723,15 @@ class _VideoRecycleOverlay extends StatelessWidget {
 }
 
 class _LiftedVideo extends StatelessWidget {
-  const _LiftedVideo({required this.name, required this.preview});
+  const _LiftedVideo({
+    required this.name,
+    required this.preview,
+    required this.moving,
+  });
 
   final String name;
   final Widget preview;
+  final bool moving;
 
   @override
   Widget build(BuildContext context) {
@@ -550,7 +742,9 @@ class _LiftedVideo extends StatelessWidget {
         padding: const EdgeInsets.all(5),
         decoration: theme.cardDecoration.copyWith(
           color: theme.galleryCardSurface,
-          border: Border.all(color: theme.accentColor),
+          border: Border.all(
+            color: moving ? theme.colorScheme.secondary : theme.accentColor,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -587,6 +781,7 @@ class _RecycleTarget extends StatelessWidget {
     required this.releaseLabel,
     required this.open,
     required this.keyboard,
+    required this.compact,
     this.confirm,
   });
 
@@ -594,12 +789,15 @@ class _RecycleTarget extends StatelessWidget {
   final String releaseLabel;
   final bool open;
   final bool keyboard;
+  final bool compact;
   final VoidCallback? confirm;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final active = theme.colorScheme.secondary;
+    final active = compact
+        ? theme.layerStickerColor
+        : theme.colorScheme.secondary;
     final border = open ? active : theme.accentColor;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -649,35 +847,38 @@ class _RecycleTarget extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Flexible(
-                child: SizedBox(
-                  width: 73,
-                  height: 63,
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(end: open ? 1 : 0),
-                    duration: duration,
-                    curve: Curves.easeOutCubic,
-                    builder: (context, openness, _) => CustomPaint(
-                      painter: _RecycleBinPainter(
-                        openness: openness,
-                        body: theme.accentColor,
-                        shaded: theme.accentSubtle,
-                        outline: Color.lerp(
-                          theme.accentColor,
-                          active,
-                          openness,
-                        )!,
-                        interior: theme.inputBackground,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 27, left: 1),
-                        child: Center(
-                          child: PunkIcon(
-                            PunkGlyph.recycle,
-                            size: 19,
-                            color: Color.lerp(
-                              theme.textColorPrimary,
-                              theme.positiveColor,
-                              openness,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: 73,
+                    height: 63,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: open ? 1 : 0),
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      builder: (context, openness, _) => CustomPaint(
+                        painter: _RecycleBinPainter(
+                          openness: openness,
+                          body: theme.accentColor,
+                          shaded: theme.accentSubtle,
+                          outline: Color.lerp(
+                            theme.accentColor,
+                            active,
+                            openness,
+                          )!,
+                          interior: theme.inputBackground,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 27, left: 1),
+                          child: Center(
+                            child: PunkIcon(
+                              PunkGlyph.recycle,
+                              size: 19,
+                              color: Color.lerp(
+                                theme.textColorPrimary,
+                                theme.positiveColor,
+                                openness,
+                              ),
                             ),
                           ),
                         ),

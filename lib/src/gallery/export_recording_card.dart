@@ -37,6 +37,8 @@ class ExportRecordingCard extends StatefulWidget {
     this.enabled = true,
     this.onPreviewStart,
     this.onRecycle,
+    this.destinations = const [],
+    this.onMove,
     this.onSendToPhone,
     this.video,
     this.reveal = WindowsExplorer.revealFile,
@@ -47,6 +49,8 @@ class ExportRecordingCard extends StatefulWidget {
   final bool enabled;
   final VoidCallback? onPreviewStart;
   final Future<void> Function()? onRecycle;
+  final Iterable<VideoMoveDestination> destinations;
+  final Future<void> Function(VideoMoveDestination)? onMove;
   final SendSavedExport? onSendToPhone;
   final VideoInfo? video;
   final Future<void> Function(String path) reveal;
@@ -120,6 +124,8 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
       name: widget.clip.name,
       preview: widget.cover,
       onRecycle: recycle,
+      destinations: widget.destinations,
+      onMove: widget.onMove,
       child: card,
     );
   }

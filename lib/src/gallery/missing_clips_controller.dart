@@ -25,22 +25,22 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
   final Listenable _scanUpdates;
   final Future<void> Function(CatalogClip) _clearRecycled;
   final Future<void> Function(Map<CatalogClip, int>) _backfillCreationTimes;
-  final _recycling = <ClipFileKey>{};
+  final _moving = <ClipFileKey>{};
   late Map<ClipFileKey, CatalogClip> _candidates;
   Future<void>? _check;
   bool _requested = false;
   bool _disposed = false;
 
-  void beginRecycle(ClipFileKey key) {
-    _recycling.add(key);
+  void beginMove(ClipFileKey key) {
+    _moving.add(key);
     _publish([
       for (final clip in value)
         if (clip.key != key) clip,
     ]);
   }
 
-  void finishRecycle(ClipFileKey key) {
-    _recycling.remove(key);
+  void finishMove(ClipFileKey key) {
+    _moving.remove(key);
     refresh();
   }
 
@@ -76,7 +76,7 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
         if (!identical(clips, _candidates)) continue;
         _publish([
           for (final clip in result.missing)
-            if (!_recycling.contains(clip.key)) clip,
+            if (!_moving.contains(clip.key)) clip,
         ]);
         if (result.creationTimes.isNotEmpty) {
           try {
@@ -87,7 +87,7 @@ class MissingClipsController extends ValueNotifier<List<CatalogClip>> {
         }
         for (final clip in result.restored) {
           if (_disposed) return;
-          if (_recycling.contains(clip.key)) continue;
+          if (_moving.contains(clip.key)) continue;
           try {
             await _clearRecycled(clip);
           } catch (error) {

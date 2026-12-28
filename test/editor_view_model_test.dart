@@ -922,6 +922,49 @@ void main() {
   );
 
   test(
+    'moving the open recording reopens its saved cut at the new path',
+    () async {
+      const source = 'captures/clip.mp4';
+      const destination = 'archive/clip.mp4';
+      const start = Duration(seconds: 2);
+      const end = Duration(seconds: 8);
+      final playback = _FakePlayback();
+      var moved = false;
+      final model = _editor(
+        playback,
+        openProject: (video) async {
+          if (video == null) return null;
+          expect(video.path, moved ? destination : source);
+          return PreviewProject(
+            selection: TimeMap(
+              start: start,
+              end: end,
+              layers: const [],
+              sourceFrame: testSourceFrame,
+            ),
+            layers: const [],
+          );
+        },
+      );
+      await model.loadClip(source);
+      final result = await model.moveClip(source, () async {
+        expect(playback.isPlaying, isFalse);
+        moved = true;
+        return destination;
+      });
+
+      expect(result, isTrue);
+      expect(playback.openedPaths, [source, destination]);
+      expect(model.state.current.selectedPath, destination);
+      expect(model.state.current.video!.path, destination);
+      expect(model.state.current.start, start);
+      expect(model.state.current.end, end);
+      expect(model.state.current.loading, isFalse);
+      expect(playback.position, start);
+    },
+  );
+
+  test(
     'recycling the open clip waits for its playback and thumbnails',
     () async {
       final thumbnails = _ThumbnailReader();

@@ -246,6 +246,72 @@ void main() {
     expect(controller.value!.folders.single.clips, isEmpty);
   });
 
+  test('a move updates both folders together without watch events', () async {
+    final source = createRecordings('source');
+    final target = Directory.fromUri(root.uri.resolve('archive/'))
+      ..createSync();
+    final library = _TrackedLibrary([source], () => now);
+    final controller = HighlightsGalleryController(library: library);
+    addTearDown(controller.dispose);
+    // A manual refresh works before start() has installed any watchers.
+    await controller.addFolder(target.path);
+    final original = controller.value!.folders.first.clips.single;
+    expect(controller.value!.folders.last.clips, isEmpty);
+    final published = <GameplayRecordingScan>[];
+    controller.addListener(() => published.add(controller.value!));
+
+    final destination = File.fromUri(target.uri.resolve(original.name)).path;
+    await File(original.path).rename(destination);
+    await controller.refreshAfterMove(original.path, destination: destination);
+
+    final moved = published.single.folders.single;
+    expect(moved.path, target.path);
+    expect(moved.clips.single.path, destination);
+    expect(library.batches.single, {
+      source.path: {original.path},
+      target.path: {destination},
+    });
+
+    await File(destination).rename(original.path);
+    await controller.refreshAfterMove(destination, destination: original.path);
+    expect(published, hasLength(2));
+    final restored = published.last.folders;
+    expect(restored.first.clips.single.path, original.path);
+    expect(restored.last.path, target.path);
+    expect(restored.last.clips, isEmpty);
+    expect(library.fullScans, 1);
+  });
+
+  test('a move supersedes a full scan waiting on initial history', () async {
+    final source = createRecordings('source');
+    final target = Directory.fromUri(root.uri.resolve('archive/'))
+      ..createSync();
+    final started = Completer<void>();
+    final finish = Completer<void>();
+    final controller = HighlightsGalleryController(
+      library: _TrackedLibrary([source, target], () => now),
+      loadInitialHistory: (_, _) async {
+        started.complete();
+        await finish.future;
+      },
+    );
+    addTearDown(controller.dispose);
+    final published = <GameplayRecordingScan>[];
+    controller.addListener(() => published.add(controller.value!));
+    final initial = controller.refresh();
+    await started.future.timeout(const Duration(seconds: 5));
+    final original = File.fromUri(source.uri.resolve('clip.mp4'));
+    final destination = File.fromUri(target.uri.resolve('clip.mp4')).path;
+    await original.rename(destination);
+    final moved = controller.refreshAfterMove(
+      original.path,
+      destination: destination,
+    );
+    finish.complete();
+    await Future.wait([initial, moved]);
+    expect(published.single.folders.single.clips.single.path, destination);
+  });
+
   test('recycled clips are removed before the next scan completes', () async {
     final folder = createRecordings('recordings');
     final controller = HighlightsGalleryController(

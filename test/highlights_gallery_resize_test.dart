@@ -513,6 +513,98 @@ void main() {
     await mouse.removePointer();
   });
 
+  testWidgets('drag to an empty source and undo use the current file version', (
+    tester,
+  ) async {
+    final home = Directory('Recordings').absolute;
+    final archive = Directory('Archive').absolute;
+    final date = DateTime(2026, 1, 2);
+    final controller = _StaticGalleryController();
+    addTearDown(controller.dispose);
+    final preview = _FakeGalleryHoverPlayback();
+    final calls = <(String, String)>[];
+    GameplayRecordingClip publish(Directory folder) {
+      final clip = (
+        path: File.fromUri(folder.uri.resolve('Clip.mp4')).path,
+        name: 'Clip.mp4',
+        game: '',
+        created: date,
+        modified: date.add(Duration(seconds: calls.length)),
+        size: 10,
+      );
+      controller.value = GameplayRecordingScan(
+        folders: [
+          for (final source in [home, archive])
+            GameplayRecordingFolder(
+              path: source.path,
+              kinds: const [GameplayRecordingSourceKind.custom],
+              clips: [if (source.path == folder.path) clip],
+            ),
+        ],
+        hasUnreadableFolders: false,
+      );
+      return clip;
+    }
+
+    var current = publish(home);
+    final original = current.path;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: VideoRecycleArea(
+          binLabel: 'Recycle Bin',
+          releaseLabel: 'Release to recycle',
+          child: Scaffold(
+            body: HighlightsGallery(
+              controller: controller,
+              onOpen: (_) => fail('A drag must not open the video'),
+              loadCover: (_, {required includeMetadata}) async => null,
+              onRecycleClip: (_, _, {replacementPath}) async =>
+                  fail('Unexpected recycle'),
+              onMoveClip: (source, folder, release) async {
+                expect(source, (path: current.path, key: current.fileKey));
+                await release();
+                calls.add((source.path, folder));
+                current = publish(Directory(folder));
+                return (path: current.path, key: current.fileKey);
+              },
+              createHoverPlayback: () => preview,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byWidgetPredicate(
+      (widget) =>
+          widget is VideoRecycleSource && widget.key == ValueKey(original),
+    );
+    final center = tester.getCenter(card);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: center);
+    await tester.pump();
+    await mouse.down(center);
+    await mouse.moveBy(const Offset(42, 10));
+    await tester.pump();
+    expect(find.text('Recycle Bin'), findsOneWidget);
+    expect(find.text('Recordings'), findsNothing);
+    await mouse.moveTo(tester.getCenter(find.text('Archive')));
+    await tester.pump();
+    await mouse.up();
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    expect(calls, [(original, archive.path)]);
+    expect(preview.recycleReleases, 1);
+    expect(card, findsNothing);
+    final moved = current.path;
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(calls, [(original, archive.path), (moved, home.path)]);
+    expect(card, findsOneWidget);
+    expect(find.text('Undo'), findsNothing);
+  });
+
   for (final (width, hasNextClip) in [(800.0, true), (300.0, false)]) {
     final neighbor = hasNextClip ? 'next' : 'previous';
     testWidgets(

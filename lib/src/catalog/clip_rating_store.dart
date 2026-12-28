@@ -390,6 +390,76 @@ class ClipRatingStore {
     if (restored != null) _replaceAnnotation(clip.key, restored);
   });
 
+  /// Move the exact recording version without opening it or decoding its edits.
+  /// A copy across volumes can change the timestamps used by the catalog.
+  Future<ClipFileKey> moveRecording(
+    ClipFileKey from,
+    String destinationPath,
+    FileStat destinationStat,
+  ) => _useDatabase((db) async {
+    final path = absoluteClipPath(destinationPath);
+    if (destinationStat.type != FileSystemEntityType.file ||
+        destinationStat.size != from.sizeBytes) {
+      throw FileSystemException('Moved recording unavailable or changed', path);
+    }
+    final to = clipFileKey(
+      path,
+      destinationStat.size,
+      destinationStat.modified,
+    );
+    if (from == to) return to;
+
+    final (viewed, annotation) = await db.transaction((txn) async {
+      // Even an unopened recording must not inherit another clip's edits.
+      final destination = _keyArguments(to);
+      final projects = await txn.query(
+        'projects',
+        columns: ['project_id'],
+        where: _keyMatch,
+        whereArgs: destination,
+      );
+      if (projects.isNotEmpty) throw CatalogRelinkConflict(path);
+      await txn.delete(
+        'clips',
+        where: '$_keyMatch AND $_historyOnlySql',
+        whereArgs: destination,
+      );
+      if (await _findClip(txn, to) != null) throw CatalogRelinkConflict(path);
+
+      final version = {
+        'path_key': to.pathKey,
+        'size_bytes': to.sizeBytes,
+        'modified_at_us': to.modifiedAtUs,
+      };
+      await txn.update(
+        'projects',
+        version,
+        where: _keyMatch,
+        whereArgs: _keyArguments(from),
+      );
+      final row = await _findClip(txn, from);
+      if (row == null) return (false, null);
+      final id = row['id'] as int;
+      await txn.update(
+        'clips',
+        {
+          ...version,
+          'path': path,
+          'created_at_us': destinationStat.changed.microsecondsSinceEpoch,
+          'recycled_at_us': null,
+          'absent_since_us': null,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      return (true, await _readAnnotation(txn, id));
+    });
+    _updateViewed({from: false, to: viewed});
+    final removed = _updateAnnotation(from, null);
+    if (_updateAnnotation(to, annotation) || removed) _publishAnnotations();
+    return to;
+  });
+
   /// Attaches this clip's annotations to a replacement file version.
   /// [relinkProject] moves any edits in the same transaction as the tags
   /// and reports whether the original recording had a project.

@@ -51,7 +51,7 @@ class HighlightsGalleryController
   bool _started = false;
   bool _active = true;
   bool _disposed = false;
-  int _recycleRevision = 0;
+  int _fileRevision = 0;
   String? _publishingRecycledPath;
   String? _publishingRemovedFolderPath;
 
@@ -121,7 +121,7 @@ class HighlightsGalleryController
       while (!_disposed && (_fullRequested || _changesRequested)) {
         final full = _fullRequested;
         final discover = _discoveryRequested;
-        final revision = _recycleRevision;
+        final revision = _fileRevision;
         final changes = _pendingChanges;
         _pendingChanges = {};
         _pendingPathCount = 0;
@@ -142,7 +142,7 @@ class HighlightsGalleryController
             ? await _library.scan(discover: discover, isCancelled: isCancelled)
             : await _library.scanChanges(changes, isCancelled: isCancelled);
         if (_disposed) return;
-        if (_fullRequested || revision != _recycleRevision) continue;
+        if (_fullRequested || revision != _fileRevision) continue;
         if (full) {
           // Buffer any filesystem changes while the initial catalog check runs.
           _syncWatchers();
@@ -157,7 +157,7 @@ class HighlightsGalleryController
               debugPrint('Could not load initial viewing history: $error');
             }
             if (_disposed) return;
-            if (_fullRequested || revision != _recycleRevision) continue;
+            if (_fullRequested || revision != _fileRevision) continue;
           }
           _lastFullAttempt = _now();
           _scheduleReconciliation();
@@ -364,19 +364,30 @@ class HighlightsGalleryController
     if (await _library.restoreFolder(removal)) await refresh(discover: true);
   }
 
+  /// Recheck both sides together, even on drives without a working watcher.
+  /// A scan in flight may still have read the old file.
+  Future<void> refreshAfterMove(String path, {String? destination}) {
+    if (_disposed) return Future.value();
+    _fileRevision++;
+    if (!_scanningFull) {
+      for (final root in _library.watchRoots) {
+        if (_contains(root, path)) _bufferChange(root, path);
+        if (destination != null && _contains(root, destination)) {
+          _bufferChange(root, destination);
+        }
+      }
+    }
+    if (_scanningFull || _needsReconciliation || _pendingChanges.isEmpty) {
+      return refresh(discover: _scanningFull);
+    }
+    _cancelBatchTimers();
+    _changesRequested = true;
+    return _ensureRefresh();
+  }
+
   void removeRecycledClip(String path) {
     if (_disposed) return;
-    _recycleRevision++;
-    final roots = _library.watchRoots.where((root) => _contains(root, path));
-    if (_scanningFull || roots.isEmpty) {
-      // A complete scan still in flight may have read the deleted file.
-      _background(refresh(discover: _scanningFull));
-    } else {
-      for (final root in roots) {
-        _bufferChange(root, path);
-      }
-      _flushChanges();
-    }
+    _background(refreshAfterMove(path));
     _publishingRecycledPath = path;
     try {
       final next = value?.withoutClip(path);

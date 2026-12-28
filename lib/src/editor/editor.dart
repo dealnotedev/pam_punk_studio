@@ -10,6 +10,7 @@ import 'package:gap/gap.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart' show PunkProgressBar;
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
@@ -41,6 +42,7 @@ import '../gallery/missing_clip_removal_dialog.dart';
 import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clip_search_dialog.dart';
 import '../gallery/missing_clips_controller.dart';
+import '../gallery/recording_move.dart';
 import '../media/frame_grid.dart';
 import '../media/video_engine.dart';
 import '../phone_transfer/phone_transfer_dialog.dart';
@@ -136,6 +138,10 @@ class ClipEditor extends StatefulWidget {
   State<ClipEditor> createState() => _ClipEditorState();
 }
 
+class _UnsavedVideoEdits implements Exception {
+  const _UnsavedVideoEdits();
+}
+
 class _ClipEditorState extends State<ClipEditor> {
   final _catalogStore = ClipRatingStore();
   late final _libraryHistory = LibraryHistory(
@@ -227,7 +233,8 @@ class _ClipEditorState extends State<ClipEditor> {
   Completer<void>? _gpuDetectionWait;
   bool _exiting = false;
   bool _dragging = false;
-  Future<bool>? _pendingRecycle;
+  Future<void>? _pendingFileOperation;
+  String? _movingFileName;
   ClipFileKey? _busyMissingClipKey;
 
   bool get _exporting => _exportSession != null;
@@ -405,10 +412,7 @@ class _ClipEditorState extends State<ClipEditor> {
       await _phoneTransfer?.cancel();
       await _player.stop();
       await _exportSession?.cancel();
-      await _pendingRecycle?.then<void>(
-        (_) {},
-        onError: (Object _, StackTrace _) {},
-      );
+      await _pendingFileOperation;
       await Future.wait([
         _catalog.pendingWrite,
         _catalogStore.pendingWrite,
@@ -460,6 +464,7 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Future<void> _closeCatalogStore() async {
     try {
+      await _pendingFileOperation;
       await _catalog.pendingWrite;
       await _captions.pendingWrite;
       await _catalogStore.close();
@@ -827,6 +832,100 @@ class _ClipEditorState extends State<ClipEditor> {
     }
   }
 
+  // Keep the catalog open and suppress false Missing clips entries while
+  // the file and its database record are in different locations.
+  Future<T> _whileMoving<T>(ClipFileKey key, Future<T> Function() work) async {
+    final done = Completer<void>();
+    _pendingFileOperation = done.future;
+    _missingClips.beginMove(key);
+    try {
+      return await work();
+    } finally {
+      _pendingFileOperation = null;
+      done.complete();
+      if (mounted) _missingClips.finishMove(key);
+    }
+  }
+
+  Future<RecordingLocation?> _moveVideo(
+    RecordingLocation source,
+    String folder,
+    Future<void> Function() releasePreview,
+  ) async {
+    if (_busy) return null;
+    final filename = File(source.path).uri.pathSegments.last;
+    final l10n = context.l10n;
+    RecordingLocation? moved;
+    String? recoveryPath;
+    Timer? progress;
+    try {
+      final completed = await _viewModel.moveClip(source.path, () async {
+        await Future.wait([
+          releasePreview(),
+          _captions.flush(),
+          _catalog.pendingWrite,
+        ]);
+        if (!mounted || _exiting) throw StateError('The editor is closed.');
+        if (_captions.hasUnsavedEdits(source.key)) {
+          throw const _UnsavedVideoEdits();
+        }
+        progress = Timer(const Duration(milliseconds: 400), () {
+          if (!mounted || _exiting) return;
+          setState(() => _movingFileName = filename);
+        });
+        await _whileMoving(source.key, () async {
+          try {
+            moved = await moveRecordingFile(source, folder, _catalogStore);
+          } on RecordingRecoveryFailure catch (error) {
+            // Neither location is safe to open with the original project.
+            recoveryPath = error.path;
+            debugPrint('Could not restore the recording: ${error.cause}');
+          }
+          await _refreshMovedVideo(source.path, moved?.path ?? recoveryPath!);
+        });
+        return moved?.path;
+      });
+      if (!completed || !mounted || _exiting) return null;
+      if (recoveryPath case final path?) _notify(l10n.videoMoveRecovery(path));
+      return moved;
+    } catch (error) {
+      if (!mounted || _exiting) return null;
+      _updatePreviewLayers();
+      _notify(switch (error) {
+        PathExistsException() => l10n.videoMoveConflict(filename),
+        CatalogRelinkConflict() => l10n.videoMoveCatalogConflict,
+        RecordingChanged() => l10n.videoMoveChanged,
+        _UnsavedVideoEdits() => l10n.videoMoveUnsaved,
+        _ => l10n.videoMoveFailed(filename, localizedFailure(error, l10n)),
+      });
+      return null;
+    } finally {
+      progress?.cancel();
+      if (mounted && _movingFileName != null) {
+        setState(() => _movingFileName = null);
+      }
+    }
+  }
+
+  Future<void> _refreshMovedVideo(String source, String destination) async {
+    if (!mounted) return;
+    try {
+      await Future.wait([
+        _projectStore.refreshProjects(),
+        _recordingGallery.refreshAfterMove(source, destination: destination),
+        if (_isSavedExport(source) || _isSavedExport(destination))
+          _libraryHistory.refreshExports(),
+      ]);
+    } catch (error) {
+      // A failed scan must not make the editor reopen the old path.
+      debugPrint('Could not refresh the gallery after moving a video: $error');
+    }
+  }
+
+  bool _isSavedExport(String path) =>
+      clipPathKey(File(path).parent.uri.toFilePath()) ==
+      clipPathKey(_libraryHistory.exportDirectory.uri.toFilePath());
+
   Future<void> _recycleVideo(
     String path,
     Future<void> Function() releasePreview, {
@@ -844,14 +943,10 @@ class _ClipEditorState extends State<ClipEditor> {
         final stat = await File(path).stat();
         if (!mounted || _exiting) throw StateError('The editor is closed.');
         final key = clipFileKey(path, stat.size, stat.modified);
-        _missingClips.beginRecycle(key);
-        final pending = _pendingRecycle = _moveClipToRecycleBin(path, key);
-        try {
-          catalogUpdateFailed = !await pending;
-        } finally {
-          _pendingRecycle = null;
-          if (mounted) _missingClips.finishRecycle(key);
-        }
+        catalogUpdateFailed = !await _whileMoving(
+          key,
+          () => _moveClipToRecycleBin(path, key),
+        );
       }, replacementPath: replacementPath);
       if (mounted && !_exiting && recycled) {
         final l10n = context.l10n;
@@ -875,8 +970,7 @@ class _ClipEditorState extends State<ClipEditor> {
     await recycleVideoFile(path);
     if (mounted) {
       _recordingGallery.removeRecycledClip(path);
-      if (clipPathKey(File(path).parent.path) ==
-          clipPathKey(_libraryHistory.exportDirectory.path)) {
+      if (_isSavedExport(path)) {
         unawaited(_libraryHistory.refreshExports());
       }
     }
@@ -2489,6 +2583,9 @@ class _ClipEditorState extends State<ClipEditor> {
                     onRecycleClip: Platform.isWindows && !_busy
                         ? _recycleVideo
                         : null,
+                    onMoveClip: Platform.isWindows && !_busy
+                        ? _moveVideo
+                        : null,
                     onPickVideo: _pickVideo,
                     onOpen: (path) => unawaited(_load(path)),
                   ),
@@ -2501,6 +2598,7 @@ class _ClipEditorState extends State<ClipEditor> {
                       : null,
                 ),
                 if (_dragging && !_busy) _dropOverlay(),
+                if (_movingFileName case final name?) _moveProgress(name),
               ],
             ),
           ),
@@ -3649,6 +3747,32 @@ class _ClipEditorState extends State<ClipEditor> {
       ),
     );
   }
+
+  Widget _moveProgress(String name) => Positioned(
+    left: 16,
+    right: 16,
+    bottom: 16,
+    child: Center(
+      child: Container(
+        width: 320,
+        padding: const EdgeInsets.all(14),
+        decoration: Theme.of(context).cardDecoration,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              context.l10n.videoMoving(name),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const Gap(8),
+            const PunkProgressBar(),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _dropOverlay() {
     final theme = Theme.of(context);

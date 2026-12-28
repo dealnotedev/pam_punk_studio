@@ -212,6 +212,10 @@ You can also drag a video into the window or choose **Open video**.
 
 **Sources** lists folders with recordings first, followed by empty folders you added. It skips the export folder. Click the video count to open a folder in File Explorer.
 
+On Windows, drag a recording or saved export to move the file. The **Move to** list appears across the window from the video. The Recycle Bin takes a separate corner. Both stay in place while you drag. Slide the card over a folder until its row lights up, check the path just above or below the list, then release. Scroll with the mouse wheel or hold the pointer over a paging control. Press **Esc** or release outside both targets to cancel.
+
+The recording keeps its saved edits, rating, tags and viewing history. Studio leaves existing files untouched if the name is taken. Choose **Undo** in the confirmation to move the video back.
+
 Pam Punk Studio stores opened clips, ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. An entry in `clips` identifies an opened file by its path, size and modification time. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 8. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
 
 The first time the gallery loads in each session, Pam Punk Studio reads a [catalog snapshot](lib/src/catalog/catalog_snapshot.dart) in one SQLite transaction. It matches opened recordings, ratings, ordered tags and project summaries in memory. The editor loads the full layers when you open a project. Later folder scans use the in-memory indexes. Refreshing the gallery or returning to the app checks for changes from other windows before reloading the catalog.

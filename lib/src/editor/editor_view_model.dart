@@ -305,13 +305,19 @@ final class EditorViewModel {
     if (!_disposed) await _playback.stop();
   }
 
-  /// Releases readers of the source before moving it to the Recycle Bin.
   Future<bool> recycleClip(
     String path,
     Future<void> Function() recycle, {
     String? replacementPath,
-  }) async {
-    if (_busy || _asksToLeave && !await _mayLeave(recycling: path)) {
+  }) => moveClip(path, () async {
+    await recycle();
+    return replacementPath;
+  });
+
+  /// Stop only readers of the file being moved. An active recording reopens
+  /// at the path returned by [move], or closes when there is no replacement.
+  Future<bool> moveClip(String path, Future<String?> Function() move) async {
+    if (_busy || _asksToLeave && !await _mayLeave(moving: path)) {
       return false;
     }
     _loading = true;
@@ -342,7 +348,7 @@ final class EditorViewModel {
             entry.key,
       ]);
       if (_disposed) return false;
-      await recycle();
+      final replacementPath = await move();
       if (selected && !_disposed) {
         await _replaceClip(null);
         if (!_disposed &&
@@ -373,16 +379,16 @@ final class EditorViewModel {
   bool get _asksToLeave => _video != null && _confirmLeave != null;
 
   /// Whether the open clip may close, which only the owner can tell. With
-  /// [recycling], only when the clip at that path is the open one. Another
+  /// [moving], only when the clip at that path is the open one. Another
   /// operation that starts meanwhile, or a clip opened meanwhile, keeps the
   /// clip open.
-  Future<bool> _mayLeave({String? recycling}) async {
+  Future<bool> _mayLeave({String? moving}) async {
     final video = _video;
     final confirm = _confirmLeave;
     if (video == null || confirm == null) return true;
     bool unchanged() => !_busy && identical(video, _video);
-    if (recycling != null) {
-      final open = await _isSource(video, recycling);
+    if (moving != null) {
+      final open = await _isSource(video, moving);
       if (!unchanged()) return false;
       if (!open) return true;
     }

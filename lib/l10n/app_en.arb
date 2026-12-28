@@ -533,6 +533,45 @@
   "dropSupportedVideo": "Drop a video file such as MP4, MKV, or MOV.",
   "videoRecycleBin": "Recycle Bin",
   "videoRecycleRelease": "Release to recycle",
+  "videoMoveTo": "Move to",
+  "videoMovePreviousFolders": "Previous folders",
+  "videoMoveNextFolders": "More folders",
+  "videoMoving": "Moving {fileName}…",
+  "@videoMoving": {
+    "placeholders": {
+      "fileName": { "type": "String" }
+    }
+  },
+  "videoMoved": "Moved {fileName} to {folder}.",
+  "@videoMoved": {
+    "placeholders": {
+      "fileName": { "type": "String" },
+      "folder": { "type": "String" }
+    }
+  },
+  "videoMoveUndo": "Undo",
+  "videoMoveConflict": "A file named {fileName} already exists in that folder. Choose another folder or rename the file.",
+  "@videoMoveConflict": {
+    "placeholders": {
+      "fileName": { "type": "String" }
+    }
+  },
+  "videoMoveChanged": "The video changed or is no longer available. Refresh the gallery and try again.",
+  "videoMoveCatalogConflict": "Another clip has saved edits or details at that location. Choose a different folder.",
+  "videoMoveUnsaved": "Could not save the edits for this video. Save your changes before moving it.",
+  "videoMoveFailed": "Could not move {fileName}. {details}",
+  "@videoMoveFailed": {
+    "placeholders": {
+      "fileName": { "type": "String" },
+      "details": { "type": "String" }
+    }
+  },
+  "videoMoveRecovery": "Could not update the catalog or restore the original file. Check {path} and use Missing clips to reconnect the video.",
+  "@videoMoveRecovery": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
   "videoRecycled": "Moved {fileName} to the Recycle Bin.",
   "@videoRecycled": {
     "placeholders": {

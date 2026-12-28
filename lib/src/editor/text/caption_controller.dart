@@ -181,6 +181,7 @@ final class CaptionController extends ChangeNotifier {
   Future<void> get pendingWrite => _writes;
   Set<ClipFileKey> get conflictedKeys => Set.unmodifiable(_conflicts);
   bool get hasRetryableWrites => _unsaved.length > _conflicts.length;
+  bool hasUnsavedEdits(ClipFileKey key) => _unsaved.containsKey(key);
   bool get dirty =>
       _unsaved.isNotEmpty || _gesture != null && _gesture != _current;
 

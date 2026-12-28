@@ -46,12 +46,14 @@ import 'missing_clips_section.dart';
 import 'rated_clip_sort_toggle.dart';
 import 'recording_card_frame.dart';
 import 'recording_groups.dart';
+import 'recording_move.dart';
 
 class HighlightsGallery extends StatefulWidget {
   const HighlightsGallery({
     super.key,
     required this.onOpen,
     this.onRecycleClip,
+    this.onMoveClip,
     this.selectedPath,
     this.loadCover,
     this.ratings,
@@ -83,6 +85,12 @@ class HighlightsGallery extends StatefulWidget {
     String? replacementPath,
   })?
   onRecycleClip;
+  final Future<RecordingLocation?> Function(
+    RecordingLocation source,
+    String destinationFolder,
+    Future<void> Function() releasePreview,
+  )?
+  onMoveClip;
   final String? selectedPath;
   final Future<HighlightCover?> Function(
     String path, {
@@ -189,7 +197,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
   bool _hoverAllowed = false;
   bool _scrolling = false;
   bool _hoverClearScheduled = false;
-  String? _recyclingPath;
+  String? _movingPath;
   String? _adjustingPreviewPath;
   GalleryHoverPlayback? _hover;
 
@@ -849,7 +857,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final key = (clip, includeMetadata);
     final cached = _covers.remove(key);
     if (cached != null) return _covers[key] = cached;
-    if (_recyclingPath == clip.path) return null;
+    if (_movingPath == clip.path) return null;
     if (_covers.length >= _coverCacheSize) {
       _covers.remove(_covers.keys.first);
     }
@@ -857,7 +865,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     late final Future<HighlightCover?> cover;
     cover = _coverQueue.then<HighlightCover?>((_) async {
       if (!mounted || !identical(_covers[key], cover)) return null;
-      if (_recyclingPath == clip.path) {
+      if (_movingPath == clip.path) {
         _covers.remove(key);
         return null;
       }
@@ -900,24 +908,116 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
   Future<void> _recycleClip(String path) async {
     final recycle = widget.onRecycleClip;
-    if (recycle == null || _recyclingPath != null || !widget.enabled) return;
-    _recyclingPath = path;
+    if (recycle == null || _movingPath != null || !widget.enabled) return;
+    _movingPath = path;
     final replacementPath = _section == LibrarySection.exports
         ? null
         : _replacementFor(path);
     try {
-      await recycle(path, () async {
-        _clearHover();
-        final hover = _hover;
-        final cover = _activeCover;
-        await Future.wait<void>([
-          if (hover != null) hover.releaseForRecycle(),
-          if (cover != null && cover.path == path)
-            cover.result.then<void>((_) {}),
-        ]);
-      }, replacementPath: replacementPath);
+      await recycle(
+        path,
+        () => _releasePreview(path),
+        replacementPath: replacementPath,
+      );
     } finally {
-      if (mounted) setState(() => _recyclingPath = null);
+      if (mounted) setState(() => _movingPath = null);
+    }
+  }
+
+  Future<void> _releasePreview(String path) async {
+    _clearHover();
+    final hover = _hover;
+    final cover = _activeCover;
+    await Future.wait<void>([
+      if (hover != null) hover.releaseForRecycle(),
+      if (cover != null && cover.path == path) cover.result.then<void>((_) {}),
+    ]);
+  }
+
+  // Resolve the current Sources list once at pickup, not for every gallery card.
+  Iterable<VideoMoveDestination> _destinations(String path) sync* {
+    if (widget.onMoveClip == null) return;
+    final folders = _controller.value?.folders;
+    if (folders == null) return;
+    final current = File(path).parent.uri.normalizePath().toFilePath();
+    final targets = <VideoMoveDestination>[];
+    for (final folder in folders) {
+      final candidate = Directory(folder.path).uri.normalizePath().toFilePath();
+      if (_samePath(candidate, current)) continue;
+      final label = _folderLabel(context, folder);
+      targets.add(
+        VideoMoveDestination(
+          name: label.name,
+          path: folder.path,
+          displayPath: label.path.toPlainText(),
+        ),
+      );
+    }
+    targets.sort((a, b) {
+      final order = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return order != 0 ? order : a.path.compareTo(b.path);
+    });
+    yield* targets;
+  }
+
+  Future<void> _moveClip(
+    RecordingLocation source,
+    VideoMoveDestination folder, {
+    bool undo = false,
+  }) async {
+    final move = widget.onMoveClip;
+    if (move == null || _movingPath != null || !widget.enabled) return;
+    if (!undo &&
+        _controller.value?.folders.any((f) => f.path == folder.path) != true) {
+      _showLatestScan(force: true);
+      return;
+    }
+    _movingPath = source.path;
+    final inNewVisit = _newVisit.contains(source.key);
+    try {
+      final moved = await move(
+        source,
+        folder.path,
+        () => _releasePreview(source.path),
+      );
+      if (!mounted || moved == null) return;
+      _showLatestScan(force: true);
+      if (inNewVisit &&
+          _section == LibrarySection.unseen &&
+          _newVisit.add(moved.key)) {
+        _updateUnseen();
+      }
+      final l10n = context.l10n;
+      final original = File(source.path).parent.path;
+      final previous = _folderPathSpan(
+        original,
+        l10n.highlightsPathUser,
+        Theme.of(context),
+      ).toPlainText();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(l10n.videoMoved(_fileName(source.path), folder.name)),
+            action: undo
+                ? null
+                : SnackBarAction(
+                    label: l10n.videoMoveUndo,
+                    onPressed: () {
+                      if (!mounted) return;
+                      unawaited(
+                        _moveClip(
+                          moved,
+                          VideoMoveDestination(name: previous, path: original),
+                          undo: true,
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _movingPath = null);
     }
   }
 
@@ -1192,6 +1292,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           enabled: widget.enabled,
           onPreviewStart: widget.onExportPreviewStart,
           onRecycle: canRecycle ? () => _recycleClip(clip.path) : null,
+          destinations: _destinations(clip.path),
+          onMove: widget.onMoveClip == null
+              ? null
+              : (folder) =>
+                    _moveClip((path: clip.path, key: clip.fileKey), folder),
           onSendToPhone: widget.onSendExportToPhone,
         ),
       );
@@ -1199,7 +1304,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         key: ValueKey(clip.path),
         enabled: _hoverAllowed,
         scale: hoverScale,
-        onHover: () => !_scrolling && _recyclingPath == null,
+        onHover: () => !_scrolling && _movingPath == null,
         builder: (_) => row,
       );
     }
@@ -1479,12 +1584,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return slivers;
   }
 
-  Widget _buildFolderHeader(
+  ({String name, TextSpan path}) _folderLabel(
     BuildContext context,
-    GameplayRecordingFolder folder, {
-    required bool expanded,
-    required bool compactButton,
-  }) {
+    GameplayRecordingFolder folder,
+  ) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final sources = folder.kinds
@@ -1514,6 +1617,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final title = sources.isNotEmpty
         ? sources
         : (name.isEmpty ? displayPath : name);
+    return (name: title, path: pathSpan);
+  }
+
+  Widget _buildFolderHeader(
+    BuildContext context,
+    GameplayRecordingFolder folder, {
+    required bool expanded,
+    required bool compactButton,
+  }) {
+    final l10n = context.l10n;
+    final label = _folderLabel(context, folder);
     final action = widget.openFolder != null || Platform.isWindows
         ? () => unawaited(_openRecordingFolder(folder.path))
         : null;
@@ -1521,8 +1635,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return GallerySectionHeader.collapsible(
       expanded: expanded,
       onToggle: () => _toggleFolder(folder.path),
-      title: Text(title),
-      subtitle: Text.rich(pathSpan),
+      title: Text(label.name),
+      subtitle: Text.rich(label.path),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1927,6 +2041,13 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         preview: cover,
                         onDragStart: _clearHover,
                         onRecycle: () => _recycleClip(clip.path),
+                        destinations: _destinations(clip.path),
+                        onMove: widget.onMoveClip == null
+                            ? null
+                            : (folder) => _moveClip((
+                                path: clip.path,
+                                key: key,
+                              ), folder),
                         child: tapSurface,
                       )
                     : tapSurface,
@@ -1982,7 +2103,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
 
     bool startHover() {
       if (!_hoverAllowed ||
-          _recyclingPath != null ||
+          _movingPath != null ||
           _scrolling ||
           (_adjustingPreviewPath != null &&
               _adjustingPreviewPath != clip.path)) {

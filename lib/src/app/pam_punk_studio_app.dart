@@ -122,6 +122,10 @@ class PamPunkStudioApp extends StatelessWidget {
         builder: (context, child) => VideoRecycleArea(
           binLabel: context.l10n.videoRecycleBin,
           releaseLabel: context.l10n.videoRecycleRelease,
+          moveLabel: context.l10n.videoMoveTo,
+          previousFoldersLabel: context.l10n.videoMovePreviousFolders,
+          nextFoldersLabel: context.l10n.videoMoveNextFolders,
+          cancelLabel: MaterialLocalizations.of(context).cancelButtonLabel,
           child: DesktopFrame(
             customFrame: customFrame,
             themeMode: mode,

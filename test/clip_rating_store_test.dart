@@ -609,6 +609,158 @@ void main() {
     expect(reopened.annotatedClips.value.single.recycledAt, isNull);
   });
 
+  test('a move keeps annotations, viewed state and layers together', () async {
+    final video = await createVideo('original.mp4');
+    final original = await ClipRatingSource.fromVideo(video);
+    final store = openStore();
+    final projects = CaptionStore(database: store.database);
+    await store.toggleRating(original, 9);
+    await store.saveTags(original, ['Duo', 'Clutch']);
+    await store.markRecycled(original.fileKey);
+    const layer = Caption(
+      id: 1,
+      text: 'Title',
+      start: Duration.zero,
+      end: Duration(seconds: 1),
+    );
+    final edit = CaptionProject(layers: [layer], sourceMuted: true);
+    await projects.writeProject(original.fileKey, edit);
+    final before = await store.loadSnapshot();
+
+    final destination = await createVideo('Moved.mp4');
+    await File(destination.path).setLastModified(DateTime.utc(2025));
+    final moved = await ClipRatingSource.fromVideo(destination);
+    final key = await store.moveRecording(
+      original.fileKey,
+      moved.path,
+      await File(moved.path).stat(),
+    );
+    expect(key, moved.fileKey);
+    expect(store.viewedChanges.value, {original.fileKey: false, key: true});
+    expect(store.wasViewed(original.fileKey), isFalse);
+    expect(store.wasViewed(key), isTrue);
+    expect(store.ratings.value, {key: 9});
+    expect(store.tags.value, {
+      key: ['Duo', 'Clutch'],
+    });
+    expect(store.catalogClipPaths(), {key: moved.path});
+    final clip = store.annotatedClips.value.single;
+    expect(clip.id, before.clips[original.fileKey]!.id);
+    expect(clip.createdAtUs, moved.createdAt.microsecondsSinceEpoch);
+    expect(clip.recycledAt, isNull);
+    await projects.refreshProjects();
+    expect(projects.projectSources.value.keys, [key]);
+    expect(projects.projects.value[key]!.path, moved.path);
+    expect(
+      projects.projects.value[key]!.updatedAtUs,
+      before.projects[original.fileKey]!.updatedAtUs,
+    );
+    await store.close();
+
+    final reopened = openStore();
+    final snapshot = await reopened.loadSnapshot();
+    expect(snapshot.clips.keys, [key]);
+    expect(snapshot.clips[key]!.tags, ['Duo', 'Clutch']);
+    expect(snapshot.clips[key]!.rating, 9);
+    expect(snapshot.projects.keys, [key]);
+    final restored = await CaptionStore(database: reopened.database)
+        .readProject(key);
+    expect(restored!.projectId, edit.projectId);
+    expect(restored.layers, [layer]);
+    expect(restored.sourceMuted, isTrue);
+  });
+
+  test('a moved cut without a clip row stays unseen', () async {
+    final original = await ClipRatingSource.fromVideo(
+      await createVideo('original.mp4'),
+    );
+    final target = await ClipRatingSource.fromVideo(
+      await createVideo('destination.mp4'),
+    );
+    final store = openStore();
+    final projects = CaptionStore(database: store.database);
+    final cut = CaptionProject(
+      layers: const [],
+      start: const Duration(seconds: 2),
+    );
+    await projects.writeProject(original.fileKey, cut);
+    await store.markViewed(target);
+    await store.loadSnapshot();
+    await store.moveRecording(
+      original.fileKey,
+      target.path,
+      await File(target.path).stat(),
+    );
+    expect(store.wasViewed(target.fileKey), isFalse);
+    expect((await store.loadSnapshot()).clips, isEmpty);
+    expect(await projects.readProject(original.fileKey), isNull);
+    expect((await projects.readProject(target.fileKey))!.start, cut.start);
+  });
+
+  test('moving a viewed clip back retains its unannotated history', () async {
+    final original = await ClipRatingSource.fromVideo(
+      await createVideo('original.mp4'),
+    );
+    final target = await ClipRatingSource.fromVideo(
+      await createVideo('destination.mp4'),
+    );
+    final store = openStore();
+    await store.markViewed(original);
+    await store.loadSnapshot();
+    Future<void> move(ClipRatingSource from, ClipRatingSource to) async {
+      await store.moveRecording(
+        from.fileKey,
+        to.path,
+        await File(to.path).stat(),
+      );
+      expect(store.wasViewed(from.fileKey), isFalse);
+      expect(store.wasViewed(to.fileKey), isTrue);
+      expect((await store.loadSnapshot()).clips.keys, [to.fileKey]);
+    }
+
+    await move(original, target);
+    await move(target, original);
+  });
+
+  for (final project in [false, true]) {
+    final kind = project ? 'project' : 'annotations';
+    test('an unopened clip cannot inherit destination $kind', () async {
+      final original = await ClipRatingSource.fromVideo(
+        await createVideo('original.mp4'),
+      );
+      final target = await ClipRatingSource.fromVideo(
+        await createVideo('destination.mp4'),
+      );
+      final store = openStore();
+      if (project) {
+        await CaptionStore(database: store.database).writeProject(
+          target.fileKey,
+          CaptionProject(layers: const [], sourceMuted: true),
+        );
+      } else {
+        await store.saveTags(target, ['Existing']);
+      }
+      final before = await store.loadSnapshot();
+      final changes = store.viewedChanges.value;
+      await expectLater(
+        store.moveRecording(
+          original.fileKey,
+          target.path,
+          await File(target.path).stat(),
+        ),
+        throwsA(isA<CatalogRelinkConflict>()),
+      );
+      expect(store.viewedChanges.value, same(changes));
+      final after = await store.loadSnapshot();
+      expect(after.clips.keys, before.clips.keys);
+      expect(
+        after.clips[target.fileKey]?.tags,
+        before.clips[target.fileKey]?.tags,
+      );
+      expect(after.projects, before.projects);
+    });
+  }
+
   test('relink moves annotations and retains the same catalog ID', () async {
     final oldVideo = await createVideo('old.mp4');
     final oldStat = await File(oldVideo.path).stat();
