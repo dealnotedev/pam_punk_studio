@@ -169,7 +169,7 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
                 final index = clips.indexWhere((clip) => clip.key == key.value);
                 return index < 0 ? null : index;
               },
-              separatorBuilder: (_, _) => const Gap(6),
+              separatorBuilder: (_, _) => const Gap(16),
               itemBuilder: (context, index) {
                 final clip = clips[index];
                 return _MissingClipCard(
@@ -302,7 +302,7 @@ class _MissingClipToolbar extends StatelessWidget {
       return RippleIcon(
         size: 16,
         padding: padding,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
         tooltip: tooltip,
         disabledReason: !hasSelection ? l10n.missingSelectHint : null,
         background: theme.surfaceSecondary,
@@ -399,7 +399,7 @@ class _MissingClipCard extends StatelessWidget {
               final thumbnail = snapshot.data;
               if (thumbnail == null) return const _MissingClipCover();
               return ClipRRect(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(11),
                 child: Image.file(
                   thumbnail,
                   width: _missingClipCoverWidth,
@@ -461,7 +461,7 @@ class _MissingClipCard extends StatelessWidget {
         if (busy)
           SizedBox.square(
             dimension: 15,
-            child: CircularProgressIndicator(
+            child: PunkActivityIndicator(
               strokeWidth: 2,
               color: theme.accentColor,
               semanticsLabel: l10n.highlightsMissingClipUpdating,
@@ -473,7 +473,7 @@ class _MissingClipCard extends StatelessWidget {
           child: RippleIcon(
             size: 16,
             padding: 8,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(10),
             tooltip: l10n.highlightsRemoveMissingClipTooltip,
             hoverColor: theme.colorScheme.error.withValues(alpha: 0.10),
             iconWidget: PunkIcon(
@@ -488,38 +488,30 @@ class _MissingClipCard extends StatelessWidget {
     );
     return Semantics(
       container: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: selected == true
-              ? Color.lerp(theme.galleryCardSurface, theme.accentColor, .06)
-              : theme.galleryCardSurface,
-          border: Border.all(
-            color: selected == true ? theme.accentColor : theme.border,
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final inline =
-                  constraints.maxWidth >= 600 &&
-                  MediaQuery.textScalerOf(context).scale(12) <= 15;
-              if (inline) {
-                return Row(
-                  children: [
-                    Expanded(child: details),
-                    const Gap(14),
-                    actions,
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [details, const Gap(6), actions],
+      child: PunkSurface(
+        depth: selected == true ? PunkDepth.pressed : PunkDepth.raised,
+        color: selected == true ? theme.accentSubtle : null,
+        radius: 17,
+        padding: const EdgeInsets.all(12),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final inline =
+                constraints.maxWidth >= 600 &&
+                MediaQuery.textScalerOf(context).scale(12) <= 15;
+            if (inline) {
+              return Row(
+                children: [
+                  Expanded(child: details),
+                  const Gap(14),
+                  actions,
+                ],
               );
-            },
-          ),
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [details, const Gap(6), actions],
+            );
+          },
         ),
       ),
     );
@@ -554,43 +546,37 @@ class _MissingClipSearchActions extends StatelessWidget {
         enabled: onTap != null,
         child: Tooltip(
           message: tooltip,
-          child: InkWell(
+          child: PunkAction(
             onTap: onTap,
-            hoverColor: theme.accentColor.withValues(alpha: 0.12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  PunkIcon(icon, size: 16, color: foreground),
-                  const Gap(6),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: foreground,
-                      ),
+            depth: PunkDepth.flat,
+            radius: 10,
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                PunkIcon(icon, size: 16, color: foreground),
+                const Gap(6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: foreground,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    return Material(
-      color: theme.inputBackground,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(7),
-        side: BorderSide(color: theme.border),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return PunkSurface(
+      radius: 11,
       child: IntrinsicWidth(
         child: IntrinsicHeight(
           child: Row(
@@ -604,7 +590,7 @@ class _MissingClipSearchActions extends StatelessWidget {
                   onTap: onLocate,
                 ),
               ),
-              VerticalDivider(width: 1, thickness: 1, color: theme.border),
+              const Gap(2),
               Expanded(
                 child: segment(
                   label: l10n.highlightsFindMissingClipInFolder,
@@ -653,36 +639,30 @@ class _OriginalFolderLink extends StatelessWidget {
       label: context.l10n.highlightsCopyMissingFolderPath(path),
       onTap: copy,
       excludeSemantics: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: copy,
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    path,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.accentColor,
-                      decoration: TextDecoration.underline,
-                      decorationColor: theme.accentColor.withValues(
-                        alpha: 0.55,
-                      ),
-                      fontSize: 12,
-                    ),
-                  ),
+      child: PunkAction(
+        depth: PunkDepth.flat,
+        onTap: copy,
+        radius: 6,
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                path,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.accentColor,
+                  decoration: TextDecoration.underline,
+                  decorationColor: theme.accentColor.withValues(alpha: 0.55),
+                  fontSize: 12,
                 ),
-                const Gap(5),
-                PunkIcon(PunkGlyph.copy, size: 14, color: theme.accentColor),
-              ],
+              ),
             ),
-          ),
+            const Gap(5),
+            PunkIcon(PunkGlyph.copy, size: 14, color: theme.accentColor),
+          ],
         ),
       ),
     );
@@ -699,16 +679,10 @@ class _MissingClipCover extends StatelessWidget {
     return SizedBox(
       width: _missingClipCoverWidth,
       height: _missingClipCoverHeight,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [theme.galleryCoverSurface, theme.surfaceSecondary],
-          ),
-          border: Border.all(color: theme.border),
-          borderRadius: BorderRadius.circular(6),
-        ),
+      child: PunkSurface(
+        depth: PunkDepth.inset,
+        color: theme.galleryCoverSurface,
+        radius: 11,
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -723,7 +697,6 @@ class _MissingClipCover extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: Color.lerp(theme.inputBackground, warning, 0.14),
-                  border: Border.all(color: warning.withValues(alpha: 0.48)),
                   shape: BoxShape.circle,
                 ),
                 child: Padding(

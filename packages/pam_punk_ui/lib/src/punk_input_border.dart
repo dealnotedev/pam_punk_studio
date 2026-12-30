@@ -1,27 +1,81 @@
-import 'dart:ui' show ClipOp;
+import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
 
-/// The same two cut corners used by the primary action and tag chips.
-class PunkInputBorder extends ShapedInputBorder {
-  const PunkInputBorder({required super.borderSide}) : super(shape: outline);
+import 'punk_surface.dart';
 
-  static const outline = BeveledRectangleBorder(
-    borderRadius: BorderRadius.only(
-      topRight: Radius.circular(8),
-      bottomLeft: Radius.circular(8),
-    ),
+/// InputDecorator paints the well behind the field contents. A stroke is
+/// reserved for focus and validation. Labels sit inside the well so the top
+/// shadow never runs through their text.
+class PunkInputBorder extends ShapedInputBorder {
+  const PunkInputBorder({
+    super.borderSide = BorderSide.none,
+    this.lighting = PunkLighting.light,
+    this.depth = -.8,
+    super.gapPadding,
+    super.shape = outline,
+  });
+
+  static const outline = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(10)),
   );
 
   @override
-  ShapeBorder? lerpFrom(ShapeBorder? a, double t) => a is PunkInputBorder
-      ? PunkInputBorder(
-          borderSide: BorderSide.lerp(a.borderSide, borderSide, t),
-        )
-      : super.lerpFrom(a, t);
+  bool get isOutline => false;
 
-  // Clip the outline under a floating label. Closing a path around the gap
-  // would draw a second horizontal line through the timecode label.
+  final PunkLighting lighting;
+  final double depth;
+
+  @override
+  PunkInputBorder copyWith({
+    BorderSide? borderSide,
+    ShapeBorder? shape,
+    double? gapPadding,
+  }) => PunkInputBorder(
+    borderSide: borderSide ?? this.borderSide,
+    lighting: lighting,
+    depth: depth,
+    shape: shape ?? this.shape,
+    gapPadding: gapPadding ?? this.gapPadding,
+  );
+
+  @override
+  PunkInputBorder scale(double t) => copyWith(
+    borderSide: borderSide.scale(t),
+    shape: shape.scale(t),
+    gapPadding: gapPadding * t,
+  );
+
+  static PunkInputBorder _lerp(
+    PunkInputBorder a,
+    PunkInputBorder b,
+    double t,
+  ) => PunkInputBorder(
+    borderSide: BorderSide.lerp(a.borderSide, b.borderSide, t),
+    lighting: t < .5 ? a.lighting : b.lighting,
+    depth: lerpDouble(a.depth, b.depth, t)!,
+    shape: ShapeBorder.lerp(a.shape, b.shape, t)!,
+    gapPadding: lerpDouble(a.gapPadding, b.gapPadding, t)!,
+  );
+
+  @override
+  ShapeBorder? lerpFrom(ShapeBorder? a, double t) =>
+      a is PunkInputBorder ? _lerp(a, this, t) : super.lerpFrom(a, t);
+
+  @override
+  ShapeBorder? lerpTo(ShapeBorder? b, double t) =>
+      b is PunkInputBorder ? _lerp(this, b, t) : super.lerpTo(b, t);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PunkInputBorder &&
+      super == other &&
+      lighting == other.lighting &&
+      depth == other.depth;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, lighting, depth);
+
   @override
   void paint(
     Canvas canvas,
@@ -31,30 +85,16 @@ class PunkInputBorder extends ShapedInputBorder {
     double gapPercentage = 0,
     TextDirection? textDirection,
   }) {
-    if (rect.isEmpty || borderSide.style == BorderStyle.none) return;
-    canvas.save();
-    if (gapStart != null && gapExtent > 0 && gapPercentage > 0) {
-      final width = (gapExtent + 2 * gapPadding) * gapPercentage;
-      final left = textDirection == TextDirection.rtl
-          ? gapStart + gapPadding - width
-          : gapStart - gapPadding;
-      canvas.clipRect(
-        Rect.fromLTWH(
-          rect.left + left,
-          rect.top - 1,
-          width,
-          borderSide.width + 2,
-        ),
-        clipOp: ClipOp.difference,
-      );
-    }
-    canvas.drawPath(
-      getOuterPath(
-        rect.deflate(borderSide.width / 2),
-        textDirection: textDirection,
-      ),
+    if (rect.isEmpty) return;
+    final corners = shape is RoundedRectangleBorder
+        ? (shape as RoundedRectangleBorder).borderRadius
+        : outline.borderRadius;
+    final bounds = corners.resolve(textDirection).toRRect(rect).scaleRadii();
+    lighting.paintShadows(canvas, bounds, depth);
+    if (borderSide.style == BorderStyle.none) return;
+    canvas.drawRRect(
+      bounds.deflate(borderSide.width / 2),
       borderSide.toPaint(),
     );
-    canvas.restore();
   }
 }

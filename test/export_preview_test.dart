@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/export/export_media_frame.dart';
 import 'package:pam_punk_studio/src/export/export_preview.dart';
 
 import 'punk_glyph_finder.dart';
@@ -14,7 +15,7 @@ import 'punk_glyph_finder.dart';
 const _video = ValueKey('exported video');
 final _frame = find.ancestor(
   of: find.byKey(_video),
-  matching: find.byType(ClipPath),
+  matching: find.byType(ExportMediaFrame),
 );
 final _seek = find.byWidgetPredicate(
   (widget) => widget is Slider && widget.label == 'Preview position',

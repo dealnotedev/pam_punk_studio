@@ -349,43 +349,34 @@ class _GroupSettings extends StatelessWidget {
           Semantics(
             button: true,
             label: l10n.funEdit,
-            child: Material(
-              color: theme.inputBackground,
-              borderRadius: BorderRadius.circular(5),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onSelect(layer),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 7,
+            child: PunkAction(
+              radius: 10,
+              onTap: () => onSelect(layer),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              child: Row(
+                spacing: 6,
+                children: [
+                  PunkIcon(
+                    layerGlyph(layer),
+                    size: 16,
+                    color: theme.accentColor,
                   ),
-                  child: Row(
-                    spacing: 6,
-                    children: [
-                      PunkIcon(
-                        layerGlyph(layer),
-                        size: 16,
-                        color: theme.accentColor,
-                      ),
-                      Expanded(
-                        child: Text(
-                          layerName(context, layer),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium,
-                        ),
-                      ),
-                      Text(
-                        '+${formatSeconds(l10n, controller.timelineSpan(layer).start - start)}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.textColorSecondary,
-                        ),
-                      ),
-                      const PunkIcon(PunkGlyph.chevronRight, size: 14),
-                    ],
+                  Expanded(
+                    child: Text(
+                      layerName(context, layer),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium,
+                    ),
                   ),
-                ),
+                  Text(
+                    '+${formatSeconds(l10n, controller.timelineSpan(layer).start - start)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.textColorSecondary,
+                    ),
+                  ),
+                  const PunkIcon(PunkGlyph.chevronRight, size: 14),
+                ],
               ),
             ),
           ),
@@ -516,7 +507,7 @@ class _PresetEditorState extends State<_PresetEditor> {
             style: CustomButtonStyle.secondary,
             onTap: _saving ? null : () => widget.onDone(false),
           ),
-          const Divider(height: 12),
+          const PunkDivider(height: 12),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 6,

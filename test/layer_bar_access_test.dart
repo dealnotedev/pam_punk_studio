@@ -81,18 +81,22 @@ void main() {
   Finder bar(int id, [int play = 0]) =>
       find.byKey(ValueKey(('layer-bar', id, play)));
 
-  // The outline of a painted bar.
-  Color edge(WidgetTester tester, int id) => tester
-      .widgetList<DecoratedBox>(
-        find.descendant(of: bar(id), matching: find.byType(DecoratedBox)),
-      )
-      .map((box) => box.decoration)
-      .whereType<BoxDecoration>()
-      .map((decoration) => decoration.border)
-      .whereType<Border>()
-      .first
-      .top
-      .color;
+  // The two trim grips carry the full accent on an unselected layer.
+  Color edge(WidgetTester tester, int id) {
+    final children = tester.widget<Stack>(bar(id)).children;
+    final grips = children
+        .whereType<Positioned>()
+        .map((position) => position.child)
+        .whereType<DecoratedBox>()
+        .map((box) => (box.decoration as BoxDecoration).color)
+        .toList();
+    expect(grips, hasLength(2));
+    expect(grips.first, grips.last);
+    for (final box in children.whereType<DecoratedBox>()) {
+      expect((box.decoration as BoxDecoration).border, isNull);
+    }
+    return grips.first!;
+  }
 
   // Tooltips that screen readers skip, because the control already has a
   // label.
@@ -569,7 +573,7 @@ void main() {
       final paint = tester
           .widgetList<CustomPaint>(
             find.descendant(
-              of: find.byType(Scrollbar),
+              of: find.bySubtype<RawScrollbar>(),
               matching: find.byType(CustomPaint),
             ),
           )

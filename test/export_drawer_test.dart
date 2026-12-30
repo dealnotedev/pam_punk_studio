@@ -1,8 +1,5 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerScrollEvent;
-import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -240,7 +237,7 @@ void main() {
   });
 
   testWidgets(
-    'Windows export settings scroll by wheel with no visible scrollbar',
+    'Windows export settings share one scrollbar and scroll by wheel',
     (tester) async {
       await load(
         tester,
@@ -248,8 +245,20 @@ void main() {
         initialProfile: ExportProfile.tiktok,
       );
       await openDrawer(tester);
-      final scrollable = find.descendant(
+      final view = find.descendant(
         of: drawer,
+        matching: find.byType(PunkScrollView),
+      );
+      expect(view, findsOneWidget);
+      expect(
+        find.descendant(
+          of: drawer,
+          matching: find.byWidgetPredicate((widget) => widget is RawScrollbar),
+        ),
+        findsOneWidget,
+      );
+      final scrollable = find.descendant(
+        of: view,
         matching: find.byType(Scrollable),
       );
       final position = tester.state<ScrollableState>(scrollable).position;
@@ -264,10 +273,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(position.pixels, position.maxScrollExtent);
       expect(find.text('Post to TikTok').hitTestable(), findsOneWidget);
-      expect(
-        find.descendant(of: drawer, matching: find.byType(Scrollbar)),
-        findsNothing,
-      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
@@ -309,6 +314,35 @@ void main() {
         lessThan(tester.getRect(find.text('Export clip')).top),
       );
       await closeDrawer(tester);
+    },
+  );
+
+  testWidgets(
+    'a tall drawer expands the same plan and follows trim, speed and resize',
+    (tester) async {
+      await load(tester, const Size(1440, 952));
+      await openDrawer(tester);
+      expect(find.text('H.265 · MP4'), findsOneWidget);
+      expect(find.text('1280 × 720'), findsOneWidget);
+      expect(find.text('30 fps'), findsOneWidget);
+      expect(find.text('Edited length'), findsOneWidget);
+      expect(find.text('03:00.000'), findsOneWidget);
+      expect(find.textContaining('x265 · '), findsOneWidget);
+      expect(find.text('Export clip').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Trim'));
+      await tester.pumpAndSettle();
+      expect(find.text('1920 × 1080'), findsOneWidget);
+      expect(find.text('60 fps'), findsOneWidget);
+      expect(find.text('00:05.000'), findsOneWidget);
+      await tester.tap(find.text('Fast'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('NVENC · '), findsOneWidget);
+      tester.view.physicalSize = const Size(1440, 760);
+      await tester.pumpAndSettle();
+      expect(find.text('H.265 · MP4 · 1920 × 1080 · 60 fps'), findsOneWidget);
+      expect(find.text('Edited length · 00:05.000'), findsOneWidget);
+      expect(find.text('Export clip').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -646,12 +680,16 @@ void main() {
       expect(find.text('Smooth (balanced)'), findsOneWidget);
       final divider = find.descendant(
         of: find.byType(ExportPanel),
-        matching: find.byType(Divider),
+        matching: find.byType(PunkDivider),
       );
       expect(divider, findsOneWidget);
       expect(
+        tester.getRect(find.text('Export speed')).bottom,
+        lessThan(tester.getRect(divider).top),
+      );
+      expect(
         tester.getRect(divider).bottom,
-        lessThanOrEqualTo(tester.getRect(find.text('Export speed')).top),
+        lessThanOrEqualTo(tester.getRect(find.text('Output')).top),
       );
       expect(find.text(action), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -740,7 +778,7 @@ void main() {
   });
 
   testWidgets(
-    'Discord matches the speed toggle fill before and after selecting TikTok',
+    'Profile and speed use the same relief when pressed and released',
     (tester) async {
       await load(tester, const Size(1280, 760), light: true);
       await tester.tap(
@@ -749,28 +787,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      ui.Image fill(String label) {
-        final option = find.widgetWithText(InkWell, label);
-        final boundary = tester
-            .element(option)
-            .findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
-        final layer = boundary.debugLayer! as OffsetLayer;
-        // Sample the padding, clear of the border, icon and text.
-        final point = tester.getTopLeft(option) + const Offset(8, 4);
-        final region = boundary.globalToLocal(point) & const Size(3, 3);
-        final image = layer.toImageSync(region);
-        addTearDown(image.dispose);
-        return image;
+      void expectSurface(String label, bool pressed) {
+        final surface = tester.widget<PunkSurface>(
+          find.descendant(
+            of: find.widgetWithText(ExportToggleOption, label),
+            matching: find.byType(PunkSurface),
+          ),
+        );
+        expect(surface.depth, pressed ? PunkDepth.pressed : PunkDepth.raised);
+        expect(surface.color, isNull);
       }
 
       const discord = 'Discord · 20 MB';
-      await expectLater(fill(discord), matchesReferenceImage(fill('Quality')));
+      expectSurface(discord, true);
+      expectSurface('Quality', true);
       await tester.tap(find.text('TikTok'), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
-      await expectLater(fill(discord), matchesReferenceImage(fill('Fast')));
+      expectSurface(discord, false);
+      expectSurface('Fast', false);
+      expectSurface('TikTok', true);
       await closeDrawer(tester);
       await openDrawer(tester);
-      await expectLater(fill(discord), matchesReferenceImage(fill('Fast')));
+      expectSurface(discord, false);
+      expectSurface('Fast', false);
+      expectSurface('TikTok', true);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );

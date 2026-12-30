@@ -126,7 +126,7 @@ Widget _properties(
           video == null ? null : timecode(video.duration),
         ),
         const Gap(10),
-        if (loading) const PunkProgressBar() else const Divider(height: 9),
+        if (loading) const PunkProgressBar() else const PunkDivider(height: 9),
         const Gap(10),
         row(
           l10n.videoResolution,

@@ -10,6 +10,7 @@ import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
 import '../app/ui/units.dart';
+import 'editor_grip.dart';
 import 'filmstrip_layout.dart';
 import 'time/time_edit.dart';
 import 'time/time_map.dart';
@@ -757,14 +758,14 @@ class _ClipTimelineState extends State<ClipTimeline> {
                           TimelineTarget.start,
                           left,
                           accent,
-                          theme.textColorPrimaryInverted,
+                          theme.colorScheme.onSecondary,
                           visible: showStart,
                         ),
                         _handle(
                           TimelineTarget.end,
                           right,
                           accent,
-                          theme.textColorPrimaryInverted,
+                          theme.colorScheme.onSecondary,
                           visible: showEnd,
                         ),
                         _playhead(playhead, theme, visible: showPosition),
@@ -797,17 +798,12 @@ class _ClipTimelineState extends State<ClipTimeline> {
       right: _edge,
       top: _trackTop,
       bottom: _trackBottom,
-      child: Container(
+      child: PunkSurface(
+        depth: PunkDepth.inset,
+        color: theme.inputBackground,
+        radius: 9,
         padding: padding,
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: theme.surfaceSecondary,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        foregroundDecoration: BoxDecoration(
-          border: Border.all(color: theme.border),
-          borderRadius: BorderRadius.circular(6),
-        ),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -941,24 +937,18 @@ class _ClipTimelineState extends State<ClipTimeline> {
   Widget _frame(int index, Uint8List? thumbnail, ThemeData theme) {
     return Expanded(
       flex: _layout?.widths[index] ?? 1,
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: const BoxDecoration(
-          border: Border(right: BorderSide(color: Colors.black26)),
-        ),
-        child: thumbnail == null
-            ? ColoredBox(
-                color: index.isEven
-                    ? theme.buttonColorAlternative
-                    : theme.surfaceTertiary,
-              )
-            : Image.memory(
-                thumbnail,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                excludeFromSemantics: true,
-              ),
-      ),
+      child: thumbnail == null
+          ? ColoredBox(
+              color: index.isEven
+                  ? theme.buttonColorAlternative
+                  : theme.surfaceTertiary,
+            )
+          : Image.memory(
+              thumbnail,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+            ),
     );
   }
 
@@ -1059,23 +1049,22 @@ class _ClipTimelineState extends State<ClipTimeline> {
       child: _offstage(
         target,
         visible,
-        MouseRegion(
-          cursor: widget.enabled
-              ? SystemMouseCursors.resizeLeftRight
-              : MouseCursor.defer,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: accent,
-              border: Border.all(color: Colors.black26),
-              borderRadius: BorderRadius.circular(4),
-            ),
+        EditorGrip(
+          enabled: widget.enabled,
+          cursor: SystemMouseCursors.resizeLeftRight,
+          builder: (hovered, pressed) => PunkSurface(
+            depth: pressed ? PunkDepth.pressed : PunkDepth.raised,
+            hovered: hovered,
+            pressing: pressed,
+            color: accent,
+            radius: 6,
             child: Center(
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(width: 1, height: 15, color: grip),
+                  Container(width: 2, height: 15, color: grip),
                   const Gap(2),
-                  Container(width: 1, height: 15, color: grip),
+                  Container(width: 2, height: 15, color: grip),
                 ],
               ),
             ),

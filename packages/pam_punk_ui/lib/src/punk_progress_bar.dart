@@ -1,10 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
+import 'punk_surface.dart';
 import 'themes.dart';
 
-/// A segmented progress bar. A null value indicates ongoing work of unknown duration.
+/// An inset progress track. A null value indicates ongoing work of unknown duration.
 class PunkProgressBar extends StatelessWidget {
   const PunkProgressBar({super.key, this.value});
 
@@ -16,16 +15,20 @@ class PunkProgressBar extends StatelessWidget {
     final gradient = LinearGradient(
       colors: [theme.accentColor, theme.colorScheme.secondary],
     );
-    return ClipPath(
-      clipper: const _Segments(),
-      child: ColoredBox(
-        color: theme.border,
+    return PunkSurface(
+      depth: PunkDepth.inset,
+      radius: 8,
+      color: theme.inputBackground,
+      padding: const EdgeInsets.all(2),
+      child: _ProgressMotion(
+        indeterminate: value == null,
         child: ShaderMask(
           blendMode: BlendMode.srcIn,
           shaderCallback: gradient.createShader,
           child: LinearProgressIndicator(
             value: value,
-            minHeight: 9,
+            minHeight: 5,
+            borderRadius: BorderRadius.circular(8),
             backgroundColor: Colors.transparent,
           ),
         ),
@@ -34,29 +37,81 @@ class PunkProgressBar extends StatelessWidget {
   }
 }
 
-class _Segments extends CustomClipper<Path> {
-  const _Segments();
+/// A small arc in a recessed circular track. The calling control supplies its
+/// size and can override the color for contrast on a primary action.
+class PunkActivityIndicator extends StatelessWidget {
+  const PunkActivityIndicator({
+    super.key,
+    this.color,
+    this.strokeWidth = 2,
+    this.semanticsLabel,
+  });
+
+  final Color? color;
+  final double strokeWidth;
+  final String? semanticsLabel;
 
   @override
-  Path getClip(Size size) {
-    final count = (size.width / 17).round().clamp(12, 34);
-    final step = size.width / count;
-    final slant = math.min(3.0, step * 0.22);
-    final gap = math.min(3.0, step * 0.25);
-    final segments = Path();
-    for (var i = 0; i < count; i++) {
-      final left = step * i;
-      final right = left + step - gap;
-      segments
-        ..moveTo(left + slant, 0)
-        ..lineTo(right, 0)
-        ..lineTo(right - slant, size.height)
-        ..lineTo(left, size.height)
-        ..close();
-    }
-    return segments;
+  Widget build(BuildContext context) {
+    final foreground = color ?? Theme.of(context).accentColor;
+    return _ProgressMotion(
+      indeterminate: true,
+      child: PunkSurface(
+        depth: PunkDepth.inset,
+        radius: 40,
+        color: Colors.transparent,
+        child: CircularProgressIndicator(
+          color: foreground,
+          backgroundColor: foreground.withValues(alpha: .15),
+          strokeWidth: strokeWidth,
+          strokeCap: StrokeCap.round,
+          strokeAlign: CircularProgressIndicator.strokeAlignInside,
+          semanticsLabel: semanticsLabel,
+        ),
+      ),
+    );
+  }
+}
+
+/// Hold a visible part of the indeterminate animation when motion is disabled.
+/// Keeping the value null also avoids announcing a fictional percentage.
+class _ProgressMotion extends StatelessWidget {
+  const _ProgressMotion({required this.indeterminate, required this.child});
+
+  final bool indeterminate;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      indeterminate && MediaQuery.disableAnimationsOf(context)
+      ? _StillProgress(child: child)
+      : child;
+}
+
+class _StillProgress extends StatefulWidget {
+  const _StillProgress({required this.child});
+  final Widget child;
+
+  @override
+  State<_StillProgress> createState() => _StillProgressState();
+}
+
+class _StillProgressState extends State<_StillProgress>
+    with SingleTickerProviderStateMixin {
+  late final _frame = AnimationController(vsync: this, value: .31);
+
+  @override
+  void dispose() {
+    _frame.dispose();
+    super.dispose();
   }
 
   @override
-  bool shouldReclip(_Segments oldClipper) => false;
+  Widget build(BuildContext context) => TickerMode(
+    enabled: false,
+    child: ProgressIndicatorTheme(
+      data: ProgressIndicatorTheme.of(context).copyWith(controller: _frame),
+      child: widget.child,
+    ),
+  );
 }

@@ -92,6 +92,68 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'timeline grip supports keyboard resize, reset and drag feedback',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: Themes.light,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: EditingWorkspace(
+              filename: 'clip.mp4',
+              controller: controller,
+              enabled: true,
+              tool: null,
+              inspecting: false,
+              preview: const SizedBox.expand(),
+              previewAspectRatio: 16 / 9,
+              timeline: timeline((_) {}),
+              palette: null,
+              onDismiss: () {},
+              onDone: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final grip = find.byTooltip(
+        'Drag to resize the timeline. Double-click to reset.',
+      );
+      final face = find.descendant(
+        of: grip,
+        matching: find.byType(PunkSurface),
+      );
+      double height() => tester.getSize(find.byType(EditingTimeline)).height;
+      final initial = height();
+      Focus.of(tester.element(grip)).requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(height(), initial + 16);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(height(), initial);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(height(), initial - 16);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(height(), initial);
+
+      final mouse = await tester.startGesture(
+        tester.getCenter(grip),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(tester.widget<PunkSurface>(face).depth, PunkDepth.pressed);
+      await mouse.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.widget<PunkSurface>(face).depth, PunkDepth.inset);
+      expect(height(), initial);
+    },
+  );
+
   testWidgets('Escape cancels a pending crop before leaving the workspace', (
     tester,
   ) async {

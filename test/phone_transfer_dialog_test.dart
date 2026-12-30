@@ -110,7 +110,7 @@ void main() {
       find.bySemanticsLabel(RegExp('test-private-fragment')),
       findsNothing,
     );
-    await tester.ensureVisible(qr);
+    // The code should already be readable without manually scrolling to it.
     await tester.pumpAndSettle();
     await _expectRenderedQr(tester, qr, url);
 

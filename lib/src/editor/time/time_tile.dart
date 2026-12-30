@@ -5,6 +5,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../app/ui/themes.dart';
+import '../text/layer_controls.dart';
 import 'time_edit.dart';
 
 String timeEditHint(BuildContext context, TimeKind kind) {
@@ -40,80 +41,51 @@ class _TimeTileState extends State<TimeTile> {
     final theme = Theme.of(context);
     final kind = widget.kind;
     final active = _hover || _focus;
-    return Semantics(
-      button: true,
+    return LayerTile(
       label: '${context.l10n.timeAdd} · ${kind.label}',
       hint: timeEditHint(context, kind),
-      child: Material(
-        clipBehavior: Clip.antiAlias,
-        color: active ? theme.accentSubtle : theme.inputBackground,
-        shape: BeveledRectangleBorder(
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(8),
-            bottomLeft: Radius.circular(8),
-          ),
-          side: BorderSide(
-            color: active ? theme.accentColor : theme.border,
-            width: active ? 1.5 : .5,
-          ),
+      onHover: (v) => setState(() => _hover = v),
+      onFocusChange: (v) => setState(() => _focus = v),
+      onTap: () => widget.onAdd(kind, fromKeyboard: _focus),
+      preview: SizedBox(
+        height: 68,
+        child: TimeThumbnail(
+          kind: kind,
+          active: active && !MediaQuery.disableAnimationsOf(context),
         ),
-        child: InkWell(
-          onHover: (v) => setState(() => _hover = v),
-          onFocusChange: (v) => setState(() => _focus = v),
-          onTap: () => widget.onAdd(kind, fromKeyboard: _focus),
-          child: ExcludeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Column(
+          spacing: 2,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              spacing: 4,
               children: [
-                SizedBox(
-                  height: 68,
-                  child: TimeThumbnail(
-                    kind: kind,
-                    active: active && !MediaQuery.disableAnimationsOf(context),
+                Expanded(
+                  child: Text(
+                    kind.label,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Column(
-                    spacing: 2,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        spacing: 4,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              kind.label,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          PunkIcon(
-                            PunkGlyph.add,
-                            size: 15,
-                            color: active
-                                ? theme.accentColor
-                                : theme.textColorSecondary,
-                          ),
-                        ],
-                      ),
-                      // The outcome is visible before a creator picks a tile.
-                      Text(
-                        timeEditHint(context, kind),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.textColorSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
+                PunkIcon(
+                  PunkGlyph.add,
+                  size: 15,
+                  color: active ? theme.accentColor : theme.textColorSecondary,
                 ),
               ],
             ),
-          ),
+            // The outcome is visible before a creator picks a tile.
+            Text(
+              timeEditHint(context, kind),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.textColorSecondary,
+              ),
+            ),
+          ],
         ),
       ),
     );

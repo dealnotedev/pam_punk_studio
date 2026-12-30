@@ -329,7 +329,7 @@ class _NameDialogState extends State<_NameDialog> {
       actions: [
         CustomButton(
           text: MaterialLocalizations.of(context).cancelButtonLabel,
-          style: CustomButtonStyle.outlined,
+          style: CustomButtonStyle.accent,
           onTap: () => Navigator.pop(context),
         ),
         CustomButton(

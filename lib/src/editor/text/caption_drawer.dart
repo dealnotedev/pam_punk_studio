@@ -404,7 +404,7 @@ class LayerDrawerFrame extends StatelessWidget {
       SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
     },
     child: Material(
-      color: Theme.of(context).surfacePrimary,
+      type: MaterialType.transparency,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -412,19 +412,16 @@ class LayerDrawerFrame extends StatelessWidget {
           if (mode == LayerToolMode.combined) _toolbar(context),
           Flexible(
             fit: mode == LayerToolMode.combined ? FlexFit.tight : FlexFit.loose,
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context)
-                  .copyWith(scrollbars: false),
-              child: _contents(),
-            ),
+            child: _contents(),
           ),
         ],
       ),
     ),
   );
 
-  Widget _contents() {
-    final contents = SingleChildScrollView(
+  Widget _contents() => PunkScrollView(
+    thumbVisibility: mode != LayerToolMode.combined,
+    child: SingleChildScrollView(
       // The next tool should start at its controls even after browsing far
       // down the previous library. Keep the position during setting changes.
       key: ValueKey(mode),
@@ -436,11 +433,8 @@ class LayerDrawerFrame extends StatelessWidget {
         spacing: 12,
         children: children,
       ),
-    );
-    return mode == LayerToolMode.combined
-        ? contents
-        : Scrollbar(controller: scroll, thumbVisibility: true, child: contents);
-  }
+    ),
+  );
 
   Widget _toolbar(BuildContext context) {
     final theme = Theme.of(context);
@@ -485,7 +479,7 @@ class LayerDrawerFrame extends StatelessWidget {
             size: 18,
             padding: 10,
             background: theme.surfaceTertiary,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(11),
             iconWidget: PunkIcon(
               PunkGlyph.close,
               size: 18,
@@ -511,7 +505,7 @@ Widget _action(
   onTap: onTap,
   size: 18,
   padding: 7,
-  borderRadius: BorderRadius.circular(5),
+  borderRadius: BorderRadius.circular(9),
 );
 
 /// Library tiles grow to fill the available width and wrap at larger font sizes.
@@ -533,7 +527,7 @@ class LayerTileGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      const gap = 8.0;
+      const gap = 10.0;
       final minimum = MediaQuery.textScalerOf(context).scale(minimumWidth);
       final columns = ((box.maxWidth + gap) / (minimum + gap)).floor().clamp(
         1,

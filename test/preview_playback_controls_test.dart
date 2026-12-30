@@ -4,8 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
+import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/preview_playback_controls.dart';
 import 'package:pam_punk_studio/src/editor/preview_speed_control.dart';
+import 'package:pam_punk_studio/src/editor/trim_controls.dart';
 
 import 'punk_glyph_finder.dart';
 
@@ -14,6 +17,208 @@ const _halfFade = Duration(milliseconds: 75);
 const _fade = Duration(milliseconds: 150);
 
 void main() {
+  testWidgets('the inline transport keeps playback centered in both themes', (
+    tester,
+  ) async {
+    for (final theme in [Themes.light, Themes.dark]) {
+      var playing = false;
+      var steps = 0;
+      var copies = 0;
+      var speed = 1.0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Center(
+              child: StatefulBuilder(
+                builder: (context, setState) => PreviewTransport(
+                  volume: PreviewVolumeControl(
+                    inline: true,
+                    value: 50,
+                    onChanged: (_) {},
+                    onToggleMute: () {},
+                    background: Colors.transparent,
+                    foreground: theme.textColorSecondary,
+                  ),
+                  speed: PreviewSpeedControl(
+                    inline: true,
+                    rate: speed,
+                    onChanged: (value) => setState(() => speed = value),
+                    background: Colors.transparent,
+                    foreground: theme.textColorSecondary,
+                  ),
+                  clock: const PreviewPosition(
+                    position: Duration(seconds: 3),
+                    duration: Duration(seconds: 12),
+                    edited: false,
+                  ),
+                  playing: playing,
+                  onTogglePlayback: () => setState(() => playing = !playing),
+                  onPreviousFrame: () => steps--,
+                  onNextFrame: () => steps++,
+                  onCopyFrame: () => copies++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(find.byType(PreviewTransport));
+      final play = find.bySemanticsLabel('Play selection (Space)');
+      expect(tester.getCenter(play), bounds.center);
+      expect(bounds.height, 44);
+      expect(findPunkGlyph(PunkGlyph.maximize), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Next frame'));
+      expect(steps, 1);
+      await tester.tap(find.bySemanticsLabel('Previous frame'));
+      expect(steps, 0);
+      await tester.tap(find.byTooltip('Copy frame'));
+      expect(copies, 1);
+      await tester.tap(find.text('1×'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.5×'));
+      await tester.pumpAndSettle();
+      expect(speed, 1.5);
+      await tester.tap(play);
+      await tester.pumpAndSettle();
+      expect(playing, isTrue);
+      expect(find.byTooltip('Copy frame'), findsNothing);
+      expect(tester.getCenter(findPunkGlyph(PunkGlyph.pause)), bounds.center);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('compact playback stays centered as trim tools move out', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final theme = Themes.dark;
+    for (final (width, scale, withTools) in [
+      (500.0, 1.0, false),
+      (500.0, 2.0, false),
+      (900.0, 1.0, false),
+      (948.0, 1.0, true),
+      (980.0, 1.0, true),
+      (980.0, 2.0, false),
+      (1256.0, 1.0, true),
+      (1256.0, 1.5, true),
+    ]) {
+      tester.view.physicalSize = Size(width, 400);
+      final scaler = TextScaler.linear(scale);
+      final inline = PreviewTransport.fitsTools(width, scaler, toolsWidth: 340);
+      expect(inline, withTools);
+      var expanded = false;
+      var copies = 0;
+      var trims = 0;
+      final tools = TrimControls(
+        onSetStart: () => trims++,
+        onSetEnd: () {},
+        onReset: () {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: scaler),
+              child: Center(
+                child: StatefulBuilder(
+                  builder: (context, setState) => PreviewTransport(
+                    volume: PreviewVolumeControl(
+                      inline: true,
+                      value: 50,
+                      onChanged: (_) {},
+                      onToggleMute: () {},
+                      background: Colors.transparent,
+                      foreground: theme.textColorSecondary,
+                    ),
+                    speed: PreviewSpeedControl(
+                      inline: true,
+                      rate: 1.5,
+                      onChanged: (_) {},
+                      background: theme.surfacePrimary,
+                      foreground: theme.textColorPrimary,
+                    ),
+                    clock: const PreviewPosition(
+                      position: Duration(seconds: 3),
+                      duration: Duration(seconds: 12),
+                      edited: false,
+                      compact: true,
+                    ),
+                    playing: false,
+                    onTogglePlayback: () {},
+                    onPreviousFrame: () {},
+                    onNextFrame: () {},
+                    onCopyFrame: () => copies++,
+                    tools: inline ? tools : null,
+                    expanded: expanded,
+                    onExpand: () => setState(() => expanded = !expanded),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final row = tester.getRect(find.byType(PreviewTransport));
+      expect(row.size, Size(width, 44));
+      expect(tester.getCenter(findPunkGlyph(PunkGlyph.play)), row.center);
+      for (final (glyph, dx) in [
+        (PunkGlyph.skipBack, -53.0),
+        (PunkGlyph.skipForward, 53.0),
+      ]) {
+        expect(
+          tester.getCenter(findPunkGlyph(glyph)),
+          row.center + Offset(dx, 0),
+        );
+      }
+      final clock = find.text(
+        width == 500 ? '00:03.000\n00:12.000' : '00:03.000 / 00:12.000',
+      );
+      expect(
+        find.bySemanticsLabel('Recording · 00:03.000 / 00:12.000'),
+        findsOneWidget,
+      );
+      for (final item in [clock, findPunkGlyph(PunkGlyph.copy)]) {
+        final x = tester.getCenter(item).dx;
+        expect(
+          x,
+          inline ? lessThan(row.center.dx) : greaterThan(row.center.dx),
+        );
+      }
+      if (inline) {
+        final bounds = tester.getRect(find.byType(TrimControls));
+        expect(bounds.width, greaterThanOrEqualTo(340));
+        expect(bounds.left, greaterThan(row.center.dx));
+        await tester.tap(findPunkGlyph(PunkGlyph.trimStart));
+        expect(trims, 1);
+      }
+      await tester.tap(find.byTooltip('Copy frame'));
+      expect(copies, 1);
+      final expand = find.bySemanticsLabel('Expand preview');
+      expect(tester.getRect(expand).right, row.right);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(expanded, isTrue);
+      final restore = findPunkGlyph(PunkGlyph.exitFullscreen);
+      expect(find.bySemanticsLabel('Restore preview (Esc)'), findsOneWidget);
+      Focus.of(tester.element(restore)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(expanded, isFalse);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'the preview clock distinguishes video time from recording time',
     (tester) async {
@@ -24,6 +229,7 @@ void main() {
           position: Duration(milliseconds: 3200),
           duration: Duration(milliseconds: 8400),
           edited: true,
+          compact: true,
         ),
       );
       expect(find.text('Video · 00:03.200 / 00:08.400'), findsOneWidget);
@@ -60,8 +266,15 @@ void main() {
         ),
       ),
     );
-    List<bool> selected() =>
-        tester.widget<ToggleButtons>(find.byType(ToggleButtons)).isSelected;
+    List<bool> selected() => tester
+        .widgetList<PunkAction>(
+          find.descendant(
+            of: find.byType(PreviewSpeedControl),
+            matching: find.byType(PunkAction),
+          ),
+        )
+        .map((key) => key.selected)
+        .toList();
 
     for (final label in ['0.25×', '0.5×', '1×', '1.5×', '2×']) {
       expect(find.text(label).hitTestable(), findsOneWidget);

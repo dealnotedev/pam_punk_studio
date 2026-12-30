@@ -1,24 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'punk_input_border.dart';
+import 'punk_slider.dart';
+import 'punk_surface.dart';
 
 class Themes {
   static const fontFamily = 'packages/pam_punk_ui/Chakra Petch Studio';
 
   static final light = _theme(
     brightness: Brightness.light,
-    surface: const Color(0xFFF2F0FB),
-    divider: const Color(0xFFDDD7EE),
-    violet: const Color(0xFF5834BF),
-    cyan: const Color(0xFF007487),
+    surface: const Color(0xFFE7E9F4),
+    divider: const Color(0xFFC6CBE0),
+    violet: const Color(0xFF6240CE),
+    cyan: const Color(0xFF006A79),
     onAccent: Colors.white,
   );
 
   static final dark = _theme(
     brightness: Brightness.dark,
-    surface: const Color(0xFF101126),
-    divider: const Color(0xFF353759),
-    violet: const Color(0xFFA58AFF),
+    surface: const Color(0xFF25283E),
+    divider: const Color(0xFF40445F),
+    violet: const Color(0xFFB49BFF),
     cyan: const Color(0xFF56E6FF),
     onAccent: const Color(0xFF101126),
   );
@@ -46,7 +48,7 @@ class Themes {
           surface: surface,
           onSurface: brightness == Brightness.dark
               ? const Color(0xFFF7F4FF)
-              : const Color(0xFF201A36),
+              : const Color(0xFF242443),
         );
     final theme = ThemeData(
       useMaterial3: false,
@@ -62,7 +64,28 @@ class Themes {
         selectionHandleColor: violet,
       ),
     );
+    final light = PunkLighting.of(brightness);
     return theme.copyWith(
+      sliderTheme: SliderThemeData(
+        activeTrackColor: violet,
+        inactiveTrackColor: theme.inputBackground,
+        thumbColor: theme.surfaceTertiary,
+        overlayColor: violet.withValues(alpha: .14),
+        trackHeight: 6,
+        trackShape: PunkSliderTrack(light),
+        thumbShape: PunkSliderThumb(light),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: scheme.onSurface,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        textStyle: TextStyle(
+          fontSize: 13,
+          color: scheme.surface,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
         fillColor: theme.inputBackground,
@@ -70,17 +93,19 @@ class Themes {
         isDense: true,
         hintStyle: TextStyle(color: theme.textColorSecondary, fontSize: 14),
         border: WidgetStateInputBorder.resolveWith((states) {
+          final disabled = states.contains(WidgetState.disabled);
+          final error = states.contains(WidgetState.error);
           final focused = states.contains(WidgetState.focused);
-          final color = switch (states) {
-            _ when states.contains(WidgetState.disabled) => theme.border,
-            _ when states.contains(WidgetState.error) => scheme.error,
-            _ when focused => violet,
-            _ when states.contains(WidgetState.hovered) =>
-              theme.textColorDisabled,
-            _ => Color.lerp(theme.border, theme.textColorSecondary, .16)!,
-          };
           return PunkInputBorder(
-            borderSide: BorderSide(color: color, width: focused ? 1.5 : 1),
+            lighting: light,
+            depth: disabled
+                ? -.4
+                : states.contains(WidgetState.hovered)
+                ? -1
+                : -.8,
+            borderSide: !disabled && (focused || error)
+                ? BorderSide(color: error ? scheme.error : violet, width: 1.5)
+                : BorderSide.none,
           );
         }),
       ),
@@ -95,13 +120,7 @@ class Themes {
         ),
         actionTextColor: theme.accentColor,
         closeIconColor: theme.textColorSecondary,
-        shape: BeveledRectangleBorder(
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(9),
-            bottomLeft: Radius.circular(9),
-          ),
-          side: BorderSide(color: theme.accentColor.withValues(alpha: 0.65)),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
     );
   }
@@ -109,34 +128,33 @@ class Themes {
 
 extension ThemeExt on ThemeData {
   Color get textColorPrimary =>
-      dark ? const Color(0xFFF7F4FF) : const Color(0xFF201A36);
+      dark ? const Color(0xFFF7F4FF) : const Color(0xFF242443);
 
   bool get dark => brightness == Brightness.dark;
 
   Color get textColorSecondary =>
-      dark ? const Color(0xFFB2B4D4) : const Color(0xFF5C5570);
+      dark ? const Color(0xFFB3B8D4) : const Color(0xFF565C76);
 
   Color get textColorDisabled =>
-      dark ? const Color(0xFF777694) : const Color(0xFFA099B1);
+      dark ? const Color(0xFF8B91B2) : const Color(0xFF78819F);
 
   Color get surfacePrimary => colorScheme.surface;
 
-  Color get surfaceSecondary => dark ? const Color(0xFF181A35) : Colors.white;
+  Color get surfaceSecondary => surfacePrimary;
 
   Color get surfaceTertiary =>
-      dark ? const Color(0xFF222443) : const Color(0xFFF7F5FE);
+      dark ? const Color(0xFF30334D) : const Color(0xFFF0F2FC);
 
-  Color get galleryCardSurface =>
-      dark ? const Color(0xFF1F213E) : surfaceSecondary;
+  Color get galleryCardSurface => surfacePrimary;
 
   Color get galleryCoverSurface =>
-      dark ? inputBackground : const Color(0xFFE0DBF1);
+      dark ? inputBackground : const Color(0xFFD8DDEA);
 
   Color get gallerySectionToggleSurface =>
-      dark ? surfaceTertiary : const Color(0xFFD9D1F3);
+      dark ? surfaceTertiary : const Color(0xFFDBDFEE);
 
   Color get inputBackground =>
-      dark ? const Color(0xFF12132C) : const Color(0xFFF2EFFA);
+      dark ? const Color(0xFF202237) : const Color(0xFFE1E4F1);
 
   Color get border => dividerColor;
 
@@ -145,7 +163,7 @@ extension ThemeExt on ThemeData {
   Color get accentColor => colorScheme.primary;
 
   Color get accentSubtle =>
-      dark ? const Color(0xFF2B2550) : const Color(0xFFF0EAFF);
+      dark ? const Color(0xFF302A52) : const Color(0xFFE1DDF7);
 
   Color get positiveColor => dark ? Themes._lime : const Color(0xFF466309);
 
@@ -158,10 +176,10 @@ extension ThemeExt on ThemeData {
   Color get layerTextColor => accentColor;
 
   Color get layerStickerColor =>
-      dark ? const Color(0xFFFF7AC0) : const Color(0xFFB0266F);
+      dark ? const Color(0xFFFF7AC0) : const Color(0xFFA01B62);
 
   Color get layerSoundColor =>
-      dark ? const Color(0xFFFFB04A) : const Color(0xFF9A4A00);
+      dark ? const Color(0xFFFFB04A) : const Color(0xFF8D4200);
 
   Color get layerEffectColor => positiveColor;
 
@@ -169,31 +187,19 @@ extension ThemeExt on ThemeData {
 
   Color get buttonTextColorPrimary => const Color(0xFF1B2307);
 
-  Color get buttonColorSecondary => dark ? surfaceTertiary : Colors.white;
+  Color get buttonColorSecondary => surfacePrimary;
 
   Color get buttonColorAlternative =>
-      dark ? const Color(0xFF2B2D51) : const Color(0xFFEDE9F9);
+      dark ? const Color(0xFF343855) : const Color(0xFFDDE1EF);
 
   Color get textColorPrimaryInverted => colorScheme.onPrimary;
 
-  List<BoxShadow> get cardShadow => [
-    BoxShadow(
-      color: dark
-          ? Colors.black.withValues(alpha: 0.24)
-          : const Color(0xFF2D185C).withValues(alpha: 0.08),
-      offset: const Offset(0, 8),
-      blurRadius: 20,
-    ),
-  ];
+  List<BoxShadow> get cardShadow =>
+      PunkLighting.of(brightness).shadows(PunkDepth.panel.height);
 
   BoxDecoration get cardDecoration => BoxDecoration(
-    color: surfaceSecondary,
-    border: Border.all(
-      color: border,
-      width: 0.5,
-      strokeAlign: BorderSide.strokeAlignOutside,
-    ),
-    borderRadius: BorderRadius.circular(8),
+    color: surfacePrimary,
+    borderRadius: BorderRadius.circular(18),
     boxShadow: cardShadow,
   );
 }

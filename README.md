@@ -10,7 +10,7 @@ Your edits save on your PC and your recordings stay in their original folders. [
 
 ![The same six clips in Pam Punk Studio, with the light theme on the left and the dark theme on the right](docs/images/gallery-split.png)
 
-The gallery and editor have two themes, **Light** and **Dark**. The default **System** setting follows Windows. Use the button beside the window controls to cycle through **System → Light → Dark**. Pam Punk Studio remembers your choice.
+The gallery and editor have two themes, **Light** and **Dark**. The default **System** setting follows Windows. Choose a theme beside the window controls. In compact windows, the same control cycles through **System → Light → Dark**. Pam Punk Studio remembers your choice.
 
 [Compare the themes interactively](https://dealnotedev.github.io/pam_punk_studio/#themes) · [Light screenshot](docs/images/gallery-light.png) · [Dark screenshot](docs/images/gallery-dark.png)
 
@@ -52,7 +52,7 @@ The gallery looks for your recording folders at startup. In wide windows, openin
 
 Open a recording and use **Set start** and **Set end** to keep the part you want. Press **Space** on the editor background to play or pause the selection. With a button focused, **Space** activates that button. For a still image, pause on a frame and choose **Copy frame**.
 
-To remove the recording’s audio, click the speaker beside the crop controls or beside the source time in **Edit video**. This mutes the original audio in the editor and in every export profile. Added sounds still play. If there are no audible sounds in the selection, the MP4 has no audio track. The volume control over the picture only affects preview playback.
+To remove the recording’s audio, click the speaker beside the crop controls or beside the source time in **Edit video**. This mutes the original audio in the editor and in every export profile. Added sounds still play. If there are no audible sounds in the selection, the MP4 has no audio track. The preview volume control only affects playback. In wide windows it sits below the picture alongside the speed, frame and playback controls.
 
 Choose **Export** above the preview. If you’re editing layers, choose **Done** in the title bar first. The panel shows the source range and **Edited length** including speed changes, freezes and repeats. Press **Esc** to dismiss it.
 
@@ -86,7 +86,7 @@ For precise placement, click inside the frame. Use the arrow keys to move one pi
 
 ### Edit video in the current window
 
-Choose **Edit video** above the timeline or click the layer count beside it. The gallery and export panel make room for a larger preview, floating tools and a timeline with one row per layer.
+Choose **Edit video** beside the filename or above the timeline, depending on window width. You can also click the layer count beside it. The gallery and export panel make room for a larger preview, floating tools and a timeline with one row per layer.
 
 ![The layer editor with a gameplay preview, floating sticker library and timed layers below the filmstrip](docs/images/editor-layers.png)
 
@@ -147,7 +147,7 @@ For HDR or wide-gamut recordings, remove visible text, stickers and effects befo
 
 ### Choose preview quality
 
-Open **Preview quality** next to the speed control. **Auto** adapts to the player and available resources. **Performance**, **Balanced**, **High** and **Ultra** limit the longest side of the playback image. The button shows the selected preset, such as **1080p** for **High**. Choose **Original** for full resolution during playback, or pause to inspect a full-resolution frame. The setting applies to normal playback and Speed & Time and leaves export settings unchanged. If saving fails, the choice still applies for this session and you can retry. [See preview settings and Windows measurements](docs/preview-quality.md).
+Open **Preview quality** in the top left corner of the preview. **Auto** adapts to the player and available resources. **Performance**, **Balanced**, **High** and **Ultra** limit the longest side of the playback image. The button shows the selected preset, such as **1080p** for **High**. Choose **Original** for full resolution during playback, or pause to inspect a full-resolution frame. The setting applies to normal playback and Speed & Time and leaves export settings unchanged. If saving fails, the choice still applies for this session and you can retry. [See preview settings and Windows measurements](docs/preview-quality.md).
 
 ### Change video speed and time
 

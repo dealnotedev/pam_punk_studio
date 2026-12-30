@@ -45,7 +45,7 @@ Future<T?> showPunkChoice<T>(
           text: MaterialLocalizations.of(context).cancelButtonLabel,
           style: destructive
               ? CustomButtonStyle.primary
-              : CustomButtonStyle.outlined,
+              : CustomButtonStyle.accent,
           onTap: () => Navigator.pop(context),
         ),
         for (final entry in actions.entries)
@@ -53,7 +53,7 @@ Future<T?> showPunkChoice<T>(
             text: entry.value,
             style: !destructive && entry.key == actions.keys.last
                 ? CustomButtonStyle.primary
-                : CustomButtonStyle.outlined,
+                : CustomButtonStyle.accent,
             onTap: () => Navigator.pop(context, entry.key),
           ),
       ],
@@ -101,7 +101,7 @@ class PunkDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const contentPadding = EdgeInsets.fromLTRB(22, 18, 22, 10);
+    const contentPadding = EdgeInsets.fromLTRB(24, 22, 24, 12);
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -118,7 +118,7 @@ class PunkDialog extends StatelessWidget {
             ),
           ),
         ),
-        const Gap(14),
+        const Gap(18),
         if (scrollable) child else Flexible(child: child),
       ],
     );
@@ -131,11 +131,16 @@ class PunkDialog extends StatelessWidget {
         children: [
           Flexible(
             child: scrollable
-                ? SingleChildScrollView(padding: contentPadding, child: content)
+                ? PunkScrollView(
+                    child: SingleChildScrollView(
+                      padding: contentPadding,
+                      child: content,
+                    ),
+                  )
                 : Padding(padding: contentPadding, child: content),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
             child: _DialogActions(actions),
           ),
         ],
@@ -168,17 +173,14 @@ class PunkDialogSurface extends StatelessWidget {
       insetPadding: inset,
       constraints: BoxConstraints(maxWidth: maxWidth),
       clipBehavior: Clip.antiAlias,
-      elevation: 8,
+      elevation: 18,
+      surfaceTintColor: Colors.transparent,
       shadowColor: theme.dark
-          ? Colors.black
+          ? Colors.black.withValues(alpha: .68)
           : theme.textColorPrimary.withValues(alpha: 0.35),
       backgroundColor: theme.surfaceSecondary,
-      shape: BeveledRectangleBorder(
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(12),
-          bottomLeft: Radius.circular(12),
-        ),
-        side: BorderSide(color: theme.border),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(24)),
       ),
       child: child,
     );
@@ -251,12 +253,6 @@ class PunkDialogItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const shape = BeveledRectangleBorder(
-      borderRadius: BorderRadius.only(
-        topRight: Radius.circular(8),
-        bottomLeft: Radius.circular(8),
-      ),
-    );
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
@@ -293,21 +289,12 @@ class PunkDialogItem extends StatelessWidget {
         ],
       ),
     );
-    return Material(
-      color: theme.accentSubtle,
-      shape: shape,
-      child: onTap == null
-          ? content
-          : Semantics(
-              button: true,
-              child: InkWell(
-                customBorder: shape,
-                hoverColor: theme.accentColor.withValues(alpha: 0.10),
-                focusColor: theme.accentColor.withValues(alpha: 0.20),
-                onTap: onTap,
-                child: content,
-              ),
-            ),
+    if (onTap == null) {
+      return PunkSurface(depth: PunkDepth.inset, child: content);
+    }
+    return Semantics(
+      button: true,
+      child: PunkAction(depth: PunkDepth.flat, onTap: onTap, child: content),
     );
   }
 }

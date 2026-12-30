@@ -235,8 +235,9 @@ void main() {
       expect(badge.left, greaterThanOrEqualTo(bounds.left));
       expect(badge.right, lessThan(title.left));
       expect(label.top, greaterThanOrEqualTo(title.bottom));
-      expect(label.left, closeTo(bounds.left + 10, .01));
-      expect(label.right, closeTo(bounds.right - 10, .01));
+      final inset = bounds.width < 280 ? 10 : 17;
+      expect(label.left, closeTo(bounds.left + inset, .01));
+      expect(label.right, closeTo(bounds.right - inset, .01));
       expect(tester.takeException(), isNull);
     }
 
@@ -285,7 +286,11 @@ void main() {
           tester.widget<RichText>(title).text.style?.color,
           theme.textColorPrimary,
         );
-        expect(surface.color, theme.galleryCardSurface);
+        final plate = tester
+            .element(title)
+            .findAncestorWidgetOfExactType<PunkSurface>()!;
+        expect(plate.depth, selected ? PunkDepth.pressed : PunkDepth.panel);
+        expect(surface.type, MaterialType.transparency);
         expect((surface.shape as RoundedRectangleBorder).side, BorderSide.none);
         final marker = find.descendant(
           of: frame,
@@ -377,9 +382,15 @@ void main() {
       expect(find.text('All recordings'), findsOneWidget);
       final card = tester.getRect(find.byKey(ValueKey(first.path)));
       final cardLeft = card.left;
-      final scrollbar = ScrollbarTheme.of(tester.element(list));
-      final thickness = scrollbar.thickness!.resolve({WidgetState.hovered})!;
-      final thumbLeft = boundary - thickness - scrollbar.crossAxisMargin!;
+      final rail = find.descendant(
+        of: list,
+        matching: find.bySubtype<RawScrollbar>(),
+      );
+      final scrollbar = tester.widget<RawScrollbar>(rail);
+      final thumbLeft =
+          tester.getTopRight(rail).dx -
+          scrollbar.thickness! -
+          scrollbar.crossAxisMargin;
       expect(thumbLeft - card.right, greaterThanOrEqualTo(7));
       final titleLeft = tester.getTopLeft(find.text('All recordings')).dx;
       expect(cardLeft, titleLeft);

@@ -41,7 +41,7 @@ class PunkDropdown<T extends Object> extends StatelessWidget {
         onSelected: onChanged,
         triggerBuilder: _field,
         triggerShape: PunkInputBorder.outline,
-        triggerColor: Theme.of(context).inputDecorationTheme.fillColor,
+        triggerColor: Theme.of(context).inputBackground,
         menuConstraints: BoxConstraints.tightFor(
           width: constraints.hasBoundedWidth ? constraints.maxWidth : null,
         ),
@@ -87,13 +87,10 @@ class PunkDropdown<T extends Object> extends StatelessWidget {
               ),
             ),
             const Gap(8),
-            RotatedBox(
-              quarterTurns: open ? 2 : 0,
-              child: PunkIcon(
-                PunkGlyph.chevronDown,
-                size: 16,
-                color: active ? theme.accentColor : theme.textColorSecondary,
-              ),
+            PunkMenuChevron(
+              open: open,
+              size: 16,
+              color: active ? theme.accentColor : theme.textColorSecondary,
             ),
           ],
         ),

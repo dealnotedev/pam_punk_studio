@@ -17,19 +17,9 @@ class ExportMediaFrame extends StatelessWidget {
     builder: (context, box) => SizedBox(
       width: box.maxWidth,
       height: heightFor(context, box.maxWidth),
-      child: ClipPath(
-        clipper: const ShapeBorderClipper(
-          shape: BeveledRectangleBorder(
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(8),
-              bottomRight: Radius.circular(12),
-            ),
-          ),
-        ),
-        child: ColoredBox(
-          color: Theme.of(context).surfacePrimary,
-          child: child,
-        ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: ColoredBox(color: Themes.dark.surfacePrimary, child: child),
       ),
     ),
   );

@@ -69,6 +69,40 @@ void main() {
     expect(brightness(), Brightness.dark);
   });
 
+  testWidgets('wide title bars offer direct access to each theme', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+
+    final settings = AppSettings.inMemory();
+    const content = SizedBox.expand(key: ValueKey('content'));
+    await tester.pumpWidget(
+      PamPunkStudioApp(settings: settings, home: content),
+    );
+    await tester.pumpAndSettle();
+
+    for (final (label, mode, brightness) in [
+      ('Dark', ThemeMode.dark, Brightness.dark),
+      ('Light', ThemeMode.light, Brightness.light),
+      ('System', ThemeMode.system, Brightness.dark),
+    ]) {
+      final option = find.text(label);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(settings.themeMode.value, mode);
+      expect(
+        Theme.of(tester.element(find.byWidget(content))).brightness,
+        brightness,
+      );
+      expect(tester.getSemantics(option), isSemantics(isSelected: true));
+    }
+  });
+
   testWidgets('window control glyphs follow native events', (tester) async {
     const channel = MethodChannel('window_manager');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -340,18 +374,16 @@ void main() {
     final exportLabel = find.text('Export folder');
     final title = find.byType(StudioWordmark);
     final minimize = find.byTooltip('Minimize');
-    final separator = find.byType(VerticalDivider);
 
     void expectTrailingExportFolder() {
       final toolbar = tester.getRect(find.byType(DesktopHeader));
       final export = tester.getRect(exportFolder);
-      final divider = tester.getRect(separator);
+
       expect(toolbar.height, 42);
       expect(export.height, 30);
       expect(tester.getCenter(title).dx, lessThan(toolbar.center.dx));
       expect(export.left, greaterThan(toolbar.center.dx));
-      expect(export.right, lessThanOrEqualTo(divider.left));
-      expect(divider.right, lessThanOrEqualTo(tester.getTopLeft(minimize).dx));
+      expect(export.right, lessThan(tester.getTopLeft(minimize).dx));
       expect(export.center.dy, tester.getCenter(title).dy);
     }
 
@@ -360,23 +392,18 @@ void main() {
     expect(findPunkGlyph(PunkGlyph.folderOpen), findsOneWidget);
     final exportSurface = find.descendant(
       of: exportFolder,
-      matching: find.byType(Material),
+      matching: find.byType(PunkSurface),
     );
-    final accent = Theme.of(tester.element(exportLabel)).colorScheme.primary;
-    final hoverPaint = paints..rrect(color: accent.withAlpha(33));
-    expect(
-      tester.widget<Material>(exportSurface).type,
-      MaterialType.transparency,
-    );
-    expect(exportSurface, isNot(hoverPaint));
+    bool hovered() => tester.widget<PunkSurface>(exportSurface).hovered;
+    expect(hovered(), isFalse);
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(exportFolder));
     await tester.pumpAndSettle();
-    expect(exportSurface, hoverPaint);
+    expect(hovered(), isTrue);
     await mouse.removePointer();
     await tester.pumpAndSettle();
-    expect(exportSurface, isNot(hoverPaint));
+    expect(hovered(), isFalse);
 
     expect(
       tester.semantics.simulatedAccessibilityTraversal(),

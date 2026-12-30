@@ -11,13 +11,6 @@ import 'menu.dart';
 import 'ripple_icon.dart';
 import 'themes.dart';
 
-const _tileShape = BeveledRectangleBorder(
-  borderRadius: BorderRadius.only(
-    topRight: Radius.circular(5),
-    bottomLeft: Radius.circular(5),
-  ),
-);
-
 /// Anchors the palette to the full field, with its trigger in the label row.
 class PunkEmojiPicker extends StatefulWidget {
   const PunkEmojiPicker({
@@ -68,7 +61,7 @@ class _PunkEmojiPickerState extends State<PunkEmojiPicker> {
                 child: RippleIcon(
                   size: 20,
                   padding: 5,
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(9),
                   tooltip: context.l10n.emojiInsert,
                   background: open ? theme.accentSubtle : null,
                   hoverColor: theme.accentSubtle,
@@ -88,7 +81,6 @@ class _PunkEmojiPickerState extends State<PunkEmojiPicker> {
   }
 
   Widget _overlay(BuildContext context, RawMenuOverlayInfo info) {
-    final theme = Theme.of(context);
     final field = info.anchorRect;
     final size = info.overlaySize;
     final below = size.height - field.bottom - 16;
@@ -96,7 +88,10 @@ class _PunkEmojiPickerState extends State<PunkEmojiPicker> {
     // Three rows of gaming reactions at the default text size.
     final ideal = 220 + MediaQuery.textScalerOf(context).scale(56);
     final up = below < ideal && above > below;
-    final height = math.min(ideal, math.max(up ? above : below, 200.0));
+    // The trigger is above the editable area. An upward palette must leave
+    // it clickable even when a scaled caption occupies most of the drawer.
+    final minimum = up ? 156.0 : 200.0;
+    final height = math.min(ideal, math.max(up ? above : below, minimum));
     final top = up ? field.top - height - 8 : field.bottom + 8;
     return Positioned(
       top: top.clamp(8.0, math.max(8.0, size.height - height - 8)),
@@ -106,19 +101,7 @@ class _PunkEmojiPickerState extends State<PunkEmojiPicker> {
       child: TapRegion(
         groupId: info.tapRegionGroupId,
         onTapOutside: (_) => _menu.close(),
-        child: Material(
-          clipBehavior: Clip.antiAlias,
-          elevation: 6,
-          color: theme.galleryCardSurface,
-          shape: BeveledRectangleBorder(
-            borderRadius: const BorderRadius.only(
-              topRight: Radius.circular(9),
-              bottomLeft: Radius.circular(9),
-            ),
-            side: BorderSide(
-              color: Color.lerp(theme.border, theme.accentColor, .38)!,
-            ),
-          ),
+        child: PunkMenuPanel(
           child: CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _dismiss,
@@ -130,7 +113,7 @@ class _PunkEmojiPickerState extends State<PunkEmojiPicker> {
                   return Center(child: Text(context.l10n.emojiLoadFailed));
                 }
                 if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Center(child: PunkActivityIndicator());
                 }
                 return _Palette(
                   catalog: snapshot.requireData,
@@ -288,17 +271,17 @@ class _PaletteState extends State<_Palette> {
           suffixIconConstraints: const BoxConstraints(),
           suffixIcon: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 7),
-            child: OutlinedButton(
-              onPressed: widget.onDismiss,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: tint,
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                minimumSize: Size.zero,
-                side: BorderSide(color: theme.border),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                textStyle: theme.textTheme.labelSmall,
+            child: Semantics(
+              button: true,
+              child: PunkAction(
+                onTap: widget.onDismiss,
+                radius: 6,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Text(
+                  context.l10n.emojiEscape,
+                  style: theme.textTheme.labelSmall?.copyWith(color: tint),
+                ),
               ),
-              child: Text(context.l10n.emojiEscape),
             ),
           ),
         ),
@@ -318,22 +301,31 @@ class _PaletteState extends State<_Palette> {
               _entries.isEmpty
                   ? l10n.emojiNoMatches
                   : l10n.emojiResults(_entries.length),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.textColorSecondary,
               ),
             ),
           ),
         ),
-        TextButton(
-          onPressed: () {
-            _query.clear();
-            _search('');
-            _input.requestFocus();
-          },
-          style: TextButton.styleFrom(
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        Semantics(
+          button: true,
+          child: PunkAction(
+            depth: PunkDepth.flat,
+            onTap: () {
+              _query.clear();
+              _search('');
+              _input.requestFocus();
+            },
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              l10n.emojiClear,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.accentColor,
+              ),
+            ),
           ),
-          child: Text(l10n.emojiClear),
         ),
       ],
     );
@@ -391,14 +383,13 @@ class _PaletteState extends State<_Palette> {
                         compact: content.maxWidth < scale.scale(265),
                       ),
                       const Gap(6),
-                      const Divider(height: 1),
                     ],
                   ],
                 ),
               ),
               Expanded(
-                child: Scrollbar(
-                  controller: _scroll,
+                child: PunkScrollView(
+                  fadeExtent: 10,
                   thumbVisibility: true,
                   thickness: 3,
                   child: GridView.builder(
@@ -422,23 +413,18 @@ class _PaletteState extends State<_Palette> {
   }
 
   Widget _tile(EmojiEntry item, {bool active = false}) {
-    final theme = Theme.of(context);
     return Semantics(
       button: true,
       selected: active,
       label: item.name,
-      child: Material(
-        color: active ? theme.accentSubtle : Colors.transparent,
-        shape: _tileShape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => widget.onSelected(item.value),
-          hoverColor: theme.accentColor.withValues(alpha: .16),
-          focusColor: theme.accentColor.withValues(alpha: .24),
-          child: SizedBox(
-            height: _rowHeight,
-            child: ExcludeSemantics(child: _glyph(item.value)),
-          ),
+      child: PunkAction(
+        depth: PunkDepth.flat,
+        radius: 9,
+        selected: active,
+        onTap: () => widget.onSelected(item.value),
+        child: SizedBox(
+          height: _rowHeight,
+          child: ExcludeSemantics(child: _glyph(item.value)),
         ),
       ),
     );
@@ -523,28 +509,28 @@ class _Categories extends StatelessWidget {
           Expanded(
             flex: labels[category]!.length + 2,
             child: Semantics(
+              button: true,
               selected: selected == category,
-              child: TextButton(
-                onPressed: () => onChanged(category),
-                style: TextButton.styleFrom(
-                  foregroundColor: selected == category
-                      ? theme.accentColor
-                      : theme.textColorSecondary,
-                  backgroundColor: selected == category
-                      ? theme.accentSubtle
-                      : null,
-                  minimumSize: const Size(0, 30),
+              child: PunkAction(
+                onTap: () => onChanged(category),
+                depth: PunkDepth.flat,
+                selected: selected == category,
+                radius: 9,
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 30),
                   padding: const EdgeInsets.symmetric(horizontal: 2),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: _tileShape,
-                  textStyle: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                  alignment: Alignment.center,
+                  child: Text(
+                    labels[category]!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: selected == category
+                          ? theme.accentColor
+                          : theme.textColorSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                child: Text(
-                  labels[category]!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),

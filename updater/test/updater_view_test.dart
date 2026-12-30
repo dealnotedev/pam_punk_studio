@@ -100,6 +100,7 @@ void main() {
     );
     final action = find.text('Install update');
     final position = tester.getCenter(action);
+    expect(find.byType(PunkScrollView), findsOneWidget);
     await tester.drag(
       find.byType(SingleChildScrollView),
       const Offset(0, -220),

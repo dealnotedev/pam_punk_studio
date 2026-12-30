@@ -166,15 +166,9 @@ class _Versions extends StatelessWidget {
                     horizontal: 9,
                     vertical: 4,
                   ),
-                  decoration: ShapeDecoration(
+                  decoration: BoxDecoration(
                     color: cyan.withValues(alpha: .10),
-                    shape: BeveledRectangleBorder(
-                      side: BorderSide(color: cyan.withValues(alpha: .44)),
-                      borderRadius: const BorderRadius.only(
-                        topRight: Radius.circular(6),
-                        bottomLeft: Radius.circular(6),
-                      ),
-                    ),
+                    borderRadius: BorderRadius.circular(9),
                   ),
                   child: Text(
                     version,

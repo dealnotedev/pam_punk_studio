@@ -38,7 +38,7 @@ void main() {
     );
     controller.open(const Offset(20, 20));
     await tester.pumpAndSettle();
-    expect(find.byType(Divider), findsOneWidget);
+    expect(find.byType(PunkDivider), findsOneWidget);
     expect(events, ['open']);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.enter);
@@ -330,7 +330,7 @@ void main() {
     expect(find.text('Choose'), findsOneWidget);
   });
 
-  testWidgets('dropdown hover ink follows both cut corners', (tester) async {
+  testWidgets('dropdown hover ink follows all rounded corners', (tester) async {
     await tester.pumpWidget(
       _app(
         RepaintBoundary(
@@ -368,8 +368,10 @@ void main() {
           int pixel(int x, int y) => data.getUint32(4 * (y * image.width + x));
 
           return [
-            pixel(image.width - 5, 1),
-            pixel(4, image.height - 2),
+            pixel(1, 1),
+            pixel(image.width - 2, 1),
+            pixel(1, image.height - 2),
+            pixel(image.width - 2, image.height - 2),
             pixel(image.width ~/ 2, image.height ~/ 2),
           ];
         } finally {
@@ -385,8 +387,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final hovered = await pixels();
-    expect(hovered.take(2), idle.take(2));
-    expect(hovered[2], isNot(idle[2]));
+    expect(hovered.take(4), idle.take(4));
+    expect(hovered.last, isNot(idle.last));
     await mouse.removePointer();
   });
 

@@ -143,20 +143,15 @@ class HighlightsGallery extends StatefulWidget {
 class _HighlightsGalleryState extends State<HighlightsGallery>
     with WidgetsBindingObserver {
   static const _coverCacheSize = 64;
-  static const _coverAspectRatio = 16 / 9;
-  static const _captionPadding = EdgeInsets.fromLTRB(10, 7, 10, 9);
-  static const _captionGap = 2.0;
-  static const _clipNameSize = 14.0;
-  static const _clipMetadataSize = 12.0;
-  static const _captionTextHeight = 1.35;
-  static const _homeCardGap = 12.0;
+  static const _homeCardGap = 28.0;
   static const _homeGridPadding = EdgeInsets.fromLTRB(
     14,
     GallerySectionHeader.gridTop,
     14,
     14,
   );
-  static const _homeCardReferenceWidth = 275.0;
+  static const _minColumnWidth = 275.0;
+  static const _preferredColumnWidth = 440.0;
   static final _windowsUserPath = RegExp(
     r'^((?:\\\\\?\\)?[a-z]:[/\\]Users[/\\])([^/\\]+)',
     caseSensitive: false,
@@ -1192,22 +1187,11 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         );
       },
     );
-    final scrollbar = ScrollbarTheme.of(context);
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHeader(context, clipCount),
-        Expanded(
-          child: ScrollbarTheme(
-            data: queue
-                ? scrollbar.copyWith(
-                    thickness: const WidgetStatePropertyAll(6),
-                    crossAxisMargin: 2,
-                  )
-                : scrollbar,
-            child: content,
-          ),
-        ),
+        Expanded(child: PunkScrollView(child: content)),
       ],
     );
     return LayoutBuilder(
@@ -1243,9 +1227,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     required int clipCount,
   }) {
     final gridWidth = math.max(1.0, width - _cardPadding.horizontal);
+    final capacity = (gridWidth / _minColumnWidth).floor().clamp(1, 7);
     final columns = _inEditor
         ? 1
-        : (gridWidth / _homeCardReferenceWidth).floor().clamp(1, 7);
+        : (gridWidth / _preferredColumnWidth).ceil().clamp(1, capacity);
     // Collapsed and empty folders still have a header.
     if (!_inEditor &&
         _section == LibrarySection.sources &&
@@ -1399,21 +1384,43 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (_inEditor) {
       final title = Semantics(
         header: true,
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          heightFactor: 1,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              _section.label(context),
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: theme.textColorPrimary,
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                heightFactor: 1,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    _section.label(context),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: theme.textColorPrimary,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
+            if (!_initialScan) ...[
+              const Gap(8),
+              PunkSurface(
+                depth: PunkDepth.inset,
+                radius: 10,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                child: Text(
+                  '$clipCount',
+                  style: TextStyle(
+                    color: theme.textColorSecondary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       );
       return WorkspaceToolbar(
@@ -1449,120 +1456,137 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
               constraints.maxWidth >= (widget.tags == null ? 440 : 720) &&
               scale <= 18;
           final wideHome = constraints.maxWidth >= 600;
-          return Row(
-            children: [
-              if (wideHome) const Gap(14),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          _section.label(context),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: wideHome ? 24 : 20,
-                            fontWeight: FontWeight.w800,
-                            color: theme.textColorPrimary,
+          return Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: wideHome && MediaQuery.sizeOf(context).height >= 700
+                  ? 18
+                  : 0,
+            ),
+            child: Row(
+              children: [
+                if (wideHome) const Gap(14),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _section.label(context),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: wideHome ? 28 : 20,
+                              fontWeight: FontWeight.w800,
+                              color: theme.textColorPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                      if (wideHome &&
-                          !_initialScan &&
-                          _section != LibrarySection.sources &&
-                          _section != LibrarySection.sessions &&
-                          scale <= 15) ...[
-                        const Gap(10),
-                        Text(
-                          '$clipCount',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: theme.textColorSecondary,
-                            fontWeight: FontWeight.w600,
+                        if (wideHome &&
+                            !_initialScan &&
+                            _section != LibrarySection.sources &&
+                            _section != LibrarySection.sessions &&
+                            scale <= 15) ...[
+                          const Gap(10),
+                          Text(
+                            '$clipCount',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: theme.textColorSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              if (widget.tags != null) ...[
-                SizedBox(
-                  width: compactSearch
-                      ? null
-                      : (constraints.maxWidth * .32).clamp(200.0, 310.0),
-                  child: _buildSearch(compact: compactSearch),
-                ),
-                Gap(compactSearch ? 5 : 14),
-              ],
-              if (pickVideo != null) ...[
-                if (labeledOpen)
+                if (widget.tags != null) ...[
+                  SizedBox(
+                    width: compactSearch
+                        ? null
+                        : (constraints.maxWidth * .32).clamp(200.0, 325.0),
+                    child: _buildSearch(compact: compactSearch),
+                  ),
+                  Gap(compactSearch ? 7 : 18),
+                ],
+                if (pickVideo != null) ...[
+                  if (labeledOpen)
+                    SizedBox(
+                      width: 150,
+                      child: CustomButton(
+                        text: l10n.openVideo,
+                        tooltip: l10n.openVideoTooltip,
+                        style: CustomButtonStyle.primary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        prefixIcon: PunkGlyph.openVideo,
+                        onTap: openVideo,
+                      ),
+                    )
+                  else
+                    RippleIcon(
+                      tooltip: l10n.openVideoTooltip,
+                      size: 16,
+                      padding: 6,
+                      borderRadius: BorderRadius.circular(8),
+                      background: theme.buttonColorPrimary,
+                      onTap: openVideo,
+                      iconWidget: PunkIcon(
+                        PunkGlyph.openVideo,
+                        size: 16,
+                        color: theme.buttonTextColorPrimary,
+                      ),
+                    ),
+                  Gap(wideHome ? 14 : 5),
+                ],
+                if (_section == LibrarySection.sources &&
+                    constraints.maxWidth >= 900 &&
+                    scale <= 15 &&
+                    _visibleScan?.folders.isNotEmpty == true) ...[
                   CustomButton(
-                    text: l10n.openVideo,
-                    tooltip: l10n.openVideoTooltip,
+                    text: l10n.highlightsAddFolder,
+                    prefixIcon: PunkGlyph.folderOpen,
                     style: CustomButtonStyle.secondary,
-                    prefixIcon: PunkGlyph.openVideo,
-                    onTap: openVideo,
-                  )
-                else
+                    onTap: folderAction,
+                  ),
+                  const Gap(5),
+                ] else
                   RippleIcon(
-                    tooltip: l10n.openVideoTooltip,
+                    tooltip: exports
+                        ? l10n.libraryOpenExports
+                        : l10n.highlightsAddFolder,
                     size: 16,
                     padding: 6,
                     borderRadius: BorderRadius.circular(8),
-                    onTap: openVideo,
+                    onTap: folderAction,
+                    disabledReason: exports && _exports.isEmpty
+                        ? l10n.libraryNoExports
+                        : null,
                     iconWidget: PunkIcon(
-                      PunkGlyph.openVideo,
+                      PunkGlyph.folderOpen,
                       size: 16,
                       color: theme.textColorPrimary,
                     ),
                   ),
-                const Gap(5),
-              ],
-              if (_section == LibrarySection.sources &&
-                  constraints.maxWidth >= 900 &&
-                  scale <= 15 &&
-                  _visibleScan?.folders.isNotEmpty == true) ...[
-                CustomButton(
-                  text: l10n.highlightsAddFolder,
-                  prefixIcon: PunkGlyph.folderOpen,
-                  style: CustomButtonStyle.secondary,
-                  onTap: folderAction,
-                ),
-                const Gap(5),
-              ] else
                 RippleIcon(
-                  tooltip: exports
-                      ? l10n.libraryOpenExports
-                      : l10n.highlightsAddFolder,
+                  tooltip: l10n.highlightsRefresh,
                   size: 16,
                   padding: 6,
                   borderRadius: BorderRadius.circular(8),
-                  onTap: folderAction,
-                  disabledReason: exports && _exports.isEmpty
-                      ? l10n.libraryNoExports
-                      : null,
+                  onTap: _initialScan
+                      ? null
+                      : () => unawaited(_refreshGallery()),
                   iconWidget: PunkIcon(
-                    PunkGlyph.folderOpen,
+                    PunkGlyph.refresh,
                     size: 16,
                     color: theme.textColorPrimary,
                   ),
                 ),
-              RippleIcon(
-                tooltip: l10n.highlightsRefresh,
-                size: 16,
-                padding: 6,
-                borderRadius: BorderRadius.circular(8),
-                onTap: _initialScan ? null : () => unawaited(_refreshGallery()),
-                iconWidget: PunkIcon(
-                  PunkGlyph.refresh,
-                  size: 16,
-                  color: theme.textColorPrimary,
-                ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
@@ -1736,7 +1760,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  double get _cardGap => _inEditor ? 8 : _homeCardGap;
+  double get _cardGap => _inEditor ? 18 : _homeCardGap;
 
   // Neighboring cards can animate together, so each uses less than half a gap.
   double _cardHoverScale(double longestSide) =>
@@ -1749,24 +1773,23 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     required int columns,
     int clipOffset = 0,
   }) {
-    final textScaler = MediaQuery.textScalerOf(context);
-    final titleHeight = (textScaler.scale(_clipNameSize) * _captionTextHeight)
-        .ceilToDouble();
-    final metadataHeight =
-        (textScaler.scale(_clipMetadataSize) * _captionTextHeight)
-            .ceilToDouble();
-    final captionHeight =
-        titleHeight + metadataHeight + _captionGap + _captionPadding.vertical;
-    final width = (available - (columns - 1) * _cardGap) / columns;
-    final height = width / _coverAspectRatio + captionHeight;
-    final hoverScale = _cardHoverScale(math.max(width, height));
-    Widget card(BuildContext context, GameplayRecordingClip clip) => _buildClip(
+    final layout = RecordingCardLayout(
+      width: (available - (columns - 1) * _cardGap) / columns,
+      textScaler: MediaQuery.textScalerOf(context),
+      inEditor: _inEditor,
+    );
+    final height = layout.height;
+    final hoverScale = _cardHoverScale(math.max(layout.width, height));
+    Widget card(
+      BuildContext context,
+      GameplayRecordingClip clip, {
+      bool gameInHeading = false,
+    }) => _buildClip(
       context,
       clip,
-      titleHeight: titleHeight,
-      metadataHeight: metadataHeight,
-      captionHeight: captionHeight,
-      hoverScale: hoverScale,
+      layout,
+      hoverScale,
+      gameInHeading: gameInHeading,
     );
     if (_sectionGroups case final groups?) {
       return GroupedRecordingGrid(
@@ -1843,7 +1866,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       return Center(
         child: SizedBox.square(
           dimension: 18,
-          child: CircularProgressIndicator(
+          child: PunkActivityIndicator(
             strokeWidth: 2,
             color: theme.accentColor,
             semanticsLabel: l10n.highlightsFindingFolders,
@@ -1904,19 +1927,21 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  String _clipSubtitle(
+  ({String label, String inline}) _clipSubtitle(
     BuildContext context,
     GameplayRecordingClip clip,
-    ProjectSummary? project,
-  ) {
+    ProjectSummary? project, {
+    required bool gameInHeading,
+  }) {
     final l10n = context.l10n;
     final localizations = MaterialLocalizations.of(context);
     if (project != null) {
       final edited = DateTime.fromMicrosecondsSinceEpoch(project.updatedAtUs);
-      return l10n.libraryProjectMetadata(
+      final metadata = l10n.libraryProjectMetadata(
         l10n.editLayerCount(project.layerCount),
         localizations.formatShortDate(edited),
       );
+      return (label: metadata, inline: metadata);
     }
     final stamp = (_section.usesCreationDate ? clip.created : clip.modified)
         .toLocal();
@@ -1932,26 +1957,55 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ).toPlainText(),
           )
         : clip.game;
-    return source.isEmpty
+    final label = source.isEmpty
         ? recordedAt
         : l10n.highlightsClipMetadata(source, recordedAt);
+    final inline = gameInHeading || source.isEmpty
+        ? time
+        : l10n.highlightsClipMetadata(source, time);
+    return (label: label, inline: inline);
   }
 
   Widget _buildClip(
     BuildContext context,
-    GameplayRecordingClip clip, {
-    required double titleHeight,
-    required double metadataHeight,
-    required double captionHeight,
-    required double hoverScale,
+    GameplayRecordingClip clip,
+    RecordingCardLayout layout,
+    double hoverScale, {
+    required bool gameInHeading,
   }) {
     final theme = Theme.of(context);
+    final coverInset = layout.coverInset;
+    final captionHeight = layout.captionHeight;
+    final captionPadding = layout.captionPadding;
     final l10n = context.l10n;
     final hover = _hoverPlayback;
     final allowHover = _hoverAllowed;
     final key = clip.fileKey;
     final project = _section == LibrarySection.projects ? _projects[key] : null;
-    final subtitle = _clipSubtitle(context, clip, project);
+    final subtitle = _clipSubtitle(
+      context,
+      clip,
+      project,
+      gameInHeading: gameInHeading,
+    );
+    final tags = widget.tags?.value[key] ?? const <String>[];
+    // Date and session headings already show the recording date. Other
+    // sections keep a full row for project, folder and recording metadata.
+    final tagsBelow =
+        _sectionGroups != null &&
+        layout.inlineTags &&
+        tags.isNotEmpty &&
+        tags.length <= 2;
+    final metadata = Text(
+      tagsBelow ? subtitle.inline : subtitle.label,
+      semanticsLabel: subtitle.label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: RecordingCardLayout.metadataSize,
+        color: theme.textColorSecondary,
+      ),
+    );
     final inLibrary = _recordings.byFile.containsKey(key);
     final isNew = inLibrary && (widget.history?.isUnseen(key) ?? true);
     final caption = Column(
@@ -1959,7 +2013,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: titleHeight,
+          height: layout.titleHeight,
           child: Row(
             children: [
               if (isNew) ...[
@@ -1968,8 +2022,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   excludeSemantics: true,
                   child: ClipCoverBadge(
                     label: l10n.libraryNewBadge.toUpperCase(),
-                    background: theme.colorScheme.secondary,
-                    foreground: theme.colorScheme.onSecondary,
+                    background: theme.accentSubtle,
+                    foreground: theme.accentColor,
                   ),
                 ),
                 const Gap(6),
@@ -1979,8 +2033,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                   clip.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: _clipNameSize,
+                  style: TextStyle(
+                    fontSize: layout.titleSize,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -1988,18 +2042,10 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             ],
           ),
         ),
-        const Gap(_captionGap),
+        Gap(layout.captionGap),
         SizedBox(
-          height: metadataHeight,
-          child: Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: _clipMetadataSize,
-              color: theme.textColorSecondary,
-            ),
-          ),
+          height: layout.metadataHeight,
+          child: tagsBelow ? null : metadata,
         ),
       ],
     );
@@ -2007,10 +2053,28 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final cover = FutureBuilder<HighlightCover?>(
       key: ValueKey(clip),
       future: _coverFor(clip),
-      builder: (context, snapshot) =>
-          _coverImage(context, snapshot.data?.image),
+      builder: (context, snapshot) {
+        final image = _coverImage(context, snapshot.data?.image);
+        // Use metadata returned while extracting the cover. A cached JPEG
+        // alone should never force another probe just to populate a badge.
+        final duration = snapshot.data?.video?.duration;
+        if (duration == null || !tagsBelow && tags.isNotEmpty) return image;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            image,
+            Positioned(
+              bottom: layout.compact ? 7 : 11,
+              right: layout.compact ? 8 : 12,
+              child: ClipDurationBadge(
+                duration: duration,
+                compact: layout.compact,
+              ),
+            ),
+          ],
+        );
+      },
     );
-    final tags = widget.tags?.value[key] ?? const <String>[];
     final coverOverlay = _buildCoverOverlay(clip, widget.ratings?.value[key]);
     final recycle = canRecycle ? () => _recycleClip(clip.path) : null;
     final thumbnail = Stack(
@@ -2032,8 +2096,16 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: thumbnail),
-        Padding(padding: _captionPadding, child: caption),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(coverInset, coverInset, coverInset, 0),
+            child: ClipRRect(
+              borderRadius: RecordingCardFrame.coverRadius,
+              child: thumbnail,
+            ),
+          ),
+        ),
+        Padding(padding: captionPadding, child: caption),
       ],
     );
     final VoidCallback? open = widget.enabled
@@ -2086,11 +2158,29 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                       )
                     : tapSurface,
               ),
-              if (tags.isNotEmpty)
+              if (tagsBelow)
                 Positioned(
-                  top: 40,
-                  left: 8,
-                  right: 8,
+                  bottom: captionPadding.bottom,
+                  left: captionPadding.left,
+                  right: captionPadding.right,
+                  height: layout.metadataHeight,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        flex: gameInHeading || clip.game.isEmpty ? 2 : 1,
+                        child: _buildCoverTags(tags, inline: true),
+                      ),
+                      const Gap(8),
+                      Flexible(child: IgnorePointer(child: metadata)),
+                    ],
+                  ),
+                )
+              else if (tags.isNotEmpty)
+                Positioned(
+                  top: coverInset + 36,
+                  left: coverInset + 8,
+                  right: coverInset + 8,
                   bottom: captionHeight + PreviewSeekBar.hitHeight / 2 + 2,
                   child: _buildCoverTags(tags),
                 ),
@@ -2104,8 +2194,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                         : Stack(
                             children: [
                               PositionedDirectional(
-                                top: 8,
-                                start: 8,
+                                top: coverInset + 8,
+                                start: coverInset + 8,
                                 child: _GalleryPreviewVolume(
                                   audio: hover.audio,
                                   pointerActivity: pointerActivity,
@@ -2113,8 +2203,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
                                 ),
                               ),
                               Positioned(
-                                left: 0,
-                                right: 0,
+                                left: coverInset,
+                                right: coverInset,
                                 bottom:
                                     captionHeight -
                                     PreviewSeekBar.hitHeight / 2,
@@ -2172,33 +2262,40 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
   }
 
-  Widget _buildCoverTags(List<String> tags) {
+  Widget _buildCoverTags(List<String> tags, {bool inline = false}) {
     final l10n = context.l10n;
+    final chips = [
+      for (final tag in tags)
+        Semantics(
+          hint: _filter.contains(tag)
+              ? l10n.clipTagRemoveFilter(tag)
+              : l10n.clipTagFilterBy(tag),
+          child: ClipTagChip(
+            label: tag,
+            onTap: widget.enabled ? () => _toggleTag(tag) : null,
+          ),
+        ),
+    ];
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
       },
-      child: Align(
-        alignment: AlignmentDirectional.bottomStart,
-        child: Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          verticalDirection: VerticalDirection.up,
-          clipBehavior: Clip.hardEdge,
-          children: [
-            for (final tag in tags)
-              Semantics(
-                hint: _filter.contains(tag)
-                    ? l10n.clipTagRemoveFilter(tag)
-                    : l10n.clipTagFilterBy(tag),
-                child: ClipTagChip(
-                  label: tag,
-                  onTap: widget.enabled ? () => _toggleTag(tag) : null,
-                ),
+      child: inline
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 7,
+              children: [for (final chip in chips) Flexible(child: chip)],
+            )
+          : Align(
+              alignment: AlignmentDirectional.bottomStart,
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                verticalDirection: VerticalDirection.up,
+                clipBehavior: Clip.hardEdge,
+                children: chips,
               ),
-          ],
-        ),
-      ),
+            ),
     );
   }
 
@@ -2321,9 +2418,7 @@ class _HoverHighlightCardState extends State<_HoverHighlightCard> {
         },
         child: AnimatedScale(
           scale: _hovering && !reduceMotion ? widget.scale : 1,
-          duration: reduceMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 150),
+          duration: PunkMotion.duration(context),
           curve: Curves.easeOutCubic,
           child: widget.builder(_pointerActivity),
         ),
@@ -2443,53 +2538,20 @@ class _GalleryEmblem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    const corners = BorderRadius.only(
-      topRight: Radius.circular(16),
-      bottomLeft: Radius.circular(16),
-    );
-    final secondary = theme.colorScheme.secondary;
     return SizedBox(
-      width: 124,
-      height: 84,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Transform.rotate(
-            angle: -0.20,
-            child: SizedBox(
-              width: 92,
-              height: 57,
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: secondary.withValues(alpha: 0.10),
-                  shape: BeveledRectangleBorder(
-                    borderRadius: corners,
-                    side: BorderSide(color: secondary.withValues(alpha: 0.62)),
-                  ),
-                ),
-              ),
-            ),
+      width: 112,
+      height: 82,
+      child: Center(
+        child: PunkSurface(
+          radius: 22,
+          depth: PunkDepth.inset,
+          padding: const EdgeInsets.all(9),
+          child: PunkSurface(
+            radius: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 21, vertical: 12),
+            child: PunkIcon(icon, size: 32, color: tint),
           ),
-          SizedBox(
-            width: 82,
-            height: 56,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [theme.accentSubtle, theme.inputBackground],
-                ),
-                shape: BeveledRectangleBorder(
-                  borderRadius: corners,
-                  side: BorderSide(color: tint.withValues(alpha: 0.78)),
-                ),
-              ),
-              child: PunkIcon(icon, size: 28, color: tint),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

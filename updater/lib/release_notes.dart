@@ -67,10 +67,7 @@ class ReleaseNotes extends StatelessWidget {
       fontSize: 14,
       height: 1.45,
     );
-    final heading = text.copyWith(
-      fontWeight: FontWeight.w700,
-      height: 1.35,
-    );
+    final heading = text.copyWith(fontWeight: FontWeight.w700, height: 1.35);
     return MarkdownBody(
       data: data,
       selectable: true,
@@ -135,7 +132,6 @@ class ReleaseNotes extends StatelessWidget {
         codeblockPadding: const EdgeInsets.all(12),
         codeblockDecoration: BoxDecoration(
           color: theme.surfaceTertiary,
-          border: Border.all(color: theme.border),
           borderRadius: BorderRadius.circular(8),
         ),
         tableHead: text.copyWith(

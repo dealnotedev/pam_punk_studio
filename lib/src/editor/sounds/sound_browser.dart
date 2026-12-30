@@ -12,6 +12,7 @@ import '../../app/ui/timecode.dart';
 import '../../app/ui/units.dart';
 import '../../export/export_card.dart';
 import '../text/caption_drawer.dart' show LayerTileGrid;
+import '../text/layer_controls.dart';
 import 'library_text_field.dart';
 import 'sound_library.dart';
 import 'sound_source.dart';
@@ -321,92 +322,69 @@ class _SoundTile extends StatelessWidget {
     final theme = Theme.of(context);
     final length = formatSeconds(context.l10n, source.duration);
     final animate = active && !MediaQuery.disableAnimationsOf(context);
-    return Semantics(
-      button: true,
-      label: '${context.l10n.soundAdd} · ${source.label} · $length',
-      child: Material(
-        color: active ? theme.accentSubtle : theme.inputBackground,
-        clipBehavior: Clip.antiAlias,
-        shape: BeveledRectangleBorder(
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(7),
-            bottomLeft: Radius.circular(7),
-          ),
-          side: BorderSide(
-            color: active ? theme.accentColor : theme.border,
-            width: active ? 1 : .5,
-          ),
-        ),
-        // A menu or a scroll can reveal a new tile under a stationary pointer.
-        // Audition only after an actual mouse move or keyboard focus.
-        child: MouseRegion(
-          onHover: (_) => onHover(true),
-          onExit: (_) => onHover(false),
-          child: InkWell(
-            onFocusChange: onHover,
-            onTap: onTap,
-            child: ExcludeSemantics(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                child: Row(
-                  spacing: 8,
+    // A menu or a scroll can reveal a new tile under a stationary pointer.
+    // Audition only after an actual mouse move or keyboard focus.
+    return MouseRegion(
+      onHover: (_) => onHover(true),
+      onExit: (_) => onHover(false),
+      child: LayerTile(
+        label: '${context.l10n.soundAdd} · ${source.label} · $length',
+        onFocusChange: onHover,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          child: Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 4,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 4,
-                        children: [
-                          Row(
-                            spacing: 4,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  source.label,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                length,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.textColorSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(
-                            height: 20,
-                            child: RepaintBoundary(
-                              child: TweenAnimationBuilder<double>(
-                                key: ValueKey(animate),
-                                tween: Tween(begin: 0, end: animate ? 1 : 0),
-                                duration: animate
-                                    ? source.duration
-                                    : Duration.zero,
-                                builder: (context, t, _) => Waveform(
-                                  peaks: source.peaks,
-                                  position: animate ? t : null,
-                                ),
-                              ),
+                    Row(
+                      spacing: 4,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            source.label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        Text(
+                          length,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.textColorSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    PunkIcon(
-                      PunkGlyph.add,
-                      size: 18,
-                      color: active
-                          ? theme.accentColor
-                          : theme.textColorSecondary,
+                    SizedBox(
+                      height: 20,
+                      child: RepaintBoundary(
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey(animate),
+                          tween: Tween(begin: 0, end: animate ? 1 : 0),
+                          duration: animate ? source.duration : Duration.zero,
+                          builder: (context, t, _) => Waveform(
+                            peaks: source.peaks,
+                            position: animate ? t : null,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-            ),
+              PunkIcon(
+                PunkGlyph.add,
+                size: 18,
+                color: active ? theme.accentColor : theme.textColorSecondary,
+              ),
+            ],
           ),
         ),
       ),

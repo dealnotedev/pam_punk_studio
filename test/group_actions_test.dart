@@ -91,7 +91,7 @@ void main() {
     expect(find.byTooltip('Create group'), findsNothing);
     await tap(tester, 'Group (2)');
     expect(find.text('Create group'), findsOneWidget);
-    expect(button(tester, 'Cancel').style, CustomButtonStyle.outlined);
+    expect(button(tester, 'Cancel').style, CustomButtonStyle.accent);
     expect(button(tester, 'Create').style, CustomButtonStyle.primary);
     final input = find.byType(TextField);
     expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
@@ -303,10 +303,7 @@ void main() {
     expect(find.widgetWithText(PunkDialogItem, 'Group 1'), findsOneWidget);
     expect(find.textContaining('2 layers from the timeline'), findsOneWidget);
     expect(button(tester, 'Cancel').style, CustomButtonStyle.primary);
-    expect(
-      button(tester, 'Remove all layers').style,
-      CustomButtonStyle.outlined,
-    );
+    expect(button(tester, 'Remove all layers').style, CustomButtonStyle.accent);
     expect(controller.selectedGroup, hasLength(2));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();

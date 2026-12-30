@@ -738,14 +738,10 @@ class _LiftedVideo extends StatelessWidget {
     final theme = Theme.of(context);
     return Material(
       type: MaterialType.transparency,
-      child: Container(
+      child: PunkSurface(
+        depth: PunkDepth.floating,
+        color: moving ? theme.accentSubtle : theme.galleryCardSurface,
         padding: const EdgeInsets.all(5),
-        decoration: theme.cardDecoration.copyWith(
-          color: theme.galleryCardSurface,
-          border: Border.all(
-            color: moving ? theme.colorScheme.secondary : theme.accentColor,
-          ),
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -798,7 +794,7 @@ class _RecycleTarget extends StatelessWidget {
     final active = compact
         ? theme.layerStickerColor
         : theme.colorScheme.secondary;
-    final border = open ? active : theme.accentColor;
+    final tint = open ? active : theme.accentColor;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 210);
@@ -812,21 +808,15 @@ class _RecycleTarget extends StatelessWidget {
         curve: Curves.easeOutCubic,
         alignment: Alignment.center,
         decoration: ShapeDecoration(
-          shape: BeveledRectangleBorder(
-            side: BorderSide(color: border, width: open ? 1.6 : 1),
-            borderRadius: const BorderRadius.only(
-              topRight: Radius.circular(13),
-              bottomLeft: Radius.circular(13),
-              topLeft: Radius.circular(6),
-              bottomRight: Radius.circular(6),
-            ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
           ),
           gradient: LinearGradient(
             begin: Alignment.topRight,
             end: Alignment.bottomLeft,
             colors: [
               Color.alphaBlend(
-                border.withValues(alpha: 0.10),
+                tint.withValues(alpha: 0.10),
                 theme.surfaceSecondary,
               ),
               theme.surfaceSecondary,

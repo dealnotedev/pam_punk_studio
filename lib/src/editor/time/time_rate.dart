@@ -10,6 +10,7 @@ import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../app/ui/units.dart';
 import '../text/caption_controller.dart';
+import '../text/layer_controls.dart';
 import 'time_edit.dart';
 import 'time_rate_scale.dart';
 
@@ -66,46 +67,34 @@ class _TimeRateState extends State<TimeRate> {
         Semantics(
           label: label,
           container: true,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              activeTrackColor: theme.accentColor,
-              inactiveTrackColor: theme.accentColor.withValues(alpha: .18),
-              thumbColor: theme.accentColor,
-              overlayColor: theme.accentColor.withValues(alpha: .16),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-              tickMarkShape: SliderTickMarkShape.noTickMark,
-            ),
-            child: Listener(
-              onPointerDown: (event) => _pointers.add(event.pointer),
-              onPointerCancel: (event) => _pointers.remove(event.pointer),
-              // A tap may resolve at the end of the pointer-up event.
-              onPointerUp: (event) =>
-                  scheduleMicrotask(() => _pointers.remove(event.pointer)),
-              child: CustomPaint(
-                painter: _RateTicks(
-                  theme.accentColor,
-                  Directionality.of(context),
-                ),
-                child: SizedBox(
-                  height: 26,
-                  child: Slider(
-                    value: position,
-                    padding: _trackPadding,
-                    onChangeStart: (_) => controller.beginGesture(),
-                    onChangeEnd: (_) => controller.endGesture(),
-                    onChanged: (target) {
-                      if (!controller.gestureActive) return;
-                      onChanged(
-                        _pointers.isNotEmpty
-                            ? TimeRateScale.nearest(target)
-                            : step(target),
-                      );
-                    },
-                    semanticFormatterCallback: (target) =>
-                        formatRate(l10n, step(target)),
-                  ),
+          child: Listener(
+            onPointerDown: (event) => _pointers.add(event.pointer),
+            onPointerCancel: (event) => _pointers.remove(event.pointer),
+            // A tap may resolve at the end of the pointer-up event.
+            onPointerUp: (event) =>
+                scheduleMicrotask(() => _pointers.remove(event.pointer)),
+            child: CustomPaint(
+              painter: _RateTicks(
+                theme.accentColor,
+                Directionality.of(context),
+              ),
+              child: SizedBox(
+                height: 26,
+                child: Slider(
+                  value: position,
+                  padding: _trackPadding,
+                  onChangeStart: (_) => controller.beginGesture(),
+                  onChangeEnd: (_) => controller.endGesture(),
+                  onChanged: (target) {
+                    if (!controller.gestureActive) return;
+                    onChanged(
+                      _pointers.isNotEmpty
+                          ? TimeRateScale.nearest(target)
+                          : step(target),
+                    );
+                  },
+                  semanticFormatterCallback: (target) =>
+                      formatRate(l10n, step(target)),
                 ),
               ),
             ),
@@ -185,45 +174,15 @@ class TimeChoices extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final scale = MediaQuery.textScalerOf(context);
     final buttons = [
       for (final (index, text) in choices.indexed)
-        Semantics(
+        LayerChoice(
           label: label,
+          text: text,
+          compact: true,
           selected: index == selected,
-          button: true,
-          child: Material(
-            color: index == selected
-                ? theme.accentSubtle
-                : theme.buttonColorSecondary,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(5),
-              side: BorderSide(
-                color: index == selected ? theme.accentColor : theme.border,
-                width: index == selected ? 1 : .5,
-              ),
-            ),
-            child: InkWell(
-              onTap: () => onSelected(index),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  text,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: index == selected
-                        ? theme.accentColor
-                        : theme.textColorPrimary,
-                    fontWeight: index == selected
-                        ? FontWeight.w800
-                        : FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          onTap: () => onSelected(index),
         ),
     ];
     return LayoutBuilder(
@@ -310,68 +269,68 @@ class _RampGraphState extends State<RampGraph> {
               size: 16,
               padding: 6,
               background: theme.inputBackground,
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(9),
               onTap: () => widget.onChanged(
                 timing.copyWith(speed: timing.endSpeed, endSpeed: timing.speed),
               ),
             ),
           ],
         ),
-        Container(
+        SizedBox(
           height: math.max(82, MediaQuery.textScalerOf(context).scale(55)),
-          decoration: BoxDecoration(
-            color: theme.inputBackground,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          padding: const EdgeInsets.fromLTRB(6, 2, 2, 2),
-          child: Row(
-            children: [
-              Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final rate in [
-                    TimeEdit.maxSpeed,
-                    1.0,
-                    TimeEdit.minSpeed,
-                  ])
-                    Text(
-                      formatRate(l10n, rate),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.textColorSecondary,
+          child: PunkSurface(
+            depth: PunkDepth.inset,
+            padding: const EdgeInsets.fromLTRB(6, 2, 2, 2),
+            child: Row(
+              children: [
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final rate in [
+                      TimeEdit.maxSpeed,
+                      1.0,
+                      TimeEdit.minSpeed,
+                    ])
+                      Text(
+                        formatRate(l10n, rate),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.textColorSecondary,
+                        ),
                       ),
-                    ),
-                ],
-              ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) => MouseRegion(
-                    cursor: SystemMouseCursors.resizeUpDown,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      dragStartBehavior: DragStartBehavior.down,
-                      onVerticalDragStart: (event) {
-                        _left = event.localPosition.dx < box.maxWidth / 2;
-                        widget.controller.beginGesture();
-                      },
-                      onVerticalDragUpdate: (event) =>
-                          _update(event.localPosition.dy, box.maxHeight),
-                      onVerticalDragEnd: (_) => widget.controller.endGesture(),
-                      onVerticalDragCancel: widget.controller.cancelGesture,
-                      child: CustomPaint(
-                        size: box.biggest,
-                        painter: _Graph(
-                          timing,
-                          theme.accentColor,
-                          theme.colorScheme.secondary,
-                          _inset,
+                  ],
+                ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) => MouseRegion(
+                      cursor: SystemMouseCursors.resizeUpDown,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        dragStartBehavior: DragStartBehavior.down,
+                        onVerticalDragStart: (event) {
+                          _left = event.localPosition.dx < box.maxWidth / 2;
+                          widget.controller.beginGesture();
+                        },
+                        onVerticalDragUpdate: (event) =>
+                            _update(event.localPosition.dy, box.maxHeight),
+                        onVerticalDragEnd: (_) =>
+                            widget.controller.endGesture(),
+                        onVerticalDragCancel: widget.controller.cancelGesture,
+                        child: CustomPaint(
+                          size: box.biggest,
+                          painter: _Graph(
+                            timing,
+                            theme.accentColor,
+                            theme.colorScheme.secondary,
+                            _inset,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],

@@ -23,13 +23,17 @@ class ClipRatingControl extends StatefulWidget {
 
 class _ClipRatingControlState extends State<ClipRatingControl> {
   int? _hoveredStars;
+  int? _focusedStars;
 
   bool get _enabled => widget.onRate != null && !widget.loading;
 
   @override
   void didUpdateWidget(covariant ClipRatingControl oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_enabled || widget.rating != oldWidget.rating) _hoveredStars = null;
+    if (!_enabled || widget.rating != oldWidget.rating) {
+      _hoveredStars = null;
+      _focusedStars = null;
+    }
   }
 
   void _setHoveredStars(int? stars) {
@@ -40,10 +44,12 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hovered = _enabled ? _hoveredStars : null;
+    final hovered = _enabled ? _hoveredStars ?? _focusedStars : null;
     final filledStars = hovered ?? widget.rating ?? 0;
     final fillColor = !_enabled || filledStars == 0
         ? theme.textColorDisabled
+        : hovered == null && !theme.dark
+        ? theme.accentColor
         : clipRatingColor(theme, filledStars);
     return Semantics(
       label: widget.loading ? context.l10n.clipRatingLoading : null,
@@ -63,6 +69,7 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
                   _buildStar(
                     context,
                     stars,
+                    highlighted: hovered == stars,
                     color: stars <= filledStars
                         ? fillColor
                         : _enabled
@@ -83,6 +90,7 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
     int stars, {
     required Color color,
     required bool filled,
+    required bool highlighted,
   }) {
     final l10n = context.l10n;
     final onRate = _enabled ? widget.onRate : null;
@@ -96,6 +104,14 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
       child: MouseRegion(
         onEnter: _enabled ? (_) => _setHoveredStars(stars) : null,
         child: InkWell(
+          onFocusChange: (focused) {
+            if (focused || _focusedStars == stars) {
+              setState(() => _focusedStars = focused ? stars : null);
+            }
+          },
+          splashFactory: NoSplash.splashFactory,
+          hoverColor: Colors.transparent,
+          focusColor: Theme.of(context).accentColor.withValues(alpha: .16),
           onTap: onRate == null
               ? null
               : () {
@@ -107,7 +123,12 @@ class _ClipRatingControlState extends State<ClipRatingControl> {
             width: 16,
             height: 32,
             child: Center(
-              child: ClipRatingStar(color: color, filled: filled),
+              child: AnimatedScale(
+                scale: highlighted ? 1.18 : 1,
+                duration: PunkMotion.duration(context),
+                curve: Curves.easeOutCubic,
+                child: ClipRatingStar(color: color, filled: filled),
+              ),
             ),
           ),
         ),

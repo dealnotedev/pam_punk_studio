@@ -42,23 +42,14 @@ class GalleryToggle<T> extends StatelessWidget {
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
         },
-        child: Material(
-          color: theme.inputBackground,
-          shape: BeveledRectangleBorder(
-            borderRadius: const BorderRadius.only(
-              topRight: Radius.circular(7),
-              bottomLeft: Radius.circular(7),
-            ),
-            side: BorderSide(color: theme.border, width: 0.5),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: Wrap(
-              spacing: 2,
-              runSpacing: 2,
-              children: [for (final option in options) _option(theme, option)],
-            ),
+        child: PunkSurface(
+          depth: PunkDepth.inset,
+          radius: 14,
+          padding: const EdgeInsets.all(5),
+          child: Wrap(
+            spacing: 3,
+            runSpacing: 3,
+            children: [for (final option in options) _option(theme, option)],
           ),
         ),
       ),
@@ -69,21 +60,11 @@ class GalleryToggle<T> extends StatelessWidget {
     final change = onChanged;
     final enabled = change != null;
     final selected = option.value == value;
-    final accent = theme.accentColor;
     final foreground = !enabled
         ? theme.textColorDisabled
         : selected
-        ? theme.textColorPrimary
+        ? theme.accentColor
         : theme.textColorSecondary;
-    final shape = BeveledRectangleBorder(
-      borderRadius: const BorderRadius.only(
-        topRight: Radius.circular(5),
-        bottomLeft: Radius.circular(5),
-      ),
-      side: selected
-          ? BorderSide(color: accent.withValues(alpha: enabled ? 0.68 : 0.3))
-          : BorderSide.none,
-    );
     return Semantics(
       container: true,
       button: true,
@@ -91,41 +72,33 @@ class GalleryToggle<T> extends StatelessWidget {
       selected: selected,
       enabled: enabled,
       label: option.semanticLabel ?? option.label,
-      child: Material(
-        color: selected ? theme.accentSubtle : Colors.transparent,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: shape,
-          hoverColor: accent.withValues(alpha: 0.10),
-          focusColor: accent.withValues(alpha: 0.22),
-          onTap: change == null ? null : () => change(option.value),
-          child: ExcludeSemantics(
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 28),
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (option.leading case final leading?) ...[
-                    leading(
-                      selected,
-                      selected && enabled ? accent : foreground,
-                    ),
-                    const Gap(4),
-                  ],
-                  Flexible(
-                    child: Text(
-                      option.label,
-                      style: TextStyle(
-                        color: foreground,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+      child: PunkAction(
+        depth: selected ? PunkDepth.raised : PunkDepth.flat,
+        selected: selected && !enabled,
+        radius: 10,
+        onTap: change == null ? null : () => change(option.value),
+        child: ExcludeSemantics(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 28),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (option.leading case final leading?) ...[
+                  leading(selected, foreground),
+                  const Gap(4),
+                ],
+                Flexible(
+                  child: Text(
+                    option.label,
+                    style: TextStyle(
+                      color: foreground,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

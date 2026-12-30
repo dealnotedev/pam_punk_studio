@@ -154,7 +154,7 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
     final play = RippleIcon(
       size: 18,
       padding: 7,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(16),
       background: theme.buttonColorPrimary,
       hoverColor: theme.buttonTextColorPrimary.withValues(alpha: .15),
       onTap: preview.onTogglePlayback,
@@ -211,61 +211,54 @@ class _PreviewLayoutState extends State<_PreviewLayout> {
       ),
     );
 
-    return Container(
-      padding: const EdgeInsets.all(_controlsPadding),
-      decoration: ShapeDecoration(
-        color: theme.surfacePrimary.withValues(alpha: .93),
-        shape: const BeveledRectangleBorder(
-          borderRadius: BorderRadius.only(
-            topRight: Radius.circular(10),
-            bottomLeft: Radius.circular(10),
-          ),
-        ),
-      ),
-      child: widget.compact
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                seek,
-                Row(
-                  children: [
-                    play,
-                    const Gap(8),
-                    Expanded(
-                      child: FittedBox(
-                        alignment: AlignmentDirectional.centerStart,
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          l10n.playbackPosition(current, total),
-                          style: style.copyWith(color: theme.textColorPrimary),
+    return Theme(
+      data: theme,
+      child: PunkSurface(
+        depth: PunkDepth.flat,
+        radius: 16,
+        color: theme.surfacePrimary.withValues(alpha: .94),
+        padding: const EdgeInsets.all(_controlsPadding),
+        child: widget.compact
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  seek,
+                  Row(
+                    children: [
+                      play,
+                      const Gap(8),
+                      Expanded(
+                        child: FittedBox(
+                          alignment: AlignmentDirectional.centerStart,
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            l10n.playbackPosition(current, total),
+                            style: style.copyWith(
+                              color: theme.textColorPrimary,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                    const Gap(4),
-                    volume,
-                  ],
-                ),
-              ],
-            )
-          : Row(
-              children: [
-                play,
-                const Gap(12),
-                stamp(current, active: true),
-                const Gap(2),
-                Expanded(child: seek),
-                const Gap(2),
-                stamp(total),
-                const Gap(14),
-                SizedBox(
-                  width: 1,
-                  height: 18,
-                  child: ColoredBox(color: theme.border),
-                ),
-                const Gap(6),
-                volume,
-              ],
-            ),
+                      const Gap(4),
+                      volume,
+                    ],
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  play,
+                  const Gap(12),
+                  stamp(current, active: true),
+                  const Gap(2),
+                  Expanded(child: seek),
+                  const Gap(2),
+                  stamp(total),
+                  const Gap(16),
+                  volume,
+                ],
+              ),
+      ),
     );
   }
 }

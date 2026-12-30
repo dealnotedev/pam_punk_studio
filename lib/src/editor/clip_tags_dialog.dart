@@ -180,7 +180,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
           actions: [
             CustomButton(
               text: MaterialLocalizations.of(context).cancelButtonLabel,
-              style: CustomButtonStyle.outlined,
+              style: CustomButtonStyle.accent,
               onTap: _saving ? null : _cancel,
             ),
             CustomButton(
@@ -239,19 +239,24 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
         else
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 72),
-            child: SingleChildScrollView(
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (final tag in _selected.values)
-                    ClipTagChip.removable(
-                      key: ValueKey(clipTagKey(tag)),
-                      label: tag,
-                      removeLabel: l10n.clipTagsRemove(tag),
-                      onRemove: _saving ? null : () => _setTag(tag, false),
-                    ),
-                ],
+            child: PunkScrollView(
+              fadeExtent: 8,
+              thickness: 4,
+              child: SingleChildScrollView(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final tag in _selected.values)
+                      ClipTagChip.removable(
+                        key: ValueKey(clipTagKey(tag)),
+                        label: tag,
+                        removeLabel: l10n.clipTagsRemove(tag),
+                        onRemove: _saving ? null : () => _setTag(tag, false),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -335,7 +340,7 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
           padding: const EdgeInsets.symmetric(vertical: 18),
           child: SizedBox.square(
             dimension: 20,
-            child: CircularProgressIndicator(
+            child: PunkActivityIndicator(
               strokeWidth: 2,
               semanticsLabel: l10n.clipTagsLoading,
             ),
@@ -350,70 +355,68 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
       final remaining = searching
           ? matches
           : saved.where((tag) => !_frequent.contains(tag)).toList();
-      results = Scrollbar(
-        controller: _listScroll,
+      results = PunkScrollView(
+        fadeExtent: 10,
         thumbVisibility: true,
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: CustomScrollView(
-            controller: _listScroll,
-            shrinkWrap: true,
-            slivers: [
-              if (!searching && _frequent.isNotEmpty) ...[
-                _listHeading(context, l10n.clipTagsFrequent),
-                _tagList(_frequent),
-              ],
-              if (remaining.isNotEmpty) ...[
-                if (!searching)
-                  _listHeading(
-                    context,
-                    _frequent.isEmpty ? l10n.clipTagsAll : l10n.clipTagsMore,
-                  ),
-                _tagList(remaining),
-              ],
+        child: CustomScrollView(
+          controller: _listScroll,
+          shrinkWrap: true,
+          slivers: [
+            if (!searching && _frequent.isNotEmpty) ...[
+              _listHeading(context, l10n.clipTagsFrequent),
+              _tagList(_frequent),
             ],
-          ),
+            if (remaining.isNotEmpty) ...[
+              if (!searching)
+                _listHeading(
+                  context,
+                  _frequent.isEmpty ? l10n.clipTagsAll : l10n.clipTagsMore,
+                ),
+              _tagList(remaining),
+            ],
+          ],
         ),
       );
     }
 
-    return Material(
-      color: theme.inputBackground,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: BorderSide(color: theme.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Flexible(child: results),
-          if (canCreate) ...[
-            Divider(height: 1, color: theme.border),
-            ListTile(
-              dense: true,
-              leading: PunkIcon(
-                PunkGlyph.add,
-                size: 18,
-                color: theme.accentColor,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(child: results),
+        if (canCreate)
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: Semantics(
+              button: true,
+              child: PunkAction(
+                onTap: () => _createTag(_input.text.trim()),
+                radius: 9,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    PunkIcon(PunkGlyph.add, size: 18, color: theme.accentColor),
+                    Expanded(
+                      child: Text(
+                        l10n.clipTagsCreate(_input.text.trim()),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.textColorPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              tileColor: theme.accentSubtle,
-              textColor: theme.textColorPrimary,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-              horizontalTitleGap: 10,
-              minLeadingWidth: 18,
-              title: Text(
-                l10n.clipTagsCreate(_input.text.trim()),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              onTap: () => _createTag(_input.text.trim()),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 
@@ -458,11 +461,17 @@ class _ClipTagsDialogState extends State<_ClipTagsDialog> {
       final tag = tags[index];
       final key = clipTagKey(tag);
       final selected = _selected.containsKey(key);
-      return ColoredBox(
+      return AnimatedContainer(
         key: ValueKey(key),
-        color: selected ? theme.accentSubtle : Colors.transparent,
+        duration: PunkMotion.duration(context),
+        curve: Curves.easeOutCubic,
+        margin: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(9),
+          color: selected ? theme.accentSubtle : Colors.transparent,
+        ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           child: PunkCheckbox(
             label: tag,
             value: selected,

@@ -14,6 +14,28 @@ typedef PunkMenuTriggerBuilder<T extends Object> = Widget Function(
   Set<WidgetState> states,
 );
 
+/// The same opening motion for standard menus and custom field triggers.
+class PunkMenuChevron extends StatelessWidget {
+  const PunkMenuChevron({
+    super.key,
+    required this.open,
+    required this.color,
+    this.size = 14,
+  });
+
+  final bool open;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => AnimatedRotation(
+    turns: open ? .5 : 0,
+    duration: PunkMotion.duration(context),
+    curve: Curves.easeOutCubic,
+    child: PunkIcon(PunkGlyph.chevronDown, size: size, color: color),
+  );
+}
+
 class PunkMenuItem<T extends Object> {
   const PunkMenuItem({
     required this.value,
@@ -210,8 +232,7 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
           menuChildren: [
             if (widget.title case final title?) _MenuTitle(title),
             for (final item in widget.items) ...[
-              if (item.dividerBefore)
-                Divider(height: 9, thickness: 1, color: theme.border),
+              if (item.dividerBefore) const PunkDivider(height: 9),
               _MenuRow(
                 key: ValueKey(item.value),
                 item: item,
@@ -230,37 +251,47 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
   Widget _trigger(ThemeData theme, bool open, PunkMenuItem<T>? selected) {
     final builder = widget.triggerBuilder;
     final iconOnly = !widget._choice && widget.label == null && builder == null;
-    final filled = builder == null && (open || !widget.inline && !iconOnly);
+    final quiet = widget.inline || iconOnly;
+    final VoidCallback? toggle = !_enabled
+        ? null
+        : open
+        ? _controller.close
+        : _controller.open;
+    final content = builder == null
+        ? _button(theme, open, selected)
+        : ValueListenableBuilder(
+            valueListenable: _states,
+            builder: (context, states, _) =>
+                builder(context, selected, open, states),
+          );
     final trigger = Semantics(
       container: true,
       enabled: _enabled,
       button: true,
       expanded: open,
       label: iconOnly ? widget.tooltip : null,
-      child: Material(
-        color:
-            widget.triggerColor ??
-            (filled ? theme.accentSubtle : Colors.transparent),
-        shape: widget.triggerShape ?? _bevel(builder == null ? 5 : 0),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          statesController: _states,
-          hoverColor: theme.accentColor.withValues(alpha: .10),
-          focusColor: theme.accentColor.withValues(alpha: .22),
-          onTap: !_enabled
-              ? null
-              : open
-              ? _controller.close
-              : _controller.open,
-          child: builder == null
-              ? _button(theme, open, selected)
-              : ValueListenableBuilder(
-                  valueListenable: _states,
-                  builder: (context, states, _) =>
-                      builder(context, selected, open, states),
-                ),
-        ),
-      ),
+      child: widget.triggerShape == null
+          ? PunkAction(
+              onTap: toggle,
+              statesController: _states,
+              depth: quiet ? PunkDepth.flat : PunkDepth.raised,
+              selected: open,
+              radius: quiet ? 8 : 11,
+              color: widget.triggerColor,
+              child: content,
+            )
+          : Material(
+              color: widget.triggerColor ?? Colors.transparent,
+              shape: widget.triggerShape,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                statesController: _states,
+                hoverColor: theme.accentColor.withValues(alpha: .10),
+                focusColor: theme.accentColor.withValues(alpha: .22),
+                onTap: toggle,
+                child: content,
+              ),
+            ),
     );
     final tooltip = widget.tooltip;
     return tooltip == null
@@ -300,7 +331,7 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w700,
                 color: color,
               ),
             ),
@@ -317,11 +348,7 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
         spacing: inline ? 2 : 6,
         children: [
           Flexible(child: content),
-          if (label != null)
-            RotatedBox(
-              quarterTurns: open ? 2 : 0,
-              child: PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
-            ),
+          if (label != null) PunkMenuChevron(open: open, color: color),
         ],
       ),
     );
@@ -337,11 +364,16 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
   }
 }
 
-const _menuPadding = EdgeInsets.all(5);
-const _menuElevation = 6.0;
+const _menuPadding = EdgeInsets.all(7);
+const _menuElevation = 12.0;
+const _menuShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.all(Radius.circular(17)),
+);
 
 Color _menuShadow(ThemeData theme) =>
-    Colors.black.withValues(alpha: theme.dark ? .42 : .16);
+    (theme.dark ? Colors.black : theme.textColorPrimary).withValues(
+      alpha: theme.dark ? .62 : .32,
+    );
 
 MenuStyle _menuStyle(ThemeData theme, BoxConstraints constraints) => MenuStyle(
   alignment: AlignmentDirectional.bottomStart,
@@ -353,9 +385,30 @@ MenuStyle _menuStyle(ThemeData theme, BoxConstraints constraints) => MenuStyle(
   shadowColor: WidgetStatePropertyAll(_menuShadow(theme)),
   elevation: const WidgetStatePropertyAll(_menuElevation),
   padding: const WidgetStatePropertyAll(_menuPadding),
-  side: WidgetStatePropertyAll(BorderSide(color: theme.border)),
-  shape: WidgetStatePropertyAll(_bevel(9)),
+  side: const WidgetStatePropertyAll(BorderSide.none),
+  shape: const WidgetStatePropertyAll(_menuShape),
 );
+
+/// Gives custom [RawMenuAnchor] panels the same shape and shadow as [PunkMenu].
+class PunkMenuPanel extends StatelessWidget {
+  const PunkMenuPanel({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.surfaceSecondary,
+      elevation: _menuElevation,
+      shadowColor: _menuShadow(theme),
+      surfaceTintColor: Colors.transparent,
+      shape: _menuShape,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+}
 
 class _MenuTitle extends StatelessWidget {
   const _MenuTitle(this.title);
@@ -550,7 +603,6 @@ class _PunkContextMenuState<T extends Object>
   }
 
   Widget _panel(BuildContext context) {
-    final theme = Theme.of(context);
     final hasIcons = widget.items.any((item) => item.icon != null);
     final initial = widget.items.where((item) => item.enabled).firstOrNull;
     final scroll = _scroll ??= ScrollController();
@@ -560,8 +612,7 @@ class _PunkContextMenuState<T extends Object>
       children: [
         if (widget.title case final title?) _MenuTitle(title),
         for (final item in widget.items) ...[
-          if (item.dividerBefore)
-            Divider(height: 9, thickness: 1, color: theme.border),
+          if (item.dividerBefore) const PunkDivider(height: 9),
           _MenuRow(
             key: ValueKey(item.value),
             item: item,
@@ -574,23 +625,13 @@ class _PunkContextMenuState<T extends Object>
       ],
     );
     return IntrinsicWidth(
-      child: Material(
-        color: theme.surfaceSecondary,
-        elevation: _menuElevation,
-        shadowColor: _menuShadow(theme),
-        surfaceTintColor: Colors.transparent,
-        shape: _bevel(9).copyWith(side: BorderSide(color: theme.border)),
-        clipBehavior: Clip.antiAlias,
+      child: PunkMenuPanel(
         child: Padding(
           padding: _menuPadding,
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context)
-                .copyWith(scrollbars: false),
-            child: Scrollbar(
-              controller: scroll,
-              thumbVisibility: true,
-              child: SingleChildScrollView(controller: scroll, child: content),
-            ),
+          child: PunkScrollView(
+            fadeExtent: 12,
+            thumbVisibility: true,
+            child: SingleChildScrollView(controller: scroll, child: content),
           ),
         ),
       ),
@@ -679,14 +720,26 @@ class _MenuRow<T extends Object> extends StatelessWidget {
         padding: const WidgetStatePropertyAll(
           EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         ),
-        shape: WidgetStatePropertyAll(_bevel(5)),
-        backgroundColor: WidgetStatePropertyAll(
-          active ? theme.accentSubtle : Colors.transparent,
+        shape: const WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(10)),
+          ),
         ),
-        overlayColor: WidgetStateProperty.resolveWith((states) {
-          final focused = states.contains(WidgetState.focused);
-          return accent.withValues(alpha: focused ? .18 : .09);
-        }),
+        backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+        backgroundBuilder: (context, states, child) {
+          final pressing = states.contains(WidgetState.pressed);
+          final hovered = states.contains(WidgetState.hovered);
+          return PunkSurface(
+            depth: active || pressing ? PunkDepth.pressed : PunkDepth.flat,
+            radius: 10,
+            pressing: pressing,
+            hovered: hovered,
+            focused: !hovered && states.contains(WidgetState.focused),
+            color: hovered ? accent.withValues(alpha: .08) : null,
+            child: child!,
+          );
+        },
       ),
       leadingIcon: switch (item.icon) {
         final icon? => PunkIcon(icon, size: 16, color: color),
@@ -722,11 +775,4 @@ class _MenuRow<T extends Object> extends StatelessWidget {
         ? button
         : Tooltip(message: reason, excludeFromSemantics: true, child: button);
   }
-}
-
-BeveledRectangleBorder _bevel(double cut) {
-  final radius = Radius.circular(cut);
-  return BeveledRectangleBorder(
-    borderRadius: BorderRadius.only(topRight: radius, bottomLeft: radius),
-  );
 }

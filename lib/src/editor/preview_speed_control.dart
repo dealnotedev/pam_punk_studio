@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
+import '../app/ui/menu.dart';
+import '../app/ui/themes.dart';
 import '../app/ui/units.dart';
 
 class PreviewSpeedControl extends StatelessWidget {
@@ -13,10 +15,11 @@ class PreviewSpeedControl extends StatelessWidget {
     required this.onChanged,
     required this.background,
     required this.foreground,
+    this.inline = false,
   });
 
   static const _rates = [0.25, 0.5, 1.0, 1.5, 2.0];
-  static const _minimumHeight = 24.0;
+  static const _minimumHeight = 26.0;
   static const _fontSize = 11.0;
   static const _lineHeight = 1.2;
   static const _verticalPadding = 2.0;
@@ -31,57 +34,96 @@ class PreviewSpeedControl extends StatelessWidget {
   final Color background;
   final Color foreground;
 
+  /// Use a single menu key beside the inline volume slider.
+  final bool inline;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final onChanged = this.onChanged;
-    final radius = BorderRadius.circular(6);
-
-    return Semantics(
-      container: true,
-      label: l10n.previewPlaybackSpeed,
-      child: Shortcuts(
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-        },
-        child: Material(
-          color: background,
-          borderRadius: radius,
-          clipBehavior: Clip.antiAlias,
-          child: ToggleButtons(
-            constraints: const BoxConstraints(
-              minWidth: 32,
-              minHeight: _minimumHeight,
+    if (inline) {
+      return PunkMenu<double>.choice(
+        value: rate,
+        title: l10n.previewPlaybackSpeed,
+        tooltip: l10n.previewPlaybackSpeed,
+        onSelected: onChanged,
+        items: [
+          for (final option in _rates)
+            PunkMenuItem(value: option, label: formatRate(l10n, option)),
+        ],
+      );
+    }
+    // The overlay can appear over any image, including in the light theme.
+    return Theme(
+      data: Themes.dark,
+      child: Semantics(
+        container: true,
+        label: l10n.previewPlaybackSpeed,
+        child: Shortcuts(
+          shortcuts: const {
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(10),
             ),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            borderRadius: radius,
-            renderBorder: false,
-            color: foreground.withValues(alpha: 0.82),
-            selectedColor: foreground,
-            disabledColor: foreground.withValues(alpha: 0.45),
-            fillColor: foreground.withValues(alpha: 0.24),
-            hoverColor: foreground.withValues(alpha: 0.14),
-            focusColor: foreground.withValues(alpha: 0.18),
-            textStyle: const TextStyle(
-              fontSize: _fontSize,
-              fontWeight: FontWeight.w700,
-              height: _lineHeight,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-            isSelected: [for (final option in _rates) option == rate],
-            onPressed: onChanged == null
-                ? null
-                : (index) => onChanged(_rates[index]),
-            children: [
-              for (final option in _rates)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: _verticalPadding,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final option in _rates)
+                  Semantics(
+                    button: true,
+                    enabled: onChanged != null,
+                    selected: option == rate,
+                    inMutuallyExclusiveGroup: true,
+                    child: PunkAction(
+                      onTap: onChanged == null ? null : () => onChanged(option),
+                      radius: 9,
+                      depth: PunkDepth.flat,
+                      selected: option == rate,
+                      color: option == rate
+                          ? foreground.withValues(alpha: .23)
+                          : Colors.transparent,
+                      hoverColor: foreground.withValues(
+                        alpha: option == rate ? .28 : .12,
+                      ),
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: _minimumHeight,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: _verticalPadding,
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          heightFactor: 1,
+                          child: Text(
+                            formatRate(l10n, option),
+                            style: TextStyle(
+                              color: foreground.withValues(
+                                alpha: onChanged == null
+                                    ? .45
+                                    : option == rate
+                                    ? 1
+                                    : .82,
+                              ),
+                              fontSize: _fontSize,
+                              fontWeight: FontWeight.w700,
+                              height: _lineHeight,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  child: Text(formatRate(l10n, option)),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

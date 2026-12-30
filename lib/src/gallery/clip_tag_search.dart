@@ -8,6 +8,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/clip_tag_chip.dart';
+import '../app/ui/menu.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../catalog/clip_tags.dart';
@@ -253,14 +254,16 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
         style: theme.textTheme.bodyMedium,
         decoration: InputDecoration(
           hintText: context.l10n.clipTagSearch,
-          contentPadding: const EdgeInsets.symmetric(vertical: 9),
-          prefixIconConstraints: const BoxConstraints(minWidth: 36),
+          contentPadding: EdgeInsets.symmetric(
+            vertical: widget.compact ? 9 : 13,
+          ),
+          prefixIconConstraints: const BoxConstraints(minWidth: 44),
           prefixIcon: Center(
             widthFactor: 1,
             heightFactor: 1,
             child: PunkIcon(
               PunkGlyph.search,
-              size: 16,
+              size: 18,
               color: open ? theme.accentColor : theme.textColorSecondary,
             ),
           ),
@@ -285,21 +288,13 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
                       ),
                     ),
                   )
-                : Container(
-                    margin: const EdgeInsets.only(right: 10),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.surfaceTertiary,
-                      border: Border.all(color: theme.border),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+                : Padding(
+                    padding: const EdgeInsets.only(right: 14),
                     child: Text(
                       'Ctrl+F',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                         color: theme.textColorSecondary,
                       ),
                     ),
@@ -311,7 +306,6 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
   }
 
   Widget _popup(BuildContext context, RawMenuOverlayInfo info) {
-    final theme = Theme.of(context);
     final rect = info.anchorRect;
     final width = math.min(
       math.max(rect.width, 280.0),
@@ -325,14 +319,7 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
       child: TapRegion(
         groupId: info.tapRegionGroupId,
         onTapOutside: (_) => _menu.close(),
-        child: Material(
-          elevation: 6,
-          clipBehavior: Clip.antiAlias,
-          color: theme.surfaceSecondary,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: BorderSide(color: theme.border),
-          ),
+        child: PunkMenuPanel(
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: (info.overlaySize.height - top - 8).clamp(0, 350),
@@ -368,9 +355,10 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
               const SingleActivator(LogicalKeyboardKey.escape): _menu.close,
               const SingleActivator(LogicalKeyboardKey.space): _clear,
             },
-            child: TextButton(
-              onPressed: _clear,
-              child: Text(context.l10n.clipTagClearAll),
+            child: CustomButton(
+              onTap: _clear,
+              style: CustomButtonStyle.secondary,
+              text: context.l10n.clipTagClearAll,
             ),
           ),
         ),
@@ -398,38 +386,41 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
         ),
       );
     }
-    return ListView.builder(
-      controller: _scroll,
-      padding: _menuPadding,
-      shrinkWrap: true,
-      itemCount: _matches.length,
-      itemBuilder: (context, index) {
-        final tag = _matches[index];
-        final heading = switch (index - 1) {
-          0 => l10n.clipTagsFrequent,
-          _frequentCount => l10n.clipTagsMore,
-          _ => null,
-        };
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_query.isEmpty && heading != null)
-              Container(
-                height: _headingHeight,
-                padding: const EdgeInsets.symmetric(horizontal: 9),
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  heading,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.textColorSecondary,
+    return PunkScrollView(
+      fadeExtent: 12,
+      child: ListView.builder(
+        controller: _scroll,
+        padding: _menuPadding,
+        shrinkWrap: true,
+        itemCount: _matches.length,
+        itemBuilder: (context, index) {
+          final tag = _matches[index];
+          final heading = switch (index - 1) {
+            0 => l10n.clipTagsFrequent,
+            _frequentCount => l10n.clipTagsMore,
+            _ => null,
+          };
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_query.isEmpty && heading != null)
+                Container(
+                  height: _headingHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    heading,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.textColorSecondary,
+                    ),
                   ),
                 ),
-              ),
-            _option(context, tag, _active == index),
-          ],
-        );
-      },
+              _option(context, tag, _active == index),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -438,67 +429,62 @@ class _ClipTagSearchState extends State<ClipTagSearch> {
     final selected = tag == null
         ? widget.untagged
         : widget.selectedKeys.contains(clipTagKey(tag.name));
-    final radius = BorderRadius.circular(5);
     return Semantics(
       selected: selected,
       button: true,
-      child: Material(
+      child: PunkAction(
+        radius: 10,
+        depth: PunkDepth.flat,
+        selected: selected,
         color: active ? theme.accentSubtle : Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
-          canRequestFocus: false,
-          borderRadius: radius,
-          onTap: _canChoose(tag) ? () => _choose(tag) : null,
-          child: Container(
-            height: _rowHeight,
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    spacing: 6,
-                    children: [
-                      if (tag == null) ...[
-                        PunkIcon(
-                          PunkGlyph.untagged,
-                          size: 16,
-                          color: theme.accentColor,
-                        ),
-                        Flexible(
-                          child: Text(
-                            context.l10n.clipTagUntagged,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: theme.accentColor,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+        canRequestFocus: false,
+        onTap: _canChoose(tag) ? () => _choose(tag) : null,
+        child: Container(
+          height: _rowHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          child: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    if (tag == null) ...[
+                      PunkIcon(
+                        PunkGlyph.untagged,
+                        size: 16,
+                        color: theme.accentColor,
+                      ),
+                      Flexible(
+                        child: Text(
+                          context.l10n.clipTagUntagged,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: theme.accentColor,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ] else
-                        Flexible(child: ClipTagChip(label: tag.name)),
-                      if (selected)
-                        PunkIcon(
-                          PunkGlyph.check,
-                          size: 15,
-                          color: theme.accentColor,
-                        ),
-                    ],
-                  ),
+                      ),
+                    ] else
+                      Flexible(child: ClipTagChip(label: tag.name)),
+                    if (selected)
+                      PunkIcon(
+                        PunkGlyph.check,
+                        size: 15,
+                        color: theme.accentColor,
+                      ),
+                  ],
                 ),
-                const Gap(8),
-                Text(
-                  context.l10n.clipTagFilterCount(
-                    tag?.usageCount ?? widget.untaggedCount,
-                  ),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.textColorSecondary,
-                  ),
+              ),
+              const Gap(8),
+              Text(
+                context.l10n.clipTagFilterCount(
+                  tag?.usageCount ?? widget.untaggedCount,
                 ),
-              ],
-            ),
+                style: TextStyle(fontSize: 12, color: theme.textColorSecondary),
+              ),
+            ],
           ),
         ),
       ),

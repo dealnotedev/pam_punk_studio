@@ -124,7 +124,6 @@ class ExportDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
@@ -134,27 +133,58 @@ class ExportDrawer extends StatelessWidget {
         container: true,
         explicitChildNodes: true,
         label: context.l10n.exportTitle,
-        child: Material(
-          color: theme.surfacePrimary,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _toolbar(context),
-              Expanded(
-                child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(context)
-                      .copyWith(scrollbars: false),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [_profileCard(context), const Gap(12), child],
-                    ),
-                  ),
-                ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 16, bottom: 14),
+          child: PunkSurface(
+            depth: PunkDepth.panel,
+            radius: 24,
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _toolbar(context),
+                  Expanded(child: LayoutBuilder(builder: _settings)),
+                ],
               ),
-            ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _settings(BuildContext context, BoxConstraints space) {
+    // Reserve space for the two rows of profiles, output and export action.
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final detailed =
+        space.maxHeight >= 800 * scale && space.maxWidth >= 340 * scale;
+    final padding = detailed
+        ? const EdgeInsets.fromLTRB(24, 18, 24, 16)
+        : const EdgeInsets.fromLTRB(18, 12, 18, 18);
+    return ExportDrawerLayout(
+      detailedDuration: detailed ? outputDuration ?? end - start : null,
+      child: PunkScrollView(
+        fadeExtent: 16,
+        child: SingleChildScrollView(
+          primary: false,
+          padding: padding,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: detailed
+                  ? (space.maxHeight - padding.vertical).clamp(0, 940)
+                  : 0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              spacing: detailed ? 32 : 20,
+              children: [
+                _profileCard(context, detailed: detailed),
+                child,
+              ],
+            ),
           ),
         ),
       ),
@@ -164,14 +194,11 @@ class ExportDrawer extends StatelessWidget {
   Widget _toolbar(BuildContext context) {
     final theme = Theme.of(context);
     return WorkspaceToolbar(
+      background: Colors.transparent,
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
-            PunkIcon(
-              PunkGlyph.download,
-              size: 18,
-              color: theme.colorScheme.secondary,
-            ),
+            PunkIcon(PunkGlyph.download, size: 18, color: theme.accentColor),
             const Gap(8),
             Expanded(
               child: Focus(
@@ -184,7 +211,7 @@ class ExportDrawer extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: constraints.maxWidth < 330 ? 15 : 20,
+                      fontSize: constraints.maxWidth < 285 ? 15 : 20,
                       fontWeight: FontWeight.w800,
                       color: theme.textColorPrimary,
                     ),
@@ -195,8 +222,8 @@ class ExportDrawer extends StatelessWidget {
             RippleIcon(
               size: 18,
               padding: 10,
-              background: theme.surfaceTertiary,
-              borderRadius: BorderRadius.circular(6),
+              background: theme.surfacePrimary,
+              borderRadius: BorderRadius.circular(20),
               iconWidget: PunkIcon(
                 PunkGlyph.close,
                 size: 18,
@@ -211,14 +238,14 @@ class ExportDrawer extends StatelessWidget {
     );
   }
 
-  Widget _profileCard(BuildContext context) {
+  Widget _profileCard(BuildContext context, {required bool detailed}) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    return ExportCard(
+    return ExportCard.flat(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _clipPreview(context, theme),
+          _clipPreview(context, theme, detailed: detailed),
           if (outsideCount > 0) ...[
             const Gap(8),
             Row(
@@ -229,16 +256,20 @@ class ExportDrawer extends StatelessWidget {
               ],
             ),
           ],
-          const Divider(height: 24),
-          Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
-          const Gap(8),
+          PunkDivider(height: detailed ? 54 : 28),
+          ExportHeading(l10n.exportProfile),
+          Gap(detailed ? 16 : 12),
           LayoutBuilder(builder: _profileToggle),
         ],
       ),
     );
   }
 
-  Widget _clipPreview(BuildContext context, ThemeData theme) {
+  Widget _clipPreview(
+    BuildContext context,
+    ThemeData theme, {
+    required bool detailed,
+  }) {
     final frame = _thumbnail;
     final name = File(video.path).uri.pathSegments.last;
     return Row(
@@ -247,7 +278,7 @@ class ExportDrawer extends StatelessWidget {
           message: context.l10n.sourceThumbnail,
           triggerMode: TooltipTriggerMode.manual,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(11),
             child: SizedBox(
               width: 80,
               height: 45,
@@ -284,10 +315,11 @@ class ExportDrawer extends StatelessWidget {
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              Text(
-                '${context.l10n.exportEditedDuration} · ${timecode(outputDuration ?? end - start)}',
-                style: theme.textTheme.bodySmall,
-              ),
+              if (!detailed)
+                Text(
+                  '${context.l10n.exportEditedDuration} · ${timecode(outputDuration ?? end - start)}',
+                  style: theme.textTheme.bodySmall,
+                ),
             ],
           ),
         ),
@@ -304,8 +336,8 @@ class ExportDrawer extends StatelessWidget {
         2 + (phoneAvailable ? 1 : 0) + (audioAvailable ? 1 : 0);
     final vertical =
         constraints.maxWidth <
-        MediaQuery.textScalerOf(context).scale(profileCount == 3 ? 310 : 280);
-    final iconAboveLabel = !vertical && profileCount == 3;
+        MediaQuery.textScalerOf(context).scale(profileCount == 3 ? 300 : 280);
+    final iconAboveLabel = !vertical;
     return ExportToggle(
       label: l10n.exportProfile,
       axis: vertical ? Axis.vertical : Axis.horizontal,

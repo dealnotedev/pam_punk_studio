@@ -12,6 +12,7 @@ import '../stickers/sticker_pack.dart';
 import '../stickers/sticker_source.dart';
 import '../text/caption_art.dart';
 import '../text/caption_drawer.dart';
+import '../text/layer_controls.dart';
 
 class PresetTile extends StatelessWidget {
   const PresetTile({
@@ -62,125 +63,94 @@ class PresetTile extends StatelessWidget {
       theme.positiveColor,
       theme.textColorSecondary,
     ][preset.id.codeUnits.fold<int>(0, (sum, value) => sum + value) % 4];
-    return Material(
-      clipBehavior: Clip.antiAlias,
-      color: theme.inputBackground,
-      shape: BeveledRectangleBorder(
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(9),
-          bottomLeft: Radius.circular(9),
-        ),
-        side: BorderSide(color: tint.withValues(alpha: .5), width: .7),
-      ),
-      child: Stack(
-        children: [
-          Semantics(
-            button: true,
-            label: '${l10n.funAdd} · ${preset.name} · $timing · $contents',
-            child: InkWell(
-              hoverColor: tint.withValues(alpha: .14),
-              focusColor: tint.withValues(alpha: .24),
-              onTap: onTap,
-              child: ExcludeSemantics(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      height: 62,
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _Poster(tint, sticker),
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              10,
-                              9,
-                              preset.custom ? 34 : 10,
-                              9,
-                            ),
-                            child: sticker != null
-                                ? null
-                                : text != null
-                                ? CaptionPreview(caption: text)
-                                : Center(
-                                    child: PunkIcon(
-                                      glyphs.first,
-                                      size: 38,
-                                      color: tint,
-                                    ),
-                                  ),
-                          ),
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        LayerTile(
+          label: '${l10n.funAdd} · ${preset.name} · $timing · $contents',
+          onTap: onTap,
+          preview: SizedBox(
+            height: 62,
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _Poster(tint, sticker),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    9,
+                    preset.custom ? 34 : 10,
+                    9,
+                  ),
+                  child: sticker != null
+                      ? null
+                      : text != null
+                      ? CaptionPreview(caption: text)
+                      : Center(
+                          child: PunkIcon(glyphs.first, size: 38, color: tint),
                         ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 5, 8, 7),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 4,
-                        children: [
-                          Text(
-                            preset.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Wrap(
-                            spacing: 4,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            alignment: WrapAlignment.spaceBetween,
-                            children: [
-                              Wrap(
-                                spacing: 4,
-                                children: [
-                                  for (final icon in glyphs)
-                                    PunkIcon(icon, size: 14, color: tint),
-                                ],
-                              ),
-                              if (!preset.hasTime)
-                                Text(length, style: timeStyle),
-                            ],
-                          ),
-                          if (preset.hasTime)
-                            Wrap(
-                              spacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(length, style: timeStyle),
-                                PunkIcon(
-                                  PunkGlyph.chevronRight,
-                                  size: 12,
-                                  color: tint,
-                                ),
-                                Text(edited, style: theme.textTheme.labelSmall),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ),
               ),
             ),
           ),
-          if (preset.custom)
-            Positioned(
-              top: 5,
-              right: 5,
-              child: RippleIcon(
-                tooltip: l10n.funDelete,
-                size: 15,
-                padding: 6,
-                background: theme.surfaceSecondary,
-                borderRadius: BorderRadius.circular(4),
-                iconWidget: const PunkIcon(PunkGlyph.delete, size: 15),
-                onTap: onDelete,
-              ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 5, 8, 7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 4,
+              children: [
+                Text(
+                  preset.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        for (final icon in glyphs)
+                          PunkIcon(icon, size: 14, color: tint),
+                      ],
+                    ),
+                    if (!preset.hasTime) Text(length, style: timeStyle),
+                  ],
+                ),
+                if (preset.hasTime)
+                  Wrap(
+                    spacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(length, style: timeStyle),
+                      PunkIcon(PunkGlyph.chevronRight, size: 12, color: tint),
+                      Text(edited, style: theme.textTheme.labelSmall),
+                    ],
+                  ),
+              ],
             ),
-        ],
-      ),
+          ),
+        ),
+        if (preset.custom)
+          Positioned(
+            top: 8,
+            right: 8,
+            child: RippleIcon(
+              tooltip: l10n.funDelete,
+              size: 15,
+              padding: 6,
+              background: theme.surfaceSecondary,
+              borderRadius: BorderRadius.circular(9),
+              iconWidget: const PunkIcon(PunkGlyph.delete, size: 15),
+              onTap: onDelete,
+            ),
+          ),
+      ],
     );
   }
 }

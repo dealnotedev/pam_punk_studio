@@ -5,6 +5,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/preview_quality.dart';
 import '../app/ui/menu.dart';
+import '../app/ui/themes.dart';
 import 'preview_resolution.dart';
 import 'preview_speed_control.dart';
 
@@ -69,7 +70,7 @@ class PreviewQualityControl extends StatelessWidget {
           PunkMenuItem(value: entry.key, label: entry.value),
       ],
       triggerShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
       ),
       triggerColor: background,
       triggerBuilder: (context, selected, open, _) => Semantics(
@@ -97,8 +98,10 @@ class PreviewQualityControl extends StatelessWidget {
                 ),
               ),
               const Gap(4),
-              RotatedBox(
-                quarterTurns: open ? 2 : 0,
+              AnimatedRotation(
+                turns: open ? .5 : 0,
+                duration: PunkMotion.duration(context),
+                curve: Curves.easeOutCubic,
                 child: PunkIcon(PunkGlyph.chevronDown, size: 14, color: color),
               ),
             ],

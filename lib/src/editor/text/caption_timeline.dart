@@ -1422,15 +1422,16 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
                 if (endVisible && (grip > 0 || end.hasFocus || movingEnd))
                   handle(false, end.hasFocus || movingEnd),
                 _barLabel(row, width - 2 * grip),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: shape,
-                    border: Border.all(
-                      color: related ? theme.textColorPrimary : accent,
-                      width: active ? 2 : 1,
+                if (related)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: shape,
+                      border: Border.all(
+                        color: theme.textColorPrimary,
+                        width: active ? 2 : 1,
+                      ),
                     ),
                   ),
-                ),
                 if (span.hasFocus)
                   Positioned.fill(
                     left: -2,
@@ -1466,12 +1467,11 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       );
 
   Widget _trackBackground(ThemeData theme, double width) {
-    final background = DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.inputBackground,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: theme.border),
-      ),
+    final background = PunkSurface(
+      depth: PunkDepth.inset,
+      radius: 6,
+      color: theme.inputBackground,
+      child: const SizedBox.expand(),
     );
     if (!widget.enabled) return background;
     void seek(Offset point) {
@@ -1825,10 +1825,9 @@ class _CaptionTimelineState extends State<CaptionTimeline> {
       decoration: BoxDecoration(
         color: accent.withValues(alpha: active ? .45 : .2),
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(
-          color: focused || active ? theme.textColorPrimary : accent,
-          width: active ? 2 : 1,
-        ),
+        border: focused || active
+            ? Border.all(color: theme.textColorPrimary, width: active ? 2 : 1)
+            : null,
       ),
       child: _barLabel(row, width),
     );

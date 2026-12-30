@@ -160,9 +160,12 @@ class UpdaterView extends StatelessWidget {
               Flexible(
                 child: LayoutBuilder(
                   builder: (context, bounds) {
-                    if (state.latest == null) {
-                      return SingleChildScrollView(child: header);
-                    }
+                    Widget scroll(Widget child) => PunkScrollView(
+                      fadeExtent: 12,
+                      thickness: 4,
+                      child: SingleChildScrollView(child: child),
+                    );
+                    if (state.latest == null) return scroll(header);
                     // Keep actions in reach. When space is tight, let the header
                     // scroll with the notes instead of shrinking their viewport.
                     final scale =
@@ -179,9 +182,7 @@ class UpdaterView extends StatelessWidget {
                         inline ? notes : Expanded(child: notes),
                       ],
                     );
-                    return inline
-                        ? SingleChildScrollView(child: content)
-                        : content;
+                    return inline ? scroll(content) : content;
                   },
                 ),
               ),
@@ -235,15 +236,9 @@ class _NotesPanelState extends State<_NotesPanel> {
     );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Material(
-        color: theme.surfaceSecondary,
-        shape: BeveledRectangleBorder(
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(14),
-            bottomLeft: Radius.circular(14),
-          ),
-          side: BorderSide(color: theme.border),
-        ),
+      child: PunkSurface(
+        depth: PunkDepth.panel,
+        radius: 18,
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -270,29 +265,21 @@ class _NotesPanelState extends State<_NotesPanel> {
                 ],
               ),
             ),
-            Divider(
-              height: 1,
-              thickness: 1,
-              color: theme.border,
-              indent: 16,
-              endIndent: 16,
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: PunkDivider(height: 6),
             ),
             if (widget.inline)
               body
             else
               Expanded(
-                child: Scrollbar(
-                  controller: _scroll,
+                child: PunkScrollView(
+                  fadeExtent: 12,
                   thumbVisibility: true,
                   thickness: 4,
-                  radius: const Radius.circular(4),
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context)
-                        .copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      controller: _scroll,
-                      child: body,
-                    ),
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    child: body,
                   ),
                 ),
               ),

@@ -11,6 +11,7 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
+import '../app/ui/punk_dialog.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../editor/source_player.dart';
@@ -416,22 +417,9 @@ class _ExportSheetState extends State<_ExportSheet> {
         child: Focus(
           autofocus: true,
           skipTraversal: true,
-          child: Dialog(
-            backgroundColor: theme.surfaceSecondary,
-            surfaceTintColor: Colors.transparent,
-            insetPadding: const EdgeInsets.all(16),
-            constraints: const BoxConstraints(maxWidth: 620),
-            shape: BeveledRectangleBorder(
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(18),
-                topRight: Radius.circular(6),
-                bottomRight: Radius.circular(18),
-                bottomLeft: Radius.circular(6),
-              ),
-              side: BorderSide(color: color.withValues(alpha: 0.7)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: content,
+          child: PunkDialogSurface(
+            maxWidth: 620,
+            child: PunkScrollView(fadeExtent: 16, child: content),
           ),
         ),
       ),
@@ -453,19 +441,12 @@ class _ExportSheetState extends State<_ExportSheet> {
         _output?.uri.pathSegments.last ?? widget.session!.sourceName;
     return Row(
       children: [
-        DecoratedBox(
-          decoration: ShapeDecoration(
-            color: color.withValues(alpha: 0.14),
-            shape: const BeveledRectangleBorder(
-              borderRadius: BorderRadius.only(
-                topRight: Radius.circular(8),
-                bottomLeft: Radius.circular(8),
-              ),
-            ),
-          ),
+        PunkSurface(
+          radius: 19,
+          depth: PunkDepth.inset,
           child: SizedBox.square(
             dimension: 38,
-            child: PunkIcon(icon, color: color),
+            child: Center(child: PunkIcon(icon, color: color, size: 21)),
           ),
         ),
         const Gap(12),
@@ -499,8 +480,8 @@ class _ExportSheetState extends State<_ExportSheet> {
         RippleIcon(
           size: 18,
           padding: 11,
-          background: theme.surfaceTertiary,
-          borderRadius: BorderRadius.circular(6),
+          background: theme.surfacePrimary,
+          borderRadius: BorderRadius.circular(20),
           iconWidget: PunkIcon(
             PunkGlyph.close,
             size: 18,
@@ -657,11 +638,11 @@ class _ExportSheetState extends State<_ExportSheet> {
         if (_audioOnly || widget.sendToPhone != null) {
           const gap = 8.0;
           final buttonWidth =
-              CustomButton.beveledMinWidth * textSize / CustomButton.labelSize;
+              CustomButton.fullSizeMinWidth * textSize / CustomButton.labelSize;
           final stack = narrow || box.maxWidth < 2 * buttonWidth + gap;
           final action = _audioOnly
               ? CustomButton(
-                  style: CustomButtonStyle.outlined,
+                  style: CustomButtonStyle.accent,
                   prefixIcon: PunkGlyph.play,
                   text: l10n.videoOpenDefaultPlayer,
                   loading: _opening == _FileAction.play,
@@ -670,7 +651,7 @@ class _ExportSheetState extends State<_ExportSheet> {
                       : null,
                 )
               : CustomButton(
-                  style: CustomButtonStyle.outlined,
+                  style: CustomButtonStyle.accent,
                   prefixIcon: PunkGlyph.phone,
                   text: l10n.sendToPhone,
                   loading: _sending && ModalRoute.isCurrentOf(context) == true,

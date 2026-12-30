@@ -223,10 +223,7 @@ void main() {
     await _openDialog(tester);
     final cancel = find.widgetWithText(CustomButton, 'Cancel');
     final save = find.widgetWithText(CustomButton, 'Save tags');
-    expect(
-      tester.widget<CustomButton>(cancel).style,
-      CustomButtonStyle.outlined,
-    );
+    expect(tester.widget<CustomButton>(cancel).style, CustomButtonStyle.accent);
     expect(tester.widget<CustomButton>(save).style, CustomButtonStyle.primary);
     await tester.tap(find.bySemanticsLabel('Remove Night'));
     await tester.pumpAndSettle();

@@ -120,7 +120,10 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final iconRadius = BorderRadius.circular(8);
+    final iconRadius = BorderRadius.circular(10);
+    final spacious =
+        MediaQuery.sizeOf(context).width >= 1120 &&
+        MediaQuery.sizeOf(context).height >= 720;
     final title = Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 16, 4),
       child: FittedBox(
@@ -132,7 +135,11 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
             TitleBarHover(
               duration: const Duration(milliseconds: 280),
               builder: (blink) => RepaintBoundary(
-                child: PunkIcon(PunkGlyph.pam, size: 30, blink: blink),
+                child: PunkIcon(
+                  PunkGlyph.pam,
+                  size: spacious ? 36 : 30,
+                  blink: blink,
+                ),
               ),
             ),
             const Gap(9),
@@ -142,29 +149,18 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
       ),
     );
     final toolbar = Container(
-      height: 42,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: AlignmentDirectional.centerStart,
-          end: AlignmentDirectional.centerEnd,
-          colors: [
-            theme.dark ? const Color(0xFF292050) : theme.accentSubtle,
-            theme.surfaceSecondary,
-          ],
-          stops: const [0, 0.34],
-        ),
-        border: Border(bottom: BorderSide(color: theme.border, width: 0.5)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: theme.dark ? 0.16 : 0.04),
-            offset: const Offset(0, 1),
-            blurRadius: 8,
-          ),
-        ],
-      ),
+      height: spacious ? 60 : 42,
+      color: theme.surfacePrimary,
       child: Stack(
         fit: StackFit.expand,
         children: [
+          if (spacious)
+            const Positioned(
+              bottom: 0,
+              left: 16,
+              right: 16,
+              child: IgnorePointer(child: PunkDivider(height: 6)),
+            ),
           if (widget.customFrame)
             const DragToMoveArea(child: SizedBox.expand()),
           Row(
@@ -221,20 +217,19 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
                   onTap: onOpenExports,
                 ),
               if (widget.onThemeModeChanged case final changeTheme?)
-                _ThemeButton(mode: widget.themeMode, onChanged: changeTheme),
-              if (widget.customFrame) ...[
-                if (widget.editor != null ||
-                    widget.onOpenExports != null ||
-                    widget.onThemeModeChanged != null)
-                  SizedBox(
-                    height: 16,
-                    child: VerticalDivider(
-                      width: 14,
-                      thickness: 1,
-                      color: theme.border,
+                if (spacious &&
+                    MediaQuery.textScalerOf(context).scale(13) <= 16)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _ThemeSelector(
+                      mode: widget.themeMode,
+                      onChanged: changeTheme,
                     ),
-                  ),
-                const Gap(5),
+                  )
+                else
+                  _ThemeButton(mode: widget.themeMode, onChanged: changeTheme),
+              if (widget.customFrame) ...[
+                const Gap(16),
                 RippleIcon(
                   size: 16,
                   iconWidget: PunkIcon(
@@ -285,6 +280,95 @@ class _DesktopHeaderState extends State<DesktopHeader> with WindowListener {
       container: true,
       explicitChildNodes: true,
       child: Material(type: MaterialType.transparency, child: toolbar),
+    );
+  }
+}
+
+/// A sliding key in a single recess. Narrow title bars use the cycle button.
+class _ThemeSelector extends StatelessWidget {
+  const _ThemeSelector({required this.mode, required this.onChanged});
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final choices = [
+      (ThemeMode.system, PunkGlyph.themeSystem, l10n.themeSystemLabel),
+      (ThemeMode.light, PunkGlyph.themeLight, l10n.themeLightLabel),
+      (ThemeMode.dark, PunkGlyph.themeDark, l10n.themeDarkLabel),
+    ];
+    final index = choices.indexWhere((choice) => choice.$1 == mode);
+    return PunkSurface(
+      depth: PunkDepth.inset,
+      radius: 22,
+      padding: const EdgeInsets.all(5),
+      color: theme.inputBackground,
+      child: SizedBox(
+        height: 30,
+        width: MediaQuery.textScalerOf(context).scale(13) * 22,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedAlign(
+              alignment: AlignmentDirectional(index - 1.0, 0),
+              duration: PunkMotion.duration(context),
+              curve: Curves.easeOutCubic,
+              child: FractionallySizedBox(
+                widthFactor: 1 / choices.length,
+                heightFactor: 1,
+                child: const PunkSurface(radius: 17, child: SizedBox.expand()),
+              ),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (value, glyph, label) in choices)
+                  Expanded(
+                    child: Semantics(
+                      selected: mode == value,
+                      button: true,
+                      inMutuallyExclusiveGroup: true,
+                      child: PunkAction(
+                        onTap: () => onChanged(value),
+                        depth: PunkDepth.flat,
+                        radius: 16,
+                        color: Colors.transparent,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            PunkIcon(
+                              glyph,
+                              size: 16,
+                              color: mode == value
+                                  ? theme.accentColor
+                                  : theme.textColorSecondary,
+                            ),
+                            const Gap(6),
+                            Flexible(
+                              child: Text(
+                                label,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: mode == value
+                                      ? theme.accentColor
+                                      : theme.textColorSecondary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -349,34 +433,32 @@ class _ExportFolderButton extends StatelessWidget {
       child: Tooltip(
         message: tooltip,
         excludeFromSemantics: showLabel,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(7),
-            hoverColor: tint.withValues(alpha: 0.13),
-            focusColor: tint.withValues(alpha: 0.24),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: showLabel ? 9 : 8),
-              child: SizedBox(
-                height: 30,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    PunkIcon(PunkGlyph.folderOpen, size: 16, color: tint),
-                    if (showLabel) ...[
-                      const Gap(7),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: theme.textColorPrimary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+        child: PunkAction(
+          onTap: onTap,
+          depth: PunkDepth.flat,
+          radius: 10,
+          color: Colors.transparent,
+          hoverColor: tint.withValues(alpha: .09),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: showLabel ? 9 : 8),
+            child: SizedBox(
+              height: 30,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PunkIcon(PunkGlyph.folderOpen, size: 16, color: tint),
+                  if (showLabel) ...[
+                    const Gap(7),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: theme.textColorPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
-                    ],
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
           ),

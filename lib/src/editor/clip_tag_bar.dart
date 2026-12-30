@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/clip_tag_chip.dart';
+import '../app/ui/themes.dart';
 
 class ClipTagBar extends StatelessWidget {
   const ClipTagBar({super.key, required this.tags, required this.onEdit});
@@ -29,19 +30,23 @@ class ClipTagBar extends StatelessWidget {
                   PointerDeviceKind.mouse,
                 },
               ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final (index, tag) in tags.indexed) ...[
-                      if (index > 0) _gap,
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 190),
-                        child: ClipTagChip(label: tag),
-                      ),
+              child: PunkScrollView(
+                showScrollbar: false,
+                fadeExtent: 12,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final (index, tag) in tags.indexed) ...[
+                        if (index > 0) _gap,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 190),
+                          child: ClipTagChip(label: tag),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

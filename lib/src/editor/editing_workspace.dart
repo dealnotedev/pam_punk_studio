@@ -11,6 +11,7 @@ import '../../l10n/l10n.dart';
 import '../app/desktop_header.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
+import 'editor_grip.dart';
 import 'layer_commands.dart';
 import 'panel_focus.dart';
 import 'text/caption_controller.dart';
@@ -287,7 +288,6 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
   );
 
   Widget _layout(BuildContext context, BoxConstraints box) {
-    final theme = Theme.of(context);
     final height = box.maxHeight;
     const grip = 12.0;
     final max = math.max(0.0, height - grip - 92);
@@ -301,33 +301,13 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: widget.preview),
-            MouseRegion(
-              cursor: SystemMouseCursors.resizeUpDown,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                dragStartBehavior: DragStartBehavior.down,
-                onVerticalDragUpdate: (event) => setState(() {
-                  final current = (_timelineHeight ?? tracks).clamp(min, max);
-                  _timelineHeight = (current - event.delta.dy).clamp(min, max);
-                }),
-                onDoubleTap: () => setState(() => _timelineHeight = null),
-                child: Tooltip(
-                  message: context.l10n.editResize,
-                  child: SizedBox(
-                    height: grip,
-                    child: Center(
-                      child: Container(
-                        height: 3,
-                        width: 60,
-                        decoration: BoxDecoration(
-                          color: theme.textColorDisabled,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            _TimelineDivider(
+              height: grip,
+              onResize: (delta) => setState(() {
+                final current = (_timelineHeight ?? tracks).clamp(min, max);
+                _timelineHeight = (current - delta).clamp(min, max);
+              }),
+              onReset: () => setState(() => _timelineHeight = null),
             ),
             SizedBox(
               height: tracks,
@@ -346,7 +326,6 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
   }
 
   Widget _palette(BuildContext context, Size space, double previewHeight) {
-    final theme = Theme.of(context);
     final tool = widget.tool!;
     final trim = tool == EditorTool.trim;
     final inspect = widget.inspecting;
@@ -376,6 +355,77 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
     final title = inspect && tool == EditorTool.fun
         ? widget.controller.selected?.groupName ?? l10n.layerGroupEdit
         : tool.label(l10n);
+    void move(Offset delta) {
+      final current = inspect ? _inspector : _library;
+      final next = clamp(clamp(current ?? origin) + delta);
+      setState(() {
+        if (inspect) {
+          _inspector = next;
+        } else {
+          _library = next;
+        }
+      });
+    }
+
+    return Positioned(
+      top: origin.dy,
+      left: origin.dx,
+      width: width,
+      child: PanelFocus(
+        child: Semantics(
+          container: true,
+          explicitChildNodes: true,
+          label: title,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: .6, end: 1),
+              curve: Curves.easeOutCubic,
+              duration: PunkMotion.duration(context),
+              builder: (_, opacity, child) =>
+                  Opacity(opacity: opacity, child: child),
+              child: PunkSurface(
+                depth: PunkDepth.floating,
+                radius: 19,
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _ToolHeader(
+                      icon: tool.icon,
+                      title: title,
+                      onMove: move,
+                      onDismiss: widget.enabled ? widget.onDismiss : null,
+                    ),
+                    Flexible(child: widget.palette!),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolHeader extends StatelessWidget {
+  const _ToolHeader({
+    required this.icon,
+    required this.title,
+    required this.onMove,
+    required this.onDismiss,
+  });
+
+  final PunkGlyph icon;
+  final String title;
+  final ValueChanged<Offset> onMove;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final heading = Focus(
       autofocus: true,
       skipTraversal: true,
@@ -391,89 +441,131 @@ class _EditingWorkspaceState extends State<EditingWorkspace> {
         ),
       ),
     );
-    return Positioned(
-      top: origin.dy,
-      left: origin.dx,
-      width: width,
-      child: PanelFocus(
-        child: Semantics(
-          container: true,
-          explicitChildNodes: true,
-          label: title,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: height),
-            child: Material(
-              elevation: 12,
-              color: theme.surfacePrimary,
-              shape: BeveledRectangleBorder(
-                side: BorderSide(color: theme.borderActive),
-                borderRadius: const BorderRadius.only(
-                  topRight: Radius.circular(12),
-                  bottomLeft: Radius.circular(12),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ColoredBox(
-                    color: theme.surfaceSecondary,
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
+              onPanUpdate: (event) => onMove(event.delta),
+              child: Tooltip(
+                message: context.l10n.editMove,
+                child: EditorGrip(
+                  cursor: SystemMouseCursors.move,
+                  builder: (hovered, pressed) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
                     child: Row(
+                      spacing: 10,
                       children: [
-                        Expanded(
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.move,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              dragStartBehavior: DragStartBehavior.down,
-                              onPanUpdate: (event) => setState(() {
-                                final current = inspect ? _inspector : _library;
-                                final next = clamp(
-                                  clamp(current ?? origin) + event.delta,
-                                );
-                                if (inspect) {
-                                  _inspector = next;
-                                } else {
-                                  _library = next;
-                                }
-                              }),
-                              child: Tooltip(
-                                message: l10n.editMove,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 10,
-                                  ),
-                                  child: Row(
-                                    spacing: 10,
-                                    children: [
-                                      PunkIcon(
-                                        tool.icon,
-                                        color: theme.colorScheme.secondary,
-                                        size: 18,
-                                      ),
-                                      Expanded(child: heading),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
+                        PunkSurface(
+                          depth: pressed ? PunkDepth.pressed : PunkDepth.raised,
+                          hovered: hovered,
+                          pressing: pressed,
+                          radius: 10,
+                          padding: const EdgeInsets.all(6),
+                          child: PunkIcon(
+                            icon,
+                            color: theme.colorScheme.secondary,
+                            size: 18,
                           ),
                         ),
-                        RippleIcon(
-                          iconWidget: const PunkIcon(PunkGlyph.close, size: 18),
-                          size: 18,
-                          tooltip: MaterialLocalizations.of(context)
-                              .closeButtonLabel,
-                          onTap: widget.enabled ? widget.onDismiss : null,
-                        ),
-                        const Gap(8),
+                        Expanded(child: heading),
                       ],
                     ),
                   ),
-                  Flexible(child: widget.palette!),
-                ],
+                ),
+              ),
+            ),
+          ),
+          RippleIcon(
+            iconWidget: const PunkIcon(PunkGlyph.close, size: 18),
+            size: 18,
+            tooltip: MaterialLocalizations.of(context).closeButtonLabel,
+            onTap: onDismiss,
+          ),
+          const Gap(8),
+        ],
+      ),
+    );
+  }
+}
+
+class _TimelineDivider extends StatefulWidget {
+  const _TimelineDivider({
+    required this.height,
+    required this.onResize,
+    required this.onReset,
+  });
+
+  final double height;
+  final ValueChanged<double> onResize;
+  final VoidCallback onReset;
+
+  @override
+  State<_TimelineDivider> createState() => _TimelineDividerState();
+}
+
+class _TimelineDividerState extends State<_TimelineDivider> {
+  bool _focused = false;
+
+  void _expand() => widget.onResize(-16);
+  void _shrink() => widget.onResize(16);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      slider: true,
+      onIncrease: _expand,
+      onDecrease: _shrink,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowUp): _expand,
+          const SingleActivator(LogicalKeyboardKey.arrowDown): _shrink,
+          const SingleActivator(LogicalKeyboardKey.enter): widget.onReset,
+        },
+        child: FocusableActionDetector(
+          onShowFocusHighlight: (value) => setState(() => _focused = value),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
+            onVerticalDragUpdate: (event) => widget.onResize(event.delta.dy),
+            onDoubleTap: widget.onReset,
+            child: Tooltip(
+              message: context.l10n.editResize,
+              child: EditorGrip(
+                cursor: SystemMouseCursors.resizeUpDown,
+                builder: (hovered, pressed) {
+                  final active = hovered || pressed || _focused;
+                  return SizedBox(
+                    height: widget.height,
+                    child: Center(
+                      child: AnimatedContainer(
+                        width: active ? 84 : 60,
+                        height: active ? 5 : 4,
+                        duration: PunkMotion.duration(
+                          context,
+                          pressing: pressed,
+                        ),
+                        curve: Curves.easeOutCubic,
+                        child: PunkSurface(
+                          depth: pressed ? PunkDepth.pressed : PunkDepth.inset,
+                          pressing: pressed,
+                          color: active
+                              ? theme.accentColor
+                              : theme.textColorDisabled,
+                          radius: 4,
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),

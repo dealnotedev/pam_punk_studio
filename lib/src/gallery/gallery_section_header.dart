@@ -68,13 +68,13 @@ class GallerySectionHeader extends StatelessWidget {
                 child: RippleIcon(
                   size: 19,
                   padding: 9,
-                  borderRadius: BorderRadius.circular(7),
-                  background: theme.gallerySectionToggleSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  background: theme.surfacePrimary,
                   onTap: onIconTap,
                   iconWidget: PunkIcon(
                     icon,
                     size: 19,
-                    color: foregroundColor ?? theme.textColorPrimary,
+                    color: foregroundColor ?? theme.accentColor,
                   ),
                 ),
               ),

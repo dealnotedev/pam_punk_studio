@@ -1,6 +1,42 @@
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/ui/timecode.dart';
+
+class ClipDurationBadge extends StatelessWidget {
+  const ClipDurationBadge({
+    super.key,
+    required this.duration,
+    this.compact = false,
+  });
+
+  final Duration duration;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.symmetric(
+      horizontal: compact ? 6 : 9,
+      vertical: compact ? 2 : 4,
+    ),
+    decoration: BoxDecoration(
+      color: const Color(0xD0111225),
+      borderRadius: BorderRadius.circular(7),
+    ),
+    child: Text(
+      timecode(duration, showMilliseconds: false),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: compact ? 11 : 13,
+        fontWeight: FontWeight.w700,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    ),
+  );
+}
+
 class ClipCoverBadge extends StatelessWidget {
   const ClipCoverBadge({
     super.key,
@@ -21,21 +57,27 @@ class ClipCoverBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final textOnly = icon == null;
     final labelSize = textOnly ? 11.0 : 12.0;
-    final corner = Radius.circular(textOnly ? 5 : 6);
     final labelStyle = DefaultTextStyle.of(context).style.copyWith(
       color: foreground,
       fontSize: labelSize,
-      fontWeight: FontWeight.w900,
+      fontWeight: FontWeight.w700,
       letterSpacing: textOnly ? 0.45 : 0.4,
       height: 1,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return DecoratedBox(
-      decoration: ShapeDecoration(
+      decoration: BoxDecoration(
         color: background,
-        shape: BeveledRectangleBorder(
-          borderRadius: BorderRadius.only(topRight: corner, bottomLeft: corner),
-        ),
+        borderRadius: BorderRadius.circular(textOnly ? 6 : 8),
+        boxShadow: textOnly
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x33101126),
+                  offset: Offset(0, 2),
+                  blurRadius: 6,
+                ),
+              ],
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(

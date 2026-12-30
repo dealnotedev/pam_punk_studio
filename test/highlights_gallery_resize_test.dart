@@ -13,6 +13,7 @@ import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/buttons.dart';
 import 'package:pam_punk_studio/src/app/ui/preview_volume_control.dart';
 import 'package:pam_punk_studio/src/app/ui/video_recycle_drag.dart';
+import 'package:pam_punk_studio/src/app/ui/workspace_toolbar.dart';
 import 'package:pam_punk_studio/src/catalog/clip_file_key.dart';
 import 'package:pam_punk_studio/src/editor/clip_workspace.dart';
 import 'package:pam_punk_studio/src/gallery/clip_cover_badge.dart';
@@ -332,7 +333,7 @@ void main() {
       await tester.sendEventToBinding(
         PointerScrollEvent(
           position: tester.getCenter(scrollable),
-          scrollDelta: const Offset(0, 740),
+          scrollDelta: const Offset(0, 860),
         ),
       );
       await tester.pumpAndSettle();
@@ -473,8 +474,10 @@ void main() {
     expect(find.text(hunterTag), findsOneWidget);
     expect(find.text(playerTag), findsOneWidget);
 
+    await tester.ensureVisible(card(hunter));
+    await tester.pumpAndSettle();
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: eventBounds.center);
+    await mouse.addPointer(location: tester.getCenter(event));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
     final frame = find.descendant(
@@ -925,14 +928,18 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
     final imageBounds = tester.getRect(image);
     final cardBounds = tester.getRect(cardShell);
     if (width == 1280) {
-      expect(cardBounds.width, closeTo(316, 0.01));
+      expect(cardBounds.width, closeTo((972 - 2 * 28) / 3, 0.01));
     }
     if (width == 1920) {
-      expect(cardBounds.width, closeTo(312.8, 0.01));
+      expect(cardBounds.width, closeTo((1612 - 3 * 28) / 4, 0.01));
     }
     expect(imageBounds.size.aspectRatio, closeTo(16 / 9, 0.001));
-    expect(imageBounds.topLeft, cardBounds.topLeft);
-    expect(imageBounds.right, cardBounds.right);
+    final coverInset = cardBounds.width < 280 ? 9.0 : 13.0;
+    expect(
+      imageBounds.topLeft,
+      cardBounds.topLeft + Offset(coverInset, coverInset),
+    );
+    expect(imageBounds.right, closeTo(cardBounds.right - coverInset, .01));
     expect(coverRequests, 1);
     expect(openVideo, findsOneWidget);
     final compact = width == 396;
@@ -1103,7 +1110,10 @@ Future<void> _testGalleryResize(WidgetTester tester) async {
   tester.view.physicalSize = const Size(800, 230);
   await tester.pump();
   final title = find.text('Sources');
-  final header = find.ancestor(of: title, matching: find.byType(DecoratedBox));
+  final header = find.ancestor(
+    of: title,
+    matching: find.byType(WorkspaceToolbar),
+  );
   final grid = find.byType(SliverGrid);
   final scroll = find.byType(CustomScrollView);
   expect(scroll, findsOneWidget);

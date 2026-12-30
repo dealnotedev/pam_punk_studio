@@ -308,7 +308,7 @@ void main() {
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -270));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(name), before);
-    expect(find.byType(Scrollbar), findsOneWidget);
+    expect(find.bySubtype<RawScrollbar>(), findsOneWidget);
     await _close(tester);
   });
 

@@ -90,8 +90,8 @@ class TimelineTimecodes extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context).scale(_timeFontSize);
     final timeline = playheadDuration ?? duration;
     final fieldWidth =
-        18.0 +
-        (timeline.inHours > 0 || duration.inHours > 0 ? 110.0 : 91.0) *
+        24.0 +
+        (timeline.inHours > 0 || duration.inHours > 0 ? 132.0 : 112.0) *
             math.max(1.0, scale / _timeFontSize);
     ({Duration min, Duration max}) bounds(TimelineTarget target) =>
         target == TimelineTarget.playhead
@@ -152,7 +152,11 @@ class TimelineTimecodes extends StatelessWidget {
             Text(
               l10n.segmentDuration(timecode(end - start)),
               style: TextStyle(
-                color: theme.textColorSecondary,
+                color: outputDuration == null
+                    ? theme.colorScheme.secondary
+                    : theme.textColorSecondary,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -415,13 +419,17 @@ class _TimecodeFieldState extends State<TimecodeField> {
         ),
         decoration: InputDecoration(
           labelText: widget.label,
-          labelStyle: TextStyle(color: theme.textColorSecondary, fontSize: 13),
+          labelStyle: TextStyle(
+            color: theme.textColorSecondary,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
           suffixText: widget.seconds
               ? context.l10n.durationSeconds('').trim()
               : null,
           floatingLabelBehavior: FloatingLabelBehavior.always,
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: 9,
+            horizontal: 12,
             vertical: 8,
           ),
           errorText: _error,

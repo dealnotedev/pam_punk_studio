@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'themes.dart';
+
 class RippleIcon extends StatelessWidget {
   const RippleIcon({
     super.key,
@@ -31,26 +33,19 @@ class RippleIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = borderRadius ?? BorderRadius.circular(size / 2 + padding);
-    final iconButton = Material(
-      color: background,
+    final overlay = background != null && background!.a < 1;
+    final iconButton = PunkAction(
+      depth: background == null || overlay ? PunkDepth.flat : PunkDepth.raised,
       borderRadius: radius,
-      type: background == null
-          ? MaterialType.transparency
-          : MaterialType.canvas,
-      child: InkWell(
-        borderRadius: radius,
-        onTap: onTap,
-        focusColor: Theme.of(context).colorScheme.secondary
-            .withValues(alpha: .28),
-        hoverColor: hoverColor,
-        child: SizedBox.square(
-          dimension: size + padding * 2,
-          child: Center(
-            child: Opacity(
-              opacity: onTap == null ? 0.45 : 1,
-              child: iconWidget,
-            ),
-          ),
+      color: background,
+      hoverColor: hoverColor == null
+          ? null
+          : Color.alphaBlend(hoverColor!, background ?? Colors.transparent),
+      onTap: onTap,
+      child: SizedBox.square(
+        dimension: size + padding * 2,
+        child: Center(
+          child: Opacity(opacity: onTap == null ? 0.45 : 1, child: iconWidget),
         ),
       ),
     );

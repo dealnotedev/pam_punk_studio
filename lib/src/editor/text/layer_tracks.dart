@@ -355,32 +355,22 @@ class _LayerTracksState extends State<_LayerTracks> {
       width: width,
       height: height,
       child: IgnorePointer(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            border: Border.all(
-              color: widget.limitLabel == null
-                  ? theme.accentColor
-                  : theme.colorScheme.error,
-            ),
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: delta == null
-                  ? range
-                  : Flex(
-                      direction: stacked ? Axis.vertical : Axis.horizontal,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        range,
-                        Gap(stacked ? 2 : 12),
-                        _videoChange(delta, status),
-                      ],
-                    ),
-            ),
+        child: PunkSurface(
+          radius: 9,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: delta == null
+                ? range
+                : Flex(
+                    direction: stacked ? Axis.vertical : Axis.horizontal,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      range,
+                      Gap(stacked ? 2 : 12),
+                      _videoChange(delta, status),
+                    ],
+                  ),
           ),
         ),
       ),
@@ -457,25 +447,19 @@ class _LayerTracksState extends State<_LayerTracks> {
           constraints: BoxConstraints(
             maxWidth: math.max(0.0, after ? size.width - right : left - 4),
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              border: Border.all(color: theme.textColorPrimary),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Center(
-                widthFactor: 1,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: theme.textColorPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+          child: PunkSurface(
+            radius: 9,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.textColorPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -487,42 +471,38 @@ class _LayerTracksState extends State<_LayerTracks> {
 
   Widget _viewport(double width, double Function(Duration) x) =>
       RepaintBoundary(
-        child: Scrollbar(
-          controller: _scroll,
+        child: PunkScrollView(
+          fadeExtent: 5,
           thumbVisibility: true,
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context)
-                .copyWith(scrollbars: false),
-            child: ListView.builder(
-              controller: _scroll,
-              itemExtent: _height,
-              scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(
-                _height * 2,
-              ),
-              padding: _timeline.padding,
-              itemCount: _rows.length,
-              findChildIndexCallback: (key) {
-                final index = _rows.indexWhere((row) => row.key == key);
-                return index == -1 ? null : index;
-              },
-              itemBuilder: (context, index) {
-                final row = _rows[index];
-                final end = x(_timeline.duration);
-                final child = _row(
-                  row,
-                  widget.track(row, x, width),
-                  end < width + ClipTimeline.trackInset ? end : null,
-                );
-                final signal = _timeline.onPointerSignal;
-                return signal == null
-                    ? child
-                    : Listener(
-                        key: row.key,
-                        onPointerSignal: signal,
-                        child: child,
-                      );
-              },
+          child: ListView.builder(
+            controller: _scroll,
+            itemExtent: _height,
+            scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(
+              _height * 2,
             ),
+            padding: _timeline.padding,
+            itemCount: _rows.length,
+            findChildIndexCallback: (key) {
+              final index = _rows.indexWhere((row) => row.key == key);
+              return index == -1 ? null : index;
+            },
+            itemBuilder: (context, index) {
+              final row = _rows[index];
+              final end = x(_timeline.duration);
+              final child = _row(
+                row,
+                widget.track(row, x, width),
+                end < width + ClipTimeline.trackInset ? end : null,
+              );
+              final signal = _timeline.onPointerSignal;
+              return signal == null
+                  ? child
+                  : Listener(
+                      key: row.key,
+                      onPointerSignal: signal,
+                      child: child,
+                    );
+            },
           ),
         ),
       );
@@ -547,59 +527,59 @@ class _LayerTracksState extends State<_LayerTracks> {
       }
     }
 
-    return DecoratedBox(
+    return Stack(
       key: row.key,
-      decoration: BoxDecoration(
-        color: active ? theme.accentSubtle : theme.surfaceSecondary,
-        border: Border(
-          left: active
-              ? BorderSide(color: row.color(theme, _timeline.enabled), width: 3)
-              : BorderSide.none,
-          bottom: BorderSide(color: theme.border),
-        ),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        alignment: Alignment.centerLeft,
-        children: [
-          MouseRegion(
-            cursor: select == null
-                ? MouseCursor.defer
-                : SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onTap: select,
-              onSecondaryTapUp: menu == null || select == null
-                  ? null
-                  : (event) => openMenu(event.globalPosition),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: _labelWidth,
-                  child: _label(row, active, select, openMenu),
-                ),
+      fit: StackFit.expand,
+      alignment: Alignment.centerLeft,
+      children: [
+        if (active)
+          Positioned(
+            top: 5,
+            bottom: 5,
+            left: 0,
+            width: 3,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: row.color(theme, _timeline.enabled),
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
-          // Cover the selection target beyond the recording. Keep the
-          // extended grab area of the last visible handle above this strip.
-          if (mediaEnd != null)
-            Positioned.fill(
-              key: const ValueKey('timeline-tail'),
-              left: _labelWidth + mediaEnd,
-              bottom: 1,
-              child: ColoredBox(color: theme.surfaceSecondary),
+        MouseRegion(
+          cursor: select == null ? MouseCursor.defer : SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: select,
+            onSecondaryTapUp: menu == null || select == null
+                ? null
+                : (event) => openMenu(event.globalPosition),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: _labelWidth,
+                child: _label(row, active, select, openMenu),
+              ),
             ),
-          // Keep the bar's raw pointer events out of the row tap recognizer.
-          // The scrollbar has its own strip and never covers an end handle.
-          Positioned(
-            left: _labelWidth,
-            right: CaptionTimeline.scrollGutter,
-            child: track,
           ),
-        ],
-      ),
+        ),
+        // Cover the selection target beyond the recording. Keep the
+        // extended grab area of the last visible handle above this strip.
+        if (mediaEnd != null)
+          Positioned.fill(
+            key: const ValueKey('timeline-tail'),
+            left: _labelWidth + mediaEnd,
+            bottom: 1,
+            child: ColoredBox(color: theme.surfaceSecondary),
+          ),
+        // Keep the bar's raw pointer events out of the row tap recognizer.
+        // The scrollbar has its own strip and never covers an end handle.
+        Positioned(
+          left: _labelWidth,
+          right: CaptionTimeline.scrollGutter,
+          child: track,
+        ),
+      ],
     );
   }
 
@@ -812,10 +792,10 @@ class _LayerTracksState extends State<_LayerTracks> {
           ),
         },
         child: Builder(
-          builder: (context) => ColoredBox(
-            color: Focus.of(context).hasFocus
-                ? theme.colorScheme.secondary.withValues(alpha: .28)
-                : Colors.transparent,
+          builder: (context) => PunkSurface(
+            radius: 9,
+            depth: active ? PunkDepth.pressed : PunkDepth.flat,
+            focused: Focus.of(context).hasFocus,
             child: ExcludeSemantics(child: content),
           ),
         ),

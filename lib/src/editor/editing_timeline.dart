@@ -477,30 +477,26 @@ class _EditingTimelineState extends State<EditingTimeline> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return TimelineViewport(
       window: _window,
       origin: _clip.origin,
       onReveal: _reveal,
-      child: DecoratedBox(
-        decoration: theme.cardDecoration,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: LayoutBuilder(builder: _timeline),
-        ),
+      child: PunkSurface(
+        depth: PunkDepth.panel,
+        radius: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: LayoutBuilder(builder: _timeline),
       ),
     );
   }
 
   Widget _timeline(BuildContext context, BoxConstraints box) {
-    final theme = Theme.of(context);
     // Keep precise trim in the toolbar even when crop moves to the filmstrip.
     final cropByClip = box.maxWidth < 396 + CropControls.width;
     final crop = cropByClip ? null : widget.crop;
     final room =
         box.maxWidth - 44 - (crop == null ? 0 : CropControls.width + 6);
     final gap = box.maxHeight >= 196 ? 4.0 : 0.0;
-    final divider = Divider(height: 1, color: theme.border);
     const inset = ClipTimeline.trackInset;
     // The layer rows leave a strip at the right for their scrollbar.
     final trackWidth =
@@ -526,14 +522,10 @@ class _EditingTimelineState extends State<EditingTimeline> {
               ),
             ),
           ),
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: gap),
-            child: divider,
-          ),
+          Gap(gap * 2 + 1),
           video!,
           if (_controller.layers.isNotEmpty) ...[
-            Gap(gap),
-            divider,
+            Gap(gap + 1),
             Expanded(
               child: _gestures(
                 origin: CaptionTimeline.labelWidth + inset,
@@ -597,12 +589,6 @@ class _EditingTimelineState extends State<EditingTimeline> {
       title: compact ? l10n.editAdd : null,
       tooltip: compact ? l10n.editAdd : null,
       triggerColor: enabled ? theme.buttonColorPrimary : theme.surfaceTertiary,
-      triggerShape: const BeveledRectangleBorder(
-        borderRadius: BorderRadius.only(
-          topRight: Radius.circular(7),
-          bottomLeft: Radius.circular(7),
-        ),
-      ),
       triggerBuilder: (_, _, open, _) => SizedBox(
         width: compact ? 34 : 132,
         height: 34,
@@ -630,14 +616,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
                   ),
                 ),
               ),
-              RotatedBox(
-                quarterTurns: open ? 2 : 0,
-                child: PunkIcon(
-                  PunkGlyph.chevronDown,
-                  size: 13,
-                  color: foreground,
-                ),
-              ),
+              PunkMenuChevron(open: open, color: foreground, size: 13),
             ],
           ],
         ),
@@ -673,7 +652,7 @@ class _EditingTimelineState extends State<EditingTimeline> {
       onTap: onTap,
       size: 18,
       padding: 7,
-      borderRadius: BorderRadius.circular(5),
+      borderRadius: BorderRadius.circular(9),
     );
     final duplicable = _controller.canDuplicateGroup;
     return Row(
@@ -710,7 +689,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
         RippleIcon(
           size: 18,
           padding: 6,
-          borderRadius: BorderRadius.circular(5),
+          background: theme.surfacePrimary,
+          borderRadius: BorderRadius.circular(10),
           iconWidget: PunkIcon(icon, size: 18),
           tooltip: tooltip,
           onTap: enabled ? action : null,
@@ -728,26 +708,23 @@ class _EditingTimelineState extends State<EditingTimeline> {
               _addLayer(context, compact: tight),
               if (count > 0)
                 Flexible(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: theme.accentSubtle,
-                      borderRadius: BorderRadius.circular(5),
+                  child: PunkSurface(
+                    depth: PunkDepth.inset,
+                    radius: 12,
+                    color: theme.accentSubtle,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          '$count',
-                          semanticsLabel: l10n.editLayerCount(count),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                            color: theme.accentColor,
-                          ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '$count',
+                        semanticsLabel: l10n.editLayerCount(count),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                          color: theme.accentColor,
                         ),
                       ),
                     ),
@@ -821,10 +798,10 @@ class _EditingTimelineState extends State<EditingTimeline> {
             tooltip: l10n.editTrim,
             size: 20,
             padding: 9,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(12),
             background: widget.trimOpen
                 ? theme.colorScheme.secondary
-                : theme.colorScheme.secondary.withValues(alpha: .10),
+                : theme.surfacePrimary,
             iconWidget: PunkIcon(
               EditorTool.trim.icon,
               size: 20,
@@ -933,7 +910,8 @@ class _EditingTimelineState extends State<EditingTimeline> {
             size: 17,
             padding: 7,
             tooltip: label,
-            borderRadius: BorderRadius.circular(5),
+            borderRadius: BorderRadius.circular(10),
+            background: Theme.of(context).surfacePrimary,
             iconWidget: PunkIcon(icon, size: 17),
             onTap: _clip.enabled && enabled ? action : null,
           ),

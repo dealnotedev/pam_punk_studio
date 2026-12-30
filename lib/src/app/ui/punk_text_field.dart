@@ -63,7 +63,10 @@ class _PunkTextFieldState extends State<PunkTextField> {
         final over = limit != null && length > limit;
         final error = theme.colorScheme.error;
         final invalidBorder = over
-            ? PunkInputBorder(borderSide: BorderSide(color: error, width: 1.5))
+            ? PunkInputBorder(
+                lighting: PunkLighting.of(theme.brightness),
+                borderSide: BorderSide(color: error, width: 1.5),
+              )
             : null;
         return Column(
           mainAxisSize: MainAxisSize.min,

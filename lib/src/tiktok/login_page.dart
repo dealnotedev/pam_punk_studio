@@ -82,59 +82,59 @@ final _frameOffsets = List.generate(
 
 final _css =
     '''
-:root { color-scheme: dark; --violet: #a58aff; --cyan: #56e6ff }
+:root {
+  color-scheme: light dark;
+  --base: #e7e9f4;
+  --text: #242443;
+  --muted: #545974;
+  --highlight: #fffffff0;
+  --shadow: #a3abcbb0;
+  --success: #536807;
+  --error: #a52b42;
+  --cyan: #56e6ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --base: #25283e;
+    --text: #f7f4ff;
+    --muted: #bcbdd7;
+    --highlight: #393e59d0;
+    --shadow: #0a0d1dbd;
+    --success: #d6fa58;
+    --error: #ffb69f;
+  }
+}
 body {
-  --accent: #ffb69f;
+  --accent: var(--error);
   margin: 0;
   min-height: 100vh;
   display: grid;
   place-items: center;
   text-align: center;
   font-family: "Segoe UI", system-ui, sans-serif;
-  color: #f7f4ff;
-  background: radial-gradient(ellipse 65% 55% at 50% 45%, #251c50, transparent),
-              #0b0b19;
+  color: var(--text);
+  background: var(--base);
 }
-.approved { --accent: #d6fa58 }
+.approved { --accent: var(--success) }
 main { width: 100%; padding: 2.5rem 0 }
 header {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: .65em;
-  color: #bcbdd7;
+  color: var(--muted);
   font: bold clamp(.62rem, 3vw, .8rem) Arial, sans-serif;
   text-transform: uppercase;
   letter-spacing: .14em;
 }
 header b {
-  position: relative;
-  border-inline: 2px solid var(--violet);
-  padding: 0 .26em .08em;
-  color: #f7f4ff;
+  color: var(--text);
   font: italic 900 1.7em/1 Arial, sans-serif;
   letter-spacing: -.04em;
 }
-header b::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, var(--violet) 4px, transparent 4px calc(100% - 4px), var(--violet) 0);
-  mask: linear-gradient(black 2px, transparent 2px calc(100% - 2px), black 0);
-}
-header b::after {
-  content: "";
-  position: absolute;
-  inset: 100% 3px auto;
-  height: 5px;
-  background: var(--cyan);
-  clip-path: polygon(0 0, 100% 0, 100% 20%, 54% 20%, 50% 100%, 46% 20%, 0 20%);
-}
 header span {
   margin-left: .5em;
-  padding-left: 1em;
-  border-left: 1px solid #565275;
-  color: #f7f4ff;
+  color: var(--text);
   font: 800 1.55em/1 system-ui, sans-serif;
   text-transform: none;
   letter-spacing: -.04em;
@@ -145,15 +145,13 @@ header span {
   width: min(92%, 844px);
   margin: clamp(3rem, 8vh, 6rem) auto clamp(2.5rem, 6vh, 4rem);
   padding: 16px clamp(12px, 3vw, 21px) 20px;
-  background: #181a35;
-  border: 1px solid #353759;
-  border-radius: 8px;
-  box-shadow: 0 8px 20px #0004;
+  border-radius: 24px;
+  box-shadow: -7px -7px 16px var(--highlight), 7px 7px 16px var(--shadow);
 }
 .times {
   display: flex;
   justify-content: space-between;
-  color: #b2b4d4;
+  color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -163,7 +161,8 @@ header span {
   position: absolute;
   inset: -8px 0 auto;
   height: 7px;
-  color: #b2b4d48c;
+  color: var(--muted);
+  opacity: .55;
   background: linear-gradient(90deg, currentColor 1px, transparent 1px) left bottom / 80px 7px repeat-x,
               linear-gradient(90deg, currentColor 1px, transparent 1px) left bottom / 20px 4px repeat-x;
 }
@@ -203,7 +202,6 @@ $_frameOffsets
   content: "";
   position: absolute;
   inset: 0;
-  border: 1px solid #353759;
   border-radius: inherit;
   background: linear-gradient(90deg, #0009 var(--cut), transparent var(--cut) calc(100% - var(--cut)), #0009 0);
 }
@@ -257,7 +255,7 @@ em { display: inline-block; color: var(--accent) }
 p {
   margin: 1.25rem auto 0;
   width: min(88%, 46ch);
-  color: #bcbdd7;
+  color: var(--muted);
   font-size: clamp(1rem, 2vw, 1.2rem);
   line-height: 1.6;
   text-wrap: balance;

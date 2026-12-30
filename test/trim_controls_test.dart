@@ -13,6 +13,85 @@ import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'punk_glyph_finder.dart';
 
 void main() {
+  testWidgets('the player tools adapt to the available width and text scale', (
+    tester,
+  ) async {
+    final framing = CropController();
+    addTearDown(framing.dispose);
+    var starts = 0;
+    final header = TimelineHeader(
+      sourceAudio: SourceAudioButton(muted: false, onChanged: (_) {}),
+      crop: CropControls(controller: framing, enabled: true),
+      trimControls: TrimControls(
+        onSetStart: () => starts++,
+        onSetEnd: null,
+        onReset: null,
+      ),
+      loading: false,
+      layerCount: 4,
+      onEdit: () {},
+    );
+    expect(TimelineTools.minimumWidth, 340);
+    for (final (width, scale, compact, labels) in [
+      (TimelineTools.minimumWidth, 1.0, false, false),
+      (460.0, 1.0, false, false),
+      (510.0, 1.0, false, true),
+      (510.0, 2.0, false, false),
+      (680.0, 2.0, false, true),
+      (680.0, 1.0, true, false),
+    ]) {
+      await tester.pumpWidget(
+        _host(
+          header.tools(compact: compact),
+          maxWidth: width,
+          textScaler: TextScaler.linear(scale),
+          theme: Themes.dark,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(EditVideoButton), findsNothing);
+      expect(find.text('Timeline'), findsNothing);
+      expect(find.text('Set start'), labels ? findsOneWidget : findsNothing);
+      expect(find.text('Set end'), labels ? findsOneWidget : findsNothing);
+      expect(
+        _tooltip('Set start here'),
+        labels ? findsNothing : findsOneWidget,
+      );
+      final audio = tester.getRect(find.byType(SourceAudioButton));
+      final crop = tester.getRect(find.byType(CropControls));
+      final trim = tester.getRect(find.byType(TrimControls));
+      expect(audio.center.dy, closeTo(crop.center.dy, 1));
+      expect(crop.center.dy, closeTo(trim.center.dy, 1));
+      expect(crop.left - audio.right, closeTo(10, .01));
+      expect(trim.left - crop.right, closeTo(10, .01));
+      if (!labels) expect(trim.width, 128);
+      final previous = starts;
+      await tester.tap(find.bySemanticsLabel('Set start here'));
+      await tester.pumpAndSettle();
+      expect(starts, previous + 1);
+    }
+  });
+
+  testWidgets('missing audio and crop controls leave room for trim labels', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        const TimelineTools(
+          trimControls: TrimControls(
+            onSetStart: null,
+            onSetEnd: null,
+            onReset: null,
+          ),
+        ),
+        maxWidth: 305,
+      ),
+    );
+    expect(find.text('Set start'), findsOneWidget);
+    expect(find.text('Set end'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the simple timeline changes framing beside trim in one click', (
     tester,
   ) async {
@@ -201,7 +280,7 @@ void main() {
   );
 
   testWidgets(
-    'Edit video keeps its shape, height and arrow with or without layers',
+    'Edit video keeps the same raised key and height with or without layers',
     (tester) async {
       const fonts = 'packages/pam_punk_ui/assets/fonts/chakra_petch';
       await tester.runAsync(() async {
@@ -230,19 +309,17 @@ void main() {
           );
           await tester.pumpAndSettle();
           final edit = find.text('Edit video');
-          final surface = find
-              .ancestor(of: edit, matching: find.byType(Material))
-              .first;
-          final material = tester.widget<Material>(surface);
-          expect(material.shape, isA<BeveledRectangleBorder>());
-          expect(material.color, theme.accentSubtle);
+          final surface = find.ancestor(
+            of: edit,
+            matching: find.byType(PunkAction),
+          );
+          final key = tester.widget<PunkAction>(surface);
+          expect(key.depth, PunkDepth.raised);
+          expect(key.selected, isFalse);
+          expect(key.radius, greaterThan(0));
           height ??= tester.getSize(surface).height;
           expect(tester.getSize(surface).height, height);
-          expect(findPunkGlyph(PunkGlyph.arrowForward), findsOneWidget);
-          expect(
-            findPunkGlyph(count == 0 ? PunkGlyph.edit : PunkGlyph.layers),
-            findsOneWidget,
-          );
+          expect(findPunkGlyph(PunkGlyph.layers), findsOneWidget);
           expect(find.text('0 layers'), findsNothing);
         }
       }
@@ -403,10 +480,10 @@ void main() {
       ),
     );
 
-    final buttons = find.byType(TextButton);
+    final buttons = find.byType(PunkAction);
     expect(buttons, findsNWidgets(3));
-    for (final button in tester.widgetList<TextButton>(buttons)) {
-      expect(button.enabled, isFalse);
+    for (final button in tester.widgetList<PunkAction>(buttons)) {
+      expect(button.onTap, isNull);
     }
     final bounds = tester.getRect(find.byType(TrimControls));
     expect(bounds.width, lessThanOrEqualTo(428));

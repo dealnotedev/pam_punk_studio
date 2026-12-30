@@ -432,7 +432,7 @@ void main() {
 
     final tile = find.byKey(const ValueKey('Cliffside run tile'));
     final preview = find.byKey(const ValueKey('Cliffside run preview'));
-    final card = find.ancestor(of: preview, matching: find.byType(Container));
+    final card = _liftedCard;
     final tint = find.ancestor(
       of: preview,
       matching: find.byType(ColorFiltered),
@@ -510,10 +510,7 @@ void main() {
 
     final tile = find.byKey(const ValueKey('Cliffside run tile'));
     final tileRect = tester.getRect(tile);
-    final preview = find.ancestor(
-      of: find.byKey(const ValueKey('Cliffside run preview')),
-      matching: find.byType(Container),
-    );
+    final preview = _liftedCard;
     const grabFraction = Offset(0.2, 0.75);
     final grabPoint =
         tileRect.topLeft +
@@ -719,7 +716,7 @@ List<VideoMoveDestination> _folders(int count) => List.generate(
 
 Finder get _liftedCard => find.ancestor(
   of: find.byKey(const ValueKey('Cliffside run preview')),
-  matching: find.byType(Container),
+  matching: find.byType(PunkSurface),
 );
 
 Rect _folderBounds(WidgetTester tester, String name) => tester.getRect(

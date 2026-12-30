@@ -230,7 +230,7 @@ void main() {
       );
       expect(
         tester.widget<CustomButton>(discard).style,
-        CustomButtonStyle.outlined,
+        CustomButtonStyle.accent,
       );
       expect(
         tester.getRect(discard).top,
@@ -340,7 +340,7 @@ void main() {
             find.widgetWithText(CustomButton, 'Start fresh'),
           )
           .style,
-      CustomButtonStyle.outlined,
+      CustomButtonStyle.accent,
     );
     await tester.tap(find.text('Start fresh'));
     await tester.pumpAndSettle();

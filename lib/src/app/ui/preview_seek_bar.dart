@@ -58,7 +58,7 @@ class _PreviewSeekBarState extends State<PreviewSeekBar> {
     final inactiveTrack = widget.overlay
         ? theme.textColorPrimary.withValues(alpha: .28)
         : accent.withValues(alpha: .30);
-    final height = widget.overlay ? 5.0 : 2.0;
+    final height = widget.overlay ? 5.0 : 4.0;
     final duration = widget.duration;
     final maximum = duration.inMicroseconds.toDouble();
     if (maximum <= 0) {
@@ -71,7 +71,12 @@ class _PreviewSeekBarState extends State<PreviewSeekBar> {
             child: SizedBox(
               width: double.infinity,
               height: height,
-              child: ColoredBox(color: inactiveTrack),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: inactiveTrack,
+                  borderRadius: BorderRadius.circular(height / 2),
+                ),
+              ),
             ),
           ),
         ),
@@ -82,15 +87,12 @@ class _PreviewSeekBarState extends State<PreviewSeekBar> {
     final value = (_dragValue ?? widget.position.inMicroseconds.toDouble())
         .clamp(0.0, maximum);
     final slider = SliderTheme(
-      data: SliderTheme.of(context).copyWith(
+      data: theme.sliderTheme.copyWith(
         trackHeight: height,
-        trackShape: const RectangularSliderTrackShape(),
         activeTrackColor: accent,
         inactiveTrackColor: inactiveTrack,
-        thumbColor: accent,
-        thumbShape: widget.overlay
-            ? const _DiamondThumb()
-            : const RoundSliderThumbShape(enabledThumbRadius: 4),
+        thumbColor: widget.overlay ? accent : theme.surfaceTertiary,
+        thumbShape: widget.overlay ? const _DiamondThumb() : null,
         overlayColor: accent.withValues(alpha: 0.23),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: _radius),
         showValueIndicator: ShowValueIndicator.never,
@@ -178,20 +180,11 @@ class _PreviewSeekBarState extends State<PreviewSeekBar> {
       width: width,
       bottom: box.maxHeight / 2 + 30,
       child: ExcludeSemantics(
-        child: Container(
+        child: PunkSurface(
+          depth: PunkDepth.flat,
+          radius: 8,
+          color: theme.surfacePrimary,
           padding: const EdgeInsets.all(6),
-          decoration: ShapeDecoration(
-            color: theme.surfacePrimary,
-            shape: BeveledRectangleBorder(
-              borderRadius: const BorderRadius.only(
-                topRight: Radius.circular(6),
-                bottomLeft: Radius.circular(6),
-              ),
-              side: BorderSide(
-                color: theme.textColorSecondary.withValues(alpha: .55),
-              ),
-            ),
-          ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(

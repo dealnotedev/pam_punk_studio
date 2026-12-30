@@ -10,6 +10,7 @@ import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
+import '../text/layer_controls.dart';
 import 'sticker_library.dart';
 import 'sticker_source.dart';
 
@@ -204,7 +205,7 @@ class _StickerBrowserState extends State<StickerBrowser> {
             _shelf == _Shelf.specials
         ? const <String>{}
         : _library.imports.toSet();
-    const gap = 6.0;
+    const gap = 9.0;
     final minimum = MediaQuery.textScalerOf(context).scale(70);
     final columns = ((maxWidth + gap) / (minimum + gap)).floor().clamp(1, 8);
     final width = (maxWidth - gap * (columns - 1)) / columns;
@@ -322,114 +323,91 @@ class _StickerTileState extends State<_StickerTile>
     final star = widget.favorite
         ? l10n.stickerRemoveFavorite
         : l10n.stickerAddFavorite;
-    return Material(
-      color: theme.inputBackground,
-      clipBehavior: Clip.antiAlias,
-      shape: BeveledRectangleBorder(
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(7),
-          bottomLeft: Radius.circular(7),
-        ),
-        side: BorderSide(color: theme.border, width: .5),
-      ),
-      child: Stack(
-        children: [
-          Semantics(
-            button: true,
-            label: '${l10n.stickerAdd} · ${widget.label}',
-            child: InkWell(
-              onTap: widget.onTap,
-              onHover: (value) => _preview(hovered: value),
-              onFocusChange: (value) => _preview(focused: value),
-              hoverColor: theme.accentColor.withValues(alpha: .13),
-              focusColor: theme.accentColor.withValues(alpha: .2),
-              child: ExcludeSemantics(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(3, 17, 3, 6),
-                  child: Column(
-                    spacing: 4,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(
-                        height: 55,
-                        child: RepaintBoundary(
-                          child: source != null
-                              ? CustomPaint(
-                                  painter: _Art(
-                                    source,
-                                    _animation ??= AnimationController(
-                                      vsync: this,
-                                    ),
-                                  ),
-                                )
-                              : thumbnail != null
-                              ? Image.memory(
-                                  thumbnail,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (_, _, _) => const Center(
-                                    child: PunkIcon(PunkGlyph.warning),
-                                  ),
-                                )
-                              : const Center(
-                                  child: PunkIcon(PunkGlyph.warning),
-                                ),
-                        ),
-                      ),
-                      LayoutBuilder(builder: _label),
-                    ],
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        LayerTile(
+          label: '${l10n.stickerAdd} · ${widget.label}',
+          onTap: widget.onTap,
+          onHover: (value) => _preview(hovered: value),
+          onFocusChange: (value) => _preview(focused: value),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(3, 17, 3, 6),
+            child: Column(
+              spacing: 4,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 55,
+                  child: RepaintBoundary(
+                    child: source != null
+                        ? CustomPaint(
+                            painter: _Art(
+                              source,
+                              _animation ??= AnimationController(vsync: this),
+                            ),
+                          )
+                        : thumbnail != null
+                        ? Image.memory(
+                            thumbnail,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) => const Center(
+                              child: PunkIcon(PunkGlyph.warning),
+                            ),
+                          )
+                        : const Center(child: PunkIcon(PunkGlyph.warning)),
                   ),
                 ),
-              ),
+                LayoutBuilder(builder: _label),
+              ],
             ),
           ),
-          if (widget.onRemove != null)
-            Positioned(
-              top: 0,
-              left: 0,
-              child: RippleIcon(
-                size: 14,
-                padding: 5,
-                iconWidget: const PunkIcon(PunkGlyph.delete, size: 14),
-                tooltip: '${l10n.libraryRemove} · ${widget.label}',
-                onTap: widget.onRemove,
-              ),
-            )
-          else if (source != null && source.period > Duration.zero)
-            Positioned(
-              top: 4,
-              left: 5,
-              child: IgnorePointer(
-                child: PunkIcon(
-                  PunkGlyph.play,
-                  size: 13,
-                  color: theme.colorScheme.secondary,
-                ),
-              ),
-            ),
+        ),
+        if (widget.onRemove != null)
           Positioned(
             top: 0,
-            right: 0,
-            child: Semantics(
-              label: '$star · ${widget.label}',
-              selected: widget.favorite,
-              child: RippleIcon(
-                size: 14,
-                padding: 5,
-                onTap: widget.onFavorite,
-                iconWidget: PunkIcon(
-                  widget.favorite
-                      ? PunkGlyph.favoriteFilled
-                      : PunkGlyph.favorite,
-                  size: 14,
-                  color: widget.favorite
-                      ? theme.positiveColor
-                      : theme.textColorSecondary,
-                ),
+            left: 0,
+            child: RippleIcon(
+              size: 14,
+              padding: 5,
+              iconWidget: const PunkIcon(PunkGlyph.delete, size: 14),
+              tooltip: '${l10n.libraryRemove} · ${widget.label}',
+              onTap: widget.onRemove,
+            ),
+          )
+        else if (source != null && source.period > Duration.zero)
+          Positioned(
+            top: 4,
+            left: 5,
+            child: IgnorePointer(
+              child: PunkIcon(
+                PunkGlyph.play,
+                size: 13,
+                color: theme.colorScheme.secondary,
               ),
             ),
           ),
-        ],
-      ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: Semantics(
+            label: '$star · ${widget.label}',
+            selected: widget.favorite,
+            child: RippleIcon(
+              size: 14,
+              padding: 5,
+              onTap: widget.onFavorite,
+              iconWidget: PunkIcon(
+                widget.favorite ? PunkGlyph.favoriteFilled : PunkGlyph.favorite,
+                size: 14,
+                color: widget.favorite
+                    ? theme.positiveColor
+                    : theme.textColorSecondary,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

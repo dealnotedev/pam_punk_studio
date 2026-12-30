@@ -13,6 +13,7 @@ import '../text/caption.dart';
 import '../text/caption_controller.dart';
 import '../text/caption_drawer.dart';
 import '../text/caption_timeline.dart';
+import '../text/layer_controls.dart';
 import '../text/layer_slider.dart';
 import '../timeline_position.dart';
 import 'effect_kind.dart';
@@ -289,7 +290,7 @@ class _EffectControls extends StatelessWidget {
       children: [
         CaptionTimes(controller: controller, layer: layer, onSeek: onSeek),
         _durationOptions(context),
-        const Divider(height: 10),
+        const PunkDivider(height: 10),
         LayerSlider(
           controller: controller,
           focusNode: intensityFocus,
@@ -350,7 +351,7 @@ class _EffectControls extends StatelessWidget {
               size: 18,
               padding: 10,
               background: Theme.of(context).inputBackground,
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: BorderRadius.circular(11),
               iconWidget: const PunkIcon(PunkGlyph.reset, size: 18),
               onTap: () => controller.update(
                 layer.copyWith(
@@ -381,53 +382,24 @@ class _EffectControls extends StatelessWidget {
       final end = interval.start + duration;
       final selected = interval.end == end;
       final enabled = duration >= frame && end <= controller.timelineDuration;
-      return Semantics(
+      return LayerChoice(
+        text: formatSeconds(context.l10n, duration),
         selected: selected,
-        enabled: enabled,
-        button: true,
-        child: Material(
-          clipBehavior: Clip.antiAlias,
-          color: selected ? theme.accentSubtle : theme.buttonColorSecondary,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(6),
-            side: BorderSide(
-              color: selected ? theme.accentColor : theme.border,
-              width: selected ? 1 : .5,
-            ),
-          ),
-          child: InkWell(
-            onTap: !enabled
-                ? null
-                : () {
-                    if (!selected) {
-                      controller.update(
-                        interval.copyWith(
-                          end: end,
-                          outputTime:
-                              interval.outputTime ||
-                              controller.timeMap.plan != null,
-                        ),
-                      );
-                    }
-                    onSeek(interval.start + duration ~/ 2);
-                  },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                formatSeconds(context.l10n, duration),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: !enabled
-                      ? theme.textColorDisabled
-                      : selected
-                      ? theme.accentColor
-                      : theme.textColorPrimary,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ),
+        onTap: !enabled
+            ? null
+            : () {
+                if (!selected) {
+                  controller.update(
+                    interval.copyWith(
+                      end: end,
+                      outputTime:
+                          interval.outputTime ||
+                          controller.timeMap.plan != null,
+                    ),
+                  );
+                }
+                onSeek(interval.start + duration ~/ 2);
+              },
       );
     }
 
@@ -478,93 +450,71 @@ class _EffectTileState extends State<_EffectTile> {
     final theme = Theme.of(context);
     final effect = widget.effect;
     final active = _hover || _focus;
-    return Semantics(
-      button: true,
+    return LayerTile(
       label:
           '${context.l10n.effectAdd} · ${effect.label} · ${formatSeconds(context.l10n, effect.duration)}',
-      child: Material(
-        color: active ? theme.accentSubtle : theme.inputBackground,
-        clipBehavior: Clip.antiAlias,
-        shape: BeveledRectangleBorder(
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(8),
-            bottomLeft: Radius.circular(8),
-          ),
-          side: BorderSide(
-            color: active ? theme.accentColor : theme.border,
-            width: active ? 1.5 : .5,
-          ),
-        ),
-        child: InkWell(
-          onHover: (hover) => setState(() => _hover = hover),
-          onFocusChange: (focus) => setState(() => _focus = focus),
-          onTap: () => widget.onAdd(_focus && !_hover),
-          child: ExcludeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      EffectThumbnail(
-                        effect: effect,
-                        active:
-                            active && !MediaQuery.disableAnimationsOf(context),
-                      ),
-                      if (active)
-                        Positioned(
-                          top: 6,
-                          right: 6,
-                          child: Material(
-                            color: theme.buttonColorPrimary,
-                            borderRadius: BorderRadius.circular(5),
-                            child: Padding(
-                              padding: const EdgeInsets.all(3),
-                              child: PunkIcon(
-                                PunkGlyph.add,
-                                size: 16,
-                                color: theme.buttonTextColorPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 7,
-                  ),
-                  child: Row(
-                    spacing: 4,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          effect.label,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                            color: theme.textColorPrimary,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        formatSeconds(context.l10n, effect.duration),
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: theme.textColorSecondary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+      onHover: (hover) => setState(() => _hover = hover),
+      onFocusChange: (focus) => setState(() => _focus = focus),
+      onTap: () => widget.onAdd(_focus && !_hover),
+      preview: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            EffectThumbnail(
+              effect: effect,
+              active: active && !MediaQuery.disableAnimationsOf(context),
             ),
-          ),
+            Positioned(
+              top: 6,
+              right: 6,
+              child: AnimatedScale(
+                scale: active ? 1 : 0,
+                duration: PunkMotion.duration(context),
+                curve: Curves.easeOutCubic,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.buttonColorPrimary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: PunkIcon(
+                      PunkGlyph.add,
+                      size: 16,
+                      color: theme.buttonTextColorPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        child: Row(
+          spacing: 4,
+          children: [
+            Expanded(
+              child: Text(
+                effect.label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                  color: theme.textColorPrimary,
+                ),
+              ),
+            ),
+            Text(
+              formatSeconds(context.l10n, effect.duration),
+              style: TextStyle(
+                fontSize: 11,
+                color: theme.textColorSecondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
         ),
       ),
     );

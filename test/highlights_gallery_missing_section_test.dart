@@ -233,22 +233,17 @@ void main() {
       final locateSegment = actionInkWell(find.text('Locate file'));
       final findSegment = actionInkWell(find.text('Find in…'));
       final removeIcon = actionInkWell(findPunkGlyph(PunkGlyph.close));
-      Material actionMaterial(Finder action) =>
-          tester.element(action).findAncestorWidgetOfExactType<Material>()!;
+      PunkSurface surface(Finder action) =>
+          tester.element(action).findAncestorWidgetOfExactType<PunkSurface>()!;
 
-      final searchSurface = actionMaterial(locateSegment);
-      expect(actionMaterial(findSegment), same(searchSurface));
-      expect(
-        searchSurface.shape,
-        isA<OutlinedBorder>().having(
-          (shape) => shape.side.style,
-          'border style',
-          BorderStyle.solid,
-        ),
+      final searchSurface = surface(locateSegment);
+      expect(surface(findSegment), same(searchSurface));
+      expect(searchSurface.depth, PunkDepth.raised);
+      expect(surface(removeIcon), isNot(same(searchSurface)));
+      final removeButtonFace = tester.widget<PunkSurface>(
+        find.descendant(of: removeIcon, matching: find.byType(PunkSurface)),
       );
-      final removeSurface = actionMaterial(removeIcon);
-      expect(removeSurface, isNot(same(searchSurface)));
-      expect(removeSurface.type, MaterialType.transparency);
+      expect(removeButtonFace.depth, PunkDepth.flat);
 
       final locateRect = tester.getRect(locateSegment);
       final findRect = tester.getRect(findSegment);

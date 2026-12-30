@@ -65,7 +65,7 @@ void main() {
       );
       expect(
         tester.widget<CustomButton>(delete).style,
-        CustomButtonStyle.outlined,
+        CustomButtonStyle.accent,
       );
       expect(tester.getSize(cancel), tester.getSize(delete));
       await tester.tap(delete);

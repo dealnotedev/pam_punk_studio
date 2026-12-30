@@ -7,6 +7,7 @@ import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/menu.dart';
 import '../app/ui/themes.dart';
+import '../app/ui/timecode.dart';
 import 'encoding_plan.dart';
 import 'export_card.dart';
 import 'export_plan_summary.dart';
@@ -76,12 +77,12 @@ class ExportPanel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ExportCard(
+        ExportCard.flat(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(l10n.exportAudioFormat, style: theme.textTheme.labelLarge),
-              const Gap(8),
+              ExportHeading(l10n.exportAudioFormat),
+              const Gap(12),
               ExportToggle(
                 label: l10n.exportAudioFormat,
                 options: [
@@ -96,16 +97,16 @@ class ExportPanel extends StatelessWidget {
                     ),
                 ],
               ),
-              const Gap(12),
-              if (plan != null)
-                ExportPlanSummary(plan: plan)
-              else
-                Text(
-                  l10n.exportAudioMissing,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.error,
-                  ),
-                ),
+              _Output(
+                child: plan != null
+                    ? ExportPlanSummary(plan: plan)
+                    : Text(
+                        l10n.exportAudioMissing,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+              ),
             ],
           ),
         ),
@@ -136,6 +137,7 @@ class ExportPanel extends StatelessWidget {
   Widget _videoPanel(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
+    final detailed = ExportDrawerLayout.detailedDurationOf(context) != null;
     final plan = this.plan;
     final smoothing = withoutLayers || plan == null ? null : interpolation;
     final smoothingHint = switch (smoothing) {
@@ -153,6 +155,7 @@ class ExportPanel extends StatelessWidget {
         CustomButton(
           style: CustomButtonStyle.primary,
           onTap: enabled ? onExport : null,
+          padding: detailed ? const EdgeInsets.all(18) : null,
           loading: starting,
           tooltip: starting ? l10n.exportCheckingGpu : null,
           prefixIcon: sendToPhone ? PunkGlyph.phone : PunkGlyph.lightning,
@@ -247,14 +250,12 @@ class ExportPanel extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ExportCard(
+              ExportCard.flat(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    summary,
-                    const Divider(height: 24),
-                    Text(l10n.exportSpeed, style: theme.textTheme.labelLarge),
-                    const Gap(8),
+                    ExportHeading(l10n.exportSpeed),
+                    Gap(detailed ? 16 : 12),
                     LayoutBuilder(
                       builder: (context, space) =>
                           speedToggle(space.maxWidth < scaler.scale(165)),
@@ -267,39 +268,77 @@ class ExportPanel extends StatelessWidget {
                         Text(smoothingHint, style: secondary),
                       ],
                     ],
+                    _Output(child: summary),
                   ],
                 ),
               ),
-              const Gap(12),
+              Gap(detailed ? 34 : 12),
               action,
             ],
           );
         }
-        return DecoratedBox(
-          decoration: theme.cardDecoration,
-          child: Padding(
-            padding: panelPadding,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: summary),
-                const Gap(12),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    speedToggle(rowWidth < scaler.scale(labelledToggleWidth)),
-                    const Gap(10),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 190),
-                      child: action,
-                    ),
-                  ],
-                ),
-              ],
-            ),
+        return PunkSurface(
+          depth: PunkDepth.panel,
+          radius: 18,
+          padding: panelPadding,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: summary),
+              const Gap(12),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  speedToggle(rowWidth < scaler.scale(labelledToggleWidth)),
+                  const Gap(10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 190),
+                    child: action,
+                  ),
+                ],
+              ),
+            ],
           ),
         );
       },
+    );
+  }
+}
+
+class _Output extends StatelessWidget {
+  const _Output({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ExportDrawerLayout.detailedDurationOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PunkDivider(height: duration == null ? 28 : 44),
+        ExportHeading(context.l10n.exportOutput),
+        Gap(duration == null ? 10 : 14),
+        PunkSurface(
+          depth: PunkDepth.inset,
+          radius: 15,
+          padding: const EdgeInsets.all(14),
+          child: duration == null
+              ? child
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 8,
+                  children: [
+                    child,
+                    ExportDetailRow(
+                      context.l10n.exportEditedDuration,
+                      timecode(duration),
+                      color: Theme.of(context).colorScheme.secondary,
+                    ),
+                  ],
+                ),
+        ),
+      ],
     );
   }
 }

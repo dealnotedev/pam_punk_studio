@@ -52,6 +52,7 @@ import '../platform/windows/windows_recycle_bin.dart';
 import '../tiktok/client.dart';
 import '../tiktok/export_options.dart';
 import 'clip_catalog_controller.dart';
+import 'clip_playback_panel.dart';
 import 'clip_rating_control.dart';
 import 'clip_tag_bar.dart';
 import 'control_letter.dart';
@@ -216,6 +217,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _importing = false;
   final _textFocus = FocusNode();
   bool _editing = false;
+  bool _previewExpanded = false;
   bool _exportOpen = false;
   EditorTool? _tool;
   bool _inspecting = false;
@@ -949,6 +951,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _draft = TikTokDraft();
     _draftSource = video;
     _monitor.open(video);
+    _previewExpanded = false;
     _exportOpen = false;
     _setEditing(false);
     _warnedAboutAudio = false;
@@ -2159,6 +2162,7 @@ class _ClipEditorState extends State<ClipEditor> {
   void _setEditing(bool editing) {
     if (_editing == editing) return;
     _editing = editing;
+    _previewExpanded = false;
     _exportOpen = false;
     _toolRequest++;
     _tool = null;
@@ -2269,17 +2273,20 @@ class _ClipEditorState extends State<ClipEditor> {
 
   Widget _layerTool(VideoInfo video) {
     if (_tool == EditorTool.trim) {
-      return SingleChildScrollView(
-        primary: false,
-        padding: const EdgeInsets.all(14),
-        child: _positionBuilder(
-          video,
-          (time) => Column(
-            spacing: 18,
-            children: [
-              _trimControls(time),
-              _timecodes(video, time, layerEditor: true),
-            ],
+      return PunkScrollView(
+        fadeExtent: 12,
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.all(14),
+          child: _positionBuilder(
+            video,
+            (time) => Column(
+              spacing: 18,
+              children: [
+                _trimControls(video),
+                _timecodes(video, time, layerEditor: true),
+              ],
+            ),
           ),
         ),
       );
@@ -2699,7 +2706,12 @@ class _ClipEditorState extends State<ClipEditor> {
           PhysicalKeyboardKey.keyO,
         ): () =>
             unawaited(_pickVideo()),
-        if (_framing.editing && _canEdit)
+        if (_previewExpanded)
+          const SingleActivator(
+            LogicalKeyboardKey.escape,
+            includeRepeats: false,
+          ): _togglePreviewSize
+        else if (_framing.editing && _canEdit)
           const SingleActivator(
             LogicalKeyboardKey.escape,
             includeRepeats: false,
@@ -2735,6 +2747,7 @@ class _ClipEditorState extends State<ClipEditor> {
               children: [
                 ClipWorkspace(
                   editing: _editing,
+                  previewExpanded: _previewExpanded,
                   exportOpen: _exportOpen && openingPath == null,
                   exportPanel: video == null || openingPath != null || _editing
                       ? null
@@ -2864,21 +2877,27 @@ class _ClipEditorState extends State<ClipEditor> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxHeight < 420;
+        final editInHeading =
+            !compact &&
+            constraints.maxWidth >=
+                MediaQuery.textScalerOf(context).scale(_exportOpen ? 760 : 872);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            WorkspaceToolbar(
-              child: ValueListenableBuilder<ClipCatalogState>(
-                valueListenable: _catalog,
-                builder: (context, state, _) => _clipHeading(
-                  filename,
-                  video: openingPath == null ? video : null,
-                  compact: compact,
-                  split: split,
-                  state: state,
+            if (!_previewExpanded)
+              WorkspaceToolbar(
+                child: ValueListenableBuilder<ClipCatalogState>(
+                  valueListenable: _catalog,
+                  builder: (context, state, _) => _clipHeading(
+                    filename,
+                    video: openingPath == null ? video : null,
+                    compact: compact,
+                    split: split,
+                    state: state,
+                    showEdit: editInHeading,
+                  ),
                 ),
               ),
-            ),
             Expanded(
               child: Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(
@@ -2889,7 +2908,7 @@ class _ClipEditorState extends State<ClipEditor> {
                 ),
                 child: openingPath != null
                     ? _openingEditor(openingPath)
-                    : _editor(video!),
+                    : _editor(video!, editInHeading: editInHeading),
               ),
             ),
           ],
@@ -2901,8 +2920,9 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _openingEditor(String path) {
     final theme = Theme.of(context);
     final name = File(path).uri.pathSegments.lastOrNull ?? path;
-    return DecoratedBox(
-      decoration: theme.cardDecoration,
+    return PunkSurface(
+      depth: PunkDepth.inset,
+      radius: 20,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(18),
@@ -2913,7 +2933,7 @@ class _ClipEditorState extends State<ClipEditor> {
               children: [
                 SizedBox.square(
                   dimension: 24,
-                  child: CircularProgressIndicator(
+                  child: PunkActivityIndicator(
                     color: theme.accentColor,
                     strokeWidth: 2,
                   ),
@@ -2934,13 +2954,21 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  static const _previewInset = EdgeInsets.all(6);
+  void _togglePreviewSize() {
+    setState(() => _previewExpanded = !_previewExpanded);
+  }
 
-  Widget _editor(VideoInfo video) {
+  static const _previewInset = EdgeInsets.all(3);
+  static const _editingInset = EdgeInsets.all(6);
+
+  Widget _editor(VideoInfo video, {required bool editInHeading}) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final gap = constraints.maxHeight < 420 ? 8.0 : 12.0;
-        // Leave room for the speed and volume rows in a short preview.
+        final inline =
+            !_framing.editing && _viewModel.state.current.previewError == null;
+        // The compact transport stays below the picture. On short windows
+        // let the timeline scroll before it can crowd the video out.
         final minimumPreviewHeight =
             PreviewSpeedControl.heightFor(MediaQuery.textScalerOf(context)) +
             _previewInset.vertical +
@@ -2957,13 +2985,25 @@ class _ClipEditorState extends State<ClipEditor> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _playerPane(video)),
+            Expanded(child: _playerPane(video, inline: inline)),
             Gap(gap),
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: panelHeightBudget),
-              child: SingleChildScrollView(
-                primary: false,
-                child: _playbackPane(video),
+              child: PunkScrollView(
+                fadeExtent: 8,
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: _previewExpanded
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: _inlineTransport(video),
+                        )
+                      : _playbackPane(
+                          video,
+                          showEdit: !editInHeading,
+                          inline: inline,
+                        ),
+                ),
               ),
             ),
           ],
@@ -2972,30 +3012,49 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  Widget _playerPane(VideoInfo video) {
+  Widget _playerPane(VideoInfo video, {bool inline = false}) {
     final theme = Theme.of(context);
     final state = _viewModel.state.current;
+    final picture = ColoredBox(
+      color: state.previewError == null
+          ? PreviewViewport.backgroundColor
+          : theme.inputBackground,
+      child: _preview(video, inline: inline),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           flex: 3,
-          child: ClipRect(
-            child: ColoredBox(
-              color: state.previewError == null
-                  ? PreviewViewport.backgroundColor
-                  : theme.inputBackground,
-              child: Padding(padding: _previewInset, child: _preview(video)),
-            ),
-          ),
+          // Keep the complete crop frame and layer handles visible.
+          child: _editing || _framing.editing
+              ? ColoredBox(
+                  color: PreviewViewport.backgroundColor,
+                  child: Padding(
+                    padding: _editingInset,
+                    child: ClipRect(child: picture),
+                  ),
+                )
+              : PunkSurface(
+                  depth: PunkDepth.pressed,
+                  padding: _previewInset,
+                  radius: 17,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: picture,
+                  ),
+                ),
         ),
         if (state.error case final error?)
           Flexible(
             child: Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: SingleChildScrollView(
-                primary: false,
-                child: _errorPanel(error),
+              child: PunkScrollView(
+                fadeExtent: 10,
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: _errorPanel(error),
+                ),
               ),
             ),
           ),
@@ -3009,10 +3068,11 @@ class _ClipEditorState extends State<ClipEditor> {
     required bool compact,
     required bool split,
     required ClipCatalogState state,
+    required bool showEdit,
   }) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final buttonRadius = BorderRadius.circular(7);
+    final buttonRadius = BorderRadius.circular(22);
     final title = Semantics(
       header: true,
       child: Text(
@@ -3021,9 +3081,12 @@ class _ClipEditorState extends State<ClipEditor> {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: theme.textColorPrimary,
-          fontWeight: FontWeight.w800,
-          fontStyle: FontStyle.italic,
-          fontSize: compact ? 15 : 18,
+          fontWeight: FontWeight.w700,
+          fontSize: compact
+              ? 15
+              : showEdit
+              ? 22
+              : 18,
           height: 1.15,
         ),
       ),
@@ -3034,9 +3097,10 @@ class _ClipEditorState extends State<ClipEditor> {
         ? Align(
             widthFactor: 1,
             alignment: AlignmentDirectional.centerStart,
-            child: TextButton(
-              onPressed: _canEdit ? _catalog.retry : null,
-              child: Text(l10n.clipCatalogRetry),
+            child: CustomButton(
+              style: CustomButtonStyle.secondary,
+              onTap: _canEdit ? _catalog.retry : null,
+              text: l10n.clipCatalogRetry,
             ),
           )
         : ClipRatingControl(
@@ -3049,14 +3113,13 @@ class _ClipEditorState extends State<ClipEditor> {
       children: [
         RippleIcon(
           size: 19,
-          padding: 9,
+          padding: compact ? 9 : 12,
           borderRadius: buttonRadius,
-          background: theme.surfaceTertiary,
-          tooltip: split ? null : l10n.backToGallery,
+          background: theme.surfacePrimary,
+          tooltip: split ? l10n.closeEditor : l10n.backToGallery,
           onTap: _canEdit ? _returnToGallery : null,
           iconWidget: PunkIcon(
-            split ? PunkGlyph.close : PunkGlyph.arrowBack,
-            semanticLabel: split ? l10n.closeEditor : null,
+            PunkGlyph.arrowBack,
             size: 19,
             color: theme.textColorPrimary,
           ),
@@ -3084,7 +3147,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     );
                     if (inlineRating) {
                       return Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           Expanded(child: details),
                           const Gap(12),
@@ -3100,6 +3163,22 @@ class _ClipEditorState extends State<ClipEditor> {
                   },
                 ),
         ),
+        if (video != null && showEdit) ...[
+          const Gap(16),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 244),
+            child: ListenableBuilder(
+              listenable: _captions,
+              builder: (context, _) => EditVideoButton(
+                layerCount: _captions.layers.length,
+                outsideCount: _outsideCount(_viewModel.state.current),
+                onEdit: _editAction,
+                loading: _captions.loading,
+                loadFailed: _captions.loadState.failed,
+              ),
+            ),
+          ),
+        ],
         if (video != null)
           Visibility(
             visible: !_exportOpen,
@@ -3123,21 +3202,75 @@ class _ClipEditorState extends State<ClipEditor> {
         ),
       );
 
-  Widget _playbackPane(VideoInfo video) {
-    final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: theme.cardDecoration,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: _positionBuilder(
-          video,
-          (position) => _timeline(video, position),
+  VoidCallback? get _editAction => !_canEdit
+      ? null
+      : _captions.loadState.failed
+      ? _handleProjectLoadError
+      : _enterEditing;
+
+  Widget _playbackPane(
+    VideoInfo video, {
+    required bool showEdit,
+    required bool inline,
+  }) {
+    final state = _viewModel.state.current;
+    return ListenableBuilder(
+      listenable: _captions,
+      // Only the filmstrip and precise time fields follow every position tick.
+      child: _positionBuilder(
+        video,
+        (position) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _filmstrip(video, position),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 0),
+              child: _timecodes(video, position),
+            ),
+          ],
+        ),
+      ),
+      builder: (context, timeline) => ClipPlaybackPanel(
+        timeline: timeline!,
+        buildTransport: inline
+            ? (tools) => _inlineTransport(video, tools: tools)
+            : null,
+        header: TimelineHeader(
+          loadFailed: _captions.loadState.failed,
+          showEdit: showEdit,
+          onEdit: _editAction,
+          sourceAudio: video.hasAudio && _captions.ready
+              ? SourceAudioButton(
+                  muted: _captions.sourceMuted,
+                  onChanged: _canEdit ? _captions.setSourceMuted : null,
+                )
+              : null,
+          crop: _cropControls(video),
+          loading: _captions.loading,
+          layerCount: _captions.layers.length,
+          outsideCount: _outsideCount(state),
+          trimControls: _trimControls(video),
+          position: state.previewError == null
+              ? null
+              : _positionBuilder(video, (position) {
+                  final clock = _trimClock ?? _selectionMap();
+                  return Text(
+                    context.l10n.playbackPosition(
+                      timecode(clock.timelineSource(position)),
+                      timecode(video.duration),
+                    ),
+                    style: _timeStyle.copyWith(
+                      color: Theme.of(context).textColorSecondary,
+                    ),
+                  );
+                }),
         ),
       ),
     );
   }
 
-  Widget _preview(VideoInfo video) {
+  Widget _preview(VideoInfo video, {required bool inline}) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final frameSize = video.frameSize;
@@ -3155,56 +3288,63 @@ class _ClipEditorState extends State<ClipEditor> {
     if (error == null) {
       return ListenableBuilder(
         listenable: _captions,
-        builder: (context, _) =>
-            _previewWithControls(video, sourceFormat: sourceFormat),
+        builder: (context, _) => _previewWithControls(
+          video,
+          sourceFormat: sourceFormat,
+          inline: inline,
+        ),
       );
     }
     return Center(
-      child: SingleChildScrollView(
-        primary: false,
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PunkIcon(
-              PunkGlyph.warning,
-              size: 26,
-              color: theme.textColorSecondary,
-            ),
-            const Gap(10),
-            Text(l10n.previewUnavailable),
-            const Gap(6),
-            Text(
-              switch (_player.previewFailure) {
-                PreviewDecodeFailure.damaged => l10n.previewCorrupt,
-                PreviewDecodeFailure.input => l10n.previewReadError,
-                PreviewDecodeFailure.codec => l10n.previewCodecError,
-                PreviewDecodeFailure.device => l10n.previewDeviceError,
-                null => localizedFailure(error, l10n),
-              },
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
-            ),
-            const Gap(10),
-            CustomButton(
-              text: l10n.clipTagsRetry,
-              style: CustomButtonStyle.secondary,
-              onTap: _canEdit ? () => _retryPreview(video) : null,
-            ),
-            if (sourceFormat != null) ...[
-              const Gap(10),
-              Text(
-                l10n.sourceVideoFormat(sourceFormat),
-                textAlign: TextAlign.center,
-                style: _timeStyle.copyWith(
-                  color: theme.textColorSecondary,
-                  fontSize: 11,
-                ),
+      child: PunkScrollView(
+        background: theme.inputBackground,
+        fadeExtent: 12,
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PunkIcon(
+                PunkGlyph.warning,
+                size: 26,
+                color: theme.textColorSecondary,
               ),
+              const Gap(10),
+              Text(l10n.previewUnavailable),
+              const Gap(6),
+              Text(
+                switch (_player.previewFailure) {
+                  PreviewDecodeFailure.damaged => l10n.previewCorrupt,
+                  PreviewDecodeFailure.input => l10n.previewReadError,
+                  PreviewDecodeFailure.codec => l10n.previewCodecError,
+                  PreviewDecodeFailure.device => l10n.previewDeviceError,
+                  null => localizedFailure(error, l10n),
+                },
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: theme.textColorSecondary, fontSize: 12),
+              ),
+              const Gap(10),
+              CustomButton(
+                text: l10n.clipTagsRetry,
+                style: CustomButtonStyle.secondary,
+                onTap: _canEdit ? () => _retryPreview(video) : null,
+              ),
+              if (sourceFormat != null) ...[
+                const Gap(10),
+                Text(
+                  l10n.sourceVideoFormat(sourceFormat),
+                  textAlign: TextAlign.center,
+                  style: _timeStyle.copyWith(
+                    color: theme.textColorSecondary,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -3305,8 +3445,124 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
+  Widget _previewClock(
+    VideoInfo video,
+    TextStyle style, {
+    bool compact = false,
+  }) => StreamBuilder<Duration>(
+    stream: _positions,
+    initialData: _monitorPosition,
+    builder: (context, snapshot) {
+      if (_editing) {
+        // The layer editor shows video time, also in the margins. A trim
+        // drag keeps the clock it started with, like the ruler.
+        final clock = _trimClock ?? _selectionMap();
+        return PreviewPosition(
+          position: VideoClock(clock.start).show(
+            _displayPosition(
+              _resultPosition(snapshot.data ?? _monitorPosition),
+              _timelineDuration(video),
+            ),
+          ),
+          duration: clock.duration,
+          edited: true,
+          style: style,
+        );
+      }
+      final duration = _player.editMap?.duration ?? video.duration;
+      return PreviewPosition(
+        position: _displayPosition(
+          _textPosition(snapshot.data ?? _monitorPosition),
+          duration,
+        ),
+        duration: duration,
+        edited: _player.edited,
+        compact: compact,
+        style: style,
+      );
+    },
+  );
+
+  Widget _speedControl({
+    required Color background,
+    required Color foreground,
+    bool inline = false,
+  }) => StreamBuilder<double>(
+    stream: _player.rates,
+    initialData: _player.rate,
+    builder: (context, snapshot) => PreviewSpeedControl(
+      inline: inline,
+      rate: snapshot.data ?? _player.rate,
+      onChanged: _canEdit ? _changePreviewSpeed : null,
+      background: background,
+      foreground: foreground,
+    ),
+  );
+
+  Widget _volumeControl({
+    required Color background,
+    required Color foreground,
+    bool inline = false,
+  }) => StreamBuilder<double>(
+    stream: _player.volumes,
+    initialData: _player.volume,
+    builder: (context, snapshot) => PreviewVolumeControl(
+      inline: inline,
+      value: (snapshot.data ?? _player.volume).clamp(0.0, 100.0),
+      onChanged: _canEdit ? _changePreviewVolume : null,
+      onToggleMute: _canEdit ? _changePreviewVolume : null,
+      background: background,
+      foreground: foreground,
+    ),
+  );
+
+  Widget _inlineTransport(VideoInfo video, {Widget? tools}) {
+    final theme = Theme.of(context);
+    final volume = _volumeControl(
+      inline: true,
+      background: Colors.transparent,
+      foreground: theme.textColorSecondary,
+    );
+    final speed = _speedControl(
+      inline: true,
+      background: theme.surfacePrimary,
+      foreground: theme.textColorPrimary,
+    );
+    final clock = _previewClock(
+      video,
+      _timeStyle.copyWith(
+        color: theme.textColorPrimary,
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+      ),
+      compact: true,
+    );
+    return StreamBuilder<bool>(
+      stream: _player.playback,
+      initialData: _isPlaying,
+      builder: (context, snapshot) => PreviewTransport(
+        tools: tools,
+        onExpand: _togglePreviewSize,
+        expanded: _previewExpanded,
+        volume: volume,
+        speed: speed,
+        clock: clock,
+        playing: snapshot.data ?? false,
+        onTogglePlayback: _canEdit ? _togglePlayback : null,
+        onPreviousFrame: _canEdit
+            ? () => _stepTimeline(video, TimelineTarget.playhead, -1)
+            : null,
+        onNextFrame: _canEdit
+            ? () => _stepTimeline(video, TimelineTarget.playhead, 1)
+            : null,
+        onCopyFrame: _canEdit && !_copyingFrame ? _copyPreviewFrame : null,
+      ),
+    );
+  }
+
   Widget _previewWithControls(
     VideoInfo video, {
+    required bool inline,
     required String? sourceFormat,
   }) {
     final l10n = context.l10n;
@@ -3348,40 +3604,6 @@ class _ClipEditorState extends State<ClipEditor> {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: label,
         ),
-      ),
-    );
-    final clock = chip(
-      StreamBuilder<Duration>(
-        stream: _positions,
-        initialData: _monitorPosition,
-        builder: (context, snapshot) {
-          if (_editing) {
-            // The layer editor shows video time, also in the margins. A trim
-            // drag keeps the clock it started with, like the ruler.
-            final clock = _trimClock ?? _selectionMap();
-            return PreviewPosition(
-              position: VideoClock(clock.start).show(
-                _displayPosition(
-                  _resultPosition(snapshot.data ?? _monitorPosition),
-                  _timelineDuration(video),
-                ),
-              ),
-              duration: clock.duration,
-              edited: true,
-              style: chipStyle,
-            );
-          }
-          final duration = _player.editMap?.duration ?? video.duration;
-          return PreviewPosition(
-            position: _displayPosition(
-              _textPosition(snapshot.data ?? _monitorPosition),
-              duration,
-            ),
-            duration: duration,
-            edited: _player.edited,
-            style: chipStyle,
-          );
-        },
       ),
     );
     return LayoutBuilder(
@@ -3476,17 +3698,13 @@ class _ClipEditorState extends State<ClipEditor> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StreamBuilder<double>(
-                        stream: _player.rates,
-                        initialData: _player.rate,
-                        builder: (context, snapshot) => PreviewSpeedControl(
-                          rate: snapshot.data ?? _player.rate,
-                          onChanged: _canEdit ? _changePreviewSpeed : null,
+                      if (!inline) ...[
+                        _speedControl(
                           background: overlay,
                           foreground: foreground,
                         ),
-                      ),
-                      const Gap(6),
+                        const Gap(6),
+                      ],
                       ListenableBuilder(
                         listenable: _monitor,
                         builder: (context, _) => PreviewQualityControl(
@@ -3526,95 +3744,105 @@ class _ClipEditorState extends State<ClipEditor> {
                   ),
                 ),
               ),
-            PositionedDirectional(
-              start: 10,
-              end: 16,
-              bottom: compact ? 4 : 10,
-              child: StreamBuilder<double>(
-                stream: _player.volumes,
-                initialData: _player.volume,
-                builder: (context, snapshot) {
-                  final volume = (snapshot.data ?? _player.volume).clamp(
-                    0.0,
-                    100.0,
-                  );
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_editing) ...[
-                        RippleIcon(
+            if (!inline)
+              PositionedDirectional(
+                start: 10,
+                end: 16,
+                bottom: compact ? 4 : 10,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_editing) ...[
+                      RippleIcon(
+                        size: 16,
+                        padding: 6,
+                        borderRadius: BorderRadius.circular(6),
+                        background: overlay,
+                        hoverColor: foreground.withValues(alpha: .16),
+                        tooltip: playing
+                            ? l10n.pausePlaybackShortcut
+                            : l10n.playSegmentShortcut,
+                        onTap: _canEdit ? _togglePlayback : null,
+                        iconWidget: PunkIcon(
+                          playing ? PunkGlyph.pause : PunkGlyph.play,
                           size: 16,
-                          padding: 6,
-                          borderRadius: BorderRadius.circular(6),
-                          background: overlay,
-                          hoverColor: foreground.withValues(alpha: .16),
-                          tooltip: playing
-                              ? l10n.pausePlaybackShortcut
-                              : l10n.playSegmentShortcut,
-                          onTap: _canEdit ? _togglePlayback : null,
-                          iconWidget: PunkIcon(
-                            playing ? PunkGlyph.pause : PunkGlyph.play,
-                            size: 16,
-                            color: foreground,
-                          ),
+                          color: foreground,
                         ),
-                        const Gap(6),
-                      ],
-                      PreviewVolumeControl(
-                        value: volume,
-                        onChanged: _canEdit ? _changePreviewVolume : null,
-                        onToggleMute: _canEdit ? _changePreviewVolume : null,
+                      ),
+                      const Gap(6),
+                    ],
+                    _volumeControl(background: overlay, foreground: foreground),
+                    if (_canEdit)
+                      PreviewCopyFrameButton(
+                        playing: playing,
+                        onCopyFrame: _copyingFrame ? null : _copyPreviewFrame,
                         background: overlay,
                         foreground: foreground,
                       ),
-                      if (_canEdit)
-                        PreviewCopyFrameButton(
-                          playing: playing,
-                          onCopyFrame: _copyingFrame ? null : _copyPreviewFrame,
-                          background: overlay,
-                          foreground: foreground,
-                        ),
-                      if (constraints.maxHeight >= textScaler.scale(14) + 24)
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.only(start: 6),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: clock,
-                            ),
+                    if (constraints.maxHeight >= textScaler.scale(14) + 24)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 6),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: chip(_previewClock(video, chipStyle)),
                           ),
                         ),
-                    ],
-                  );
-                },
+                      ),
+                  ],
+                ),
               ),
-            ),
           ],
         );
         return StreamBuilder<bool>(
           key: ValueKey(_player.edited),
           stream: _player.playback,
           initialData: _isPlaying,
-          builder: (context, snapshot) => PreviewPlaybackControls(
-            playing: snapshot.data ?? false,
-            layerEditor: _editing,
-            hasLayers: _visibleLayers.isNotEmpty,
-            onTogglePlayback: _canEdit ? _togglePlayback : null,
-            iconSize: playbackIconSize,
-            padding: playbackPadding,
-            background: overlay,
-            foreground: foreground,
-            // A click on the preview gives the arrow keys back from a layer
-            // bar.
-            child: Listener(
+          builder: (context, snapshot) {
+            final playing = snapshot.data ?? false;
+            final picture = Listener(
               onPointerDown: (_) => releaseLayerFocus(),
-              child: preview(snapshot.data ?? false),
-            ),
-          ),
+              child: preview(playing),
+            );
+            if (inline) return picture;
+            return PreviewPlaybackControls(
+              playing: playing,
+              layerEditor: _editing,
+              hasLayers: _visibleLayers.isNotEmpty,
+              onTogglePlayback: _canEdit ? _togglePlayback : null,
+              iconSize: playbackIconSize,
+              padding: playbackPadding,
+              background: overlay,
+              foreground: foreground,
+              child: picture,
+            );
+          },
         );
       },
     );
+  }
+
+  /// The transport and arrow keys share the same frame grid and time edits.
+  void _stepTimeline(VideoInfo video, TimelineTarget target, int direction) {
+    final duration = _timelineDuration(video);
+    final next = _keyStep(
+      video,
+      target,
+      direction,
+      _displayPosition(_timelinePosition, duration),
+    );
+    if (target == TimelineTarget.playhead) {
+      if (_selectionMap().plan != null) {
+        if (next != null) _seekLayer(_displayPosition(next, duration));
+      } else {
+        _returnToSource(seek: false);
+        _viewModel.stepTimelinePosition(target, direction);
+      }
+    } else if (next != null) {
+      // Holding an arrow key on a trim handle is one undo step.
+      _applyTrim(target, next, coalesceKey: ('trim', target));
+    }
   }
 
   ClipTimeline _filmstrip(VideoInfo video, Duration position) {
@@ -3678,25 +3906,7 @@ class _ClipEditorState extends State<ClipEditor> {
       onSeek: (position) => _seekLayer(position, preservePlayback: true),
       stepPreview: (target, direction, playhead) =>
           _keyStep(video, target, direction, playhead),
-      onStep: (target, direction) {
-        final next = _keyStep(
-          video,
-          target,
-          direction,
-          _displayPosition(_timelinePosition, duration),
-        );
-        if (target == TimelineTarget.playhead) {
-          if (_selectionMap().plan != null) {
-            if (next != null) _seekLayer(_displayPosition(next, duration));
-          } else {
-            _returnToSource(seek: false);
-            _viewModel.stepTimelinePosition(target, direction);
-          }
-        } else if (next != null) {
-          // Holding an arrow key on a trim handle is one undo step.
-          _applyTrim(target, next, coalesceKey: ('trim', target));
-        }
-      },
+      onStep: (target, direction) => _stepTimeline(video, target, direction),
       onPreviewStart: () {
         final clock = _selectionMap();
         if (clock.plan != null) {
@@ -3719,21 +3929,23 @@ class _ClipEditorState extends State<ClipEditor> {
     );
   }
 
-  TrimControls _trimControls(Duration position) => TrimControls(
-    onSetStart: _canEdit
-        ? () => _applyTrim(
-            TimelineTarget.start,
-            _trimEdge(TimelineTarget.start, position),
-          )
-        : null,
-    onSetEnd: _canEdit
-        ? () => _applyTrim(
-            TimelineTarget.end,
-            _trimEdge(TimelineTarget.end, position),
-          )
-        : null,
-    onReset: _canEdit ? _resetTrim : null,
-  );
+  TrimControls _trimControls(VideoInfo video) {
+    // Resolve the playhead on activation so the toolbar can stay mounted
+    // while playback advances or a time edit changes the timeline.
+    void setEdge(TimelineTarget target) {
+      final position = _displayPosition(
+        _timelinePosition,
+        _timelineDuration(video),
+      );
+      _applyTrim(target, _trimEdge(target, position));
+    }
+
+    return TrimControls(
+      onSetStart: _canEdit ? () => setEdge(TimelineTarget.start) : null,
+      onSetEnd: _canEdit ? () => setEdge(TimelineTarget.end) : null,
+      onReset: _canEdit ? _resetTrim : null,
+    );
+  }
 
   /// Start and End always use recording time. The playhead uses video time
   /// in the layer editor and recording time in the simple trim view.
@@ -3790,82 +4002,6 @@ class _ClipEditorState extends State<ClipEditor> {
       _excludedLayers = layers.where((layer) => !map.includes(layer)).length;
     }
     return _excludedLayers;
-  }
-
-  Widget _timeline(VideoInfo video, Duration position) {
-    final theme = Theme.of(context);
-    final l10n = context.l10n;
-    final state = _viewModel.state.current;
-    final duration = _timelineDuration(video);
-    // The simple trim view keeps recording time, also after time edits. A
-    // trim drag reads it on the ruler the drag started on.
-    final recording = (_trimClock ?? _selectionMap()).timelineSource;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ListenableBuilder(
-          listenable: _captions,
-          builder: (context, _) => TimelineHeader(
-            loadFailed: _captions.loadState.failed,
-            onEdit: !_canEdit
-                ? null
-                : _captions.loadState.failed
-                ? _handleProjectLoadError
-                : _enterEditing,
-            sourceAudio: video.hasAudio && _captions.ready
-                ? SourceAudioButton(
-                    muted: _captions.sourceMuted,
-                    onChanged: _canEdit ? _captions.setSourceMuted : null,
-                  )
-                : null,
-            crop: _cropControls(video),
-            loading: _captions.loading,
-            layerCount: _captions.layers.length,
-            outsideCount: _outsideCount(state),
-            trimControls: _trimControls(position),
-            position: state.previewError == null
-                ? null
-                : Text(
-                    l10n.playbackPosition(
-                      timecode(recording(position)),
-                      timecode(video.duration),
-                    ),
-                    style: _timeStyle.copyWith(color: theme.textColorSecondary),
-                  ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(9, 6, 9, 2),
-          child: ExcludeSemantics(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                for (final tick in [Duration.zero, duration ~/ 2, duration])
-                  Flexible(
-                    child: Text(
-                      timecode(
-                        recording(tick),
-                        showMilliseconds: duration < const Duration(seconds: 3),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _timeStyle.copyWith(
-                        color: theme.textColorSecondary,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        _filmstrip(video, position),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(9, 12, 9, 0),
-          child: _timecodes(video, position),
-        ),
-      ],
-    );
   }
 
   Widget _exportDrawer(VideoInfo video) {
@@ -3949,16 +4085,12 @@ class _ClipEditorState extends State<ClipEditor> {
   Widget _errorPanel(Object error) {
     final theme = Theme.of(context);
     final errorColor = theme.colorScheme.error;
-    return DecoratedBox(
-      decoration: theme.cardDecoration.copyWith(
-        border: Border.all(color: errorColor.withValues(alpha: 0.4)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: SelectableText(
-          localizedFailure(error, context.l10n),
-          style: TextStyle(color: errorColor),
-        ),
+    return PunkSurface(
+      depth: PunkDepth.inset,
+      padding: const EdgeInsets.all(12),
+      child: SelectableText(
+        localizedFailure(error, context.l10n),
+        style: TextStyle(color: errorColor),
       ),
     );
   }
@@ -3969,37 +4101,40 @@ class _ClipEditorState extends State<ClipEditor> {
         right: 16,
         bottom: 16,
         child: Center(
-          child: Container(
+          child: SizedBox(
             width: 320,
-            padding: const EdgeInsets.all(14),
-            decoration: Theme.of(context).cardDecoration,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        message,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+            child: PunkSurface(
+              depth: PunkDepth.floating,
+              radius: 18,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          message,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                    if (onCancel != null) ...[
-                      const Gap(8),
-                      CustomButton(
-                        text: MaterialLocalizations.of(context)
-                            .cancelButtonLabel,
-                        style: CustomButtonStyle.secondary,
-                        onTap: onCancel,
-                      ),
+                      if (onCancel != null) ...[
+                        const Gap(8),
+                        CustomButton(
+                          text: MaterialLocalizations.of(context)
+                              .cancelButtonLabel,
+                          style: CustomButtonStyle.secondary,
+                          onTap: onCancel,
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-                const Gap(8),
-                const PunkProgressBar(),
-              ],
+                  ),
+                  const Gap(8),
+                  const PunkProgressBar(),
+                ],
+              ),
             ),
           ),
         ),
@@ -4010,11 +4145,10 @@ class _ClipEditorState extends State<ClipEditor> {
     return IgnorePointer(
       child: Padding(
         padding: const EdgeInsets.all(9),
-        child: DecoratedBox(
-          decoration: theme.cardDecoration.copyWith(
-            color: theme.surfaceSecondary.withValues(alpha: 0.96),
-            border: Border.all(color: theme.borderActive),
-          ),
+        child: PunkSurface(
+          depth: PunkDepth.inset,
+          radius: 24,
+          color: theme.surfaceSecondary.withValues(alpha: .96),
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,

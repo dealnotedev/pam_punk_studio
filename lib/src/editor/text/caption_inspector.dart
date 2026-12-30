@@ -8,7 +8,6 @@ import '../../../l10n/l10n.dart';
 import '../../app/ui/buttons.dart';
 import '../../app/ui/menu.dart';
 import '../../app/ui/punk_toggle.dart';
-import '../../app/ui/ripple_icon.dart';
 import '../../app/ui/themes.dart';
 import '../../export/export_card.dart';
 import '../../export/export_toggle.dart';
@@ -133,7 +132,7 @@ class _CaptionInspectorState extends State<CaptionInspector> {
           max: 240,
           onChanged: (v) => _layer.copyWith(fontSize: v),
         ),
-        const Divider(height: 4),
+        const PunkDivider(height: 4),
         CaptionColors(
           layer: _layer,
           onChanged: _controller.update,
@@ -178,43 +177,39 @@ class _CaptionInspectorState extends State<CaptionInspector> {
                 button: true,
                 selected: _layer.preset == preset,
                 inMutuallyExclusiveGroup: true,
-                child: Material(
-                  color: Themes.dark.surfaceTertiary,
-                  clipBehavior: Clip.antiAlias,
-                  shape: BeveledRectangleBorder(
-                    borderRadius: const BorderRadius.only(
-                      topRight: Radius.circular(7),
-                      bottomLeft: Radius.circular(7),
-                    ),
-                    side: _layer.preset == preset
-                        ? BorderSide(width: 2, color: theme.accentColor)
-                        : BorderSide.none,
-                  ),
-                  child: InkWell(
-                    hoverColor: Colors.white.withValues(alpha: .1),
-                    focusColor: theme.accentColor.withValues(alpha: .3),
-                    onTap: () => _controller.update(_layer.applyPreset(preset)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: Column(
-                        children: [
-                          CaptionPreview(caption: sample.applyPreset(preset)),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                color: _layer.preset == preset
-                                    ? Themes.dark.colorScheme.secondary
-                                    : Themes.dark.textColorPrimary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
+                child: PunkAction(
+                  selected: _layer.preset == preset,
+                  radius: 10,
+                  onTap: () => _controller.update(_layer.applyPreset(preset)),
+                  padding: const EdgeInsets.all(4),
+                  child: Column(
+                    spacing: 3,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Themes.dark.surfaceTertiary,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: CaptionPreview(
+                          caption: sample.applyPreset(preset),
+                        ),
                       ),
-                    ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: _layer.preset == preset
+                                ? theme.accentColor
+                                : theme.textColorPrimary,
+                            fontSize: 11,
+                            fontWeight: _layer.preset == preset
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -236,18 +231,20 @@ class _CaptionInspectorState extends State<CaptionInspector> {
       toggled: exclusive ? null : active,
       selected: exclusive ? active : null,
       inMutuallyExclusiveGroup: exclusive,
-      child: RippleIcon(
-        tooltip: label,
-        size: 18,
-        padding: 6,
-        background: active ? theme.accentSubtle : theme.inputBackground,
-        borderRadius: BorderRadius.circular(4),
-        iconWidget: PunkIcon(
-          icon,
-          size: 18,
-          color: active ? theme.accentColor : theme.textColorSecondary,
+      button: true,
+      child: Tooltip(
+        message: label,
+        child: PunkAction(
+          radius: 9,
+          selected: active,
+          padding: const EdgeInsets.all(6),
+          onTap: () => _controller.update(next),
+          child: PunkIcon(
+            icon,
+            size: 18,
+            color: active ? theme.accentColor : theme.textColorSecondary,
+          ),
         ),
-        onTap: () => _controller.update(next),
       ),
     );
   }
@@ -267,7 +264,7 @@ class _CaptionInspectorState extends State<CaptionInspector> {
       onSelected: (v) => _controller.update(_layer.copyWith(font: v)),
     );
     final buttons = Row(
-      spacing: 2,
+      spacing: 5,
       mainAxisSize: MainAxisSize.min,
       children: [
         _toggle(

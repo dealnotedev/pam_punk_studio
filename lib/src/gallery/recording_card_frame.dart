@@ -1,6 +1,39 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/ui/themes.dart';
+
+/// The grid and its overlays use the same dimensions to keep the seek bar
+/// centered on the lower edge of the video, including at larger text scales.
+class RecordingCardLayout {
+  RecordingCardLayout({
+    required this.width,
+    required this.textScaler,
+    required bool inEditor,
+  }) : compact = inEditor || width < 280;
+
+  final double width;
+  final TextScaler textScaler;
+  final bool compact;
+  static const metadataSize = 12.0;
+
+  double get coverInset => compact ? 9 : 13;
+  double get titleSize => compact ? 15 : 17;
+  double get captionGap => compact ? 2 : 8;
+  EdgeInsets get captionPadding => compact
+      ? const EdgeInsets.fromLTRB(10, 9, 10, 8)
+      : const EdgeInsets.fromLTRB(17, 12, 17, 16);
+  double _line(double size) => (textScaler.scale(size) * 1.35).ceilToDouble();
+  double get titleHeight => _line(titleSize);
+  double get metadataHeight =>
+      math.max(compact ? 0 : 24.0, _line(metadataSize));
+  double get captionHeight =>
+      titleHeight + metadataHeight + captionGap + captionPadding.vertical;
+  double get height =>
+      (width - 2 * coverInset) * 9 / 16 + coverInset + captionHeight;
+  bool get inlineTags => width >= 320 && textScaler.scale(metadataSize) <= 13;
+}
 
 /// The card handles activation separately from any controls above it.
 class RecordingCardTapSurface extends StatelessWidget {
@@ -15,18 +48,15 @@ class RecordingCardTapSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: RecordingCardFrame.radius,
-        onTap: onTap,
-        mouseCursor: canRecycle ? SystemMouseCursors.grab : null,
-        canRequestFocus: onTap != null,
-        excludeFromSemantics: true,
-        focusColor: Theme.of(context).colorScheme.secondary
-            .withValues(alpha: 0.23),
-        hoverColor: Colors.transparent,
-      ),
+    return PunkAction(
+      depth: PunkDepth.flat,
+      borderRadius: RecordingCardFrame.radius,
+      color: Colors.transparent,
+      onTap: onTap,
+      mouseCursor: canRecycle ? SystemMouseCursors.grab : null,
+      canRequestFocus: onTap != null,
+      excludeFromSemantics: true,
+      child: const SizedBox.expand(),
     );
   }
 }
@@ -39,7 +69,9 @@ class RecordingCardFrame extends StatelessWidget {
     required this.child,
   });
 
-  static const radius = BorderRadius.all(Radius.circular(8));
+  static const _cornerRadius = 20.0;
+  static const radius = BorderRadius.all(Radius.circular(_cornerRadius));
+  static const coverRadius = BorderRadius.all(Radius.circular(12));
   static const _markerWidth = 5.0;
   static const _markerInset = 4.0;
 
@@ -53,14 +85,18 @@ class RecordingCardFrame extends StatelessWidget {
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
-        Material(
-          color: theme.galleryCardSurface,
-          textStyle: theme.textTheme.bodyMedium!.copyWith(
-            color: theme.textColorPrimary,
+        PunkSurface(
+          depth: selected ? PunkDepth.pressed : PunkDepth.panel,
+          radius: _cornerRadius,
+          child: Material(
+            type: MaterialType.transparency,
+            textStyle: theme.textTheme.bodyMedium!.copyWith(
+              color: theme.textColorPrimary,
+            ),
+            shape: const RoundedRectangleBorder(borderRadius: radius),
+            clipBehavior: Clip.antiAlias,
+            child: child,
           ),
-          shape: const RoundedRectangleBorder(borderRadius: radius),
-          clipBehavior: Clip.antiAlias,
-          child: child,
         ),
         if (selected)
           Positioned(

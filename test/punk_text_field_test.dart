@@ -11,6 +11,7 @@ void main() {
           theme.inputDecorationTheme.border! as WidgetStateInputBorder;
       final idle = border.resolve({});
       expect(idle, isA<PunkInputBorder>());
+      expect(idle.borderSide, BorderSide.none);
       expect(border.resolve({WidgetState.hovered}), isNot(idle));
       expect(
         border
@@ -27,10 +28,11 @@ void main() {
         theme.colorScheme.error,
       );
       final path = idle.getOuterPath(const Rect.fromLTWH(0, 0, 120, 40));
-      expect(path.contains(const Offset(1, 1)), isTrue);
+      expect(path.contains(const Offset(1, 1)), isFalse);
       expect(path.contains(const Offset(119, 1)), isFalse);
       expect(path.contains(const Offset(1, 39)), isFalse);
-      expect(path.contains(const Offset(119, 39)), isTrue);
+      expect(path.contains(const Offset(119, 39)), isFalse);
+      expect(path.contains(const Offset(60, 1)), isTrue);
     }
   });
 

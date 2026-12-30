@@ -5,7 +5,10 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../app/ui/themes.dart';
 
-/// Mutually exclusive choices for export and publishing settings.
+/// Mutually exclusive choices for export, publishing and editing tools.
+///
+/// Individual keys press into a panel. In compact toolbars and dense palettes,
+/// one raised key moves between positions in a shared recessed track.
 class ExportToggle extends StatelessWidget {
   const ExportToggle({
     super.key,
@@ -22,37 +25,42 @@ class ExportToggle extends StatelessWidget {
   /// Split a horizontal choice into rows when the labels need more room.
   final int? columns;
 
-  Widget _row(Iterable<ExportToggleOption> choices) => IntrinsicHeight(
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 2,
-      children: [for (final option in choices) Expanded(child: option)],
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final track = options.every((option) => option._onTrack);
+    final gap = track
+        ? 2.0
+        : options.any((o) => o.iconAboveLabel)
+        ? 16.0
+        : 12.0;
+    Widget row(Iterable<ExportToggleOption> choices) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: gap,
+        children: [for (final option in choices) Expanded(child: option)],
+      ),
+    );
     final count = columns;
     final Widget choices;
     if (axis == Axis.vertical) {
       choices = Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 2,
+        spacing: gap,
         children: options,
       );
     } else if (count != null) {
       choices = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 2,
+        spacing: gap,
         children: [
           for (var i = 0; i < options.length; i += count)
-            _row(options.skip(i).take(count)),
+            row(options.skip(i).take(count)),
         ],
       );
     } else {
-      choices = _row(options);
+      choices = row(options);
     }
     return Shortcuts(
       shortcuts: const {
@@ -62,14 +70,14 @@ class ExportToggle extends StatelessWidget {
         container: true,
         label: label,
         child: IntrinsicWidth(
-          child: Material(
-            color: theme.inputBackground,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(7),
-              side: BorderSide(color: theme.border, width: 0.5),
-            ),
-            child: Padding(padding: const EdgeInsets.all(2), child: choices),
-          ),
+          child: track
+              ? PunkSurface(
+                  depth: PunkDepth.inset,
+                  radius: 13,
+                  padding: const EdgeInsets.all(4),
+                  child: choices,
+                )
+              : choices,
         ),
       ),
     );
@@ -98,78 +106,122 @@ class ExportToggleOption extends StatelessWidget {
   final String? tooltip;
   final VoidCallback? onTap;
 
+  bool get _onTrack => compact || dense;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tint = theme.accentColor;
     final enabled = onTap != null;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(5),
-      side: selected
-          ? BorderSide(color: tint.withValues(alpha: enabled ? 0.48 : 0.24))
-          : BorderSide.none,
-    );
+    final tile = iconAboveLabel && !_onTrack;
     final foreground = !enabled && !selected
         ? theme.textColorDisabled
         : selected
-        ? theme.textColorPrimary
-        : theme.textColorSecondary;
-    final iconWidget = PunkIcon(
+        ? theme.accentColor
+        : _onTrack
+        ? theme.textColorSecondary
+        : theme.textColorPrimary;
+    final glyph = PunkIcon(
       icon,
-      size: 15,
-      color: selected && enabled ? tint : foreground,
+      size: tile
+          ? 25
+          : compact
+          ? 18
+          : dense
+          ? 15
+          : 19,
+      color: selected || !enabled ? foreground : theme.textColorSecondary,
     );
-    final button = Material(
-      color: selected
-          ? tint.withValues(alpha: enabled ? 0.16 : 0.08)
-          : Colors.transparent,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: shape,
-        hoverColor: tint.withValues(alpha: 0.10),
-        focusColor: tint.withValues(alpha: 0.22),
-        child: ExcludeSemantics(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 30),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 9 : (dense ? 2 : 5),
-                vertical: 4,
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: tile
+            ? 82
+            : compact
+            ? 30
+            : dense
+            ? 28
+            : 44,
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact
+              ? 6
+              : dense
+              ? 2
+              : 6,
+          vertical: tile ? 10 : 4,
+        ),
+        child: compact
+            ? Center(heightFactor: 1, child: glyph)
+            : Flex(
+                direction: iconAboveLabel ? Axis.vertical : Axis.horizontal,
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  glyph,
+                  Gap(dense ? 4 : 8),
+                  Flexible(
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: foreground,
+                        fontSize: dense ? 12 : 14,
+                        fontWeight: FontWeight.w700,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              child: compact
-                  ? Center(heightFactor: 1, child: iconWidget)
-                  : Flex(
-                      direction: iconAboveLabel
-                          ? Axis.vertical
-                          : Axis.horizontal,
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        iconWidget,
-                        Gap(dense || iconAboveLabel ? 4 : 6),
-                        Flexible(
-                          child: Text(
-                            label,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: foreground,
-                              fontSize: 12,
-                              fontWeight: selected
-                                  ? FontWeight.w800
-                                  : FontWeight.w600,
+      ),
+    );
+    final button = PunkAction(
+      onTap: onTap,
+      depth: _onTrack && !selected ? PunkDepth.flat : PunkDepth.raised,
+      selected: selected && !_onTrack,
+      radius: tile
+          ? 17
+          : _onTrack
+          ? 9
+          : 13,
+      child: ExcludeSemantics(
+        child: tile
+            ? Stack(
+                alignment: Alignment.center,
+                fit: StackFit.passthrough,
+                children: [
+                  content,
+                  PositionedDirectional(
+                    top: 9,
+                    end: 9,
+                    child: AnimatedScale(
+                      scale: selected ? 1 : 0,
+                      curve: Curves.easeOutCubic,
+                      duration: PunkMotion.duration(context),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: theme.accentColor,
+                        ),
+                        child: SizedBox.square(
+                          dimension: 18,
+                          child: Center(
+                            child: PunkIcon(
+                              PunkGlyph.check,
+                              size: 13,
+                              color: theme.colorScheme.onPrimary,
                             ),
                           ),
                         ),
-                      ],
+                      ),
                     ),
-            ),
-          ),
-        ),
+                  ),
+                ],
+              )
+            : content,
       ),
     );
-    // The InkWell supplies the tap and focus semantics. The label replaces
+    // The action supplies the tap and focus semantics. The label replaces
     // the visible content, which compact options show only as an icon.
     final tooltip = this.tooltip;
     return Semantics(

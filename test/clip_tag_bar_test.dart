@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/clip_tag_chip.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/clip_tag_bar.dart';
 import 'package:pam_punk_studio/src/editor/clip_tags_dialog.dart';
@@ -28,10 +29,7 @@ void main() {
         final label = find.text(text);
         final frame = find.ancestor(
           of: label,
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is Material && widget.shape is BeveledRectangleBorder,
-          ),
+          matching: find.byType(ClipTagChip),
         );
         final padding = find.ancestor(
           of: label,
@@ -139,19 +137,13 @@ void main() {
     );
 
     Material frame(Finder label) => tester.widget<Material>(
-      find
-          .ancestor(
-            of: label,
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Material && widget.shape is BeveledRectangleBorder,
-            ),
-          )
-          .first,
+      find.ancestor(of: label, matching: find.byType(Material)).first,
     );
 
     final actionFrame = frame(find.text(action));
     final nightFrame = frame(find.text(night));
+    expect(actionFrame.shape, isA<RoundedRectangleBorder>());
+    expect((actionFrame.shape as RoundedRectangleBorder).side, BorderSide.none);
     expect(actionFrame.color, isNot(nightFrame.color));
 
     await tester.tap(find.text('Edit tags'));

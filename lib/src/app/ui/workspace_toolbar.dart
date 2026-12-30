@@ -40,11 +40,12 @@ class _WorkspaceToolbarScope extends InheritedNotifier<_ToolbarAlignment> {
 }
 
 class WorkspaceToolbar extends StatelessWidget {
-  const WorkspaceToolbar({super.key, required this.child});
+  const WorkspaceToolbar({super.key, required this.child, this.background});
 
   static const startPadding = 16.0;
 
   final Widget child;
+  final Color? background;
 
   @override
   Widget build(BuildContext context) {
@@ -52,13 +53,8 @@ class WorkspaceToolbar extends StatelessWidget {
     final alignment = context
         .dependOnInheritedWidgetOfExactType<_WorkspaceToolbarScope>()
         ?.notifier;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.surfaceSecondary,
-        border: Border(
-          bottom: BorderSide(color: theme.dividerColor, width: 0.5),
-        ),
-      ),
+    return ColoredBox(
+      color: background ?? theme.surfacePrimary,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: alignment?.value ?? 0),
         // Align keeps the measured content loose under the shared minimum.

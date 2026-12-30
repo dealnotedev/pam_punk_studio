@@ -18,6 +18,7 @@ import 'package:pam_punk_studio/src/editor/preview_playback_controls.dart';
 import 'package:pam_punk_studio/src/editor/text/caption.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_controller.dart';
 import 'package:pam_punk_studio/src/editor/text/caption_store.dart';
+import 'package:pam_punk_studio/src/editor/text/caption_timeline.dart';
 import 'package:pam_punk_studio/src/editor/time/time_edit.dart';
 import 'package:pam_punk_studio/src/editor/timeline_position.dart';
 import 'package:pam_punk_studio/src/editor/timeline_window.dart';
@@ -783,7 +784,7 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('scrolled layers reach the divider and the bottom of the panel', (
+  testWidgets('scrolled layers reach both edges of the layer viewport', (
     tester,
   ) async {
     await show(tester, width: 1240);
@@ -795,7 +796,7 @@ void main() {
       );
     }
     await tester.pumpAndSettle();
-    final divider = tester.getCenter(find.byType(Divider).last).dy;
+    final top = tester.getRect(find.byType(CaptionTimeline)).top;
     final bottom = tester.getRect(find.byType(EditingTimeline)).bottom;
     Finder title(int i) => find.bySemanticsLabel('Select layer · Layer $i');
     final first = tester.getCenter(title(8));
@@ -812,7 +813,7 @@ void main() {
       expect(title(layer).hitTestable(), findsOneWidget);
     }
 
-    await scrollTo(7, divider + 2);
+    await scrollTo(7, top + 2);
     await scrollTo(3, bottom - 2);
     controller.select(controller.layers.first.id);
     await tester.pumpAndSettle();

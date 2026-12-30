@@ -115,7 +115,7 @@ class _CaptionColorsState extends State<CaptionColors> {
               spacing: 4,
               children: [
                 for (final color in _palette)
-                  Expanded(child: _swatch(context, color, _color == color)),
+                  Expanded(child: _swatch(color, _color == color)),
               ],
             );
             return constraints.maxWidth <
@@ -150,43 +150,36 @@ class _CaptionColorsState extends State<CaptionColors> {
     );
   }
 
-  Widget _swatch(BuildContext context, Color color, bool selected) {
-    final theme = Theme.of(context);
+  Widget _swatch(Color color, bool selected) {
     return Semantics(
       button: true,
       selected: selected,
       inMutuallyExclusiveGroup: true,
       child: Tooltip(
         message: '#${_hex(color)}',
-        child: Material(
-          color: color,
-          clipBehavior: Clip.antiAlias,
-          shape: BeveledRectangleBorder(
-            borderRadius: const BorderRadius.only(
-              topRight: Radius.circular(5),
-              bottomLeft: Radius.circular(5),
+        child: PunkAction(
+          radius: 8,
+          selected: selected,
+          onTap: () => _paint(color),
+          padding: const EdgeInsets.all(3),
+          // Keep the sample's actual color independent of the animated light.
+          child: Container(
+            height: 24,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(5),
             ),
-            side: BorderSide(
-              color: selected ? theme.accentColor : theme.border,
-              width: selected ? 2 : .5,
-            ),
-          ),
-          child: InkWell(
-            onTap: () => _paint(color),
-            child: SizedBox(
-              height: 30,
-              child: selected
-                  ? Center(
-                      child: PunkIcon(
-                        PunkGlyph.check,
-                        size: 18,
-                        color: color.computeLuminance() > .32
-                            ? Colors.black
-                            : Colors.white,
-                      ),
-                    )
-                  : null,
-            ),
+            child: selected
+                ? Center(
+                    child: PunkIcon(
+                      PunkGlyph.check,
+                      size: 16,
+                      color: color.computeLuminance() > .32
+                          ? Colors.black
+                          : Colors.white,
+                    ),
+                  )
+                : null,
           ),
         ),
       ),
@@ -281,8 +274,7 @@ class _HexFieldState extends State<_HexField> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: widget.color,
-                  border: Border.all(color: Theme.of(context).border),
-                  borderRadius: BorderRadius.circular(3),
+                  shape: BoxShape.circle,
                 ),
                 child: const SizedBox.square(dimension: 12),
               ),

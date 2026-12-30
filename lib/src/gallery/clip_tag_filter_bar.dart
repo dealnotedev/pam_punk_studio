@@ -5,6 +5,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
 import '../app/ui/menu.dart';
+import '../app/ui/themes.dart';
 import 'gallery_section_header.dart';
 import 'gallery_toggle.dart';
 
@@ -62,9 +63,10 @@ class ClipTagFilterBar extends StatelessWidget {
             icon: untagged ? PunkGlyph.untagged : PunkGlyph.tag,
             iconLabel: l10n.clipTagSearch,
             onIconTap: onSearch,
-            title: InkWell(
+            title: PunkAction(
+              depth: PunkDepth.flat,
               onTap: onSearch,
-              borderRadius: BorderRadius.circular(4),
+              radius: 7,
               child: multiple
                   ? _TagNames(tags: tags, compact: compact)
                   : Text(untagged ? l10n.clipTagUntagged : tags.single),

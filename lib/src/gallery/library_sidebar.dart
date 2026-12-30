@@ -43,20 +43,39 @@ class LibrarySidebar extends StatelessWidget {
       : 25;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => PunkScrollView(
+      child: SingleChildScrollView(
+        primary: false,
+        // Pin Sources to the bottom until the menu outgrows the window.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: _content(context, dense: constraints.maxHeight < 540),
+        ),
+      ),
+    ),
+  );
+
+  Widget _content(BuildContext context, {required bool dense}) {
     final theme = Theme.of(context);
-    final content = Column(
+    final inset = compact ? 10.0 : 18.0;
+    return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(12, compact ? 12 : 22, 12, 12),
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            compact || dense ? 12 : 32,
+            inset,
+            dense ? 2 : 12,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!compact) ...[
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Semantics(
                     header: true,
                     child: Text(
@@ -65,18 +84,18 @@ class LibrarySidebar extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: theme.textColorSecondary,
-                        fontSize: 11,
-                        letterSpacing: 1.3,
+                        fontSize: 13,
+                        letterSpacing: 1.7,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                 ),
-                const Gap(12),
+                Gap(dense ? 8 : 18),
               ],
               for (final entry in _destinations.entries) ...[
-                _item(context, entry.key, entry.value),
-                const Gap(4),
+                _item(context, entry.key, entry.value, dense),
+                Gap(dense ? 4 : 12),
               ],
             ],
           ),
@@ -84,13 +103,20 @@ class LibrarySidebar extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Divider(height: 1, color: theme.border),
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              child: PunkDivider(height: dense ? 6 : 14),
+            ),
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: inset,
+                vertical: dense ? 6 : 14,
+              ),
               child: _item(
                 context,
                 LibrarySection.sources,
                 PunkGlyph.folderOpen,
+                dense,
               ),
             ),
             if (storagePath case final path? when Platform.isWindows)
@@ -99,42 +125,25 @@ class LibrarySidebar extends StatelessWidget {
         ),
       ],
     );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.surfaceSecondary,
-        border: Border(right: BorderSide(color: theme.border)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          primary: false,
-          // Pin Sources to the bottom until the menu outgrows the window.
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: content,
-          ),
-        ),
-      ),
-    );
   }
 
-  Widget _item(BuildContext context, LibrarySection section, PunkGlyph glyph) {
+  Widget _item(
+    BuildContext context,
+    LibrarySection section,
+    PunkGlyph glyph,
+    bool dense,
+  ) {
     final theme = Theme.of(context);
     final active = section == selected;
     final label = section.label(context);
     final count = counts[section];
     final unseen = section == LibrarySection.unseen && (count ?? 0) > 0;
     final accent = theme.accentColor;
-    final foreground = active
-        ? theme.textColorPrimary
-        : theme.textColorSecondary;
-    final icon = PunkIcon(
-      glyph,
-      size: compact ? 21 : 17,
-      color: active ? accent : foreground,
-    );
+    final foreground = active ? accent : theme.textColorSecondary;
+    final icon = PunkIcon(glyph, size: compact ? 21 : 19, color: foreground);
     final tile = compact
         ? SizedBox(
-            height: 44,
+            height: dense ? 40 : 48,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -147,7 +156,7 @@ class LibrarySidebar extends StatelessWidget {
             ),
           )
         : Container(
-            constraints: const BoxConstraints(minHeight: 40),
+            constraints: BoxConstraints(minHeight: dense ? 40 : 50),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             child: Row(
               children: [
@@ -160,7 +169,7 @@ class LibrarySidebar extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: foreground,
-                      fontSize: 14,
+                      fontSize: 15,
                       fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     ),
                   ),
@@ -169,15 +178,10 @@ class LibrarySidebar extends StatelessWidget {
                 if (section == LibrarySection.sources)
                   PunkIcon(PunkGlyph.chevronRight, size: 14, color: foreground)
                 else if (count != null)
-                  _count(
-                    count,
-                    active ? accent : foreground,
-                    unseen ? theme.colorScheme.secondary : null,
-                  ),
+                  _count(count, foreground),
               ],
             ),
           );
-    const radius = BorderRadius.all(Radius.circular(6));
     return Semantics(
       container: true,
       button: true,
@@ -185,29 +189,12 @@ class LibrarySidebar extends StatelessWidget {
       inMutuallyExclusiveGroup: true,
       label: label,
       value: count?.toString(),
-      child: Material(
-        color: active ? accent.withValues(alpha: .20) : Colors.transparent,
-        borderRadius: radius,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          borderRadius: radius,
-          focusColor: theme.colorScheme.secondary.withValues(alpha: .22),
-          hoverColor: accent.withValues(alpha: .10),
-          onTap: () => onSelected(section),
-          child: ExcludeSemantics(
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              children: [
-                if (active && !compact)
-                  ColoredBox(
-                    color: accent,
-                    child: const SizedBox(width: 3, height: 21),
-                  ),
-                tile,
-              ],
-            ),
-          ),
-        ),
+      child: PunkAction(
+        depth: PunkDepth.flat,
+        radius: 15,
+        selected: active,
+        onTap: () => onSelected(section),
+        child: ExcludeSemantics(child: tile),
       ),
     );
   }
@@ -250,21 +237,17 @@ class LibrarySidebar extends StatelessWidget {
     );
   }
 
-  Widget _count(int count, Color foreground, Color? highlight) => Container(
+  Widget _count(int count, Color foreground) => Container(
     constraints: const BoxConstraints(maxWidth: 70),
     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-    decoration: BoxDecoration(
-      color: highlight?.withValues(alpha: .11),
-      borderRadius: BorderRadius.circular(4),
-    ),
     child: FittedBox(
       fit: BoxFit.scaleDown,
       child: Text(
         '$count',
         style: TextStyle(
-          fontSize: 12,
-          color: highlight ?? foreground,
-          fontWeight: FontWeight.w600,
+          fontSize: 14,
+          color: foreground,
+          fontWeight: FontWeight.w700,
         ),
       ),
     ),
@@ -337,7 +320,12 @@ class _StorageState extends State<_Storage> {
         1.0,
       );
       return Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+        padding: EdgeInsets.fromLTRB(
+          widget.compact ? 14 : 30,
+          4,
+          widget.compact ? 14 : 30,
+          28,
+        ),
         child: Tooltip(
           message: '${widget.path}\n$free',
           excludeFromSemantics: true,
@@ -356,12 +344,13 @@ class _StorageState extends State<_Storage> {
                         label,
                         style: TextStyle(
                           color: theme.textColorPrimary,
-                          fontSize: 12,
+                          fontSize: 14,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       Text(
-                        free,
+                        NumberFormat.percentPattern(l10n.localeName)
+                            .format(used),
                         style: TextStyle(
                           color: theme.textColorSecondary,
                           fontSize: 12,
@@ -369,9 +358,19 @@ class _StorageState extends State<_Storage> {
                       ),
                     ],
                   ),
-                  const Gap(8),
+                  const Gap(12),
                 ],
-                SizedBox(height: 6, child: PunkProgressBar(value: used)),
+                SizedBox(height: 9, child: PunkProgressBar(value: used)),
+                if (!widget.compact) ...[
+                  const Gap(9),
+                  Text(
+                    free,
+                    style: TextStyle(
+                      color: theme.textColorSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

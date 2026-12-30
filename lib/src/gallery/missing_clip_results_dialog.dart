@@ -14,11 +14,10 @@ import '../catalog/project_summary.dart';
 import 'gameplay_recording_library.dart';
 import 'missing_clip_search.dart';
 
-// Four folder rows and their heading fit between the two fixed separators.
+// Four folder rows and their heading fit in the list.
 // Rows can grow for long paths and larger text.
 const _rowHeight = 68.0;
-const _dividerHeight = 1.0;
-const _edgeWidth = 1.5;
+const _dividerHeight = 7.0;
 
 /// The search has already committed the unique matches. Closing this dialog
 /// only leaves outstanding choices for a later search.
@@ -250,7 +249,6 @@ class _ResultsDialogState extends State<_ResultsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = context.l10n;
     final count = _linked.length;
     final left = widget.total - count;
@@ -263,7 +261,6 @@ class _ResultsDialogState extends State<_ResultsDialog> {
       _ => l10n.missingChooseMatches,
     };
     final sections = _sections(context);
-    final edge = BorderSide(color: theme.border, width: _edgeWidth);
     return PopScope(
       canPop: _working == null,
       child: PunkDialogSurface(
@@ -280,25 +277,16 @@ class _ResultsDialogState extends State<_ResultsDialog> {
             ),
             if (sections.isNotEmpty)
               Flexible(
-                child: Container(
+                child: ConstrainedBox(
                   constraints: const BoxConstraints(
-                    maxHeight: 5 * _rowHeight - _dividerHeight + 2 * _edgeWidth,
+                    maxHeight: 5 * _rowHeight - _dividerHeight,
                   ),
-                  decoration: BoxDecoration(
-                    color: theme.surfaceTertiary,
-                    border: Border(top: edge, bottom: edge),
-                  ),
-                  child: Scrollbar(
-                    controller: _scroll,
+                  child: PunkScrollView(
                     thumbVisibility: true,
-                    child: ScrollConfiguration(
-                      behavior: ScrollConfiguration.of(context)
-                          .copyWith(scrollbars: false),
-                      child: CustomScrollView(
-                        controller: _scroll,
-                        shrinkWrap: true,
-                        slivers: sections,
-                      ),
+                    child: CustomScrollView(
+                      controller: _scroll,
+                      shrinkWrap: true,
+                      slivers: sections,
                     ),
                   ),
                 ),
@@ -361,11 +349,9 @@ class _ResultSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Divider(
-                height: _dividerHeight,
-                indent: 22,
-                endIndent: 22,
-                color: theme.border,
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 22),
+                child: PunkDivider(height: _dividerHeight),
               ),
               ConstrainedBox(
                 constraints: const BoxConstraints(

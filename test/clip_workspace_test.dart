@@ -18,84 +18,87 @@ import 'package:pam_punk_studio/src/platform/windows/gameplay_recording_sources.
 import 'punk_glyph_finder.dart';
 
 void main() {
-  testWidgets(
-    'editing fills the area below the title bar and restores the gallery',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1400, 740);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      final editing = ValueNotifier(false);
-      addTearDown(editing.dispose);
-      const channel = MethodChannel('window_manager');
-      final messenger = tester.binding.defaultBinaryMessenger;
-      final windowCalls = <String>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        windowCalls.add(call.method);
-        return false;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      await tester.pumpWidget(
-        PamPunkStudioApp(
-          settings: AppSettings.inMemory(),
-          customFrame: true,
-          home: Scaffold(
-            body: ValueListenableBuilder(
-              valueListenable: editing,
-              builder: (context, active, _) => ClipWorkspace(
-                editing: active,
-                gallery: const Text('Gallery'),
-                exportOpen: !active,
-                exportPanel: const Text('Export'),
-                editorBuilder: (split) => SizedBox.expand(
-                  key: const ValueKey('player'),
-                  child: Text(split ? 'Split' : 'Full'),
+  for (final preview in [false, true]) {
+    testWidgets(
+      '${preview ? "expanded preview" : "editing"} fills the area below the title bar and restores the gallery',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1400, 740);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final editing = ValueNotifier(false);
+        addTearDown(editing.dispose);
+        const channel = MethodChannel('window_manager');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final windowCalls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          windowCalls.add(call.method);
+          return false;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(
+          PamPunkStudioApp(
+            settings: AppSettings.inMemory(),
+            customFrame: true,
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: editing,
+                builder: (context, active, _) => ClipWorkspace(
+                  editing: active && !preview,
+                  previewExpanded: active && preview,
+                  gallery: const Text('Gallery'),
+                  exportOpen: preview || !active,
+                  exportPanel: const Text('Export'),
+                  editorBuilder: (split) => SizedBox.expand(
+                    key: const ValueKey('player'),
+                    child: Text(split ? 'Split' : 'Full'),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final player = find.byKey(const ValueKey('player'));
-      final header = find.byType(DesktopHeader);
-      final titleBar = tester.getRect(header);
-      windowCalls.clear();
-      final element = tester.element(player);
-      final gallery = tester.element(find.text('Gallery'));
-      expect(find.text('Split'), findsOneWidget);
-      expect(find.text('Export'), findsOneWidget);
+        );
+        await tester.pumpAndSettle();
+        final player = find.byKey(const ValueKey('player'));
+        final header = find.byType(DesktopHeader);
+        final titleBar = tester.getRect(header);
+        windowCalls.clear();
+        final element = tester.element(player);
+        final gallery = tester.element(find.text('Gallery'));
+        expect(find.text('Split'), findsOneWidget);
+        expect(find.text('Export'), findsOneWidget);
 
-      editing.value = true;
-      await tester.pump();
-      expect(find.text('Gallery'), findsNothing);
-      expect(find.text('Export'), findsNothing);
-      expect(find.text('Full'), findsOneWidget);
-      expect(tester.getRect(header), titleBar);
-      expect(
-        tester.getRect(player),
-        Rect.fromLTRB(0, titleBar.bottom, 1400, 740),
-      );
-      expect(tester.element(player), same(element));
+        editing.value = true;
+        await tester.pump();
+        expect(find.text('Gallery'), findsNothing);
+        expect(find.text('Export'), findsNothing);
+        expect(find.text('Full'), findsOneWidget);
+        expect(tester.getRect(header), titleBar);
+        expect(
+          tester.getRect(player),
+          Rect.fromLTRB(0, titleBar.bottom, 1400, 740),
+        );
+        expect(tester.element(player), same(element));
 
-      editing.value = false;
-      await tester.pumpAndSettle();
-      expect(tester.getRect(header), titleBar);
-      expect(windowCalls, isEmpty);
-      expect(tester.element(find.text('Gallery')), same(gallery));
-      expect(find.text('Export'), findsOneWidget);
-      expect(tester.element(player), same(element));
+        editing.value = false;
+        await tester.pumpAndSettle();
+        expect(tester.getRect(header), titleBar);
+        expect(windowCalls, isEmpty);
+        expect(tester.element(find.text('Gallery')), same(gallery));
+        expect(find.text('Export'), findsOneWidget);
+        expect(tester.element(player), same(element));
 
-      // A narrow export overlay leaves the editor at the full window width.
-      tester.view.physicalSize = const Size(760, 740);
-      await tester.pumpAndSettle();
-      expect(find.text('Gallery'), findsNothing);
-      expect(find.text('Full'), findsOneWidget);
-      expect(find.text('Export'), findsOneWidget);
-      expect(tester.getSize(player).width, 760);
-      expect(tester.element(player), same(element));
-    },
-  );
+        // A narrow export overlay leaves the editor at the full window width.
+        tester.view.physicalSize = const Size(760, 740);
+        await tester.pumpAndSettle();
+        expect(find.text('Gallery'), findsNothing);
+        expect(find.text('Full'), findsOneWidget);
+        expect(find.text('Export'), findsOneWidget);
+        expect(tester.getSize(player).width, 760);
+        expect(tester.element(player), same(element));
+      },
+    );
+  }
 
   testWidgets('split toolbars follow the taller pane and reset in one pane', (
     tester,
@@ -158,11 +161,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Rect paintedToolbar(Key key) => tester.getRect(
-      find
-          .descendant(of: find.byKey(key), matching: find.byType(DecoratedBox))
-          .first,
-    );
+    Rect paintedToolbar(Key key) => tester.getRect(find.byKey(key));
 
     void expectSplitToolbars(double height) {
       final gallery = paintedToolbar(galleryToolbar);
@@ -430,17 +429,14 @@ void main() {
       expect(galleryToolbar.top, editorToolbar.top);
       expect(galleryToolbar.bottom, editorToolbar.bottom);
       expect(galleryToolbar.right, editorToolbar.left);
-      Decoration toolbarDecoration(Finder toolbar) => tester
-          .widget<DecoratedBox>(
+      Color toolbarColor(Finder toolbar) => tester
+          .widget<ColoredBox>(
             find
-                .descendant(of: toolbar, matching: find.byType(DecoratedBox))
+                .descendant(of: toolbar, matching: find.byType(ColoredBox))
                 .first,
           )
-          .decoration;
-      expect(
-        toolbarDecoration(toolbars.first),
-        toolbarDecoration(toolbars.last),
-      );
+          .color;
+      expect(toolbarColor(toolbars.first), toolbarColor(toolbars.last));
       expect(card.hitTestable(), findsOneWidget);
       final highlighted = find.descendant(
         of: card,

@@ -61,7 +61,7 @@ class SoundInspector extends StatelessWidget {
           positions: positions,
           onSeek: onSeek,
         ),
-        const Divider(height: 10),
+        const PunkDivider(height: 10),
         LayerSlider(
           controller: controller,
           label: l10n.soundGain,
@@ -139,7 +139,7 @@ class SoundInspector extends StatelessWidget {
               size: 18,
               padding: 10,
               background: theme.inputBackground,
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: BorderRadius.circular(11),
               iconWidget: const PunkIcon(PunkGlyph.reset, size: 18),
               onTap: () => controller.update(
                 layer.copyWith(
@@ -309,52 +309,51 @@ class _SourceTrimState extends State<_SourceTrim> {
       spacing: 8,
       children: [
         if (waveform != null)
-          Container(
+          SizedBox(
             height: 52,
-            decoration: BoxDecoration(
-              color: Theme.of(context).inputBackground,
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: LayoutBuilder(
-              builder: (context, box) {
-                if (layer.isCensor) return waveform;
-                const grip = 12.0;
-                final width = box.maxWidth - 2 * inset;
-                // Use one hit region for pointer feedback and the gesture.
-                // A selection narrower than both grips only has trim handles.
-                final body = Rect.fromLTRB(
-                  inset + width * from.inMicroseconds / duration + grip,
-                  0,
-                  inset + width * to.inMicroseconds / duration - grip,
-                  box.maxHeight,
-                );
-                return MouseRegion(
-                  cursor: SystemMouseCursors.resizeLeftRight,
-                  child: GestureDetector(
-                    dragStartBehavior: DragStartBehavior.down,
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: (e) =>
-                        _start(e.localPosition.dx, body),
-                    onHorizontalDragUpdate: (e) =>
-                        _move(e.localPosition.dx, width),
-                    onHorizontalDragEnd: (_) => _finish(),
-                    onHorizontalDragCancel: () => _finish(cancel: true),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        waveform,
-                        if (!body.isEmpty)
-                          Positioned.fromRect(
-                            rect: body,
-                            child: const MouseRegion(
-                              cursor: SystemMouseCursors.move,
+            child: PunkSurface(
+              depth: PunkDepth.inset,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  if (layer.isCensor) return waveform;
+                  const grip = 12.0;
+                  final width = box.maxWidth - 2 * inset;
+                  // Use one hit region for pointer feedback and the gesture.
+                  // A selection narrower than both grips only has trim handles.
+                  final body = Rect.fromLTRB(
+                    inset + width * from.inMicroseconds / duration + grip,
+                    0,
+                    inset + width * to.inMicroseconds / duration - grip,
+                    box.maxHeight,
+                  );
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.resizeLeftRight,
+                    child: GestureDetector(
+                      dragStartBehavior: DragStartBehavior.down,
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (e) =>
+                          _start(e.localPosition.dx, body),
+                      onHorizontalDragUpdate: (e) =>
+                          _move(e.localPosition.dx, width),
+                      onHorizontalDragEnd: (_) => _finish(),
+                      onHorizontalDragCancel: () => _finish(cancel: true),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          waveform,
+                          if (!body.isEmpty)
+                            Positioned.fromRect(
+                              rect: body,
+                              child: const MouseRegion(
+                                cursor: SystemMouseCursors.move,
+                              ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         if (layer.isCensor)

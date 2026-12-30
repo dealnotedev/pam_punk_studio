@@ -306,7 +306,7 @@ class _TimeSettings extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
-        const Divider(height: 4),
+        const PunkDivider(height: 4),
         Text(
           timeEditHint(context, _edit.kind),
           style: theme.textTheme.bodySmall?.copyWith(

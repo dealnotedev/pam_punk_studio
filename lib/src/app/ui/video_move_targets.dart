@@ -222,7 +222,6 @@ class _MovePath extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
           decoration: BoxDecoration(
             color: theme.surfaceSecondary,
-            border: Border.all(color: theme.border),
             borderRadius: BorderRadius.circular(7),
             boxShadow: theme.cardShadow,
           ),
@@ -335,20 +334,9 @@ class _MoveList extends StatelessWidget {
     final end = first + layout.rows;
     final selected = drop.folder;
     final track = layout.rowHeight * layout.rows - 8;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: theme.surfaceSecondary,
-        shadows: theme.cardShadow,
-        shape: BeveledRectangleBorder(
-          side: BorderSide(color: theme.accentColor.withValues(alpha: .75)),
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(13),
-            bottomLeft: Radius.circular(13),
-            topLeft: Radius.circular(6),
-            bottomRight: Radius.circular(6),
-          ),
-        ),
-      ),
+    return PunkSurface(
+      depth: PunkDepth.floating,
+      radius: 16,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Column(
@@ -356,9 +344,6 @@ class _MoveList extends StatelessWidget {
             Container(
               height: layout.header,
               padding: const EdgeInsets.only(left: 6, right: 2),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: theme.border)),
-              ),
               child: Row(
                 children: [
                   Expanded(
@@ -406,17 +391,13 @@ class _MoveList extends StatelessWidget {
                     label: labels.cancelLabel,
                     onTap: onCancel,
                     excludeSemantics: true,
-                    child: GestureDetector(
+                    child: PunkAction(
+                      radius: 7,
                       onTap: onCancel,
                       child: Container(
                         height: 24,
                         width: 32,
                         padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: theme.surfaceTertiary,
-                          border: Border.all(color: theme.border),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
@@ -506,47 +487,46 @@ class _MoveList extends StatelessWidget {
       label: item.name,
       value: item._label,
       excludeSemantics: true,
-      child: Container(
-        height: layout.rowHeight,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
-        decoration: BoxDecoration(
-          color: active ? color.withValues(alpha: .13) : null,
-          border: Border.all(color: active ? color : Colors.transparent),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Row(
-          children: [
-            PunkIcon(
-              PunkGlyph.folderOpen,
-              size: 17,
-              color: active ? color : theme.accentColor,
-            ),
-            const Gap(9),
-            Expanded(
-              child: Text(
-                item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: active ? color : theme.textColorPrimary,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+      child: PunkSurface(
+        depth: active ? PunkDepth.pressed : PunkDepth.flat,
+        radius: 9,
+        child: Container(
+          height: layout.rowHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          child: Row(
+            children: [
+              PunkIcon(
+                PunkGlyph.folderOpen,
+                size: 17,
+                color: active ? color : theme.accentColor,
+              ),
+              const Gap(9),
+              Expanded(
+                child: Text(
+                  item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: active ? color : theme.textColorPrimary,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
-            const Gap(6),
-            if (active)
-              PunkIcon(PunkGlyph.check, size: 15, color: color)
-            else if (drive != null)
-              Text(
-                drive,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: theme.textColorSecondary,
-                  fontWeight: FontWeight.w600,
+              const Gap(6),
+              if (active)
+                PunkIcon(PunkGlyph.check, size: 15, color: color)
+              else if (drive != null)
+                Text(
+                  drive,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.textColorSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

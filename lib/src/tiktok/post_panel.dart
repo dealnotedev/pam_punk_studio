@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
+import 'package:pam_punk_ui/pam_punk_ui.dart' show PunkProgressBar;
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
@@ -394,7 +395,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
               _disconnect,
               _load,
             )
-          : ExportCard(child: _feedback(l10n, theme));
+          : ExportCard.flat(child: _feedback(l10n, theme));
       if (storageNotice == null) return panel;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -437,12 +438,11 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
             const Gap(12),
             Text(l10n.tiktokPrivateExplanation),
             const Gap(12),
-            ColoredBox(
-              color: theme.surfaceTertiary,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(l10n.tiktokPrivateSteps),
-              ),
+            PunkSurface(
+              depth: PunkDepth.inset,
+              color: theme.inputBackground,
+              padding: const EdgeInsets.all(12),
+              child: Text(l10n.tiktokPrivateSteps),
             ),
             const Gap(16),
             CustomButton(
@@ -456,9 +456,10 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
               textAlign: TextAlign.center,
               style: TextStyle(color: theme.textColorSecondary),
             ),
-            TextButton(
-              onPressed: _disconnect,
-              child: Text(l10n.tiktokDisconnect),
+            CustomButton(
+              style: CustomButtonStyle.secondary,
+              text: l10n.tiktokDisconnect,
+              onTap: _disconnect,
             ),
           ],
         ),
@@ -504,7 +505,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (connecting || _step == _Step.processing)
-          const LinearProgressIndicator()
+          const PunkProgressBar()
         else
           PunkIcon(
             failed || unresolved
@@ -593,9 +594,10 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
             connected &&
             !unresolved &&
             (complete || failed))
-          TextButton(
-            onPressed: _disconnect,
-            child: Text(l10n.tiktokDisconnect),
+          CustomButton(
+            style: CustomButtonStyle.secondary,
+            text: l10n.tiktokDisconnect,
+            onTap: _disconnect,
           ),
       ],
     );
@@ -624,7 +626,7 @@ class _TikTokPostPanelState extends State<TikTokPostPanel> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        LinearProgressIndicator(value: progress),
+        PunkProgressBar(value: progress),
         const Gap(12),
         Semantics(
           liveRegion: true,

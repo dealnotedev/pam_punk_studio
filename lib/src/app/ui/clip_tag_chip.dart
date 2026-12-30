@@ -32,15 +32,13 @@ class ClipTagChip extends StatelessWidget {
   final VoidCallback? _onPressed;
   final String? _removeLabel;
 
-  static const _corners = BorderRadius.only(
-    topRight: Radius.circular(7),
-    bottomLeft: Radius.circular(7),
-  );
-  static const _padding = EdgeInsets.symmetric(horizontal: 8, vertical: 2);
+  static const _radius = 7.0;
+  static const _padding = EdgeInsets.symmetric(horizontal: 10, vertical: 3);
   static const _labelStyle = TextStyle(
     fontSize: 12,
-    height: 1.35,
-    fontWeight: FontWeight.w600,
+    height: 1.3,
+    fontWeight: FontWeight.w700,
+    letterSpacing: .1,
   );
   static const _palette = [
     Color(0xFFEC7FA7),
@@ -74,21 +72,23 @@ class ClipTagChip extends StatelessWidget {
     final enabled = _onPressed != null;
     final Color labelColor;
     final Color background;
-    final Color border;
     if (_isAction) {
       labelColor = enabled ? theme.accentColor : theme.textColorDisabled;
       background = theme.accentSubtle;
-      border = labelColor.withValues(alpha: 0.6);
     } else {
       final swatch = _swatchFor(label);
-      labelColor = theme.textColorPrimary;
-      background = Color.lerp(theme.surfaceTertiary, swatch, 0.24)!;
-      border = Color.lerp(theme.border, swatch, 0.65)!;
+      // Keep the name darker than its tint in light mode and lighter in dark.
+      labelColor = Color.lerp(
+        theme.textColorPrimary,
+        swatch,
+        theme.dark ? .72 : .35,
+      )!;
+      background = Color.lerp(
+        theme.surfacePrimary,
+        swatch,
+        theme.dark ? .17 : .20,
+      )!;
     }
-    final shape = BeveledRectangleBorder(
-      borderRadius: _corners,
-      side: BorderSide(color: border),
-    );
     final style = DefaultTextStyle.of(context).style.merge(_labelStyle);
     final text = Padding(
       padding: removeLabel == null ? _padding : _padding.copyWith(right: 3),
@@ -101,14 +101,21 @@ class ClipTagChip extends StatelessWidget {
       ),
     );
 
-    final Widget content;
     if (_isAction || (enabled && removeLabel == null)) {
-      content = Semantics(
+      return Semantics(
         button: true,
         enabled: enabled,
-        child: InkWell(customBorder: shape, onTap: _onPressed, child: text),
+        child: PunkAction(
+          depth: PunkDepth.flat,
+          color: background,
+          radius: _radius,
+          onTap: _onPressed,
+          child: text,
+        ),
       );
-    } else if (removeLabel != null) {
+    }
+    final Widget content;
+    if (removeLabel != null) {
       content = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -136,7 +143,9 @@ class ClipTagChip extends StatelessWidget {
     }
     return Material(
       color: background,
-      shape: shape,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(_radius)),
+      ),
       clipBehavior: Clip.antiAlias,
       child: content,
     );

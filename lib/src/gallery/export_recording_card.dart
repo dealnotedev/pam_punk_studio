@@ -10,7 +10,6 @@ import '../app/ui/buttons.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
-import '../app/ui/timecode.dart';
 import '../app/ui/video_recycle_drag.dart';
 import '../export/encoding_plan.dart';
 import '../export/export_details.dart';
@@ -19,6 +18,7 @@ import '../media/video_engine.dart';
 import '../phone_transfer/phone_transfer_error.dart';
 import '../phone_transfer/phone_transfer_snapshot.dart' show TransferFailure;
 import '../platform/windows/windows_explorer.dart';
+import 'clip_cover_badge.dart';
 import 'gameplay_recording_library.dart';
 import 'recording_card_frame.dart';
 import 'recording_card_menu.dart';
@@ -270,30 +270,16 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
   }
 
   Widget _thumbnail({required bool showTime}) => ClipRRect(
-    borderRadius: BorderRadius.circular(5),
+    borderRadius: RecordingCardFrame.coverRadius,
     child: Stack(
       fit: StackFit.expand,
       children: [
         widget.cover,
         if (widget.video case final video? when showTime)
           Positioned(
-            bottom: 4,
-            right: 4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: .8),
-                borderRadius: BorderRadius.circular(3),
-              ),
-              child: Text(
-                timecode(video.duration, showMilliseconds: false),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
+            bottom: 6,
+            right: 6,
+            child: ClipDurationBadge(duration: video.duration, compact: true),
           ),
       ],
     ),
@@ -329,7 +315,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
               iconWidget: _sending
                   ? const SizedBox.square(
                       dimension: 13,
-                      child: CircularProgressIndicator(strokeWidth: 1.5),
+                      child: PunkActivityIndicator(strokeWidth: 1.5),
                     )
                   : PunkIcon(
                       PunkGlyph.phone,
@@ -337,7 +323,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
                       color: theme.positiveColor,
                     ),
               background: theme.positiveSubtle,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(11),
               size: 16,
               tooltip: l10n.sendToPhone,
               disabledReason: tooLarge ? l10n.phoneTooLarge : null,

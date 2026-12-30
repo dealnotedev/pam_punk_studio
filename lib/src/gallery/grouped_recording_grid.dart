@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridGeometry, SliverGridLayout;
 import 'package:gap/gap.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/themes.dart';
@@ -35,7 +36,12 @@ class GroupedRecordingGrid extends StatefulWidget {
   final double gap;
   final double rowHeight;
   final EdgeInsets padding;
-  final Widget Function(BuildContext, GameplayRecordingClip) buildCard;
+  final Widget Function(
+    BuildContext,
+    GameplayRecordingClip, {
+    required bool gameInHeading,
+  })
+  buildCard;
 
   @override
   State<GroupedRecordingGrid> createState() => _GroupedRecordingGridState();
@@ -87,7 +93,11 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
       height: _titleHeight,
       fontWeight: FontWeight.w700,
     );
-    final countStyle = TextStyle(color: theme.textColorSecondary, fontSize: 12);
+    final countStyle = TextStyle(
+      color: theme.textColorSecondary,
+      fontSize: narrow ? 12 : 14,
+    );
+    final showIcon = !narrow && widget.contentWidth > 380;
     final firstHeadingTop = narrow ? 2.0 : 6.0;
     EdgeInsets headingPadding(int clipOffset) => EdgeInsets.only(
       top: clipOffset == 0 ? firstHeadingTop : 16,
@@ -97,18 +107,28 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
         (MediaQuery.textScalerOf(context).scale(headingSize) * _titleHeight)
             .ceilToDouble();
     String count(int length) => context.l10n.clipTagFilterCount(length);
+    final gamesInHeading = <List<GameplayRecordingClip>>{};
     final rows =
         <({List<GameplayRecordingClip> group, int start, int offset})>[];
     var clipOffset = 0;
     final offsets = <double>[0];
     for (final group in widget.groups) {
+      if (!sessions &&
+          showIcon &&
+          widget.contentWidth > 680 &&
+          group.first.game.isNotEmpty &&
+          group.every((clip) => clip.game == group.first.game)) {
+        gamesInHeading.add(group);
+      }
       rows.add((group: group, start: -1, offset: clipOffset));
       var height = lineHeight;
       if (sessions) {
         final countWidth = narrow
             ? 0.0
             : _countGap + _width(count(group.length), countStyle);
-        if (_width(_title(group), titleStyle) + countWidth >
+        if (_width(_title(group), titleStyle) +
+                countWidth +
+                (showIcon ? 30 : 0) >
             widget.contentWidth) {
           height += lineHeight;
         }
@@ -129,27 +149,56 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
         itemCount: rows.length,
         itemBuilder: (context, index) {
           final (:group, :start, :offset) = rows[index];
+          final showGame = gamesInHeading.contains(group);
           if (start < 0) {
             return Padding(
               padding: headingPadding(offset),
               child: Align(
                 alignment: AlignmentDirectional.bottomStart,
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Flexible(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          _title(group),
-                          maxLines: sessions ? 2 : 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: titleStyle,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (showIcon) ...[
+                            PunkIcon(
+                              sessions ? PunkGlyph.speedTime : PunkGlyph.recent,
+                              size: 19,
+                              color: theme.accentColor,
+                            ),
+                            const Gap(11),
+                          ],
+                          Flexible(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                _title(group),
+                                maxLines: sessions ? 2 : 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: titleStyle,
+                              ),
+                            ),
+                          ),
+                          if (!narrow || !sessions) ...[
+                            const Gap(_countGap),
+                            Text(count(group.length), style: countStyle),
+                          ],
+                        ],
                       ),
                     ),
-                    if (!narrow || !sessions) ...[
-                      const Gap(_countGap),
-                      Text(count(group.length), style: countStyle),
+                    if (showGame) ...[
+                      const Gap(16),
+                      Flexible(
+                        child: Text(
+                          group.first.game,
+                          textAlign: TextAlign.end,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                          style: countStyle,
+                        ),
+                      ),
                     ],
                   ],
                 ),
@@ -167,7 +216,11 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
                     child: start + i < group.length
                         ? IndexedSemantics(
                             index: offset + start + i,
-                            child: widget.buildCard(context, group[start + i]),
+                            child: widget.buildCard(
+                              context,
+                              group[start + i],
+                              gameInHeading: sessions || showGame,
+                            ),
                           )
                         : const SizedBox.shrink(),
                   ),

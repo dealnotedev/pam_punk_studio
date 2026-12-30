@@ -10,6 +10,7 @@ import 'package:qr/qr.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../l10n/l10n.dart';
+import '../app/ui/punk_dialog.dart';
 import '../app/ui/ripple_icon.dart';
 import 'phone_transfer_error.dart';
 import 'phone_transfer_session.dart';
@@ -104,32 +105,13 @@ class _PhoneTransferDialog extends StatelessWidget {
             onTap: close,
           ),
           builder: (context, snapshot, closeButton) {
-            return Dialog(
-              backgroundColor: theme.surfaceSecondary,
-              surfaceTintColor: Colors.transparent,
-              insetPadding: const EdgeInsets.all(16),
-              constraints: const BoxConstraints(maxWidth: 360),
-              shape: BeveledRectangleBorder(
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(18),
-                  topRight: Radius.circular(6),
-                  bottomRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(6),
-                ),
-                side: BorderSide(
-                  color: theme.accentColor.withValues(alpha: .6),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: SingleChildScrollView(
-                key: ValueKey(snapshot.stage),
-                primary: false,
-                child: _TransferCard(
-                  snapshot: snapshot,
-                  retry: () => close(retry: true),
-                  close: close,
-                  closeButton: closeButton!,
-                ),
+            return PunkDialogSurface(
+              maxWidth: 360,
+              child: _TransferCard(
+                snapshot: snapshot,
+                retry: () => close(retry: true),
+                close: close,
+                closeButton: closeButton!,
               ),
             );
           },
@@ -220,14 +202,80 @@ class _TransferCard extends StatelessWidget {
         !scanning &&
         (progress != null || !MediaQuery.disableAnimationsOf(context));
     final canRetry = snapshot.failure?.canRetry ?? true;
+    final details = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: Text(
+            title,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleLarge?.copyWith(
+              color: theme.textColorPrimary,
+              fontWeight: FontWeight.w800,
+              fontSize: 23,
+            ),
+          ),
+        ),
+        if (hint != null) ...[
+          Gap(compact ? 4 : 8),
+          Text(
+            hint,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: theme.textColorSecondary, height: 1.4),
+          ),
+        ],
+        if (scanning && snapshot.invitation != null) ...[
+          Gap(compact ? 10 : 16),
+          _InvitationCode(invitation: snapshot.invitation!),
+          Gap(compact ? 8 : 12),
+          _ExpiryCountdown(seconds: snapshot.secondsLeft),
+          const Gap(6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 256),
+            child: Text(
+              l10n.phonePrivacyHint,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: theme.textColorSecondary,
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+        if (showProgress) ...[
+          const Gap(14),
+          _TransferProgress(value: progress),
+        ],
+        if (snapshot.active || canRetry) ...[
+          Gap(compact ? 12 : 20),
+          if (snapshot.active)
+            CustomButton(
+              key: const ValueKey('cancelTransfer'),
+              style: CustomButtonStyle.accent,
+              text: MaterialLocalizations.of(context).cancelButtonLabel,
+              onTap: close,
+            )
+          else
+            CustomButton(
+              style: CustomButtonStyle.accent,
+              prefixIcon: PunkGlyph.refresh,
+              text: stage == PhoneTransferStage.received
+                  ? l10n.phoneSendAgain
+                  : l10n.phoneTryAgain,
+              onTap: retry,
+            ),
+        ],
+      ],
+    );
 
     return Stack(
       children: [
         Container(
           width: double.infinity,
-          padding: compact
-              ? const EdgeInsets.fromLTRB(24, 10, 24, 12)
-              : const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          padding: EdgeInsets.only(top: compact ? 10 : 20),
           decoration: BoxDecoration(
             gradient: RadialGradient(
               center: Alignment(0, scanning ? -.8 : -.5),
@@ -250,73 +298,22 @@ class _TransferCard extends StatelessWidget {
                     : 100,
                 color: theme.accentColor,
               ),
-              Gap(compact ? 4 : 8),
-              Semantics(
-                header: true,
-                liveRegion: true,
-                child: Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: theme.textColorPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 23,
+              Flexible(
+                child: PunkScrollView(
+                  fadeExtent: 12,
+                  child: SingleChildScrollView(
+                    key: ValueKey(snapshot.stage),
+                    primary: false,
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      compact ? 4 : 8,
+                      24,
+                      compact ? 12 : 24,
+                    ),
+                    child: details,
                   ),
                 ),
               ),
-              if (hint != null) ...[
-                Gap(compact ? 4 : 8),
-                Text(
-                  hint,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: theme.textColorSecondary,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-              if (scanning && snapshot.invitation != null) ...[
-                Gap(compact ? 10 : 16),
-                _InvitationCode(invitation: snapshot.invitation!),
-                Gap(compact ? 8 : 12),
-                _ExpiryCountdown(seconds: snapshot.secondsLeft),
-                const Gap(6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 256),
-                  child: Text(
-                    l10n.phonePrivacyHint,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: theme.textColorSecondary,
-                      fontSize: 13,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-              if (showProgress) ...[
-                const Gap(14),
-                _TransferProgress(value: progress),
-              ],
-              if (snapshot.active || canRetry) ...[
-                Gap(compact ? 12 : 20),
-                if (snapshot.active)
-                  CustomButton(
-                    key: const ValueKey('cancelTransfer'),
-                    style: CustomButtonStyle.outlined,
-                    text: MaterialLocalizations.of(context).cancelButtonLabel,
-                    onTap: close,
-                  )
-                else
-                  CustomButton(
-                    style: CustomButtonStyle.outlined,
-                    prefixIcon: PunkGlyph.refresh,
-                    text: stage == PhoneTransferStage.received
-                        ? l10n.phoneSendAgain
-                        : l10n.phoneTryAgain,
-                    onTap: retry,
-                  ),
-              ],
             ],
           ),
         ),
@@ -424,6 +421,16 @@ class _InvitationCodeState extends State<_InvitationCode> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    // Present the whole code clear of both fades on short windows. Countdown
+    // ticks must leave the user's scroll position alone.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(Scrollable.ensureVisible(context, alignment: .5));
+    });
+  }
+
+  @override
   void didUpdateWidget(_InvitationCode oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.invitation != widget.invitation) _matrix = _encode();
@@ -437,15 +444,9 @@ class _InvitationCodeState extends State<_InvitationCode> {
     final painter = _QrPainter(_matrix);
     return Container(
       padding: const EdgeInsets.all(5),
-      decoration: ShapeDecoration(
+      decoration: theme.cardDecoration.copyWith(
         color: Colors.white,
-        shape: BeveledRectangleBorder(
-          side: BorderSide(color: theme.accentColor.withValues(alpha: .55)),
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(8),
-            bottomLeft: Radius.circular(8),
-          ),
-        ),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {

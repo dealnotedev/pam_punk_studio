@@ -164,7 +164,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ExportCard(
+        ExportCard.flat(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -189,9 +189,10 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
                         ),
                     ],
                   ),
-                  TextButton(
-                    onPressed: widget.onDisconnect,
-                    child: Text(l10n.tiktokDisconnect),
+                  CustomButton(
+                    style: CustomButtonStyle.secondary,
+                    text: l10n.tiktokDisconnect,
+                    onTap: widget.onDisconnect,
                   ),
                 ],
               ),
@@ -417,7 +418,7 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
       ],
     ];
     return [
-      ExportCard(
+      ExportCard.flat(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -448,17 +449,16 @@ class _TikTokPostFormState extends State<TikTokPostForm> {
 
   Widget _consent() {
     final l10n = context.l10n;
-    Widget link(String text, Uri url) => TextButton(
-      style: TextButton.styleFrom(
-        alignment: Alignment.centerLeft,
-        padding: EdgeInsets.zero,
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      onPressed: () => _openTerms(url),
+    Widget link(String text, Uri url) => PunkAction(
+      depth: PunkDepth.flat,
+      radius: 6,
+      onTap: () => _openTerms(url),
       child: Text(
         text,
-        style: const TextStyle(decoration: TextDecoration.underline),
+        style: TextStyle(
+          color: Theme.of(context).accentColor,
+          decoration: TextDecoration.underline,
+        ),
       ),
     );
 

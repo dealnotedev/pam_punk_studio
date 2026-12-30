@@ -43,34 +43,22 @@ class LayerSlider extends StatelessWidget {
     final track = Semantics(
       container: true,
       label: label,
-      child: SliderTheme(
-        data: SliderTheme.of(context).copyWith(
-          trackHeight: 3,
-          activeTrackColor: theme.accentColor,
-          inactiveTrackColor: theme.accentColor.withValues(alpha: .18),
-          thumbColor: theme.accentColor,
-          overlayColor: theme.accentColor.withValues(alpha: .16),
-          overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
-          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-          tickMarkShape: SliderTickMarkShape.noTickMark,
-        ),
-        child: SizedBox(
-          height: 28,
-          child: Slider(
-            focusNode: focusNode,
-            min: min,
-            max: max,
-            divisions: (max - min).round(),
-            value: value.clamp(min, max),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            semanticFormatterCallback: format,
-            onChangeStart: (_) => controller.beginGesture(),
-            onChangeEnd: (_) => controller.endGesture(),
-            onChanged: (v) {
-              // Escape can end the edit while the pointer is still down.
-              if (controller.gestureActive) onChanged(v.roundToDouble());
-            },
-          ),
+      child: SizedBox(
+        height: 28,
+        child: Slider(
+          focusNode: focusNode,
+          min: min,
+          max: max,
+          divisions: (max - min).round(),
+          value: value.clamp(min, max),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          semanticFormatterCallback: format,
+          onChangeStart: (_) => controller.beginGesture(),
+          onChangeEnd: (_) => controller.endGesture(),
+          onChanged: (v) {
+            // Escape can end the edit while the pointer is still down.
+            if (controller.gestureActive) onChanged(v.roundToDouble());
+          },
         ),
       ),
     );
