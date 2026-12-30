@@ -7,11 +7,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
+import 'package:pam_punk_studio/src/gallery/gameplay_recording_library.dart';
 import 'package:pam_punk_studio/src/gallery/recording_card_menu.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 const _name = 'Round 7 & overtime.mp4';
 final _path = File('Replays${Platform.pathSeparator}$_name').absolute.path;
+
+GameplayRecordingClip _clip(String name) => (
+  name: name,
+  path: 'Replays/$name',
+  created: DateTime(2026),
+  modified: DateTime(2026),
+  size: 1024000,
+  game: '',
+);
+
+Future<void> _mountCards(WidgetTester tester, Widget body) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: Themes.dark,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: body),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
 
 Future<List<Object?>> _mount(
   WidgetTester tester, {
@@ -22,61 +44,47 @@ Future<List<Object?>> _mount(
 }) async {
   final actions = <Object?>[];
   var isNew = true;
-  final clip = (
-    name: name,
-    path: 'Replays/$name',
-    created: DateTime(2026),
-    modified: DateTime(2026),
-    size: 1024000,
-    game: '',
-  );
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: Themes.dark,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(
-        body: Align(
-          alignment: alignment,
-          child: StatefulBuilder(
-            builder: (context, update) => RecordingCardMenu(
-              clip: clip,
-              onOpen: enabled ? () => actions.add('open') : null,
-              openPlayer: (path) async => actions.add(('player', path)),
-              reveal: (path) async => actions.add(('reveal', path)),
-              onEditTags: () => actions.add('tags'),
-              isNew: isNew,
-              onSetViewed: (viewed) {
-                actions.add(('viewed', viewed));
-                update(() => isNew = !viewed);
-              },
-              onRecycle: () => actions.add('recycle'),
-              probe: (path) async {
-                actions.add(('probe', path));
-                return VideoInfo(
-                  path: path,
-                  duration: const Duration(seconds: 15),
-                  hasAudio: true,
-                );
-              },
-              child: InkWell(
-                autofocus: true,
-                onTap: () => actions.add('primary tap'),
-                child: SizedBox.fromSize(size: cardSize),
-              ),
-            ),
+  final clip = _clip(name);
+  await _mountCards(
+    tester,
+    Align(
+      alignment: alignment,
+      child: StatefulBuilder(
+        builder: (context, update) => RecordingCardMenu(
+          clip: clip,
+          onOpen: enabled ? () => actions.add('open') : null,
+          openPlayer: (path) async => actions.add(('player', path)),
+          reveal: (path) async => actions.add(('reveal', path)),
+          onEditTags: () => actions.add('tags'),
+          isNew: isNew,
+          onSetViewed: (viewed) {
+            actions.add(('viewed', viewed));
+            update(() => isNew = !viewed);
+          },
+          onRecycle: () => actions.add('recycle'),
+          probe: (path) async {
+            actions.add(('probe', path));
+            return VideoInfo(
+              path: path,
+              duration: const Duration(seconds: 15),
+              hasAudio: true,
+            );
+          },
+          child: InkWell(
+            autofocus: true,
+            onTap: () => actions.add('primary tap'),
+            child: SizedBox.fromSize(size: cardSize),
           ),
         ),
       ),
     ),
   );
-  await tester.pumpAndSettle();
   return actions;
 }
 
-Future<void> _rightClick(WidgetTester tester) async {
-  await tester.tap(
-    find.byType(RecordingCardMenu),
+Future<void> _rightClick(WidgetTester tester, [Offset? point]) async {
+  await tester.tapAt(
+    point ?? tester.getCenter(find.byType(RecordingCardMenu)),
     kind: PointerDeviceKind.mouse,
     buttons: kSecondaryMouseButton,
   );
@@ -117,23 +125,83 @@ void main() {
       final pointer = alignment.y > 0
           ? card.center
           : card.topLeft + const Offset(180, 60);
-      await tester.tapAt(
-        pointer,
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await tester.pumpAndSettle();
+      await _rightClick(tester, pointer);
 
       expect(
         corner.withinRect(_menuRect(tester, _name)),
         offsetMoreOrLessEquals(pointer, epsilon: 0.01),
       );
-      await tester.tapAt(corner.withinRect(card.deflate(12)));
+      await tester.tapAt(
+        corner.withinRect(card.deflate(12)),
+        kind: PointerDeviceKind.mouse,
+      );
       await tester.pumpAndSettle();
       expect(find.text(_name), findsNothing);
       expect(actions, isEmpty);
     });
   }
+
+  testWidgets('a second right-click moves the menu on the same card', (
+    tester,
+  ) async {
+    final actions = await _mount(tester, alignment: Alignment.topCenter);
+    final card = tester.getRect(find.byType(RecordingCardMenu));
+    await _rightClick(tester, card.center);
+    expect(_menuRect(tester, _name).topLeft, card.center);
+
+    final next = card.topLeft + const Offset(16, 16);
+    await _rightClick(tester, next);
+    expect(find.text(_name), findsOneWidget);
+    expect(_menuRect(tester, _name).topLeft, next);
+    expect(actions, isEmpty);
+    await _select(tester, 'Edit tags…');
+    expect(actions, ['tags']);
+  });
+
+  testWidgets('right-clicking empty space dismisses the card menu', (
+    tester,
+  ) async {
+    final actions = await _mount(tester, alignment: Alignment.topCenter);
+    await _rightClick(tester);
+    expect(find.text(_name), findsOneWidget);
+    await _rightClick(tester, const Offset(10, 10));
+    expect(find.text(_name), findsNothing);
+    expect(actions, isEmpty);
+  });
+
+  testWidgets('one right-click switches the open menu to another card', (
+    tester,
+  ) async {
+    const other = 'Next round.mp4';
+    final opened = <String>[];
+    await _mountCards(
+      tester,
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final name in [_name, other])
+            RecordingCardMenu(
+              clip: _clip(name),
+              onOpen: () => opened.add(name),
+              child: const ColoredBox(
+                color: Colors.transparent,
+                child: SizedBox(width: 160, height: 90),
+              ),
+            ),
+        ],
+      ),
+    );
+    final cards = find.byType(RecordingCardMenu);
+    await _rightClick(tester, tester.getCenter(cards.first));
+    expect(find.text(_name), findsOneWidget);
+    await _rightClick(tester, tester.getCenter(cards.last));
+    expect(find.text(_name), findsNothing);
+    expect(find.text(other), findsOneWidget);
+    expect(find.text('Open'), findsOneWidget);
+    expect(opened, isEmpty);
+    await _select(tester, 'Open');
+    expect(opened, [other]);
+  });
 
   testWidgets('right-click opens the card menu without activating the card', (
     tester,

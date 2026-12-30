@@ -1,3 +1,5 @@
+import 'package:flutter/gestures.dart'
+    show EagerGestureRecognizer, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_icons/pam_punk_icons.dart';
@@ -429,6 +431,7 @@ class _PunkContextMenuState<T extends Object>
     extends State<PunkContextMenu<T>> {
   final _controller = MenuController();
   ScrollController? _scroll;
+  EagerGestureRecognizer? _dismissTap;
   Offset _anchor = Offset.zero;
 
   @override
@@ -460,6 +463,7 @@ class _PunkContextMenuState<T extends Object>
       widget.controller._menu = null;
     }
     _scroll?.dispose();
+    _dismissTap?.dispose();
     super.dispose();
   }
 
@@ -469,6 +473,15 @@ class _PunkContextMenuState<T extends Object>
     if (box is! RenderBox) return;
     setState(() => _anchor = box.globalToLocal(globalPosition));
     _controller.open();
+  }
+
+  void _dismissOutside(PointerDownEvent event) {
+    // Let the next target handle a right-click. Other taps only dismiss
+    // the menu. Synthetic accessibility taps have no gesture arena.
+    if (event.buttons != kSecondaryMouseButton && event.pointer != 0) {
+      (_dismissTap ??= EagerGestureRecognizer()).addPointer(event);
+    }
+    _controller.close();
   }
 
   void _select(BuildContext panel, T value) {
@@ -497,7 +510,6 @@ class _PunkContextMenuState<T extends Object>
               controller: _controller,
               onOpen: widget.onOpen,
               onClose: widget.onClose,
-              consumeOutsideTaps: true,
               overlayBuilder: _overlay,
             ),
           ),
@@ -518,8 +530,7 @@ class _PunkContextMenuState<T extends Object>
         ),
         child: TapRegion(
           groupId: info.tapRegionGroupId,
-          consumeOutsideTaps: true,
-          onTapOutside: (_) => _controller.close(),
+          onTapOutside: _dismissOutside,
           child: FocusScope(
             skipTraversal: true,
             child: Shortcuts(
