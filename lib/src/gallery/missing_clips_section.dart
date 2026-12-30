@@ -111,47 +111,43 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
     final canApply = enabled && _selected.isNotEmpty;
     final section = SliverMainAxisGroup(
       slivers: [
-        PinnedHeaderSliver(
-          child: ColoredBox(
-            color: theme.surfacePrimary,
-            child: LayoutBuilder(
-              builder: (context, constraints) =>
-                  GallerySectionHeader.collapsible(
-                    expanded: _expanded,
-                    onToggle: () => setState(() => _expanded = !_expanded),
-                    foregroundColor: _missingClipAccent(theme),
-                    title: Text(l10n.highlightsMissingClips),
-                    subtitle: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        _selected.isEmpty
-                            ? l10n.highlightsFolderVideoCount(clips.length)
-                            : l10n.missingSelectedCount(
-                                _selected.length,
-                                clips.length,
-                              ),
-                      ),
-                    ),
-                    trailing: _expanded && _selectable
-                        ? _MissingClipToolbar(
-                            width: constraints.maxWidth,
-                            allSelected: _selected.length == clips.length,
-                            mixed:
-                                _selected.isNotEmpty &&
-                                _selected.length < clips.length,
-                            onChanged: enabled
-                                ? (select) =>
-                                      select ? _selectAll() : _clearSelection()
-                                : null,
-                            onSearch: canApply && searchSelected != null
-                                ? () => searchSelected(_selection())
-                                : null,
-                            onRemove: canApply && removeSelected != null
-                                ? () => removeSelected(_selection())
-                                : null,
-                          )
-                        : null,
-                  ),
+        SliverToBoxAdapter(
+          child: LayoutBuilder(
+            builder: (context, constraints) => GallerySectionHeader.collapsible(
+              expanded: _expanded,
+              onToggle: () => setState(() => _expanded = !_expanded),
+              foregroundColor: _missingClipAccent(theme),
+              title: Text(l10n.highlightsMissingClips),
+              subtitle: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _selected.isEmpty
+                      ? l10n.highlightsFolderVideoCount(clips.length)
+                      : l10n.missingSelectedCount(
+                          _selected.length,
+                          clips.length,
+                        ),
+                ),
+              ),
+              trailing: _expanded && _selectable
+                  ? _MissingClipToolbar(
+                      width: constraints.maxWidth,
+                      allSelected: _selected.length == clips.length,
+                      mixed:
+                          _selected.isNotEmpty &&
+                          _selected.length < clips.length,
+                      onChanged: enabled
+                          ? (select) =>
+                                select ? _selectAll() : _clearSelection()
+                          : null,
+                      onSearch: canApply && searchSelected != null
+                          ? () => searchSelected(_selection())
+                          : null,
+                      onRemove: canApply && removeSelected != null
+                          ? () => removeSelected(_selection())
+                          : null,
+                    )
+                  : null,
             ),
           ),
         ),

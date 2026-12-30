@@ -566,19 +566,22 @@ void main() {
       }
     });
 
-    testWidgets('the pinned toolbar selects clips beyond the viewport', (
+    testWidgets('the toolbar selects all clips and scrolls with the cards', (
       tester,
     ) async {
       missing.value = List.generate(40, clip);
       await show(tester);
-      await tester.drag(card(missing.value.first), const Offset(0, -360));
-      await tester.pumpAndSettle();
-      expect(groupCheckbox().hitTestable(), findsOneWidget);
       await tester.tap(groupCheckbox());
       await tester.pump();
       expect(find.text('40 of 40 selected'), findsOneWidget);
       await tester.tap(find.byTooltip('Find selected clips in a folder'));
       expect(searches.single, missing.value);
+
+      await tester.drag(card(missing.value.first), const Offset(0, -360));
+      await tester.pumpAndSettle();
+      expect(groupCheckbox().hitTestable(), findsNothing);
+      expect(header().hitTestable(), findsNothing);
+      expect(checkbox(missing.value[5]).hitTestable(), findsOneWidget);
     });
   });
 
