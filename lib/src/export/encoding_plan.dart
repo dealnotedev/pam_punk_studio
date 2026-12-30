@@ -97,14 +97,33 @@ final class VideoCrop {
   }
 }
 
-/// File limits apply to the finished MP4 including audio and container data.
+/// Local audio exports use the same 48 kHz stereo mix as the editor.
+enum AudioFormat {
+  mp3(320000),
+  wav(48000 * 2 * 16);
+
+  const AudioFormat(this.bitRate);
+
+  final int bitRate;
+
+  static AudioFormat? fromPath(String path) {
+    final lower = path.toLowerCase();
+    for (final format in values) {
+      if (lower.endsWith('.${format.name}')) return format;
+    }
+    return null;
+  }
+}
+
 enum ExportProfile {
   discord(ExportPlan.maxOutputBytes),
   tiktok(TikTokVideoLimits.maxBytes),
-  phone(phoneMaxBytes);
+  phone(phoneMaxBytes),
+  audio(0);
 
   const ExportProfile(this.limitBytes);
 
+  /// The limit applies to the finished MP4. Local audio has no size cap.
   final int limitBytes;
   int get targetBytes => limitBytes * 95 ~/ 100;
 }
@@ -120,7 +139,20 @@ final class ExportPlan {
     this.encoder = HevcEncoder.x265,
     this.crop,
     this.destination = ExportProfile.discord,
-  });
+  }) : assert(destination != ExportProfile.audio),
+       audioFormat = null;
+
+  ExportPlan._audio(AudioFormat format)
+    : destination = ExportProfile.audio,
+      audioFormat = format,
+      audioBitRate = format.bitRate,
+      width = 0,
+      height = 0,
+      frameRate = 0,
+      videoBitRate = 0,
+      crop = null,
+      crf = null,
+      encoder = HevcEncoder.x265;
 
   const ExportPlan._tikTok({
     required this.width,
@@ -131,6 +163,7 @@ final class ExportPlan {
     required this.encoder,
     required this.crop,
   }) : destination = ExportProfile.tiktok,
+       audioFormat = null,
        crf = encoder == HevcEncoder.x265 ? 14 : null;
 
   static const maxOutputBytes = 20_000_000;
@@ -159,17 +192,23 @@ final class ExportPlan {
   final double frameRate;
   final ExportProfile destination;
   final VideoCrop? crop;
+  final AudioFormat? audioFormat;
 
   bool get isTikTok => destination == ExportProfile.tiktok;
   bool get isPhone => destination == ExportProfile.phone;
+  bool get isAudioOnly => audioFormat != null;
+  bool get canSendToPhone => destination == ExportProfile.discord || isPhone;
+  String get extension => audioFormat?.name ?? 'mp4';
 
   int get sizeLimitBytes => destination.limitBytes;
 
   bool fitsSize(int bytes) =>
       bytes > 0 &&
-      (destination == ExportProfile.discord
-          ? bytes < sizeLimitBytes
-          : bytes <= sizeLimitBytes);
+      switch (destination) {
+        ExportProfile.discord => bytes < sizeLimitBytes,
+        ExportProfile.phone || ExportProfile.tiktok => bytes <= sizeLimitBytes,
+        ExportProfile.audio => true,
+      };
 
   /// The local file's bitrate budget or TikTok's HEVC ceiling.
   final int videoBitRate;
@@ -180,7 +219,14 @@ final class ExportPlan {
   final int? crf;
   final HevcEncoder encoder;
 
-  double get bitsPerPixel => videoBitRate / (width * height * frameRate);
+  double get bitsPerPixel =>
+      isAudioOnly ? 0 : videoBitRate / (width * height * frameRate);
+
+  static ExportPlan? forAudio({
+    required AudioFormat format,
+    required Duration duration,
+    required bool hasAudio,
+  }) => hasAudio && duration > Duration.zero ? ExportPlan._audio(format) : null;
 
   /// The output frame rate as an exact FFmpeg rational where possible.
   String get frameRateArgument {
@@ -360,6 +406,7 @@ final class ExportPlan {
   /// Local exports first switch from CRF to two passes. For very short
   /// phone clips the byte budget can far exceed the HEVC Main tier ceiling.
   ExportPlan? retryForSize(int actualBytes, Duration duration) {
+    if (isAudioOnly) return null;
     if (!isTikTok && crf != null) {
       return withVideoBitRate(
         isPhone ? math.min(videoBitRate, maximumVideoBitRate) : videoBitRate,
@@ -385,6 +432,7 @@ final class ExportPlan {
 
   /// Lower the budget for a size retry. TikTok keeps its CRF or GPU mode.
   ExportPlan withVideoBitRate(int bitRate) {
+    if (isAudioOnly) return this;
     if (isTikTok) return _copyTikTok(encoder, bitRate);
     return ExportPlan(
       destination: destination,
@@ -400,6 +448,7 @@ final class ExportPlan {
 
   /// Keep the selected profile when detection or fallback changes encoders.
   ExportPlan withEncoder(HevcEncoder encoder) {
+    if (isAudioOnly) return this;
     if (isTikTok) return _copyTikTok(encoder, videoBitRate);
     return ExportPlan(
       destination: destination,

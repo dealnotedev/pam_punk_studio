@@ -225,6 +225,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _warnedAboutEffects = false;
   bool _warnedAboutAudio = false;
   ExportProfile _profile = ExportProfile.discord;
+  AudioFormat _audioFormat = AudioFormat.mp3;
   final _framing = CropController();
   VideoInfo? _draftSource;
   TikTokDraft _draft = TikTokDraft();
@@ -272,19 +273,20 @@ class _ClipEditorState extends State<ClipEditor> {
     ExportSpeed.fast => _hardware?.encoder ?? HevcEncoder.nvenc,
   };
 
-  ExportPlan? _exportPlan(VideoInfo video, Duration duration) =>
-      _profile.planFor(
-        video,
-        duration,
-        _plannedEncoder,
-        crop: _framing.applied,
-        sourceMuted: _captions.sourceMuted,
-        addedSound:
-            _captions.ready &&
-            _soundLayers.any(
-              (layer) => audible(layer) && _selectionMap().includes(layer),
-            ),
-      );
+  ExportPlan? _exportPlan(VideoInfo video, TimeMap clock) => _profile.planFor(
+    video,
+    clock.duration,
+    _plannedEncoder,
+    crop: _framing.applied,
+    audioFormat: _audioFormat,
+    sourceMuted:
+        _captions.sourceMuted ||
+        (_profile == ExportProfile.audio &&
+            clock.plan?.hasOriginalAudio == false),
+    addedSound:
+        _captions.ready &&
+        _soundLayers.any((layer) => audible(layer) && clock.includes(layer)),
+  );
 
   FrameInterpolation? _interpolationFor(
     VideoInfo video,
@@ -294,6 +296,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final timing = clock.plan;
     if (!_captions.ready ||
         plan == null ||
+        plan.isAudioOnly ||
         timing == null ||
         video.requiresColorConversion ||
         !timing.canInterpolate(
@@ -2061,8 +2064,8 @@ class _ClipEditorState extends State<ClipEditor> {
   );
 
   Size _canvasSize(VideoInfo video) {
-    final plan = _exportPlan(video, _selectionMap().duration);
-    if (plan != null) {
+    final plan = _exportPlan(video, _selectionMap());
+    if (plan != null && !plan.isAudioOnly) {
       return Size(plan.width.toDouble(), plan.height.toDouble());
     }
     final source = video.frameSize;
@@ -2432,6 +2435,7 @@ class _ClipEditorState extends State<ClipEditor> {
       return;
     }
     final profile = _profile;
+    final audioOnly = profile == ExportProfile.audio;
     final snapshot = ProjectExport.capture(
       _captions,
       video,
@@ -2440,7 +2444,7 @@ class _ClipEditorState extends State<ClipEditor> {
       posting: submission != null,
     );
     if (snapshot == null) return;
-    if (!withoutLayers && !_checkStickers()) return;
+    if (!withoutLayers && !audioOnly && !_checkStickers()) return;
     if (!withoutLayers) {
       final missing = _soundLayers
           .where(
@@ -2457,7 +2461,7 @@ class _ClipEditorState extends State<ClipEditor> {
     }
     final (:start, :end, :crop) = snapshot.frame;
     final clock = snapshot.clock;
-    final layers = clock.project(snapshot.layers);
+    final layers = clock.project(audioOnly ? _soundLayers : snapshot.layers);
     final visualStart = clock.plan == null ? start : Duration.zero;
     final visualEnd = clock.plan == null ? end : clock.duration;
     final l10n = context.l10n;
@@ -2488,7 +2492,7 @@ class _ClipEditorState extends State<ClipEditor> {
           return;
         }
       }
-      if (_gpuDetectionPending) {
+      if (!audioOnly && _gpuDetectionPending) {
         final wait = _gpuDetectionWait = Completer<void>();
         final hardware = await Future.any<HardwareSupport?>([
           engine.hardware,
@@ -2498,15 +2502,17 @@ class _ClipEditorState extends State<ClipEditor> {
         if (!mounted || _exiting) return;
         _hardware ??= hardware;
       }
-      final candidate = _exportPlan(video, clock.duration);
+      final candidate = _exportPlan(video, clock);
       if (candidate == null) return;
       plan = candidate;
-      final adjustments = visualFrameAdjustments(
-        layers: layers,
-        start: visualStart,
-        end: visualEnd,
-        plan: plan,
-      );
+      final adjustments = audioOnly
+          ? const <VisualFrameAdjustment>[]
+          : visualFrameAdjustments(
+              layers: layers,
+              start: visualStart,
+              end: visualEnd,
+              plan: plan,
+            );
       if (adjustments.isNotEmpty) {
         final approved = await confirmPunkAction(
           context,
@@ -2549,17 +2555,21 @@ class _ClipEditorState extends State<ClipEditor> {
       timing: clock.plan,
       interpolation:
           _interpolationFor(video, clock, plan) ?? FrameInterpolation.repeat,
-      effects: EffectFrame.track(layers, plan.width / plan.height),
+      effects: audioOnly
+          ? null
+          : EffectFrame.track(layers, plan.width / plan.height),
       audio: withoutLayers
           ? null
           : soundTrack(layers, _sources, sourceMuted: snapshot.sourceMuted),
-      overlays: captionOverlays(
-        layers: layers,
-        stickers: _stickers.sources,
-        start: visualStart,
-        end: visualEnd,
-        plan: plan,
-      ),
+      overlays: audioOnly
+          ? const []
+          : captionOverlays(
+              layers: layers,
+              stickers: _stickers.sources,
+              start: visualStart,
+              end: visualEnd,
+              plan: plan,
+            ),
       prepare: _viewModel.prepareForExport,
     );
     _viewModel.clearError();
@@ -2568,9 +2578,7 @@ class _ClipEditorState extends State<ClipEditor> {
       final dialog = showExportSheet(
         context,
         session: session,
-        sendToPhone: !plan.isTikTok && phoneTransferEnabled
-            ? _sendToPhone
-            : null,
+        sendToPhone: phoneTransferEnabled ? _sendToPhone : null,
         postBuilder: submission == null
             ? null
             : (file, close) => TikTokPostPanel.upload(
@@ -2606,7 +2614,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _exiting ||
         _phoneTransfer != null ||
         export == null ||
-        export.plan.isTikTok ||
+        !export.plan.canSendToPhone ||
         export.status != ExportStatus.succeeded ||
         export.output != output) {
       return null;
@@ -2618,7 +2626,12 @@ class _ClipEditorState extends State<ClipEditor> {
     BuildContext origin,
     GameplayRecordingClip clip,
   ) async {
-    if (_busy || _phoneTransfer != null || !phoneTransferEnabled) return null;
+    if (_busy ||
+        _phoneTransfer != null ||
+        !phoneTransferEnabled ||
+        AudioFormat.fromPath(clip.path) != null) {
+      return null;
+    }
     setState(() => _sendingSavedExport = true);
     try {
       final file = File(clip.path);
@@ -3860,7 +3873,7 @@ class _ClipEditorState extends State<ClipEditor> {
     final clock = _selectionMap();
     final duration = clock.duration;
     final client = TikTokClient.shared;
-    final plan = _exportPlan(video, duration);
+    final plan = _exportPlan(video, clock);
     final recovery = _captions.loadState.failed;
     return ExportDrawer(
       video: video,
@@ -3871,6 +3884,7 @@ class _ClipEditorState extends State<ClipEditor> {
       outsideCount: recovery ? 0 : _outsideCount(state),
       profile: _profile,
       phoneAvailable: phoneTransferEnabled && !recovery,
+      audioAvailable: !recovery,
       tikTokAvailable: client != null && !recovery,
       onProfileChanged: _canEdit
           ? (profile) => setState(() => _profile = profile)
@@ -3888,6 +3902,10 @@ class _ClipEditorState extends State<ClipEditor> {
           ExportPanel(
             withoutLayers: recovery,
             profile: _profile,
+            audioFormat: _audioFormat,
+            onAudioFormatChanged: _canEdit
+                ? (format) => setState(() => _audioFormat = format)
+                : null,
             plan: plan,
             speed: _effectiveExportSpeed,
             interpolation: _interpolationFor(video, clock, plan),

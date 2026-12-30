@@ -66,21 +66,24 @@ final class ExportSession extends ChangeNotifier {
       sourceName: sourceName,
       plan: plan,
       prepare: prepare,
-      readFrame: (attempt, cancellation) => engine.encodingFrame(
-        video: video,
-        start: start,
-        end: end,
-        plan: plan,
-        frameOffset: frameOffset,
-        attempt: attempt,
-        cancellation: cancellation,
-      ),
+      readFrame: plan.isAudioOnly
+          ? null
+          : (attempt, cancellation) => engine.encodingFrame(
+              video: video,
+              start: start,
+              end: end,
+              plan: plan,
+              frameOffset: frameOffset,
+              attempt: attempt,
+              cancellation: cancellation,
+            ),
       resolveEncoding: (onStage) async {
         final path = await _nextOutputPath(
           outputDirectory,
           sourceName,
           start,
           end,
+          plan.extension,
         );
         return (report) => engine.encode(
           video: video,
@@ -213,6 +216,7 @@ final class ExportSession extends ChangeNotifier {
     String filename,
     Duration start,
     Duration end,
+    String extension,
   ) async {
     final dot = filename.lastIndexOf('.');
     final stem = (dot > 0 ? filename.substring(0, dot) : filename).replaceAll(
@@ -223,11 +227,11 @@ final class ExportSession extends ChangeNotifier {
     final base =
         '${prefix.isEmpty ? 'clip' : prefix} - ${start.inMilliseconds}-${end.inMilliseconds}';
     final separator = Platform.pathSeparator;
-    var output = '${directory.path}$separator$base.mp4';
+    var output = '${directory.path}$separator$base.$extension';
     var suffix = 2;
     while (await FileSystemEntity.type(output, followLinks: false) !=
         FileSystemEntityType.notFound) {
-      output = '${directory.path}$separator$base (${suffix++}).mp4';
+      output = '${directory.path}$separator$base (${suffix++}).$extension';
     }
     return output;
   }

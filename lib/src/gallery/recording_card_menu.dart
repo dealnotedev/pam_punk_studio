@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../app/ui/localized_failure.dart';
 import '../app/ui/menu.dart';
 import '../catalog/clip_file_key.dart';
+import '../export/encoding_plan.dart' show AudioFormat;
 import '../media/video_engine.dart';
 import '../platform/windows/windows_explorer.dart';
 import 'gallery_hover_playback.dart';
@@ -149,7 +150,9 @@ class _RecordingCardMenuState extends State<RecordingCardMenu> {
       _Item(
         value: _Command.open,
         label: l10n.videoOpen,
-        icon: PunkGlyph.openVideo,
+        icon: AudioFormat.fromPath(widget.clip.path) == null
+            ? PunkGlyph.openVideo
+            : PunkGlyph.musicNote,
       ),
       _Item(
         value: _Command.player,
@@ -223,7 +226,10 @@ class _RecordingCardMenuState extends State<RecordingCardMenu> {
     String message;
     try {
       if (action == _Command.player) {
-        if (!acceptsGameplayRecordingVideo(path)) throw const FormatException();
+        if (!acceptsGameplayRecordingVideo(path) &&
+            AudioFormat.fromPath(path) == null) {
+          throw const FormatException();
+        }
         return await widget.openPlayer(path);
       }
       if (action == _Command.reveal) return await widget.reveal(path);

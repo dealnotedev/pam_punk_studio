@@ -26,6 +26,7 @@ extension ExportProfilePlanning on ExportProfile {
     VideoCrop? crop,
     bool addedSound = false,
     bool sourceMuted = false,
+    AudioFormat audioFormat = AudioFormat.mp3,
   }) => switch (this) {
     ExportProfile.discord => VideoEngine.planExport(
       video,
@@ -50,6 +51,11 @@ extension ExportProfilePlanning on ExportProfile {
       crop: crop,
       addedSound: addedSound,
       sourceMuted: sourceMuted,
+    ),
+    ExportProfile.audio => ExportPlan.forAudio(
+      format: audioFormat,
+      duration: duration,
+      hasAudio: (video.hasAudio && !sourceMuted) || addedSound,
     ),
   };
 }
@@ -89,6 +95,7 @@ class ExportDrawer extends StatelessWidget {
     required this.profile,
     required this.tikTokAvailable,
     this.phoneAvailable = true,
+    this.audioAvailable = true,
     required this.onProfileChanged,
     required this.onClose,
     required this.child,
@@ -103,6 +110,7 @@ class ExportDrawer extends StatelessWidget {
   final ExportProfile profile;
   final bool tikTokAvailable;
   final bool phoneAvailable;
+  final bool audioAvailable;
   final ValueChanged<ExportProfile>? onProfileChanged;
   final VoidCallback? onClose;
   final Widget child;
@@ -290,15 +298,18 @@ class ExportDrawer extends StatelessWidget {
   Widget _profileToggle(BuildContext context, BoxConstraints constraints) {
     final l10n = context.l10n;
     final changeProfile = onProfileChanged;
-    // Three labels fit across the card with their icons above them.
-    // Give each profile its own row when the labels need more room.
+    // Four profiles share two rows. With three, place icons above the
+    // labels to leave enough room for the Discord size limit.
+    final profileCount =
+        2 + (phoneAvailable ? 1 : 0) + (audioAvailable ? 1 : 0);
     final vertical =
-        phoneAvailable &&
-        constraints.maxWidth < MediaQuery.textScalerOf(context).scale(310);
-    final iconAboveLabel = phoneAvailable && !vertical;
+        constraints.maxWidth <
+        MediaQuery.textScalerOf(context).scale(profileCount == 3 ? 310 : 280);
+    final iconAboveLabel = !vertical && profileCount == 3;
     return ExportToggle(
       label: l10n.exportProfile,
       axis: vertical ? Axis.vertical : Axis.horizontal,
+      columns: profileCount == 4 ? 2 : null,
       options: [
         ExportToggleOption(
           selected: profile == ExportProfile.discord,
@@ -328,6 +339,16 @@ class ExportDrawer extends StatelessWidget {
             onTap: changeProfile == null
                 ? null
                 : () => changeProfile(ExportProfile.phone),
+          ),
+        if (audioAvailable)
+          ExportToggleOption(
+            selected: profile == ExportProfile.audio,
+            icon: PunkGlyph.soundFx,
+            iconAboveLabel: iconAboveLabel,
+            label: l10n.exportAudioOnly,
+            onTap: changeProfile == null
+                ? null
+                : () => changeProfile(ExportProfile.audio),
           ),
       ],
     );

@@ -35,6 +35,7 @@ void main() {
     Size size, {
     bool configured = true,
     bool phoneAvailable = true,
+    bool sourceMuted = false,
     bool locked = false,
     bool light = false,
     double scale = 1,
@@ -52,6 +53,7 @@ void main() {
     var open = false;
     var end = _video.duration;
     var profile = initialProfile;
+    var audioFormat = AudioFormat.mp3;
     var speed = ExportSpeed.quality;
     await tester.pumpWidget(
       MaterialApp(
@@ -77,7 +79,9 @@ void main() {
                 outputDuration ?? end,
                 encoder,
                 crop: crop,
-              )!;
+                sourceMuted: sourceMuted,
+                audioFormat: audioFormat,
+              );
               return ClipWorkspace(
                 gallery: const Column(
                   children: [WorkspaceToolbar(child: Text('Gallery'))],
@@ -127,6 +131,10 @@ void main() {
                   child: ExportPanel(
                     plan: plan,
                     profile: profile,
+                    audioFormat: audioFormat,
+                    onAudioFormatChanged: locked
+                        ? null
+                        : (format) => setState(() => audioFormat = format),
                     speed: speed,
                     interpolation: interpolation,
                     onInterpolationChanged: (choice) =>
@@ -462,6 +470,94 @@ void main() {
         findsOneWidget,
       );
     }
+  });
+
+  testWidgets('audio exports keep the trim and replace video settings', (
+    tester,
+  ) async {
+    var exports = 0;
+    await load(
+      tester,
+      const Size(1280, 760),
+      interpolation: FrameInterpolation.rifeBalanced,
+      crop: VideoCrop.vertical,
+      onExport: () => exports++,
+    );
+    await openDrawer(tester);
+    await tester.tap(find.text('Fast'));
+    await tester.tap(find.text('Audio only'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('Audio only')),
+      isSemantics(isSelected: true),
+    );
+    expect(
+      tester.getSemantics(find.text('MP3')),
+      isSemantics(isSelected: true),
+    );
+    expect(find.text('MP3 · 320 kb/s · 48 kHz · Stereo'), findsOneWidget);
+    expect(find.text('Export speed'), findsNothing);
+    expect(find.text('Slow motion'), findsNothing);
+    expect(find.textContaining('H.265'), findsNothing);
+    expect(find.text('Export and send'), findsNothing);
+    await tester.tap(find.text('Export audio'));
+    expect(exports, 1);
+
+    await tester.tap(find.text('Trim'));
+    await tester.tap(find.text('WAV'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('WAV')),
+      isSemantics(isSelected: true),
+    );
+    expect(find.text('WAV · 16-bit PCM · 48 kHz · Stereo'), findsOneWidget);
+    expect(find.text('00:00.000 – 00:05.000'), findsOneWidget);
+    await tester.tap(find.text('Export audio'));
+    expect(exports, 2);
+
+    await tester.tap(find.text('Discord · 20 MB'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('NVENC'), findsOneWidget);
+    expect(find.text('Smooth (balanced)'), findsOneWidget);
+    expect(find.textContaining('594 × 1056'), findsOneWidget);
+    expect(find.text('Audio format'), findsNothing);
+    await tester.tap(find.text('Audio only'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('WAV')),
+      isSemantics(isSelected: true),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a silent selection explains why audio export is disabled', (
+    tester,
+  ) async {
+    await load(
+      tester,
+      const Size(330, 540),
+      scale: 1.8,
+      phoneAvailable: false,
+      configured: false,
+      sourceMuted: true,
+      initialProfile: ExportProfile.audio,
+      onExport: () => fail('No audio to export'),
+    );
+    await openDrawer(tester);
+    expect(find.textContaining('This selection has no audio.'), findsOneWidget);
+    await tester.ensureVisible(find.text('WAV'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WAV'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('WAV')),
+      isSemantics(isSelected: true),
+    );
+    final action = find.text('Export audio');
+    await tester.ensureVisible(action);
+    await tester.pumpAndSettle();
+    await tester.tap(action);
+    expect(tester.takeException(), isNull);
   });
 
   test('phone planning preserves mute and added audio independently', () {

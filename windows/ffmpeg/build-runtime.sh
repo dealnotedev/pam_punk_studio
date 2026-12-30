@@ -42,7 +42,7 @@ printf '\nOBJS-$(CONFIG_PAMFX_FILTER) += vf_pamfx.o\n' >> src/libavfilter/Makefi
 TMPDIR=. sh ./src/configure \
   --prefix=/ffmpeg-runtime \
   --enable-shared --disable-static --disable-autodetect \
-  --enable-gpl --enable-version3 --enable-libx265 --enable-libdav1d \
+  --enable-gpl --enable-version3 --enable-libx265 --enable-libdav1d --enable-libmp3lame \
   --enable-zlib --enable-bzlib --enable-lzma \
   --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-d3d11va \
   --enable-cuda-llvm --nvcc=clang \
@@ -50,8 +50,8 @@ TMPDIR=. sh ./src/configure \
   --disable-ffplay --disable-doc --disable-debug --disable-network \
   --disable-devices --enable-indev=lavfi \
   --disable-encoders \
-  --enable-encoder=libx265,aac,mjpeg,wrapped_avframe,hevc_nvenc,hevc_qsv,hevc_amf,pcm_s16le \
-  --disable-muxers --enable-muxer=mp4,null,image2pipe,pcm_s16le \
+  --enable-encoder=libx265,aac,mjpeg,wrapped_avframe,hevc_nvenc,hevc_qsv,hevc_amf,pcm_s16le,libmp3lame \
+  --disable-muxers --enable-muxer=mp4,mp3,wav,null,image2pipe,pcm_s16le \
   --disable-protocols --enable-protocol=file,pipe \
   --disable-filters \
   --enable-filter=split,concat,reverse,areverse,asetrate,tpad,settb,pamloop,pamrife \
@@ -72,6 +72,7 @@ for feature in \
   OVERLAY_FILTER PNG_DECODER IMAGE2PIPE_DEMUXER PAMFX_FILTER PAMRIFE_FILTER \
   SPLIT_FILTER CONCAT_FILTER REVERSE_FILTER AREVERSE_FILTER ASETRATE_FILTER TPAD_FILTER SETTB_FILTER PAMLOOP_FILTER \
   PCM_S16LE_ENCODER PCM_S16LE_MUXER PCM_S16LE_DEMUXER PCM_S16LE_DECODER \
+  LIBMP3LAME_ENCODER MP3_MUXER WAV_MUXER \
   AMIX_FILTER AMULTIPLY_FILTER AFORMAT_FILTER ASETPTS_FILTER APAD_FILTER ALIMITER_FILTER ATEMPO_FILTER
 do
   if ! grep -Fqx "#define CONFIG_${feature} 1" config.h config_components.h; then

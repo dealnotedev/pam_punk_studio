@@ -533,7 +533,7 @@
   "videoRecycleBin": "Recycle Bin",
   "videoOpen": "Open",
   "videoOpenDefaultPlayer": "Open in default player",
-  "videoDefaultPlayerFailed": "Could not open this video. Check the file and your default player in Windows.",
+  "videoDefaultPlayerFailed": "Could not open this file. Check the file and your default player in Windows.",
   "videoEditTags": "Edit tags…",
   "videoMarkViewed": "Mark as viewed",
   "videoMarkNew": "Mark as new",
@@ -638,7 +638,7 @@
       "date": { "type": "String" }
     }
   },
-  "libraryNoExports": "Your exported videos will appear here.",
+  "libraryNoExports": "Your exported videos and audio files will appear here.",
   "libraryOpenExports": "Open export folder",
   "highlightsKillBadge": "KILL",
   "highlightsDeathBadge": "DEATH",
@@ -886,6 +886,12 @@
   },
   "exportTitle": "Export",
   "exportProfile": "Export profile",
+  "exportAudioOnly": "Audio only",
+  "exportAudioFormat": "Audio format",
+  "exportMp3Profile": "MP3 · 320 kb/s · 48 kHz · Stereo",
+  "exportWavProfile": "WAV · 16-bit PCM · 48 kHz · Stereo",
+  "exportAudio": "Export audio",
+  "exportAudioMissing": "This selection has no audio. Unmute the original audio or add a sound inside the selection.",
   "exportDiscord": "Discord · 20 MB",
   "exportTikTok": "TikTok",
   "exportTikTokUnavailable": "TikTok export is unavailable in this build.",
@@ -900,6 +906,7 @@
   },
   "exportClip": "Export clip",
   "encodingVideo": "Encoding video",
+  "encodingAudio": "Encoding audio",
   "conversionProgress": "Conversion progress",
   "exportStopping": "Stopping export…",
   "exportStarting": "Starting encoding…",
@@ -1388,7 +1395,7 @@
       }
     }
   },
-  "errorExportedVideoMissing": "The exported video was not found at {path}.",
+  "errorExportedVideoMissing": "The exported file was not found at {path}.",
   "@errorExportedVideoMissing": {
     "placeholders": {
       "path": {

@@ -45,23 +45,25 @@ Future<bool?> showExportSheet(
     _ExportSheet(
       session: session,
       postBuilder: postBuilder,
-      sendToPhone: session.plan.isTikTok ? null : sendToPhone,
+      sendToPhone: session.plan.canSendToPhone ? sendToPhone : null,
     ),
   );
 }
 
-/// A saved MP4 has no encoding session or reliable record of its export plan.
+/// A saved file has no encoding session or reliable record of its export plan.
 Future<void> showSavedExportSheet(
   BuildContext context, {
   required File output,
   required int sizeBytes,
   SendToPhone? sendToPhone,
 }) async {
+  final audioFormat = AudioFormat.fromPath(output.path);
   await _showExportDialog(
     context,
     _ExportSheet.saved(
-      file: (output: output, sizeBytes: sizeBytes),
-      sendToPhone: sizeBytes <= ExportProfile.phone.limitBytes
+      file: (output: output, sizeBytes: sizeBytes, audioFormat: audioFormat),
+      sendToPhone:
+          audioFormat == null && sizeBytes <= ExportProfile.phone.limitBytes
           ? sendToPhone
           : null,
     ),
@@ -100,6 +102,10 @@ Future<bool?> _showExportDialog(BuildContext context, _ExportSheet sheet) {
   );
 }
 
+typedef _SavedExport = ({File output, int sizeBytes, AudioFormat? audioFormat});
+
+enum _FileAction { reveal, play }
+
 class _ExportSheet extends StatefulWidget {
   const _ExportSheet({
     required ExportSession this.session,
@@ -108,13 +114,13 @@ class _ExportSheet extends StatefulWidget {
   }) : file = null;
 
   const _ExportSheet.saved({
-    required ({File output, int sizeBytes}) this.file,
+    required _SavedExport this.file,
     required this.sendToPhone,
   }) : session = null,
        postBuilder = null;
 
   final ExportSession? session;
-  final ({File output, int sizeBytes})? file;
+  final _SavedExport? file;
   final PostBuilder? postBuilder;
   final SendToPhone? sendToPhone;
 
@@ -126,14 +132,16 @@ class _ExportSheetState extends State<_ExportSheet> {
   static const _padding = EdgeInsets.all(16);
   static const _sectionGap = 12.0;
 
-  bool _revealing = false;
+  _FileAction? _opening;
   bool _sending = false;
   bool _phoneOpened = false;
   bool _showDetails = false;
-  Object? _revealError;
+  String? _openError;
   VideoInfo? _savedVideo;
 
   File? get _output => widget.file?.output ?? widget.session?.output;
+  bool get _audioOnly =>
+      widget.file?.audioFormat != null || _plan?.isAudioOnly == true;
   bool get _encoding => _output == null && widget.session?.error == null;
   bool get _cancelling => switch (widget.session?.status) {
     ExportStatus.cancelling || ExportStatus.cancelled => true,
@@ -202,17 +210,30 @@ class _ExportSheetState extends State<_ExportSheet> {
     unawaited(widget.session?.cancel());
   }
 
-  Future<void> _reveal(File output) async {
+  Future<void> _openFile(File output, _FileAction action) async {
+    if (_opening != null) return;
     setState(() {
-      _revealing = true;
-      _revealError = null;
+      _opening = action;
+      _openError = null;
     });
     try {
-      await WindowsExplorer.revealFile(output.path);
+      switch (action) {
+        case _FileAction.reveal:
+          await WindowsExplorer.revealFile(output.path);
+        case _FileAction.play:
+          if (AudioFormat.fromPath(output.path) == null) {
+            throw const FormatException();
+          }
+          await WindowsExplorer.openVideo(output.path);
+      }
     } catch (error) {
-      if (mounted) setState(() => _revealError = error);
+      if (!mounted) return;
+      final l10n = context.l10n;
+      _openError = action == _FileAction.play
+          ? l10n.videoDefaultPlayerFailed
+          : l10n.showInExplorerFailed(localizedFailure(error, l10n));
     } finally {
-      if (mounted) setState(() => _revealing = false);
+      if (mounted) setState(() => _opening = null);
     }
   }
 
@@ -256,6 +277,11 @@ class _ExportSheetState extends State<_ExportSheet> {
         : widget.postBuilder?.call(output, _close);
     final error = widget.session?.error;
     final (title, icon, color) = switch (widget.session?.status) {
+      null when _audioOnly => (
+        l10n.exportAudioOnly,
+        PunkGlyph.musicNote,
+        theme.positiveColor,
+      ),
       null => (l10n.libraryPreview, PunkGlyph.play, theme.positiveColor),
       ExportStatus.succeeded when post != null => (
         l10n.exportTikTok,
@@ -272,11 +298,16 @@ class _ExportSheetState extends State<_ExportSheet> {
         PunkGlyph.error,
         theme.colorScheme.error,
       ),
+      _ when _audioOnly => (
+        l10n.encodingAudio,
+        PunkGlyph.musicNote,
+        theme.accentColor,
+      ),
       _ => (l10n.encodingVideo, PunkGlyph.lightning, theme.accentColor),
     };
-    final Widget media;
-    if (post != null) {
-      media = post;
+    final Widget? media;
+    if (post != null || (output != null && _audioOnly)) {
+      media = null;
     } else if (output != null) {
       media = _ExportPlayer(
         output: output,
@@ -360,15 +391,16 @@ class _ExportSheetState extends State<_ExportSheet> {
         children: [
           _header(title, icon, color),
           if (post != null)
-            media
+            post
           else ...[
-            AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              transitionBuilder: _fadeMedia,
-              child: media,
-            ),
+            if (media != null)
+              AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                transitionBuilder: _fadeMedia,
+                child: media,
+              ),
             _footer(l10n, output),
           ],
         ],
@@ -508,7 +540,7 @@ class _ExportSheetState extends State<_ExportSheet> {
     }
     return EncodingEffect(
       key: const ValueKey('progress'),
-      aspectRatio: _aspectRatio,
+      aspectRatio: session.plan.isAudioOnly ? null : _aspectRatio,
       readFrame: session.readFrame,
       attempt: session.frameAttempt,
       attemptProgress: progress?.attemptFraction ?? 0,
@@ -530,10 +562,15 @@ class _ExportSheetState extends State<_ExportSheet> {
     final summary = plan != null
         ? ExportPlanSummary(plan: plan)
         : Text(
-            formatExportDetails(l10n, widget.file!.sizeBytes, _savedVideo),
+            formatExportDetails(
+              l10n,
+              widget.file!.sizeBytes,
+              _savedVideo,
+              audioFormat: widget.file!.audioFormat,
+            ),
             style: theme.textTheme.bodySmall,
           );
-    final revealError = _revealError;
+    final openError = _openError;
     final usesCpuFallback =
         widget.session?.plan.encoder.isHardware == true &&
         plan?.encoder.isHardware == false;
@@ -567,13 +604,13 @@ class _ExportSheetState extends State<_ExportSheet> {
               ),
             ),
           ),
-        if (revealError != null)
+        if (openError != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Semantics(
               liveRegion: true,
               child: Text(
-                l10n.showInExplorerFailed(localizedFailure(revealError, l10n)),
+                openError,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: theme.colorScheme.error),
@@ -607,39 +644,51 @@ class _ExportSheetState extends State<_ExportSheet> {
       style: CustomButtonStyle.primary,
       prefixIcon: PunkGlyph.folderOpen,
       text: l10n.showInExplorer,
-      loading: _revealing,
-      onTap: _revealing ? null : () => _reveal(output),
+      loading: _opening == _FileAction.reveal,
+      onTap: _opening == null
+          ? () => _openFile(output, _FileAction.reveal)
+          : null,
     );
     return LayoutBuilder(
       builder: (context, box) {
         final narrow = box.maxWidth < ExportPreview.minOverlayWidth;
         final textSize = MediaQuery.textScalerOf(context)
             .scale(CustomButton.labelSize);
-        if (widget.sendToPhone != null) {
+        if (_audioOnly || widget.sendToPhone != null) {
           const gap = 8.0;
           final buttonWidth =
               CustomButton.beveledMinWidth * textSize / CustomButton.labelSize;
           final stack = narrow || box.maxWidth < 2 * buttonWidth + gap;
-          final send = CustomButton(
-            style: CustomButtonStyle.outlined,
-            prefixIcon: PunkGlyph.phone,
-            text: l10n.sendToPhone,
-            loading: _sending && ModalRoute.isCurrentOf(context) == true,
-            onTap: _sending ? null : () => _send(output),
-          );
+          final action = _audioOnly
+              ? CustomButton(
+                  style: CustomButtonStyle.outlined,
+                  prefixIcon: PunkGlyph.play,
+                  text: l10n.videoOpenDefaultPlayer,
+                  loading: _opening == _FileAction.play,
+                  onTap: _opening == null
+                      ? () => _openFile(output, _FileAction.play)
+                      : null,
+                )
+              : CustomButton(
+                  style: CustomButtonStyle.outlined,
+                  prefixIcon: PunkGlyph.phone,
+                  text: l10n.sendToPhone,
+                  loading: _sending && ModalRoute.isCurrentOf(context) == true,
+                  onTap: _sending ? null : () => _send(output),
+                );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               summary,
               const Gap(12),
               if (stack) ...[
-                send,
+                action,
                 const Gap(gap),
                 explorer,
               ] else
                 Row(
                   children: [
-                    Expanded(child: send),
+                    Expanded(child: action),
                     const Gap(gap),
                     Expanded(child: explorer),
                   ],

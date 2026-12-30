@@ -181,6 +181,29 @@ void main() {
     );
   }
 
+  testWidgets('audio files expose file actions without video sharing', (
+    tester,
+  ) async {
+    final file = clip(name: 'Soundtrack.mp3');
+    await mount(
+      tester,
+      file: file,
+      hasMetadata: false,
+      onSend: (_, _) async => fail('An audio file cannot be sent'),
+    );
+    expect(find.text('MP3 · 18.3 MB'), findsOneWidget);
+    expect(find.text('Send to Phone'), findsNothing);
+    expect(find.byTooltip('Show in File Explorer'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text(file.name)));
+    await tester.pumpAndSettle();
+    expect(find.text('Send to Phone'), findsNothing);
+    expect(find.text('Open in default player'), findsOneWidget);
+    expect(find.text('Show in File Explorer'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+  });
+
   testWidgets('actions and metadata fit narrow rows and larger text', (
     tester,
   ) async {

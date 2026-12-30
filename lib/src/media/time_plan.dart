@@ -91,6 +91,7 @@ final class TimePlan {
   TimePlan(List<TimePass> passes) : passes = List.unmodifiable(passes);
   final List<TimePass> passes;
   Duration get duration => passes.last.end;
+  bool get hasOriginalAudio => passes.any((pass) => !pass.mute);
 
   /// Use the same pass boundaries as export when offering interpolation.
   bool canInterpolate({required double sourceFps, required double outputFps}) {

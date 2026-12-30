@@ -196,6 +196,7 @@ final class AudioMix {
   /// let FFmpeg pad the tail. Temporary files live only for the encode job.
   Future<AudioInputs?> prepare({
     String? timedSource,
+    bool padOriginal = false,
     required Directory work,
     required Duration start,
     required Duration end,
@@ -210,6 +211,16 @@ final class AudioMix {
     if (!overlaps(from, until)) {
       if (!includeOriginal) return null;
       if (timedSource == null) {
+        // An audio file has no picture timestamps to preserve leading silence
+        // or the end of a cut that extends beyond the last audio packet.
+        if (padOriginal) {
+          return AudioInputs(const [], [
+            '-map',
+            '0:a:0',
+            '-af',
+            'atrim=start=0,aresample=48000:first_pts=0,apad=whole_len=$count',
+          ]);
+        }
         return const AudioInputs([], ['-map', '0:a:0', '-af', 'atrim=start=0']);
       }
       return _timedMapping(work, const [], '$timedSource[studio_audio]');

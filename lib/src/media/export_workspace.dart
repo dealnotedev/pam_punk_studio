@@ -16,6 +16,8 @@ final class ExportWorkspace {
   bool get cleanupAttempted => _cleanupAttempted;
 
   static const _prefix = '.pam-punk-studio-encode-';
+  // The encoder always specifies its muxer, including for audio-only files.
+  static const candidateName = 'candidate';
   static String _name(FileSystemEntity entry) =>
       entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
   static File _owner(Directory job) => File.fromUri(job.uri.resolve('.owner'));
@@ -125,7 +127,10 @@ final class ExportWorkspace {
       Directory? work;
       await for (final entry in job.list(followLinks: false)) {
         if (entry is File && _name(entry) == '.owner') continue;
-        if (entry is File && _name(entry) == 'candidate.mp4') {
+        // Older versions named every candidate after the MP4 container.
+        if (entry is File &&
+            (_name(entry) == candidateName ||
+                _name(entry) == 'candidate.mp4')) {
           files.add(entry);
         } else if (entry is Directory && _name(entry) == 'work') {
           work = entry;
@@ -160,7 +165,7 @@ final class ExportWorkspace {
   void close() {
     try {
       _lease.closeSync();
-      final candidate = File.fromUri(_directory.uri.resolve('candidate.mp4'));
+      final candidate = File.fromUri(_directory.uri.resolve(candidateName));
       if (candidate.existsSync()) candidate.deleteSync();
       if (work.existsSync()) return;
       _owner(_directory).deleteSync();

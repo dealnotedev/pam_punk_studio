@@ -32,7 +32,9 @@ class EncodingEffect extends StatefulWidget {
   final bool stopping;
   final int attempt;
   final double attemptProgress;
-  final double aspectRatio;
+
+  /// Audio exports show progress without reserving a video preview.
+  final double? aspectRatio;
   final EncodingFrameReader? readFrame;
 
   @override
@@ -54,7 +56,7 @@ class _EncodingEffectState extends State<EncodingEffect> {
 
   void _requestFrame() {
     final read = widget.readFrame;
-    if (read == null || widget.stopping) {
+    if (widget.aspectRatio == null || read == null || widget.stopping) {
       _previous?.dispose();
       _previous = null;
       return;
@@ -130,34 +132,36 @@ class _EncodingEffectState extends State<EncodingEffect> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ExportMediaFrame(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_frame case final frame?)
-                ExportMediaContent(
-                  aspectRatio: widget.aspectRatio,
-                  child: EncodingArtwork(
-                    key: ObjectKey(frame),
-                    frame: frame,
-                    style: _style,
-                    progress: widget.attemptProgress,
-                    motion: !still,
+        if (widget.aspectRatio case final ratio?) ...[
+          ExportMediaFrame(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_frame case final frame?)
+                  ExportMediaContent(
+                    aspectRatio: ratio,
+                    child: EncodingArtwork(
+                      key: ObjectKey(frame),
+                      frame: frame,
+                      style: _style,
+                      progress: widget.attemptProgress,
+                      motion: !still,
+                    ),
                   ),
-                ),
-              if (_previous case final previous?)
-                if (_frame == null)
-                  RawImage(image: previous, fit: BoxFit.contain)
-                else
-                  _PreviousFrame(
-                    key: ObjectKey(previous),
-                    image: previous,
-                    motion: !still,
-                  ),
-            ],
+                if (_previous case final previous?)
+                  if (_frame == null)
+                    RawImage(image: previous, fit: BoxFit.contain)
+                  else
+                    _PreviousFrame(
+                      key: ObjectKey(previous),
+                      image: previous,
+                      motion: !still,
+                    ),
+              ],
+            ),
           ),
-        ),
-        const Gap(10),
+          const Gap(10),
+        ],
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [

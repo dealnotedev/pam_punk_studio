@@ -21,7 +21,7 @@ The gallery and editor have two themes, **Light** and **Dark**. The default **Sy
 1. Extract the entire `Release.zip` into its own empty, writable folder and run `pam_punk_studio.exe`. Keep personal files elsewhere because the updater replaces files in this folder.
 2. [Find a recording](#find-the-moment) in the gallery, drag it into the window or press **Ctrl+O**. Set the start and end of the highlight and [choose a crop](#crop-the-video).
 3. For a quick cut, go straight to [Export](#share-a-highlight). For a replay, choose **Edit video → + Add layer → Fun Presets → Time → Instant Replay**. Adjust the timing of the zoom, sliding caption and sound together or [edit each layer](#edit-video-in-the-current-window).
-4. Choose **Done** to return from the layer editor. Open **Export** to [send the clip to your phone](#send-to-phone), save a local MP4 for Discord or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
+4. Choose **Done** to return from the layer editor. Open **Export** to [save the audio](#export-audio-only), [send the clip to your phone](#send-to-phone), save a local MP4 for Discord or [share to TikTok](#post-to-tiktok). Reopen the recording later to [continue editing](#save-and-reopen-an-edit).
 
 If you might roll back, close the app and back up `%LOCALAPPDATA%\Pam Punk Studio` before upgrading. Older versions cannot open the upgraded catalog. [Release notes](https://github.com/dealnotedev/pam_punk_studio/releases/latest) · [Installation and updates](docs/windows-releases.md)
 
@@ -37,7 +37,7 @@ The gallery looks for your recording folders at startup. In wide windows, openin
 - **Rated** lets you sort scored clips by rating, date or name. Open a clip to give it a score from 1 to 10 and add tags like `comeback` or `duo`.
 - **Sessions** groups recordings of the same game with gaps of up to 30 minutes. When the game is unknown, Studio groups by folder.
 - **Projects** lists available videos with at least one added layer, most recently edited first. A single title counts, even when hidden. Trimming and cropping don't add layers. Exporting keeps the project in the list and preserves its edit date.
-- **Exports** lists the MP4s in your export folder. Click a row to watch the file in the same dialog you see after export. Press **Esc** to return to the list. You can also show the file in File Explorer or [send it to your phone](#send-to-phone) if eligible.
+- **Exports** lists MP4, MP3 and WAV files in your export folder. Click a row to watch a video in Studio or open an audio file in your default player. Press **Esc** to return to the list. You can also show the file in File Explorer or [send an eligible video to your phone](#send-to-phone).
 - **Sources** lists recording folders. Choose **Add clips folder** to keep a folder here even when it's empty. The storage bar shows usage and free space on the drive where Studio saves exports.
 - **Preview a recording.** Hover over a thumbnail in the gallery or beside the open video. Drag the seek bar to skip ahead. Gallery previews start muted and have their own volume control.
 - **Find clips by tag.** Click a tag on a thumbnail or press **Ctrl+F** and choose a tag. **Search** opens across the whole library, whichever section you started in. Click the filter title to edit your selection. Choose **Match all** to require every selected tag or **Match any** to include clips with at least one.
@@ -58,6 +58,12 @@ Choose **Export** above the preview. If you’re editing layers, choose **Done**
 
 With **Discord · 20 MB**, the panel updates the planned resolution and frame rate as you trim. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
 
+### Export audio only
+
+Choose **Export → Audio only**, select **MP3** (320 kb/s) or **WAV** (uncompressed 16-bit PCM), then choose **Export audio**. Both formats use 48 kHz stereo. A minute of audio takes about 2.4 MB as MP3 or 11.5 MB as WAV.
+
+The file follows your trim, time edits and sound layers. To save only the added sounds, mute the original audio with the speaker beside the crop controls. If the selection has no active audio, add a sound or restore the original audio before exporting. Find the file in **Exports** or choose **Show in File Explorer**.
+
 ### Send to Phone
 
 Choose **Export → Send to Phone**. Review the resolution and frame rate, then choose **Export and send**. Studio saves the MP4 locally, checks its size and displays a private QR code. No account or mobile app is required.
@@ -76,7 +82,7 @@ In either editor, hover over the four frame icons near the trim controls to see 
 
 To reposition a crop, click its highlighted icon again. Drag left or right when the source is wider than the selected ratio, or up or down when it is taller. The frame snaps to the center along that axis and stays centered on the other. Matching ratios keep the frame centered in both directions. Click the same icon again to keep the new position. Press **Esc** to cancel.
 
-For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and all export profiles share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
+For precise placement, click inside the frame. Use the arrow keys to move one pixel, **Shift** plus an arrow to move ten or **Home** to center it. The preview, **Copy frame** and all video export profiles share the crop. Reopening the recording restores the saved trim and crop even if you removed every layer. Switching recordings discards an unconfirmed crop adjustment.
 
 ### Edit video in the current window
 
@@ -250,7 +256,7 @@ Pam Punk Studio remembers your export speed across profiles. For **Discord · 20
 - **Fast** uses NVIDIA NVENC, Intel Quick Sync or AMD AMF. A short test at startup checks for a working GPU encoder. If none passes, the panel explains why. If hardware encoding fails during export, Pam Punk Studio switches to x265.
 - **Quality** uses the x265 `slow` preset on the CPU. At 0.15 bits per pixel or higher it uses CRF with a bitrate ceiling. Tighter budgets use two passes with a fast first pass. Size retries repeat only the second pass.
 
-Both modes can use GPU decoding for compatible footage, including 4K AV1. Exports use H.265 (HEVC Main) in MP4 and preserve the aspect ratio selected in the editor. The Discord profile keeps up to 60 fps and lowers the resolution cap from 1080p to 720p as the bitrate budget tightens. If the budget is still too low, it reduces 60 fps to 30 fps or 59.94 fps to 29.97 fps. The export panel shows the planned resolution and frame rate as you trim. The editor rounds recorder averages such as 59.9998 fps to a standard rate. [Frame rate research](docs/discord-frame-rate-research.md)
+Both modes can use GPU decoding for compatible footage, including 4K AV1. Video exports use H.265 (HEVC Main) in MP4 and preserve the aspect ratio selected in the editor. The Discord profile keeps up to 60 fps and lowers the resolution cap from 1080p to 720p as the bitrate budget tightens. If the budget is still too low, it reduces 60 fps to 30 fps or 59.94 fps to 29.97 fps. The export panel shows the planned resolution and frame rate as you trim. The editor rounds recorder averages such as 59.9998 fps to a standard rate. [Frame rate research](docs/discord-frame-rate-research.md)
 
 The app normally budgets 19 MB for video, audio and container overhead. It checks the file size before saving and retries if the result reaches 20,000,000 bytes. The progress dialog shows the current pass, speed and retries. Choose **Cancel** to stop, or play the finished export in the dialog.
 
@@ -289,7 +295,7 @@ flutter run -d windows
 flutter build windows --release
 ```
 
-`flutter run`, `flutter build` and the [Windows packaging script](tools/build_release.ps1) enable **Send to Phone** and **TikTok** by default at `https://dealnote.dev`. Use `--dart-define=PAM_TRANSFER_ORIGIN=` to disable phone transfers or `--dart-define=PAM_TIKTOK_API=` to disable TikTok. For a Discord-only build, run `flutter build windows --release --dart-define=PAM_TIKTOK_API= --dart-define=PAM_TRANSFER_ORIGIN=`. See the [production service](backend/README.md#hosted-production) and [local Sandbox instructions](backend/README.md#local-sandbox-reference).
+`flutter run`, `flutter build` and the [Windows packaging script](tools/build_release.ps1) enable **Send to Phone** and **TikTok** by default at `https://dealnote.dev`. Use `--dart-define=PAM_TRANSFER_ORIGIN=` to disable phone transfers or `--dart-define=PAM_TIKTOK_API=` to disable TikTok. For local video and audio exports only, run `flutter build windows --release --dart-define=PAM_TIKTOK_API= --dart-define=PAM_TRANSFER_ORIGIN=`. See the [production service](backend/README.md#hosted-production) and [local Sandbox instructions](backend/README.md#local-sandbox-reference).
 
 Run the executable from `build\windows\x64\runner\Release`. Keep the DLLs and the `data`, `ffmpeg` and `licenses` folders beside it. The gallery, editor and export window share [one player](lib/src/editor/source_player.dart). Its native decoder, `pam_preview.dll`, uses the same FFmpeg libraries as the bundled `ffmpeg.exe` and `ffprobe.exe` in `ffmpeg\bin`. The build replaces the installed `ffmpeg` folder, including runtime DLLs and license notices.
 

@@ -11,6 +11,7 @@ import 'encoding_plan.dart';
 import 'export_card.dart';
 import 'export_plan_summary.dart';
 import 'export_speed_toggle.dart';
+import 'export_toggle.dart';
 import 'frame_interpolation.dart';
 
 /// Shared encoding controls followed by the selected profile's export action.
@@ -29,6 +30,8 @@ class ExportPanel extends StatelessWidget {
     this.starting = false,
     this.withoutLayers = false,
     this.profile = ExportProfile.discord,
+    this.audioFormat = AudioFormat.mp3,
+    this.onAudioFormatChanged,
   }) : assert(!withoutLayers || postOptionsBuilder == null);
 
   /// Panels narrower than this, scaled with the text size, show the speed
@@ -61,9 +64,76 @@ class ExportPanel extends StatelessWidget {
 
   /// The selected destination when the current selection has no valid plan.
   final ExportProfile profile;
+  final AudioFormat audioFormat;
+  final ValueChanged<AudioFormat>? onAudioFormatChanged;
+
+  Widget _audioPanel(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final plan = this.plan;
+    final change = starting ? null : onAudioFormatChanged;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ExportCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(l10n.exportAudioFormat, style: theme.textTheme.labelLarge),
+              const Gap(8),
+              ExportToggle(
+                label: l10n.exportAudioFormat,
+                options: [
+                  for (final format in AudioFormat.values)
+                    ExportToggleOption(
+                      selected: (plan?.audioFormat ?? audioFormat) == format,
+                      icon: format == AudioFormat.mp3
+                          ? PunkGlyph.musicNote
+                          : PunkGlyph.soundFx,
+                      label: format.name.toUpperCase(),
+                      onTap: change == null ? null : () => change(format),
+                    ),
+                ],
+              ),
+              const Gap(12),
+              if (plan != null)
+                ExportPlanSummary(plan: plan)
+              else
+                Text(
+                  l10n.exportAudioMissing,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const Gap(12),
+        CustomButton(
+          style: CustomButtonStyle.primary,
+          onTap: plan == null || starting ? null : onExport,
+          loading: starting,
+          prefixIcon: PunkGlyph.download,
+          text: l10n.exportAudio,
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    return Shortcuts(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      child: (plan?.destination ?? profile) == ExportProfile.audio
+          ? _audioPanel(context)
+          : _videoPanel(context),
+    );
+  }
+
+  Widget _videoPanel(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final plan = this.plan;
@@ -135,6 +205,7 @@ class ExportPanel extends StatelessWidget {
             ExportProfile.discord => l10n.errorSegmentTooLong,
             ExportProfile.phone => l10n.phoneExportSizeLimit,
             ExportProfile.tiktok => l10n.tiktokExportFrameSize,
+            ExportProfile.audio => l10n.exportAudioMissing,
           }, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
         if (starting && postOptionsBuilder != null)
           Text(l10n.exportCheckingGpu, style: secondary),
@@ -163,77 +234,72 @@ class ExportPanel extends StatelessWidget {
       ],
     );
     const panelPadding = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
-    return Shortcuts(
-      shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-      },
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final scaler = MediaQuery.textScalerOf(context);
-          final rowWidth = constraints.maxWidth - panelPadding.horizontal;
-          if (withoutLayers ||
-              smoothing != null ||
-              sendToPhone ||
-              postOptionsBuilder != null ||
-              rowWidth < 400) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ExportCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      summary,
-                      const Divider(height: 24),
-                      Text(l10n.exportSpeed, style: theme.textTheme.labelLarge),
-                      const Gap(8),
-                      LayoutBuilder(
-                        builder: (context, space) =>
-                            speedToggle(space.maxWidth < scaler.scale(165)),
-                      ),
-                      if (smoothing != null) ...[
-                        const Gap(12),
-                        slowMotionChoice(smoothing),
-                        if (smoothingHint != null) ...[
-                          const Gap(6),
-                          Text(smoothingHint, style: secondary),
-                        ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final rowWidth = constraints.maxWidth - panelPadding.horizontal;
+        if (withoutLayers ||
+            smoothing != null ||
+            sendToPhone ||
+            postOptionsBuilder != null ||
+            rowWidth < 400) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ExportCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    summary,
+                    const Divider(height: 24),
+                    Text(l10n.exportSpeed, style: theme.textTheme.labelLarge),
+                    const Gap(8),
+                    LayoutBuilder(
+                      builder: (context, space) =>
+                          speedToggle(space.maxWidth < scaler.scale(165)),
+                    ),
+                    if (smoothing != null) ...[
+                      const Gap(12),
+                      slowMotionChoice(smoothing),
+                      if (smoothingHint != null) ...[
+                        const Gap(6),
+                        Text(smoothingHint, style: secondary),
                       ],
                     ],
-                  ),
+                  ],
                 ),
-                const Gap(12),
-                action,
-              ],
-            );
-          }
-          return DecoratedBox(
-            decoration: theme.cardDecoration,
-            child: Padding(
-              padding: panelPadding,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: summary),
-                  const Gap(12),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      speedToggle(rowWidth < scaler.scale(labelledToggleWidth)),
-                      const Gap(10),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 190),
-                        child: action,
-                      ),
-                    ],
-                  ),
-                ],
               ),
-            ),
+              const Gap(12),
+              action,
+            ],
           );
-        },
-      ),
+        }
+        return DecoratedBox(
+          decoration: theme.cardDecoration,
+          child: Padding(
+            padding: panelPadding,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: summary),
+                const Gap(12),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    speedToggle(rowWidth < scaler.scale(labelledToggleWidth)),
+                    const Gap(10),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 190),
+                      child: action,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

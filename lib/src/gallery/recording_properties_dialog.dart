@@ -12,6 +12,7 @@ import '../app/ui/localized_failure.dart';
 import '../app/ui/punk_dialog.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
+import '../export/encoding_plan.dart' show AudioFormat;
 import '../media/video_engine.dart';
 import 'gameplay_recording_library.dart';
 
@@ -23,6 +24,7 @@ Future<void> showRecordingProperties(
   GameplayRecordingClip clip, {
   Future<VideoInfo> Function(String path)? probe,
 }) {
+  final audio = AudioFormat.fromPath(clip.path);
   // Start once when the dialog builds, even if the window is resized.
   late final metadata = Future.sync(() => (probe ?? _probe)(clip.path));
   return showDialog<void>(
@@ -37,8 +39,9 @@ Future<void> showRecordingProperties(
         ),
       ],
       child: FutureBuilder<VideoInfo>(
-        future: metadata,
-        builder: (context, snapshot) => _properties(context, clip, snapshot),
+        future: audio == null ? metadata : null,
+        builder: (context, snapshot) =>
+            _properties(context, clip, snapshot, audio),
       ),
     ),
   );
@@ -48,6 +51,7 @@ Widget _properties(
   BuildContext context,
   GameplayRecordingClip clip,
   AsyncSnapshot<VideoInfo> snapshot,
+  AudioFormat? audio,
 ) {
   final theme = Theme.of(context);
   final l10n = context.l10n;
@@ -100,14 +104,16 @@ Widget _properties(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       PunkDialogItem(
-        icon: PunkGlyph.movie,
+        icon: audio == null ? PunkGlyph.movie : PunkGlyph.musicNote,
         label: clip.name,
         subtitle: File(clip.path).parent.path,
       ),
       const Gap(16),
       row(l10n.videoFileSize, size),
       const Gap(10),
-      if (snapshot.error case final error?)
+      if (audio != null)
+        row(l10n.exportAudioFormat, audio.name.toUpperCase())
+      else if (snapshot.error case final error?)
         Text(
           error is VideoFailure
               ? localizedFailure(error, l10n)

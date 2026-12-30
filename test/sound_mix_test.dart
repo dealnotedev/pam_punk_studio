@@ -219,14 +219,18 @@ void main() {
       averageFrameRate: 30,
     );
     for (final profile in ExportProfile.values) {
-      ExportPlan plan(bool sound) => profile.planFor(
+      ExportPlan? plan(bool sound) => profile.planFor(
         video,
         video.duration,
         HevcEncoder.x265,
         addedSound: sound,
-      )!;
-      expect(plan(false).audioBitRate, 0);
-      expect(plan(true).audioBitRate, greaterThan(0));
+      );
+      if (profile == ExportProfile.audio) {
+        expect(plan(false), isNull);
+      } else {
+        expect(plan(false)!.audioBitRate, 0);
+      }
+      expect(plan(true)!.audioBitRate, greaterThan(0));
     }
   });
 
@@ -240,16 +244,20 @@ void main() {
         frameSize: (width: 1280, height: 720),
       );
       for (final profile in ExportProfile.values) {
-        ExportPlan plan(bool muted, bool effects) => profile.planFor(
+        ExportPlan? plan(bool muted, bool effects) => profile.planFor(
           video,
           video.duration,
           HevcEncoder.x265,
           sourceMuted: muted,
           addedSound: effects,
-        )!;
-        expect(plan(true, false).audioBitRate, 0);
-        expect(plan(true, true).audioBitRate, greaterThan(0));
-        expect(plan(false, false).audioBitRate, greaterThan(0));
+        );
+        if (profile == ExportProfile.audio) {
+          expect(plan(true, false), isNull);
+        } else {
+          expect(plan(true, false)!.audioBitRate, 0);
+        }
+        expect(plan(true, true)!.audioBitRate, greaterThan(0));
+        expect(plan(false, false)!.audioBitRate, greaterThan(0));
       }
     },
   );

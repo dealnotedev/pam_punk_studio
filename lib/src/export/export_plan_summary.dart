@@ -22,6 +22,16 @@ class ExportPlanSummary extends StatelessWidget {
     final style = theme.textTheme.bodySmall?.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    final primary = style?.copyWith(
+      color: theme.textColorPrimary,
+      fontWeight: FontWeight.w700,
+    );
+    if (plan.audioFormat case final format?) {
+      return Text(switch (format) {
+        AudioFormat.mp3 => l10n.exportMp3Profile,
+        AudioFormat.wav => l10n.exportWavProfile,
+      }, style: primary);
+    }
     final encoder =
         encoderLabel ??
         switch (plan.encoder) {
@@ -54,12 +64,8 @@ class ExportPlanSummary extends StatelessWidget {
       ExportProfile.phone => l10n.phoneExportMaxSize(
         numbers.format(plan.sizeLimitBytes / (1 << 20)),
       ),
-      ExportProfile.tiktok => null,
+      ExportProfile.tiktok || ExportProfile.audio => null,
     };
-    final primary = style?.copyWith(
-      color: theme.textColorPrimary,
-      fontWeight: FontWeight.w700,
-    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,

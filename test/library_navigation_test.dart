@@ -651,7 +651,10 @@ void main() {
     expect(find.textContaining('Race · Today'), findsOneWidget);
     expect(find.textContaining('Race · Yesterday'), findsOneWidget);
     await selectLibrarySection(tester, 'Exports');
-    expect(find.text('Your exported videos will appear here.'), findsOneWidget);
+    expect(
+      find.text('Your exported videos and audio files will appear here.'),
+      findsOneWidget,
+    );
     await selectLibrarySection(tester, 'Sources');
     expect(find.text('OBS Studio'), findsOneWidget);
     final folder = find.ancestor(
@@ -872,6 +875,47 @@ void main() {
     await selectLibrarySection(tester, 'Exports');
     expect(requests, 2);
     expect(find.text('00:25'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    history.dispose();
+    await catalog.close();
+  });
+
+  testWidgets('audio exports skip video covers and open local file actions', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('pam-punk-audio-');
+    addTearDown(() => directory.delete(recursive: true));
+    final catalog = _Catalog();
+    final history = LibraryHistory(
+      catalog: catalog,
+      exportDirectory: directory,
+    );
+    const filename = 'published.WAV';
+    File.fromUri(directory.uri.resolve(filename))
+        .writeAsBytesSync(List.filled(1000, 0));
+    await tester.runAsync(history.refreshExports);
+    final requests = <String>[];
+    final selection = await mount(
+      tester,
+      1200,
+      history: history,
+      loadCover: (path, {required includeMetadata}) async {
+        requests.add(path);
+        return null;
+      },
+    );
+    await selectLibrarySection(tester, 'Exports');
+    expect(requests.where((path) => path.endsWith(filename)), isEmpty);
+    expect(find.text('WAV · 1 kB'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text(filename)));
+    await tester.pumpAndSettle();
+    expect(selection.value, isNull);
+    expect(find.byType(ExportPreview), findsNothing);
+    expect(find.text('Audio only'), findsOneWidget);
+    expect(find.text('Open in default player'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     history.dispose();
     await catalog.close();

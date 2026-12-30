@@ -3,6 +3,26 @@ import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
 
 void main() {
+  test('local audio needs a nonempty cut and has no upload size limit', () {
+    const longCut = Duration(hours: 8);
+    for (final format in AudioFormat.values) {
+      ExportPlan? plan(Duration duration) => ExportPlan.forAudio(
+        format: format,
+        duration: duration,
+        hasAudio: true,
+      );
+      expect(plan(Duration.zero), isNull);
+      final audio = plan(longCut)!;
+      expect(audio.isAudioOnly, isTrue);
+      expect(audio.canSendToPhone, isFalse);
+      expect(audio.extension, format.name);
+      expect(audio.fitsSize(0), isFalse);
+      expect(audio.fitsSize(5 << 30), isTrue);
+      expect(audio.retryForSize(5 << 30, longCut), isNull);
+      expect(audio.withEncoder(HevcEncoder.nvenc), same(audio));
+    }
+  });
+
   group('Send to Phone', () {
     const limit = 48 << 20;
     const target = limit * 95 ~/ 100;

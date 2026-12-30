@@ -6,6 +6,7 @@ String localizedFailure(Object error, AppLocalizations l10n) => switch (error) {
   EncodeCancelled() => l10n.conversionCanceled,
   VideoFailure.toolsMissing => l10n.errorVideoToolsMissing,
   VideoFailure.videoTrackMissing => l10n.errorMissingVideoTrack,
+  VideoFailure.audioTrackMissing => l10n.exportAudioMissing,
   VideoFailure.durationUnknown => l10n.errorUnknownVideoDuration,
   VideoFailure.invalidTrimRange => l10n.errorInvalidTrimRange,
   VideoFailure.unsupportedColorComposition =>

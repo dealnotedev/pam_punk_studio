@@ -417,6 +417,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('audio progress and playback skip video frames and transfer', (
+    tester,
+  ) async {
+    final task = _TestEncodeTask();
+    final plan = ExportPlan.forAudio(
+      duration: const Duration(seconds: 2),
+      format: AudioFormat.mp3,
+      hasAudio: true,
+    )!;
+    final frames = <int>[];
+    final session = ExportSession(
+      sourceName: 'match.mp4',
+      plan: plan,
+      readFrame: (attempt, _) async {
+        frames.add(attempt);
+        return null;
+      },
+      startEncoding: (_) => task,
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(_hostWithoutAnimations());
+    final dialog = showExportSheet(
+      tester.element(find.byType(Scaffold)),
+      session: session,
+      sendToPhone: (_, _) async => fail('Unexpected audio transfer'),
+    );
+    final encoding = session.start();
+    await tester.pumpAndSettle();
+    expect(find.text('Encoding audio'), findsOneWidget);
+    expect(find.textContaining('MP3 · 320 kb/s'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.byType(ExportMediaFrame), findsNothing);
+    expect(frames, isEmpty);
+
+    task.completion.complete(File('finished.mp3'));
+    await encoding;
+    await tester.pumpAndSettle();
+    expect(find.text('Export complete'), findsOneWidget);
+    expect(find.text('finished.mp3'), findsOneWidget);
+    expect(find.byType(ExportPreview), findsNothing);
+    expect(find.text('Send to Phone'), findsNothing);
+    expect(find.text('Show in File Explorer'), findsOneWidget);
+    await IOOverrides.runZoned(() async {
+      await tester.tap(find.text('Open in default player'));
+      await tester.pumpAndSettle();
+    }, createFile: (path) => throw FileSystemException('Unavailable', path));
+    expect(find.textContaining('Could not open this file.'), findsOneWidget);
+    expect(find.text('Show in File Explorer'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await dialog, isNull);
+  });
+
   testWidgets('a saved preview exposes its slider on the first dialog frame', (
     tester,
   ) async {

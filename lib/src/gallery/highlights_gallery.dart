@@ -23,6 +23,7 @@ import '../app/ui/workspace_toolbar.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
 import '../catalog/project_summary.dart';
+import '../export/encoding_plan.dart' show AudioFormat;
 import '../media/video_engine.dart';
 import '../platform/windows/gameplay_recording_sources.dart';
 import '../platform/windows/windows_explorer.dart';
@@ -1053,14 +1054,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     return clips[index + 1 < clips.length ? index + 1 : index - 1].path;
   }
 
-  Widget _coverImage(BuildContext context, File? cover) {
+  Widget _coverImage(
+    BuildContext context,
+    File? cover, {
+    PunkGlyph fallback = PunkGlyph.movie,
+  }) {
     final theme = Theme.of(context);
     final placeholder = Center(
-      child: PunkIcon(
-        PunkGlyph.movie,
-        size: 28,
-        color: theme.textColorSecondary,
-      ),
+      child: PunkIcon(fallback, size: 28, color: theme.textColorSecondary),
     );
     return ColoredBox(
       color: theme.galleryCoverSurface,
@@ -1310,12 +1311,17 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final hoverScale = _cardHoverScale(width);
     Widget item(BuildContext context, int index) {
       final clip = files[index];
+      final audio = AudioFormat.fromPath(clip.path) != null;
       final row = FutureBuilder<HighlightCover?>(
         key: ValueKey(clip),
-        future: _coverFor(clip, includeMetadata: true),
+        future: audio ? null : _coverFor(clip, includeMetadata: true),
         builder: (context, snapshot) => ExportRecordingCard(
           clip: clip,
-          cover: _coverImage(context, snapshot.data?.image),
+          cover: _coverImage(
+            context,
+            snapshot.data?.image,
+            fallback: audio ? PunkGlyph.musicNote : PunkGlyph.movie,
+          ),
           video: snapshot.data?.video,
           probe: widget.probe,
           enabled: widget.enabled,

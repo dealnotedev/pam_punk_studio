@@ -8,8 +8,10 @@ import 'package:pam_punk_studio/src/app/ui/localized_failure.dart';
 import 'package:pam_punk_studio/src/export/encoding_plan.dart';
 import 'package:pam_punk_studio/src/export/export_session.dart';
 import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
+import 'package:pam_punk_studio/src/media/export_workspace.dart';
 import 'package:pam_punk_studio/src/media/time_plan.dart';
 import 'package:pam_punk_studio/src/media/video_engine.dart';
+import 'package:pam_punk_studio/src/media/video_effects.dart';
 
 const _clipDuration = Duration(seconds: 10);
 const _video = VideoInfo(
@@ -56,6 +58,130 @@ void main() {
 
   tearDown(() async {
     await outputDirectory.delete(recursive: true);
+  });
+
+  for (final format in AudioFormat.values) {
+    test(
+      '${format.name} exports once with its own filename and no video work',
+      () async {
+        const base = 'sample - 250-10000';
+        final existing = File.fromUri(
+          outputDirectory.uri.resolve('$base.${format.name}'),
+        );
+        await existing.writeAsString('keep');
+        final calls = <List<String>>[];
+        final session = ExportSession.forClip(
+          engine: VideoEngine.withTools(
+            ffmpeg: 'unused',
+            ffprobe: 'unused',
+            startEncodeProcess: (_, arguments, {workingDirectory}) async {
+              calls.add(arguments);
+              _writeOutput(arguments, workingDirectory!, oversized: true);
+              return _EncodeProcess(
+                progress: 'out_time_us=4875000\nprogress=continue\n',
+              )..finish();
+            },
+          ),
+          video: const VideoInfo(
+            path: 'sample.mp4',
+            duration: _clipDuration,
+            hasAudio: true,
+            colorTransfer: 'smpte2084',
+          ),
+          effects: VideoEffects(
+            intervals: const [(start: Duration.zero, end: _clipDuration)],
+            sample: (_) => fail('Audio should never render a video effect'),
+          ),
+          start: const Duration(milliseconds: 250),
+          end: _clipDuration,
+          plan: ExportPlan.forAudio(
+            format: format,
+            duration: _clipDuration,
+            hasAudio: true,
+          )!,
+          outputDirectory: outputDirectory,
+        );
+        addTearDown(session.dispose);
+        final stages = <EncodeStage>{};
+        final progress = <double>{};
+        session.addListener(() {
+          stages.add(session.stage);
+          if (session.progress case final value?) {
+            progress.add(value.overallFraction);
+          }
+        });
+        expect(session.readFrame, isNull);
+        await session.start();
+        expect(
+          session.status,
+          ExportStatus.succeeded,
+          reason: '${session.error}',
+        );
+        expect(stages, isNot(contains(EncodeStage.detectingHardware)));
+        expect(progress, contains(.5));
+        expect(session.progress!.passCount, 1);
+        expect(
+          session.output!.uri.pathSegments.last,
+          '$base (2).${format.name}',
+        );
+        expect(await existing.readAsString(), 'keep');
+        expect(outputDirectory.listSync(), hasLength(2));
+        final args = calls.single;
+        expect(args, contains('-vn'));
+        for (final option in ['-vf', '-c:v', '-hwaccel', '-an', '-movflags']) {
+          expect(args, isNot(contains(option)));
+        }
+        expect(_argument(args, '-map'), '0:a:0');
+        expect(_argument(args, '-ss'), '0.250000');
+        expect(_argument(args, '-t'), '9.750000');
+        expect(_argument(args, '-f'), format.name);
+        expect(_argument(args, '-ar'), '48000');
+        expect(_argument(args, '-ac'), '2');
+        if (format == AudioFormat.mp3) {
+          expect(_argument(args, '-c:a'), 'libmp3lame');
+          expect(_argument(args, '-b:a'), '320000');
+        } else {
+          expect(_argument(args, '-c:a'), 'pcm_s16le');
+          expect(_argument(args, '-rf64'), 'auto');
+          expect(args, isNot(contains('-b:a')));
+        }
+      },
+    );
+  }
+
+  test('a long WAV reserves space for the full PCM track', () async {
+    const duration = Duration(hours: 7);
+    final engine = VideoEngine.withTools(
+      ffmpeg: 'unused',
+      ffprobe: 'unused',
+      availableBytes: (_) => 4 << 30,
+    );
+    final task = engine.encode(
+      video: const VideoInfo(
+        path: 'sample.mp4',
+        duration: duration,
+        hasAudio: true,
+      ),
+      start: Duration.zero,
+      end: duration,
+      plan: ExportPlan.forAudio(
+        format: AudioFormat.wav,
+        duration: duration,
+        hasAudio: true,
+      )!,
+      outputPath: '${outputDirectory.path}/out.wav',
+    );
+    await expectLater(
+      task.result,
+      throwsA(
+        isA<ExportSpaceFailure>().having(
+          (error) => error.requiredBytes,
+          'required bytes',
+          greaterThanOrEqualTo(duration.inSeconds * 48000 * 4),
+        ),
+      ),
+    );
+    expect(outputDirectory.listSync(), isEmpty);
   });
 
   for (final encoder in [HevcEncoder.x265, HevcEncoder.nvenc]) {
@@ -791,6 +917,7 @@ void main() {
     Future<Directory> previousJob({
       bool recent = false,
       bool owned = true,
+      String candidate = ExportWorkspace.candidateName,
     }) async {
       final folder = await scratch.createTemp('.pam-punk-studio-encode-');
       final name = folder.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
@@ -805,11 +932,12 @@ void main() {
       final work = await Directory.fromUri(folder.uri.resolve('work/'))
           .create();
       await File.fromUri(work.uri.resolve('pamloop-2.yuv')).create();
-      await File.fromUri(folder.uri.resolve('candidate.mp4')).create();
+      await File.fromUri(folder.uri.resolve(candidate)).create();
       return folder;
     }
 
     final abandoned = await previousJob();
+    final legacy = await previousJob(candidate: 'candidate.mp4');
     final recent = await previousJob(recent: true);
     final foreign = await previousJob(owned: false);
     final active = await previousJob();
@@ -845,6 +973,7 @@ void main() {
     expect(session.error, isNull);
     expect(await session.output!.exists(), isTrue);
     expect(await abandoned.exists(), isFalse);
+    expect(await legacy.exists(), isFalse);
     expect(await unrelated.readAsString(), 'keep this');
     expect(
       (await scratch.list().toList()).map((d) => d.path),
@@ -1572,7 +1701,7 @@ ExportSession _session(
   prepare: prepare,
 );
 
-/// Simulates FFmpeg output: an MP4 for output passes, statistics otherwise.
+/// Simulates FFmpeg output for both file and statistics passes.
 void _writeOutput(
   List<String> arguments,
   String workingDirectory, {
@@ -1580,7 +1709,7 @@ void _writeOutput(
   int? bytes,
 }) {
   final work = Directory(workingDirectory);
-  if (arguments[arguments.length - 2] != 'mp4') {
+  if (arguments[arguments.length - 2] == 'null') {
     File.fromUri(work.uri.resolve('x265-pass.log'))
         .writeAsStringSync('encoder statistics');
     return;

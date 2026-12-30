@@ -6,10 +6,11 @@ import 'package:flutter/foundation.dart';
 import '../catalog/catalog_snapshot.dart';
 import '../catalog/clip_file_key.dart';
 import '../catalog/clip_rating_store.dart';
+import '../export/encoding_plan.dart' show AudioFormat;
 import 'gameplay_recording_library.dart';
 
 /// The editor and the gallery share a view of opened recordings and the
-/// published MP4s that are still present in the app's export directory.
+/// finished files that are still present in the app's export directory.
 final class LibraryHistory extends ChangeNotifier {
   LibraryHistory({
     required this._catalog,
@@ -183,11 +184,13 @@ final class LibraryHistory extends ChangeNotifier {
     final revision = ++_scan;
     final files = <GameplayRecordingClip>[];
     try {
-      // All profiles publish completed MP4s at the top level. Never
+      // All profiles publish completed files at the top level. Never
       // descend into a temporary workspace containing an unfinished file.
       await for (final entry in exportDirectory.list(followLinks: false)) {
         if (_disposed || revision != _scan) return;
-        if (entry is! File || !entry.path.toLowerCase().endsWith('.mp4')) {
+        if (entry is! File) continue;
+        if (!entry.path.toLowerCase().endsWith('.mp4') &&
+            AudioFormat.fromPath(entry.path) == null) {
           continue;
         }
         try {

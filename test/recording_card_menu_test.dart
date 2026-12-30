@@ -298,6 +298,24 @@ void main() {
     expect(find.text('File path copied to the clipboard.'), findsOneWidget);
   });
 
+  testWidgets('audio properties and default player skip the video probe', (
+    tester,
+  ) async {
+    const name = 'Round 7 & overtime.Mp3';
+    final actions = await _mount(tester, name: name);
+    await _rightClick(tester);
+    await _select(tester, 'Properties');
+    expect(actions, isEmpty);
+    expect(find.text('Audio format'), findsOneWidget);
+    expect(find.text('MP3'), findsOneWidget);
+    expect(find.text('Resolution'), findsNothing);
+    await _select(tester, 'Close');
+    await _rightClick(tester);
+    await _select(tester, 'Open in default player');
+    final path = File('Replays${Platform.pathSeparator}$name').absolute.path;
+    expect(actions, [('player', path)]);
+  });
+
   testWidgets('Properties probes the card without opening the recording', (
     tester,
   ) async {

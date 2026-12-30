@@ -186,8 +186,10 @@ final class EncodeProgress {
   /// Reserve part of the bar for retries and leave 100% for a published file.
   double get overallFraction {
     final passWeight = _passWeight;
-    // Each TikTok attempt starts a new progress bar.
-    if (plan?.isTikTok ?? false) return passWeight.clamp(0.0, 0.99);
+    // Audio has one pass, and each TikTok attempt starts a new progress bar.
+    if (plan?.isAudioOnly == true || plan?.isTikTok == true) {
+      return passWeight.clamp(0.0, 0.99);
+    }
     // Hardware attempts are short and more often need a size correction.
     final retryShare = plan?.encoder.isHardware ?? false ? 0.4 : 0.15;
     final lowerBound = 1 - math.pow(retryShare, attempt - 1);
@@ -206,6 +208,7 @@ final class EncodeCancelled implements Exception {
 enum VideoFailure implements Exception {
   toolsMissing,
   videoTrackMissing,
+  audioTrackMissing,
   durationUnknown,
   invalidTrimRange,
   unsupportedColorComposition,
@@ -401,7 +404,7 @@ final class VideoEngine {
   static const _shortCoverOffset = Duration(milliseconds: 100);
   static const _frameTimeout = Duration(seconds: 30);
   static const _probeLevel = (name: '3', idc: 90);
-  static const _candidateName = '../candidate.mp4';
+  static const _candidateName = '../${ExportWorkspace.candidateName}';
   static const _statsName = 'x265-pass.log';
   // Only the higher TikTok ceilings need Level 5.1 High tier.
   static const _x265MainTier = 'high-tier=0';
@@ -1065,10 +1068,10 @@ final class VideoEngine {
       start: start,
       end: end,
       output: File(outputPath).absolute,
-      overlays: List.unmodifiable(overlays),
+      overlays: plan.isAudioOnly ? const [] : List.unmodifiable(overlays),
       timing: timing,
       interpolation: interpolation,
-      effects: effects,
+      effects: plan.isAudioOnly ? null : effects,
       audio: audio,
       plan: plan,
       onStage: onStage,
@@ -1097,7 +1100,7 @@ final class VideoEngine {
     }
     final first = timing == null ? start : Duration.zero;
     final last = timing?.duration ?? end;
-    if (video.requiresColorConversion) {
+    if (!plan.isAudioOnly && video.requiresColorConversion) {
       final interpolate =
           interpolation != FrameInterpolation.repeat &&
           timing != null &&
@@ -1126,15 +1129,18 @@ final class VideoEngine {
       task._checkCancelled();
     }
 
-    // Software encoding only needs the decoder.
-    stage(EncodeStage.detectingHardware);
-    final hardware = await task._unlessCancelled(
-      plan.encoder.isHardware
-          ? this.hardware
-          : _hardwareDecoder.then(
-              (decoder) => HardwareSupport(decoder: decoder),
-            ),
-    );
+    var hardware = HardwareSupport.none;
+    if (!plan.isAudioOnly) {
+      // Software encoding only needs the decoder.
+      stage(EncodeStage.detectingHardware);
+      hardware = await task._unlessCancelled(
+        plan.encoder.isHardware
+            ? this.hardware
+            : _hardwareDecoder.then(
+                (decoder) => HardwareSupport(decoder: decoder),
+              ),
+      );
+    }
     stage(EncodeStage.checkingStorage);
     await output.parent.create(recursive: true);
     task._checkCancelled();
@@ -1143,14 +1149,14 @@ final class VideoEngine {
       preferred: _workspaceRoot,
     );
     final work = workspace.work;
-    File? candidate;
     try {
       task._checkCancelled();
       final clock = timing == null
           ? null
           : TimeFilters(timing, interpolation: interpolation);
-      final sourceFps = clock == null ? null : video.samplingFrameRate;
-      final timedVideo = clock?.prepareVideo(
+      final videoClock = plan.isAudioOnly ? null : clock;
+      final sourceFps = videoClock == null ? null : video.samplingFrameRate;
+      final timedVideo = videoClock?.prepareVideo(
         plan.frameRateArgument,
         plan.frameRate,
         sourceFps: sourceFps,
@@ -1158,12 +1164,19 @@ final class VideoEngine {
       );
       // Reserve a bitrate-based estimate for the candidate. A hard ceiling
       // alone would demand 4 GB even for a very short TikTok clip.
-      final bitRate =
-          plan.videoBitRate + plan.audioBitRate + ExportPlan.containerBitRate;
-      final candidateBytes = math.min(
-        plan.sizeLimitBytes,
-        (bitRate * (last - first).inMicroseconds / 8000000).ceil(),
-      );
+      int bytesAt(int rate) =>
+          (rate * (last - first).inMicroseconds / 8000000).ceil();
+      final candidateBytes = plan.isAudioOnly
+          // Allow for the header and final MP3 frame, with no upload limit.
+          ? bytesAt(plan.audioBitRate) + 4096
+          : math.min(
+              plan.sizeLimitBytes,
+              bytesAt(
+                plan.videoBitRate +
+                    plan.audioBitRate +
+                    ExportPlan.containerBitRate,
+              ),
+            );
       void checkSpace() {
         final available = _availableBytes(work);
         final required = candidateBytes + (timedVideo?.scratchBytes ?? 0);
@@ -1189,13 +1202,20 @@ final class VideoEngine {
           ) ??
           false;
       final mix = audio ?? AudioMix(const []);
+      final original =
+          video.hasAudio &&
+          !mix.sourceMuted &&
+          (!plan.isAudioOnly || timing?.hasOriginalAudio != false);
+      // With only sound layers, the mixed PCM is the first and only input.
+      final readSource = !plan.isAudioOnly || original;
       final sound = await mix.prepare(
-        timedSource: video.hasAudio && !mix.sourceMuted ? clock?.audio : null,
+        timedSource: original ? clock?.audio : null,
+        padOriginal: plan.isAudioOnly,
         work: work,
         start: first,
         end: last,
-        original: video.hasAudio,
-        input: 1 + overlays.length,
+        original: original,
+        input: readSource ? 1 + overlays.length : 0,
         checkCancelled: task._checkCancelled,
       );
       final job = _EncodeJob(
@@ -1207,7 +1227,7 @@ final class VideoEngine {
         work: work,
         hardware: hardware,
         onProgress: onProgress,
-        overlayArguments: overlays.isEmpty && !filtered && clock == null
+        overlayArguments: overlays.isEmpty && !filtered && timedVideo == null
             ? const []
             : await VideoOverlay.prepare(
                 layers: overlays,
@@ -1232,37 +1252,9 @@ final class VideoEngine {
       if (job.overlayArguments.isNotEmpty || sound?.inputs.isNotEmpty == true) {
         checkSpace();
       }
-      var activePlan = plan;
-      if (activePlan.encoder.isHardware &&
-          activePlan.encoder != hardware.encoder) {
-        // The plan can predate detection. Use the detected encoder or CPU.
-        activePlan = activePlan.withEncoder(
-          hardware.encoder ?? HevcEncoder.x265,
-        );
-      }
-      if (activePlan.encoder.isHardware) {
-        // A driver, memory, or session failure must not block the export.
-        // Software encoding is slower but needs no hardware.
-        try {
-          candidate = await _encodeWithRetries(job, activePlan);
-        } on VideoEncodingFailure catch (failure) {
-          task._checkCancelled();
-          if (failure.issue != null) rethrow;
-        } on VideoFailure catch (failure) {
-          // Size failures mean the GPU rate control missed the budget.
-          // Try the profile's software rate control instead.
-          if (failure != VideoFailure.fileSizeLimit &&
-              failure != VideoFailure.segmentTooLong &&
-              failure != VideoFailure.emptyOutput) {
-            rethrow;
-          }
-          task._checkCancelled();
-        }
-        if (candidate == null) {
-          activePlan = activePlan.withEncoder(HevcEncoder.x265);
-        }
-      }
-      candidate ??= await _encodeWithRetries(job, activePlan);
+      final candidate = plan.isAudioOnly
+          ? await _encodeAudio(job, plan, readSource: readSource)
+          : await _encodeVideo(job, plan);
       stage(EncodeStage.finalizing);
       // Cleanup can take time for animated stickers. Keep cancellation
       // available until the final rename, then finish synchronously.
@@ -1277,6 +1269,86 @@ final class VideoEngine {
       if (!workspace.cleanupAttempted) await workspace.clearScratch();
       workspace.close();
     }
+  }
+
+  Future<File> _encodeAudio(
+    _EncodeJob job,
+    ExportPlan plan, {
+    required bool readSource,
+  }) async {
+    final sound = job.sound;
+    if (sound == null) throw VideoFailure.audioTrackMissing;
+    final format = plan.audioFormat!;
+    await _encodePass(
+      task: job.task,
+      arguments: [
+        ..._encodeOptions,
+        if (readSource) ..._sourceInput(job.video, job.start),
+        ...sound.inputs,
+        '-t',
+        _timestamp(job.interval),
+        ...sound.mapping,
+        '-vn',
+        '-sn',
+        '-dn',
+        '-map_metadata',
+        '-1',
+        '-map_chapters',
+        '-1',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-c:a',
+        ...switch (format) {
+          AudioFormat.mp3 => ['libmp3lame', '-b:a', '${plan.audioBitRate}'],
+          AudioFormat.wav => const ['pcm_s16le', '-rf64', 'auto'],
+        },
+        '-f',
+        format.name,
+        _candidateName,
+      ],
+      work: job.work,
+      interval: job.interval,
+      attempt: 1,
+      pass: 1,
+      passCount: 1,
+      reusedFirstPass: false,
+      plan: plan,
+      onProgress: job.onProgress,
+    );
+    job.task._checkCancelled();
+    if (await job.candidate.length() <= 0) throw VideoFailure.emptyOutput;
+    return job.candidate;
+  }
+
+  Future<File> _encodeVideo(_EncodeJob job, ExportPlan plan) async {
+    final detected = job.hardware.encoder;
+    if (plan.encoder.isHardware && plan.encoder != detected) {
+      // The plan can predate detection. Use the detected encoder or CPU.
+      plan = plan.withEncoder(detected ?? HevcEncoder.x265);
+    }
+    if (plan.encoder.isHardware) {
+      // A driver, memory, or session failure must not block the export.
+      // Software encoding is slower but needs no hardware.
+      try {
+        return await _encodeWithRetries(job, plan);
+      } on VideoEncodingFailure catch (failure) {
+        job.task._checkCancelled();
+        if (failure.issue != null) rethrow;
+      } on VideoFailure catch (failure) {
+        // Size failures mean the GPU rate control missed the budget.
+        // Try the profile's software rate control instead.
+        if (failure != VideoFailure.fileSizeLimit &&
+            failure != VideoFailure.segmentTooLong &&
+            failure != VideoFailure.emptyOutput) {
+          rethrow;
+        }
+        job.task._checkCancelled();
+      }
+      plan = plan.withEncoder(HevcEncoder.x265);
+    }
+    return _encodeWithRetries(job, plan);
   }
 
   Future<File> _encodeWithRetries(_EncodeJob job, ExportPlan plan) async {
@@ -1378,6 +1450,37 @@ final class VideoEngine {
     _FramePath.software,
   ];
 
+  static const _encodeOptions = [
+    '-y',
+    '-hide_banner',
+    '-nostdin',
+    '-loglevel',
+    'warning',
+    '-nostats',
+    '-stats_period',
+    '0.25',
+    '-progress',
+    'pipe:1',
+    '-abort_on',
+    'empty_output',
+  ];
+
+  static List<String> _sourceInput(VideoInfo video, Duration start) => [
+    // Seeking before the first picture, even to zero, can discard the
+    // leading audio packets. Shift both streams and trim from the start.
+    if (start > Duration.zero && start < video.videoDelay) ...[
+      '-itsoffset',
+      '-${_timestamp(start)}',
+    ] else if (start > Duration.zero) ...[
+      // Keep keyframe pre-roll and let the filters trim both streams.
+      '-noaccurate_seek',
+      '-ss',
+      _timestamp(start),
+    ],
+    '-i',
+    File(video.path).absolute.path,
+  ];
+
   /// [pass] is 0 for a single-pass encode, or 1 or 2 for two-pass encoding.
   static List<String> _encodeArguments({
     required VideoInfo video,
@@ -1394,18 +1497,7 @@ final class VideoEngine {
     final hardwareEncoder = plan.encoder.isHardware;
     final rates = plan.hardwareRateControl;
     return [
-      '-y',
-      '-hide_banner',
-      '-nostdin',
-      '-loglevel',
-      'warning',
-      '-nostats',
-      '-stats_period',
-      '0.25',
-      '-progress',
-      'pipe:1',
-      '-abort_on',
-      'empty_output',
+      ..._encodeOptions,
       ...switch (path) {
         _FramePath.gpu => const [
           '-hwaccel',
@@ -1416,19 +1508,7 @@ final class VideoEngine {
         _FramePath.hardwareDecode => ['-hwaccel', hardware.decoder!.name],
         _FramePath.software => const <String>[],
       },
-      // Seeking before the first picture, even to zero, can discard the
-      // leading audio packets. Shift both streams and trim from the start.
-      if (start > Duration.zero && start < video.videoDelay) ...[
-        '-itsoffset',
-        '-${_timestamp(start)}',
-      ] else if (start > Duration.zero) ...[
-        // Keep keyframe pre-roll and let the filters trim both streams.
-        '-noaccurate_seek',
-        '-ss',
-        _timestamp(start),
-      ],
-      '-i',
-      File(video.path).absolute.path,
+      ..._sourceInput(video, start),
       if (overlayArguments.isEmpty && sound != null && writesOutput)
         ...sound.inputs,
       ...overlayArguments,

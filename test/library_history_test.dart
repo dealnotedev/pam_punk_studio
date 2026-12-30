@@ -513,7 +513,7 @@ void main() {
   });
 
   test(
-    'exports show only published MP4s, newest first, and follow removal',
+    'exports show published video and audio, newest first, and follow removal',
     () async {
       final history = openHistory(openCatalog());
       await history.refresh();
@@ -525,21 +525,34 @@ void main() {
       await exports.create();
       final work = await exports.createTemp('.pam-punk-studio-encode-');
       await File.fromUri(work.uri.resolve('candidate.mp4')).writeAsBytes([1]);
+      await File.fromUri(work.uri.resolve('candidate.mp3')).writeAsBytes([1]);
       await File.fromUri(exports.uri.resolve('empty.mp4')).create();
+      await File.fromUri(exports.uri.resolve('empty.wav')).create();
       await File.fromUri(exports.uri.resolve('info.txt')).writeAsString('info');
+      await File.fromUri(exports.uri.resolve('other.aac')).writeAsBytes([1]);
       final old = await File.fromUri(exports.uri.resolve('first.MP4'))
           .writeAsBytes([1]);
       await old.setLastModified(DateTime(2020));
+      final mp3 = await File.fromUri(exports.uri.resolve('music.MP3'))
+          .writeAsBytes([1]);
+      await mp3.setLastModified(DateTime(2021));
+      final wav = await File.fromUri(exports.uri.resolve('sound.wav'))
+          .writeAsBytes([1]);
+      await wav.setLastModified(DateTime(2022));
       final recent = await File.fromUri(exports.uri.resolve('second.mp4'))
           .writeAsBytes([1, 2]);
       await history.refreshExports();
       expect(historyChanges, 0);
       expect(history.exports.value.map((clip) => clip.name), [
         'second.mp4',
+        'sound.wav',
+        'music.MP3',
         'first.MP4',
       ]);
       expect(history.exports.value.first.size, 2);
       await recent.delete();
+      await wav.delete();
+      await mp3.delete();
       await history.refresh();
       expect(history.exports.value.single.path, old.path);
       await exports.delete(recursive: true);

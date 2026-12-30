@@ -160,9 +160,170 @@ void main() {
     },
   );
 
+  test('audio-only export rejects a cut with no active audio input', () async {
+    final folder = await Directory.systemTemp.createTemp('silent cut ');
+    addTearDown(() => folder.delete(recursive: true));
+    final engine = VideoEngine.withTools(ffmpeg: 'unused', ffprobe: 'unused');
+    for (final (original, muted, timed) in [
+      (false, false, false),
+      (true, true, false),
+      (true, false, true),
+    ]) {
+      final task = engine.encode(
+        video: VideoInfo(
+          path: 'sample.mp4',
+          duration: _ms(2000),
+          hasAudio: original,
+        ),
+        start: Duration.zero,
+        end: _ms(1000),
+        outputPath: '${folder.path}/silent.mp3',
+        audio: AudioMix([
+          SoundCue(samples: _tone(720, 960), start: _ms(1000), end: _ms(2000)),
+        ], sourceMuted: muted),
+        timing: timed
+            ? TimePlan([
+                TimePass(
+                  from: Duration.zero,
+                  to: _ms(1000),
+                  start: Duration.zero,
+                  end: _ms(1000),
+                  mute: true,
+                ),
+              ])
+            : null,
+        plan: ExportPlan.forAudio(
+          format: AudioFormat.mp3,
+          duration: _ms(1000),
+          hasAudio: true,
+        )!,
+      );
+      await expectLater(task.result, throwsA(VideoFailure.audioTrackMissing));
+      expect(folder.listSync(), isEmpty);
+    }
+  });
+
   // The staged Windows runtime does all encoding. A full FFmpeg on PATH
   // generates the fixtures and decodes the result for independent checks.
   if (!const bool.fromEnvironment('PAM_TEST_SOUND_EXPORT')) return;
+
+  test(
+    'audio-only files preserve the cut, time edits and stereo mix',
+    () async {
+      final folder = await Directory.systemTemp.createTemp('audio export ');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/source.mp4';
+      // A short track starts half a second into the recording.
+      await _run('ffmpeg', [
+        '-f',
+        'lavfi',
+        '-i',
+        'color=black:s=160x90:r=30:d=2',
+        '-itsoffset',
+        '0.5',
+        '-f',
+        'lavfi',
+        '-i',
+        'aevalsrc=0.16*sin(2*PI*240*t)|0.13*sin(2*PI*360*t):s=44100:d=0.75',
+        '-c:a',
+        'aac',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        path,
+      ]);
+      final engine = _engine(fast: false);
+      final video = await engine.probe(path);
+      final slow = TimePlan([
+        TimePass(
+          from: Duration.zero,
+          to: _ms(1500),
+          start: Duration.zero,
+          end: _ms(3000),
+          initial: .5,
+          finalRate: .5,
+        ),
+      ]);
+      final cue = SoundCue(
+        samples: _tone(720, 960),
+        start: _ms(900),
+        end: _ms(1500),
+        duck: .75,
+      );
+      for (final (format, timing, mix) in [
+        (AudioFormat.mp3, null, null),
+        (AudioFormat.wav, slow, AudioMix([cue])),
+        (AudioFormat.mp3, slow, AudioMix([cue], sourceMuted: true)),
+      ]) {
+        final result = '${folder.path}/${mix?.sourceMuted}.${format.name}';
+        final duration = timing?.duration ?? _ms(1500);
+        try {
+          await engine
+              .encode(
+                video: video,
+                start: _ms(250),
+                end: _ms(1750),
+                plan: ExportPlan.forAudio(
+                  format: format,
+                  duration: duration,
+                  hasAudio: true,
+                )!,
+                outputPath: result,
+                audio: mix,
+                timing: timing,
+              )
+              .result;
+        } on VideoEncodingFailure catch (error) {
+          fail(error.diagnostics);
+        }
+        final probe = await _run('ffprobe', [
+          '-show_entries',
+          'stream=codec_name,channels,sample_rate,bit_rate',
+          '-of',
+          'json',
+          result,
+        ]);
+        final stream =
+            (jsonDecode(utf8.decode(probe))['streams'] as List).single;
+        expect(
+          stream['codec_name'],
+          format == AudioFormat.mp3 ? 'mp3' : 'pcm_s16le',
+        );
+        expect(stream['channels'], 2);
+        expect(stream['sample_rate'], '48000');
+        expect(stream['bit_rate'], '${format.bitRate}');
+        final pcm = Int16List.sublistView(
+          await _run('ffmpeg', ['-i', result, '-f', 's16le', '-']),
+        );
+        expect(pcm.length ~/ 2, audioFrame(duration));
+        for (var ch = 0; ch < 2; ch++) {
+          final hz = ch == 0 ? 240 : 360;
+          final level = ch == 0 ? .16 : .13;
+          void check(int ms, int frequency, double expected) {
+            expect(
+              _amplitude(pcm, audioFrame(_ms(ms)), ch, frequency),
+              closeTo(expected, .012),
+              reason: '$result at $ms ms on channel $ch, $frequency Hz',
+            );
+          }
+
+          if (mix == null) {
+            check(50, hz, 0);
+            check(400, hz, level);
+            check(1200, hz, 0);
+          } else {
+            check(700, hz ~/ 2, mix.sourceMuted ? 0 : level);
+            check(1100, hz ~/ 2, mix.sourceMuted ? 0 : level * .25);
+            check(1100, ch == 0 ? 720 : 960, 6000 / 32768);
+            check(1600, ch == 0 ? 720 : 960, 0);
+            check(2200, hz ~/ 2, 0);
+          }
+        }
+      }
+      expect(folder.listSync().whereType<Directory>(), isEmpty);
+    },
+  );
 
   test(
     'a stretched beep stays continuous with or without original audio',
@@ -309,9 +470,11 @@ void main() {
 Duration _ms(int n) => Duration(milliseconds: n);
 
 VideoEngine _engine({required bool fast}) {
-  final bin = Directory('build/windows/x64/ffmpeg-runtime/runtime/bin')
-      .absolute
-      .path;
+  const encoder = String.fromEnvironment(
+    'SOUND_TEST_FFMPEG',
+    defaultValue: 'build/windows/x64/ffmpeg-runtime/runtime/bin/ffmpeg.exe',
+  );
+  final bin = File(encoder).parent.absolute.path;
   return VideoEngine.withTools(
     ffmpeg: '$bin/ffmpeg.exe',
     ffprobe: '$bin/ffprobe.exe',

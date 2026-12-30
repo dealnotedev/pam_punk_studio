@@ -66,6 +66,8 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
   bool _sending = false;
   bool _revealing = false;
 
+  AudioFormat? get _audioFormat => AudioFormat.fromPath(widget.clip.path);
+
   void _preview() {
     if (!widget.enabled || ModalRoute.isCurrentOf(context) == false) return;
     final clip = widget.clip;
@@ -147,7 +149,12 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
     final width = constraints.maxWidth;
     final l10n = context.l10n;
     final preview = widget.enabled ? _preview : null;
-    final details = formatExportDetails(l10n, clip.size, widget.video);
+    final details = formatExportDetails(
+      l10n,
+      clip.size,
+      widget.video,
+      audioFormat: _audioFormat,
+    );
     final stamp = clip.modified.toLocal();
     final date = l10n.highlightsRecordedAt(
       MaterialLocalizations.of(context).formatShortDate(stamp),
@@ -162,7 +169,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
             button: true,
             enabled: widget.enabled,
             label: '${clip.name}\n$details\n$date',
-            hint: l10n.libraryPreview,
+            hint: _audioFormat == null ? l10n.libraryPreview : l10n.videoOpen,
             onTap: preview,
             child: RecordingCardTapSurface(
               onTap: preview,
@@ -300,7 +307,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (widget.onSendToPhone != null) ...[
+        if (widget.onSendToPhone != null && _audioFormat == null) ...[
           if (wide)
             SizedBox(
               width: 160,

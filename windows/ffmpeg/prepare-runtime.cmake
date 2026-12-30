@@ -114,7 +114,7 @@ if(NOT EXISTS "${work}/toolchain-ready")
     set -e
     trap 'gpgconf --kill all' EXIT
     pacman -S --needed --noconfirm make \
-      mingw-w64-ucrt-x86_64-{gcc,clang,nasm,pkgconf,x265,dav1d,zlib,bzip2,xz,libvpl,amf-headers}
+      mingw-w64-ucrt-x86_64-{gcc,clang,nasm,pkgconf,x265,dav1d,lame,zlib,bzip2,xz,libvpl,amf-headers}
     make -C "$(cygpath -au -- "$1")" PREFIX=/ucrt64 install
   ]=] prepare-toolchain "${nvidia_source}")
   file(WRITE "${work}/toolchain-ready" "")

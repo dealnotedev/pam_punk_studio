@@ -12,15 +12,48 @@ class ExportToggle extends StatelessWidget {
     required this.label,
     required this.options,
     this.axis = Axis.horizontal,
-  });
+    this.columns,
+  }) : assert(columns == null || columns > 0);
 
   final String label;
   final List<ExportToggleOption> options;
   final Axis axis;
 
+  /// Split a horizontal choice into rows when the labels need more room.
+  final int? columns;
+
+  Widget _row(Iterable<ExportToggleOption> choices) => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 2,
+      children: [for (final option in choices) Expanded(child: option)],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final count = columns;
+    final Widget choices;
+    if (axis == Axis.vertical) {
+      choices = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 2,
+        children: options,
+      );
+    } else if (count != null) {
+      choices = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 2,
+        children: [
+          for (var i = 0; i < options.length; i += count)
+            _row(options.skip(i).take(count)),
+        ],
+      );
+    } else {
+      choices = _row(options);
+    }
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
@@ -35,24 +68,7 @@ class ExportToggle extends StatelessWidget {
               borderRadius: BorderRadius.circular(7),
               side: BorderSide(color: theme.border, width: 0.5),
             ),
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: axis == Axis.vertical
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 2,
-                      children: options,
-                    )
-                  : IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 2,
-                        children: [
-                          for (final option in options) Expanded(child: option),
-                        ],
-                      ),
-                    ),
-            ),
+            child: Padding(padding: const EdgeInsets.all(2), child: choices),
           ),
         ),
       ),
