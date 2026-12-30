@@ -528,7 +528,11 @@ void main() {
     await mouse.removePointer();
   });
 
-  Future<void> moveClip(WidgetTester tester, {bool menu = false}) async {
+  Future<void> moveClip(
+    WidgetTester tester, {
+    required bool undo,
+    bool menu = false,
+  }) async {
     final home = Directory('Recordings').absolute;
     final archive = Directory('Archive').absolute;
     final date = DateTime(2026, 1, 2);
@@ -636,6 +640,15 @@ void main() {
     expect(calls, [(original, archive.path)]);
     expect(preview.recycleReleases, 1);
     expect(card, findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Undo'), findsOneWidget);
+    if (!undo) {
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(calls, [(original, archive.path)]);
+      return;
+    }
     final moved = current.path;
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
@@ -646,11 +659,15 @@ void main() {
 
   testWidgets(
     'drag to an empty source and undo use the current file version',
-    (tester) => moveClip(tester),
+    (tester) => moveClip(tester, undo: true),
   );
   testWidgets(
     'the card menu holds hover playback and leaves moving to drag and drop',
-    (tester) => moveClip(tester, menu: true),
+    (tester) => moveClip(tester, undo: true, menu: true),
+  );
+  testWidgets(
+    'the move snackbar disappears without pressing Undo',
+    (tester) => moveClip(tester, undo: false),
   );
 
   for (final (width, hasNextClip) in [(800.0, true), (300.0, false)]) {

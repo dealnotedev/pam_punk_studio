@@ -217,6 +217,19 @@ class ClipRatingStore {
     return matches;
   }
 
+  /// Include cuts and crop-only projects that don't appear in the gallery.
+  Future<Map<ClipFileKey, ProjectSummary>> readProjects(
+    Iterable<ClipFileKey> keys,
+  ) async {
+    final projects = <ClipFileKey, ProjectSummary>{};
+    for (final batch in _keyBatches(keys.toSet().toList())) {
+      projects.addAll(
+        await database.use((db) => ProjectSummary.read(db, batch)),
+      );
+    }
+    return projects;
+  }
+
   /// Even a project with no layers can have a saved cut, crop or audio setting.
   static const _historyOnlySql = '''
     rating IS NULL

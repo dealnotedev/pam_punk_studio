@@ -37,17 +37,26 @@ void main() {
     return result.path;
   }
 
-  CatalogClip otherClip(String name, int size) {
+  CatalogClip otherClip(
+    String name,
+    int size, {
+    Duration modifiedOffset = Duration.zero,
+  }) {
     final path = File.fromUri(directory.uri.resolve('original/$name')).path;
     return (
       id: null,
       path: path,
-      key: clipFileKey(path, size, modified),
+      key: clipFileKey(path, size, modified.add(modifiedOffset)),
       createdAtUs: null,
       rating: null,
       tags: const [],
       recycledAt: null,
     );
+  }
+
+  void expectEmpty(MissingClipSearchResult result) {
+    expect(result.automatic, isEmpty);
+    expect(result.choices, isEmpty);
   }
 
   test(
@@ -61,7 +70,8 @@ void main() {
       final otherPath = await file('copies/Other.mp4', bytes: [1, 2, 3, 4]);
       final clips = [missing, second, otherSize, absent, missing];
       final matches = await findMissingClipsInFolder(directory, clips);
-      expect(matches, {
+      expect(matches.choices, isEmpty);
+      expect(matches.automatic, {
         missing.key: (
           path: firstPath,
           key: clipFileKey(firstPath, 3, modified),
@@ -86,7 +96,7 @@ void main() {
       missing,
       otherClip('Second.mp4', 3),
     ], isCancelled: () => ++checks >= 3);
-    expect(matches, isEmpty);
+    expectEmpty(matches);
   });
 
   test('skips weak matches, unsupported files and directories', () async {
@@ -95,12 +105,11 @@ void main() {
     await file('not-video.txt');
     await file('copies/Clip.mp4', modifiedOffset: const Duration(seconds: 3));
     await Directory.fromUri(directory.uri.resolve('Clip.mp4/')).create();
-    expect(
+    expectEmpty(
       await findMissingClipsInFolder(directory, [
         missing,
         otherClip('not-video.txt', 3),
       ]),
-      isEmpty,
     );
   });
 
@@ -115,7 +124,9 @@ void main() {
         'older/Clip.mp4',
         modifiedOffset: const Duration(seconds: 2, milliseconds: 100),
       );
-      expect(await findMissingClipsInFolder(directory, [missing]), {
+      final result = await findMissingClipsInFolder(directory, [missing]);
+      expect(result.choices, isEmpty);
+      expect(result.automatic, {
         missing.key: (
           path: withinTolerance,
           key: clipFileKey(
@@ -128,31 +139,60 @@ void main() {
     },
   );
 
-  test(
-    'skips multiple copies but still returns other unique matches',
-    () async {
-      await file('z/Clip.mp4');
-      await file('a/Clip.mp4');
-      await file('b/Clip.mp4');
-      final other = otherClip('Second.mp4', 3);
-      final path = await file('Second.mp4');
-      expect(await findMissingClipsInFolder(directory, [missing, other]), {
-        other.key: (path: path, key: clipFileKey(path, 3, modified)),
-      });
-    },
-  );
+  test('offers all matching copies in path order and keeps unique matches automatic', () async {
+    final z = await file('z/Clip.mp4');
+    final a = await file('a/Clip.mp4');
+    final b = await file('b/Clip.mp4');
+    await file('old/Clip.mp4', modifiedOffset: const Duration(seconds: -3));
+    final other = otherClip('Second.mp4', 3);
+    final path = await file('Second.mp4');
+    final result = await findMissingClipsInFolder(directory, [missing, other]);
+    expect(result.automatic, {
+      other.key: (path: path, key: clipFileKey(path, 3, modified)),
+    });
+    expect(result.choices, {
+      missing.key: [
+        for (final copy in [a, b, z])
+          (path: copy, key: clipFileKey(copy, 3, modified)),
+      ],
+    });
+  });
 
-  test('never assigns a single candidate to competing originals', () async {
+  test('shared files require a choice for each competing original', () async {
     final other = otherClip('archive/Clip.mp4', 3);
-    await file('new/Clip.mp4');
-    expect(
-      await findMissingClipsInFolder(directory, [missing, other]),
-      isEmpty,
+    final path = await file('new/Clip.mp4');
+    final shared = (path: path, key: clipFileKey(path, 3, modified));
+    for (final clips in [
+      [missing, other],
+      [other, missing],
+    ]) {
+      final result = await findMissingClipsInFolder(directory, clips);
+      expect(result.automatic, isEmpty);
+      expect(result.choices, {
+        missing.key: [shared],
+        other.key: [shared],
+      });
+    }
+  });
+
+  test('a shared match keeps even a unique alternative manual', () async {
+    final other = otherClip(
+      'archive/Clip.mp4',
+      3,
+      modifiedOffset: const Duration(seconds: 3),
     );
-    expect(
-      await findMissingClipsInFolder(directory, [other, missing]),
-      isEmpty,
+    final exclusive = await file('Clip.mp4');
+    final shared = await file(
+      'backup/Clip.mp4',
+      modifiedOffset: const Duration(seconds: 1),
     );
+    final result = await findMissingClipsInFolder(directory, [missing, other]);
+    expect(result.automatic, isEmpty);
+    expect(
+      result.choices[missing.key]!.map((m) => m.path),
+      unorderedEquals([exclusive, shared]),
+    );
+    expect(result.choices[other.key]!.single.path, shared);
   });
 
   test(
@@ -161,7 +201,12 @@ void main() {
       final other = otherClip('archive/Clip.mp4', 4);
       final chosen = await file('new/Clip.mp4');
       final larger = await file('older/Clip.mp4', bytes: [1, 2, 3, 4]);
-      expect(await findMissingClipsInFolder(directory, [missing, other]), {
+      final result = await findMissingClipsInFolder(directory, [
+        missing,
+        other,
+      ]);
+      expect(result.choices, isEmpty);
+      expect(result.automatic, {
         missing.key: (path: chosen, key: clipFileKey(chosen, 3, modified)),
         other.key: (path: larger, key: clipFileKey(larger, 4, modified)),
       });
@@ -181,7 +226,7 @@ void main() {
       return;
     }
 
-    expect(await findMissingClipsInFolder(selected, [missing]), isEmpty);
+    expectEmpty(await findMissingClipsInFolder(selected, [missing]));
   });
 
   test('reports a missing selected folder and supports cancellation', () async {
@@ -190,12 +235,11 @@ void main() {
       findMissingClipsInFolder(absent, [missing]),
       throwsA(isA<FileSystemException>()),
     );
-    expect(
+    expectEmpty(
       await findMissingClipsInFolder(absent, [
         missing,
       ], isCancelled: () => true),
-      isEmpty,
     );
-    expect(await findMissingClipsInFolder(absent, []), isEmpty);
+    expectEmpty(await findMissingClipsInFolder(absent, []));
   });
 }

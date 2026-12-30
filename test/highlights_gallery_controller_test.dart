@@ -201,8 +201,16 @@ void main() {
       );
       addTearDown(controller.dispose);
 
+      expect(
+        await controller.folderCoverage(folder.path),
+        RecordingFolderCoverage.outside,
+      );
+      expect(controller.value, isNull);
       await controller.addFolder(folder.path);
-
+      expect(
+        await controller.folderCoverage(folder.path),
+        RecordingFolderCoverage.included,
+      );
       final recordingFolder = controller.value!.folders.single;
       expect(recordingFolder.path, folder.path);
       expect(recordingFolder.kinds, [GameplayRecordingSourceKind.custom]);

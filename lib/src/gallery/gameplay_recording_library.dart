@@ -115,6 +115,9 @@ final class RecordingFolderRemoval {
   final String _key;
 }
 
+/// Only [outside] folders can be suggested as additional recording sources.
+enum RecordingFolderCoverage { included, excluded, outside }
+
 /// Discovers and scans recording folders and stores additions and exclusions.
 class RecordingLibrary {
   RecordingLibrary({
@@ -191,23 +194,74 @@ class RecordingLibrary {
     await _ensureSources(discover: discover);
     if (isCancelled?.call() ?? false) return _emptyScan;
 
-    final index = await _indexRecordingFolders(
-      [
-        ..._sources!,
-        for (final path in _manualFolders)
-          GameplayRecordingSource(
-            path: path,
-            kind: GameplayRecordingSourceKind.custom,
-          ),
-      ],
-      cutoff: _now().subtract(_recordingCooldown),
-      excludedDirectory: _exportDirectory,
-      hiddenFolders: _settings.hiddenRecordingFolders,
-      isCancelled: isCancelled,
-    );
+    final cutoff = _now().subtract(_recordingCooldown);
+    final index = await _recordingRoots(isCancelled: isCancelled);
+    await Future.wait([
+      for (final folder in index.folders.values)
+        _scanDirectory(
+          folder,
+          folder.root.directory,
+          folder.root.canonicalKey,
+          index.skippedDirectories,
+          cutoff,
+          isCancelled,
+        ),
+    ]);
     if (isCancelled?.call() ?? false) return _lastScan;
     _index = index;
     return _snapshot(index);
+  }
+
+  Future<_RecordingIndex> _recordingRoots({bool Function()? isCancelled}) =>
+      _indexRecordingRoots(
+        [
+          ..._sources!,
+          for (final path in _manualFolders)
+            GameplayRecordingSource(
+              path: path,
+              kind: GameplayRecordingSourceKind.custom,
+            ),
+        ],
+        excludedDirectory: _exportDirectory,
+        hiddenFolders: _settings.hiddenRecordingFolders,
+        isCancelled: isCancelled,
+      );
+
+  /// Check the directory containing a match without rescanning its videos.
+  Future<RecordingFolderCoverage> folderCoverage(String folderPath) async {
+    await _pendingFolderChange;
+    if (!_settings.foldersReady || folderPath.isEmpty) {
+      return RecordingFolderCoverage.excluded;
+    }
+    final directory = Directory(folderPath).absolute;
+    if (!await directory.exists()) return RecordingFolderCoverage.excluded;
+    final key = await _canonicalDirectoryKey(directory);
+    if (_index == null) await _ensureSources(discover: false);
+    final index = _index ?? await _recordingRoots();
+
+    // The closest root wins: a hidden subtree may itself contain an
+    // independently configured recording source.
+    String? closest;
+    for (final root in index.skippedDirectories) {
+      if ((closest == null || root.length > closest.length) &&
+          _isWithinDirectory(key, root)) {
+        closest = root;
+      }
+    }
+    if (closest != null) {
+      return index.folders.values.any((f) => f.root.canonicalKey == closest)
+          ? RecordingFolderCoverage.included
+          : RecordingFolderCoverage.excluded;
+    }
+    // Canonical keys omit trailing separators. Avoid suggesting a scan of
+    // an entire drive or network share, even via an alias.
+    final isRoot = Platform.isWindows
+        ? key.endsWith(':') ||
+              (key.startsWith(r'\\') && key.split(r'\').length == 4)
+        : key.isEmpty;
+    return isRoot
+        ? RecordingFolderCoverage.excluded
+        : RecordingFolderCoverage.outside;
   }
 
   /// Rechecks changed paths and recordings whose write cooldown has elapsed.
@@ -431,9 +485,8 @@ final class _IndexedRecordingFolder {
   }
 }
 
-Future<_RecordingIndex> _indexRecordingFolders(
+Future<_RecordingIndex> _indexRecordingRoots(
   List<GameplayRecordingSource> sources, {
-  required DateTime cutoff,
   required Set<String> hiddenFolders,
   Directory? excludedDirectory,
   bool Function()? isCancelled,
@@ -469,7 +522,7 @@ Future<_RecordingIndex> _indexRecordingFolders(
     }
   }
 
-  final index = _RecordingIndex(
+  return _RecordingIndex(
     {
       for (final root in roots.values)
         root.directory.path: _IndexedRecordingFolder(root),
@@ -478,18 +531,6 @@ Future<_RecordingIndex> _indexRecordingFolders(
     hiddenFolders,
     hasUnreadableFolders,
   );
-  await Future.wait([
-    for (final folder in index.folders.values)
-      _scanDirectory(
-        folder,
-        folder.root.directory,
-        folder.root.canonicalKey,
-        index.skippedDirectories,
-        cutoff,
-        isCancelled,
-      ),
-  ]);
-  return index;
 }
 
 Future<void> _refreshPaths(

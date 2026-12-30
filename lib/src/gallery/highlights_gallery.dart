@@ -115,7 +115,7 @@ class HighlightsGallery extends StatefulWidget {
   final ValueListenable<Map<ClipFileKey, List<String>>>? tags;
   final ValueListenable<List<CatalogClip>>? missingClips;
   final ValueChanged<CatalogClip>? onLocateMissingClip;
-  final ValueChanged<CatalogClip>? onSearchMissingClip;
+  final Future<bool> Function(CatalogClip)? onSearchMissingClip;
   final ValueChanged<CatalogClip>? onRemoveMissingClip;
   final ValueChanged<List<CatalogClip>>? onSearchMissingClips;
   final ValueChanged<List<CatalogClip>>? onRemoveMissingClips;
@@ -385,7 +385,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (!force &&
         !_initialScan &&
         _section != LibrarySection.unseen &&
-        (_scrolling || _belowTop)) {
+        (_scrolling || _belowTop) &&
+        !_hasNewManualSource(next)) {
       next = switch ((_controller.publishingRemovedFolderPath, recycledPath)) {
         (final folder?, _) => _visibleScan!.withoutFolder(folder),
         (_, final clip?) => _visibleScan!.withoutClip(clip),
@@ -395,6 +396,18 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     if (next == _visibleScan && recycledPath == null) return;
     _clearHover();
     setState(() => _replaceVisibleScan(next, recycledPath: recycledPath));
+  }
+
+  // Defer background arrivals while scrolling, but show sources the user
+  // explicitly added from Missing clips without requiring a scroll to the top.
+  bool _hasNewManualSource(GameplayRecordingScan? next) {
+    if (next == null || _section != LibrarySection.all) return false;
+    final current = {for (final folder in _visibleScan!.folders) folder.path};
+    return next.folders.any(
+      (folder) =>
+          folder.kinds.contains(GameplayRecordingSourceKind.custom) &&
+          !current.contains(folder.path),
+    );
   }
 
   void _replaceVisibleScan(
@@ -1010,6 +1023,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         ..showSnackBar(
           SnackBar(
             content: Text(l10n.videoMoved(_fileName(source.path), folder.name)),
+            persist: false,
             action: undo
                 ? null
                 : SnackBarAction(

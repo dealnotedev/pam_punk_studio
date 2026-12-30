@@ -106,7 +106,10 @@ void main() {
                   selectedPath: path,
                   onOpen: (path) => selection.value = path,
                   onLocateMissingClip: (clip) => located.add(clip.key),
-                  onSearchMissingClip: (clip) => searched.add(clip.key),
+                  onSearchMissingClip: (clip) async {
+                    searched.add(clip.key);
+                    return true;
+                  },
                   onRemoveMissingClip: (clip) {
                     removed.add(clip.key);
                     missingClips.value = [];
@@ -316,7 +319,10 @@ void main() {
             busyMissingClipKey: busy,
             onOpen: (_) => fail('A missing recording cannot be opened'),
             onLocateMissingClip: (clip) => located.add(clip.key),
-            onSearchMissingClip: (clip) => searched.add(clip.key),
+            onSearchMissingClip: (clip) async {
+              searched.add(clip.key);
+              return true;
+            },
             onRemoveMissingClip: (clip) {
               removed.add(clip.key);
               missingClips.value = [
@@ -402,24 +408,28 @@ void main() {
       addTearDown(missing.dispose);
     });
 
-    Future<void> show(WidgetTester tester, {bool enabled = true}) =>
-        tester.pumpWidget(
-          MaterialApp(
-            theme: Themes.light,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-              body: HighlightsGallery(
-                controller: recordings,
-                enabled: enabled,
-                missingClips: missing,
-                onOpen: (_) => fail('A missing recording cannot be opened'),
-                onSearchMissingClips: searches.add,
-                onRemoveMissingClips: deletions.add,
-              ),
-            ),
+    Future<void> show(
+      WidgetTester tester, {
+      bool enabled = true,
+      bool completed = true,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        theme: Themes.light,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: HighlightsGallery(
+            controller: recordings,
+            enabled: enabled,
+            missingClips: missing,
+            onOpen: (_) => fail('A missing recording cannot be opened'),
+            onSearchMissingClip: (_) async => completed,
+            onSearchMissingClips: searches.add,
+            onRemoveMissingClips: deletions.add,
           ),
-        );
+        ),
+      ),
+    );
 
     Finder header() => find.descendant(
       of: find.byType(MissingClipsSection),
@@ -510,6 +520,25 @@ void main() {
         expect(tester.widget<PunkCheckbox>(checkbox(first)).value, isFalse);
         expectStableLayout();
       }
+    });
+
+    testWidgets('a row search selects unresolved clips only after completion', (
+      tester,
+    ) async {
+      final clip = missing.value.first;
+      final action = find.descendant(
+        of: card(clip),
+        matching: find.text('Find in…'),
+      );
+      await show(tester, completed: false);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(tester.widget<PunkCheckbox>(checkbox(clip)).value, isFalse);
+      await show(tester);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Find selected clips in a folder'));
+      expect(searches.single, [clip]);
     });
 
     testWidgets('selection follows exact versions and keeps unresolved clips', (

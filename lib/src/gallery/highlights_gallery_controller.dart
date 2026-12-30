@@ -326,6 +326,9 @@ class HighlightsGalleryController
     );
   }
 
+  Future<RecordingFolderCoverage> folderCoverage(String folderPath) =>
+      _library.folderCoverage(folderPath);
+
   Future<void> addFolder(String path) async {
     if (_disposed) return;
     if (await _library.addFolder(path)) await refresh(discover: true);

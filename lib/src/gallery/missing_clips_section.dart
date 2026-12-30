@@ -42,7 +42,9 @@ class MissingClipsSection extends StatefulWidget {
   final List<CatalogClip> clips;
   final Map<ClipFileKey, ProjectSummary> projects;
   final ValueChanged<CatalogClip>? onLocate;
-  final ValueChanged<CatalogClip>? onSearch;
+
+  /// Returns false when the picker or search was cancelled.
+  final Future<bool> Function(CatalogClip)? onSearch;
   final ValueChanged<CatalogClip>? onRemove;
   final ValueChanged<List<CatalogClip>>? onSearchSelected;
   final ValueChanged<List<CatalogClip>>? onRemoveSelected;
@@ -187,7 +189,19 @@ class _MissingClipsSectionState extends State<MissingClipsSection> {
                         })
                       : null,
                   onLocate: onLocate == null ? null : () => onLocate(clip),
-                  onSearch: onSearch == null ? null : () => onSearch(clip),
+                  onSearch: onSearch == null
+                      ? null
+                      : () async {
+                          final searched = await onSearch(clip);
+                          if (searched &&
+                              mounted &&
+                              _selectable &&
+                              widget.clips.any(
+                                (item) => item.key == clip.key,
+                              )) {
+                            _changeSelection(() => _selected.add(clip.key));
+                          }
+                        },
                   onRemove: onRemove == null ? null : () => onRemove(clip),
                 );
               },

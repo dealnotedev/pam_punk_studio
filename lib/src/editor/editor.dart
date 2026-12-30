@@ -39,6 +39,7 @@ import '../gallery/highlights_gallery.dart';
 import '../gallery/highlights_gallery_controller.dart';
 import '../gallery/library_history.dart';
 import '../gallery/missing_clip_removal_dialog.dart';
+import '../gallery/missing_clip_results_dialog.dart';
 import '../gallery/missing_clip_search.dart';
 import '../gallery/missing_clips_controller.dart';
 import '../gallery/recording_move.dart';
@@ -679,7 +680,10 @@ class _ClipEditorState extends State<ClipEditor> {
             await _projectStore.refreshProjects();
           });
           await _refreshRelinkedClips({clip.key: source.fileKey});
-          if (mounted && !_exiting) _notify(l10n.highlightsMissingClipRelinked);
+          await _showMissingResults(
+            total: 1,
+            relinked: [(path: source.path, key: source.fileKey)],
+          );
         } on FormatException {
           if (mounted && !_exiting) _notify(l10n.projectRelinkIncompatible);
         } catch (error) {
@@ -692,59 +696,105 @@ class _ClipEditorState extends State<ClipEditor> {
         }
       });
 
-  Future<void> _searchMissingClips(List<CatalogClip> clips) =>
-      _updateMissingClips(clips, () async {
-        final l10n = context.l10n;
-        try {
-          final folder = await getDirectoryPath(
-            confirmButtonText: l10n.highlightsSearchMissingClipFolder,
-          );
-          if (folder == null || !mounted || _exiting) return;
-          final directory = Directory(folder);
-          setState(() => _missingBatchStage = _MissingBatchStage.searching);
-          bool cancelled() =>
-              !mounted ||
-              _exiting ||
-              _missingBatchStage != _MissingBatchStage.searching;
-          final matches = await findMissingClipsInFolder(
-            directory,
-            clips,
-            isCancelled: cancelled,
-          );
-          if (cancelled() || !mounted) return;
-          if (matches.isEmpty) {
-            _notify(l10n.missingFoundCount(0, clips.length));
-            return;
-          }
-          setState(() => _missingBatchStage = _MissingBatchStage.relinking);
-          await Future.wait([_captions.flush(), _catalog.pendingWrite]);
-          if (!mounted || _exiting) return;
-          final engine = await _loadEngine();
-          if (!mounted || _exiting) return;
-          final relinked = await _withPendingFileOperation(
-            () => _missingOperations.relinkSelected(
-              clips,
-              matches,
-              probe: engine.probe,
-            ),
-          );
-          await _refreshRelinkedClips({
-            for (final key in relinked) key: matches[key]!.key,
-          });
-          if (!mounted || _exiting) return;
-          _notify(l10n.missingFoundCount(relinked.length, clips.length));
-        } catch (error) {
-          debugPrint('Could not search or relink missing clips: $error');
-          if (!mounted || _exiting) return;
-          _notify(
-            _missingBatchStage == _MissingBatchStage.relinking
-                ? l10n.highlightsMissingClipRelinkError
-                : l10n.highlightsSearchMissingClipError,
-          );
-        } finally {
-          if (mounted && !_exiting) _missingClips.refresh();
-        }
-      });
+  Future<bool> _searchMissingClips(List<CatalogClip> clips) async {
+    var completed = false;
+    await _updateMissingClips(clips, () async {
+      final l10n = context.l10n;
+      try {
+        final folder = await getDirectoryPath(
+          confirmButtonText: l10n.highlightsSearchMissingClipFolder,
+        );
+        if (folder == null || !mounted || _exiting) return;
+        final directory = Directory(folder);
+        setState(() => _missingBatchStage = _MissingBatchStage.searching);
+        bool cancelled() =>
+            !mounted ||
+            _exiting ||
+            _missingBatchStage != _MissingBatchStage.searching;
+        final matches = await findMissingClipsInFolder(
+          directory,
+          clips,
+          isCancelled: cancelled,
+        );
+        if (cancelled() || !mounted) return;
+        setState(() => _missingBatchStage = _MissingBatchStage.relinking);
+        final relinked = await _relinkMatches(clips, matches.automatic);
+        await _showMissingResults(
+          total: clips.length,
+          relinked: relinked,
+          choices: {for (final clip in clips) clip: ?matches.choices[clip.key]},
+        );
+        completed = true;
+      } catch (error) {
+        debugPrint('Could not search or relink missing clips: $error');
+        if (!mounted || _exiting) return;
+        _notify(
+          _missingBatchStage == _MissingBatchStage.relinking
+              ? l10n.highlightsMissingClipRelinkError
+              : l10n.highlightsSearchMissingClipError,
+        );
+      } finally {
+        if (mounted && !_exiting) _missingClips.refresh();
+      }
+    });
+    return completed;
+  }
+
+  Future<List<MissingClipMatch>> _relinkMatches(
+    List<CatalogClip> clips,
+    Map<ClipFileKey, MissingClipMatch> matches,
+  ) async {
+    if (matches.isEmpty || !mounted || _exiting) return const [];
+    await Future.wait([_captions.flush(), _catalog.pendingWrite]);
+    if (!mounted || _exiting) return const [];
+    final engine = await _loadEngine();
+    if (!mounted || _exiting) return const [];
+    final relinked = await _withPendingFileOperation(
+      () => _missingOperations.relinkSelected(
+        clips,
+        matches,
+        probe: engine.probe,
+      ),
+    );
+    await _refreshRelinkedClips({
+      for (final key in relinked) key: matches[key]!.key,
+    });
+    return [for (final key in relinked) matches[key]!];
+  }
+
+  Future<void> _showMissingResults({
+    required int total,
+    required List<MissingClipMatch> relinked,
+    Map<CatalogClip, List<MissingClipMatch>> choices = const {},
+  }) async {
+    if (!mounted || _exiting) return;
+    var projects = _projectStore.projects.value;
+    if (choices.isNotEmpty) {
+      try {
+        projects = await _catalogStore.readProjects(
+          choices.values.expand((files) => files.map((file) => file.key)),
+        );
+      } catch (error) {
+        // Metadata is supplementary. The unique matches are already saved.
+        debugPrint('Could not load project counts for search results: $error');
+      }
+    }
+    if (!mounted || _exiting) return;
+    await showMissingClipResults(
+      context,
+      total: total,
+      relinked: relinked,
+      choices: choices,
+      tags: _catalogStore.tags.value,
+      projects: projects,
+      folderCoverage: _recordingGallery.folderCoverage,
+      addFolder: _recordingGallery.addFolder,
+      useFile: (clip, match) async {
+        final applied = await _relinkMatches([clip], {clip.key: match});
+        return applied.isNotEmpty;
+      },
+    );
+  }
 
   Future<void> _removeMissingClips(List<CatalogClip> clips) =>
       _updateMissingClips(clips, () async {
@@ -758,7 +808,7 @@ class _ClipEditorState extends State<ClipEditor> {
           if (!mounted || _exiting) return;
           final confirmed = await confirmMissingClipsRemoval(
             context,
-            clips,
+            clipCount: clips.length,
             projectsWithLayers: clips
                 .where((clip) => displayed.containsKey(clip.key))
                 .length,
@@ -2697,8 +2747,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     missingClips: _missingClips,
                     onLocateMissingClip: (clip) =>
                         unawaited(_locateMissingClip(clip)),
-                    onSearchMissingClip: (clip) =>
-                        unawaited(_searchMissingClips([clip])),
+                    onSearchMissingClip: (clip) => _searchMissingClips([clip]),
                     onRemoveMissingClip: (clip) =>
                         unawaited(_removeMissingClips([clip])),
                     onSearchMissingClips: (clips) =>
@@ -2732,7 +2781,8 @@ class _ClipEditorState extends State<ClipEditor> {
                 if (_dragging && !_busy) _dropOverlay(),
                 if (_movingFileName case final name?)
                   _operationProgress(context.l10n.videoMoving(name)),
-                if (_missingBatchStage case final stage?)
+                if (_missingBatchStage case final stage?
+                    when ModalRoute.isCurrentOf(context) ?? true)
                   _operationProgress(
                     switch (stage) {
                       _MissingBatchStage.searching =>

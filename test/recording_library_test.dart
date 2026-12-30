@@ -25,6 +25,65 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('only new recording folders are suggested after relinking', () async {
+    final source = _directory(root, 'Clips');
+    final sibling = _directory(root, 'Clips old');
+    final exports = _directory(source, 'Exports');
+    final nested = _directory(exports, 'Game');
+    final library = RecordingLibrary(
+      exportDirectory: exports,
+      discoverSources: () async => [
+        _source(source, GameplayRecordingSourceKind.obs),
+        _source(nested, GameplayRecordingSourceKind.medal),
+      ],
+    );
+    expect((await library.scan()).folders, isEmpty);
+    final game = _directory(source, 'Game');
+    final alias = Platform.isWindows
+        ? game.path.toUpperCase().replaceAll(r'\', '/')
+        : '${game.path}/';
+    const included = RecordingFolderCoverage.included;
+    const excluded = RecordingFolderCoverage.excluded;
+    expect(await library.folderCoverage(source.path), included);
+    expect(await library.folderCoverage(alias), included);
+    expect(await library.folderCoverage(exports.path), excluded);
+    expect(await library.folderCoverage(nested.path), excluded);
+    expect(
+      await library.folderCoverage(sibling.path),
+      RecordingFolderCoverage.outside,
+    );
+    expect(await library.folderCoverage(_file(root, 'gone').path), excluded);
+    expect(await library.folderCoverage(''), excluded);
+    var drive = root.absolute;
+    while (drive.path != drive.parent.path) {
+      drive = drive.parent;
+    }
+    expect(await library.folderCoverage(drive.path), excluded);
+  });
+
+  test('a nested source takes priority over a hidden parent', () async {
+    final hidden = _directory(root, 'Hidden');
+    final child = _directory(hidden, 'Game');
+    final other = _directory(hidden, 'Other');
+    final library = RecordingLibrary(initialFolder: root.path);
+    await library.removeFolder(hidden.path);
+    await library.addFolder(child.path);
+
+    Future<void> checkCoverage() async {
+      const excluded = RecordingFolderCoverage.excluded;
+      expect(await library.folderCoverage(hidden.path), excluded);
+      expect(await library.folderCoverage(other.path), excluded);
+      expect(
+        await library.folderCoverage(child.path),
+        RecordingFolderCoverage.included,
+      );
+    }
+
+    await checkCoverage();
+    await library.scan();
+    await checkCoverage();
+  });
+
   test('scans creation time separately from last modification', () async {
     _clip(root, 'clip.mp4', DateTime.utc(2001));
     final stat = await _file(root, 'clip.mp4').stat();
@@ -568,6 +627,10 @@ void main() {
     final failedRead = await restarted.scan();
     expect(failedRead.folders, isEmpty);
     expect(failedRead.hasUnreadableFolders, isTrue);
+    expect(
+      await restarted.folderCoverage(recordings.path),
+      RecordingFolderCoverage.excluded,
+    );
 
     preferences.failReads = false;
     expect((await restarted.scan(discover: true)).hasUnreadableFolders, isTrue);

@@ -1181,7 +1181,7 @@
   "missingFindSelected": "Find selected clips in a folder",
   "missingDeleteSelected": "Delete saved data for selected clips",
   "missingSelectHint": "Select at least one clip",
-  "missingDeleteTitle": "{count, plural, one{Delete data for 1 clip?} other{Delete data for {count} clips?}}",
+  "missingDeleteTitle": "{count, plural, one{Delete saved clip data?} other{Delete data for {count} clips?}}",
   "@missingDeleteTitle": {
     "placeholders": {
       "count": { "type": "int" }
@@ -1199,7 +1199,8 @@
       "count": { "type": "int" }
     }
   },
-  "missingDeletePrompt": "This permanently deletes saved edits, ratings, tags and viewing history. Your video files stay intact.",
+  "missingDeletePrompt": "{count, plural, one{This permanently deletes all saved data for this clip, including edits, rating, tags and viewing history.\nYour video file stays intact.} other{This permanently deletes saved edits, ratings, tags and viewing history.\nYour video files stay intact.}}",
+  "@missingDeletePrompt": {"placeholders": {"count": {"type": "int"}}},
   "missingSearching": "Searching for missing clips…",
   "missingRelinking": "Relinking clips…",
   "missingDeleting": "Deleting saved clip data…",
@@ -1209,13 +1210,33 @@
       "count": { "type": "int" }
     }
   },
-  "missingFoundCount": "{total, plural, =1{Found and relinked {count} of 1 clip.} other{Found and relinked {count} of {total} clips.}}",
+  "missingFoundCount": "{count} of {total} clips relinked",
   "@missingFoundCount": {
     "placeholders": {
       "count": { "type": "int" },
       "total": { "type": "int" }
     }
   },
+  "missingAllRelinked": "{count, plural, =0{No clips relinked} =1{Clip relinked} other{All {count} clips relinked}}",
+  "@missingAllRelinked": {"placeholders": {"count": {"type": "int"}}},
+  "missingStillMissing": "{count, plural, one{1 clip is still missing.} other{{count} clips are still missing.}}",
+  "@missingStillMissing": {"placeholders": {"count": {"type": "int"}}},
+  "missingChooseMatch": "Choose a file below or leave the clip in Missing clips.",
+  "missingChooseMatches": "Choose a file for each clip or leave it in Missing clips.",
+  "missingPreviouslyIn": "Previously in {path}",
+  "@missingPreviouslyIn": {"placeholders": {"path": {"type": "String"}}},
+  "missingUseFile": "Use this file",
+  "missingInLibrary": "In library",
+  "missingOutsideLibrary": "Outside the library",
+  "missingTagCount": "{count, plural, one{1 tag} other{{count} tags}}",
+  "@missingTagCount": {"placeholders": {"count": {"type": "int"}}},
+  "missingProjectCount": "{count, plural, one{1 project} other{{count} projects}}",
+  "@missingProjectCount": {"placeholders": {"count": {"type": "int"}}},
+  "missingOutsideFolders": "{count, plural, one{1 folder outside the library} other{{count} folders outside the library}}",
+  "@missingOutsideFolders": {"placeholders": {"count": {"type": "int"}}},
+  "missingFolderHint": "All recordings will include every video in each folder you add and its subfolders.",
+  "missingAddFolder": "Add folder",
+  "missingFolderAdded": "Folder added",
   "missingSkippedCount": "{count, plural, one{Skipped 1 clip.} other{Skipped {count} clips.}}",
   "@missingSkippedCount": {
     "placeholders": {
@@ -1230,12 +1251,9 @@
   "highlightsSearchMissingClipError": "Could not search that folder. Choose another folder and try again.",
   "highlightsRemoveMissingClip": "Delete saved clip data",
   "highlightsRemoveMissingClipTooltip": "Delete all saved data for this clip.",
-  "highlightsRemoveMissingClipTitle": "Delete saved clip data?",
-  "highlightsRemoveMissingClipPrompt": "This permanently deletes all saved data for this clip, including edits, rating, tags and viewing history.\nYour video file stays intact.",
   "highlightsDeleteClipDataAction": "Delete data",
   "removeAction": "Remove",
   "highlightsMissingClipUpdating": "Updating catalog entry",
-  "highlightsMissingClipRelinked": "Clip relinked.",
   "highlightsMissingClipRelinkError": "Could not relink the clip. Choose a readable video file and try again.",
   "highlightsMissingClipRemoved": "Saved clip data deleted.",
   "highlightsMissingClipNotVerified": "Could not confirm that this clip is still missing. No data was deleted.",

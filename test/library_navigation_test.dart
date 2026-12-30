@@ -550,6 +550,37 @@ void main() {
     expect(tester.widget<IndexedSemantics>(index).index, 2 + 30 + 1);
   });
 
+  testWidgets('a manual source added from results is visible while scrolled', (
+    tester,
+  ) async {
+    final older = [for (var i = 2; i < 45; i++) clip('Old $i', -1440 * i)];
+    await mount(tester, 1200, extra: older);
+    final scan = tester.widget<HighlightsGallery>(gallery).controller;
+    final scroll = tester.widget<CustomScrollView>(list).controller!;
+    scroll.jumpTo(500);
+    await tester.pumpAndSettle();
+    final before = tester
+        .widget<LibrarySidebar>(menu)
+        .counts[LibrarySection.all]!;
+    scan.value = GameplayRecordingScan(
+      folders: [
+        ...scan.value!.folders,
+        GameplayRecordingFolder(
+          path: 'Archive',
+          kinds: const [GameplayRecordingSourceKind.custom],
+          clips: [clip('Relinked', 30)],
+        ),
+      ],
+      hasUnreadableFolders: false,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<LibrarySidebar>(menu).counts[LibrarySection.all],
+      before + 1,
+    );
+    expect(scroll.offset, greaterThan(0));
+  });
+
   testWidgets('a long New list updates away from the top in both views', (
     tester,
   ) async {

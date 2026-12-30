@@ -73,8 +73,8 @@ void main() {
         : projects.projectSources.value[source.fileKey]!;
     final folder = await Directory.fromUri(root.uri.resolve('$name/')).create();
     await file.rename(File.fromUri(folder.uri.resolve('$name.mp4')).path);
-    final match = (await findMissingClipsInFolder(folder, [clip]))[clip.key]!;
-    return (clip: clip, match: match);
+    final matches = await findMissingClipsInFolder(folder, [clip]);
+    return (clip: clip, match: matches.automatic[clip.key]!);
   }
 
   test(
@@ -135,6 +135,52 @@ void main() {
     },
   );
 
+  test('only the chosen copy receives the missing data and edits', () async {
+    final pair = await move('copies');
+    final backup = await Directory.fromUri(root.uri.resolve('backup/'))
+        .create();
+    final copy = await File(pair.match.path)
+        .copy(File.fromUri(backup.uri.resolve('copies.mp4')).path);
+    await copy.setLastModified(await File(pair.match.path).lastModified());
+    final chosen = await ClipRatingSource.fromVideo(await probe(copy.path));
+    final other = await ClipRatingSource.fromVideo(
+      await probe(pair.match.path),
+    );
+    await catalog.saveTags(other, ['Other']);
+    await catalog.saveTags(chosen, ['Backup']);
+    await projects.writeProject(
+      chosen.fileKey,
+      CaptionProject(layers: const [], start: const Duration(seconds: 1)),
+    );
+
+    final matches = await findMissingClipsInFolder(root, [pair.clip]);
+    expect(matches.automatic, isEmpty);
+    final copies = matches.choices[pair.clip.key]!;
+    expect(copies, hasLength(2));
+    final summaries = await catalog.readProjects(
+      copies.map((file) => file.key),
+    );
+    expect(summaries.keys, [chosen.fileKey]);
+    expect(summaries[chosen.fileKey]!.hasLayers, isFalse);
+    final selected = copies.singleWhere((file) => file.key == chosen.fileKey);
+    expect(
+      await operations.relinkSelected(
+        [pair.clip],
+        {pair.clip.key: selected},
+        probe: probe,
+      ),
+      {pair.clip.key},
+    );
+    expect(catalog.tags.value[other.fileKey], ['Other']);
+    expect(
+      catalog.tags.value[chosen.fileKey],
+      containsAll(['Favorites', 'Backup']),
+    );
+    expect(catalog.ratings.value[chosen.fileKey], 8);
+    expect(projects.projects.value[chosen.fileKey]!.projects, hasLength(2));
+    expect(await projects.readProject(other.fileKey), isNull);
+  });
+
   test(
     'a folder scan removes only relinked clips from Missing clips',
     () async {
@@ -162,7 +208,7 @@ void main() {
       final matches = await findMissingClipsInFolder(root, clips);
       final relinked = await operations.relinkSelected(
         clips,
-        matches,
+        matches.automatic,
         probe: probe,
       );
       expect(relinked, {found.clip.key, bare.clip.key});
