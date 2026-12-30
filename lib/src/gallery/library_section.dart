@@ -12,6 +12,8 @@ enum LibrarySection {
   sources,
   search;
 
+  bool get usesCreationDate => this == all || this == unseen;
+
   String label(BuildContext context) {
     final l10n = context.l10n;
     return switch (this) {

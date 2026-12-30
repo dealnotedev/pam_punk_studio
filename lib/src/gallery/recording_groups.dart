@@ -21,9 +21,13 @@ final class RecordingGroups {
   }
 
   late final Map<ClipFileKey, GameplayRecordingClip> byFile;
-  late final all = byFile.values.toList()..sort(compareRecordingsNewestFirst);
+  late final all = byCreation();
   late final dates = groupRecordingDates(all);
-  late final sessions = groupRecordingSessions(all);
+
+  // Session gaps are measured between the last writes of consecutive clips.
+  late final sessions = groupRecordingSessions(
+    byFile.values.toList()..sort(compareRecordingsNewestFirst),
+  );
   late final sessionOrder = sessions.expand((group) => group).toList();
 
   late final _byCreation = byFile.entries.toList()
@@ -32,20 +36,19 @@ final class RecordingGroups {
       return order == 0 ? a.value.path.compareTo(b.value.path) : order;
     });
 
-  List<GameplayRecordingClip> byCreation(Set<ClipFileKey> keys) => [
+  List<GameplayRecordingClip> byCreation([Set<ClipFileKey>? keys]) => [
     for (final entry in _byCreation)
-      if (keys.contains(entry.key)) entry.value,
+      if (keys == null || keys.contains(entry.key)) entry.value,
   ];
 }
 
-/// Groups newest-first recordings by their local calendar day.
+/// Groups newest-first recordings by the local day they were created.
 List<List<GameplayRecordingClip>> groupRecordingDates(
-  Iterable<GameplayRecordingClip> sorted, {
-  bool byCreation = false,
-}) {
+  Iterable<GameplayRecordingClip> sorted,
+) {
   final days = <(int, int, int), List<GameplayRecordingClip>>{};
   for (final clip in sorted) {
-    final date = (byCreation ? clip.created : clip.modified).toLocal();
+    final date = clip.created.toLocal();
     (days[(date.year, date.month, date.day)] ??= []).add(clip);
   }
   return days.values.toList();

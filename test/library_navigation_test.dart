@@ -402,6 +402,43 @@ void main() {
     });
   }
 
+  testWidgets('All and New show the same creation dates and order', (
+    tester,
+  ) async {
+    final revised = clip('Revised', 30, created: -2880);
+    await mount(tester, 1300, extra: [revised]);
+    tester.view.physicalSize = const Size(1300, 1200);
+    await tester.pumpAndSettle();
+
+    void checkDates() {
+      final context = tester.element(gallery);
+      final date = MaterialLocalizations.of(context)
+          .formatShortDate(revised.created);
+      final time = TimeOfDay.fromDateTime(revised.created).format(context);
+      expect(
+        tester.getTopLeft(find.text(second.name)).dx,
+        lessThan(tester.getTopLeft(find.text(first.name)).dx),
+      );
+      expect(
+        tester.getTopLeft(find.text(date)).dy,
+        greaterThan(tester.getBottomLeft(find.text(yesterday.name)).dy),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey(revised.path)),
+          matching: find.textContaining(
+            AppLocalizations.of(context)!.highlightsRecordedAt(date, time),
+          ),
+        ),
+        findsOneWidget,
+      );
+    }
+
+    checkDates();
+    await selectLibrarySection(tester, 'New recordings');
+    checkDates();
+  });
+
   for (final editor in [false, true]) {
     final view = editor ? 'editor' : 'home';
     testWidgets('date and session title gaps match in the $view gallery', (
@@ -432,12 +469,12 @@ void main() {
         }
       }
 
-      await show('All recordings', short);
-      final dateGap = gap(find.text('Today'), short);
+      await show('All recordings', long);
+      final dateGap = gap(find.text('Today'), long);
       final beforeDate =
           tester.getTopLeft(find.text('Yesterday')).dy -
-          tester.getBottomLeft(card(second)).dy;
-      final firstRowTop = tester.getTopLeft(card(short)).dy;
+          tester.getBottomLeft(card(first)).dy;
+      final firstRowTop = tester.getTopLeft(card(long)).dy;
       await show('New recordings', long);
       final newGap = gap(find.text('Today'), long);
       await show('Sessions', short);

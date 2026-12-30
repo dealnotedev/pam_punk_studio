@@ -8,12 +8,13 @@ void main() {
   GameplayRecordingClip clip(
     String path,
     int minutes, {
+    int? created,
     String game = 'Race',
   }) => (
     path: path,
     name: path.split('/').last,
     game: game,
-    created: midnight,
+    created: midnight.add(Duration(minutes: created ?? minutes)).toUtc(),
     modified: midnight.add(Duration(minutes: minutes)).toUtc(),
     size: 10,
   );
@@ -25,7 +26,7 @@ void main() {
   });
 
   test('keeps the latest version per path and breaks time ties by path', () {
-    final old = clip('A/clip.mp4', -10);
+    final old = clip('A/clip.mp4', -10, created: 30);
     final first = clip('A/clip.mp4', 0);
     final second = clip('B/clip.mp4', 0);
     final latest = clip('C/clip.mp4', 1);
@@ -33,6 +34,23 @@ void main() {
     expect(RecordingGroups(input).all, [latest, first, second]);
     expect(RecordingGroups(input.reversed).all, [latest, first, second]);
     expect(input.first, old);
+  });
+
+  test('All and New use creation dates while sessions use write times', () {
+    final early = clip('early.mp4', 90, created: -1);
+    final late = clip('late.mp4', 5, created: 1);
+    final groups = RecordingGroups([early, late]);
+
+    expect(groups.all, [late, early]);
+    expect(groups.byCreation({early.fileKey, late.fileKey}), [late, early]);
+    expect(groups.dates, [
+      [late],
+      [early],
+    ]);
+    expect(groups.sessions, [
+      [early],
+      [late],
+    ]);
   });
 
   test('changes date at local midnight across a year boundary', () {

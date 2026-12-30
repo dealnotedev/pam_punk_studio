@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/platform/windows/windows_video_move.dart';
+import 'package:win32/win32.dart';
 
 void main() {
   late Directory root;
@@ -40,16 +42,49 @@ void main() {
 
   group('Windows video move', () {
     Future<void> checkMove(Directory folder) async {
+      // Make a reset to the current clock visible even on a very fast copy.
+      final created = DateTime.utc(2021, 4, 5, 6, 0, 0, 123);
+      using((arena) {
+        final handle = CreateFile(
+          arena.pcwstr(source.path),
+          FILE_WRITE_ATTRIBUTES,
+          FILE_SHARE_READ,
+          null,
+          OPEN_EXISTING,
+          FILE_ATTRIBUTE_NORMAL,
+          null,
+        ).value;
+        expect(handle.isValid, isTrue);
+        arena.using(handle, CloseHandle);
+        expect(
+          SetFileTime(
+            handle,
+            created.toFILETIME(allocator: arena),
+            null,
+            null,
+          ).value,
+          isTrue,
+        );
+      });
       await source.setLastModified(DateTime.utc(2021, 4, 5, 6, 7, 8, 123));
-      final timestamp = await source.lastModified();
+      final before = await source.stat();
+      expect(before.changed.toUtc(), created);
       final path = await moveVideoFile(source.path, folder.path);
       expect(path, videoMovePath(source.path, folder.path));
       expect(await source.exists(), isFalse);
       expect(await File(path).readAsString(), 'recording');
-      expect(await File(path).lastModified(), timestamp);
+      final moved = await File(path).stat();
+      expect(moved.changed, before.changed);
+      expect(moved.modified, before.modified);
+
+      final restored = await moveVideoFile(path, root.path);
+      expect(restored, source.absolute.uri.toFilePath());
+      final afterUndo = await source.stat();
+      expect(afterUndo.changed, before.changed);
+      expect(afterUndo.modified, before.modified);
     }
 
-    test('keeps the recording and its modification time', () async {
+    test('move and undo preserve creation and modification times', () async {
       await checkMove(destination);
     });
 
@@ -113,7 +148,7 @@ void main() {
     });
 
     test(
-      'moves across volumes and respects an existing destination',
+      'preserves timestamps across volumes and respects an existing destination',
       () async {
         final other = await Directory.current.createTemp('studio-move-');
         addTearDown(() => other.delete(recursive: true));

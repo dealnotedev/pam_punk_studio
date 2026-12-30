@@ -29,7 +29,7 @@ If you might roll back, close the app and back up `%LOCALAPPDATA%\Pam Punk Studi
 
 The gallery looks for your recording folders at startup. In wide windows, opening a video replaces the sidebar with your current gallery at the same width. In narrow windows, the library menu shows icons and counts, and videos open across the full window. Use the back arrow to return to the same section, filters and scroll position.
 
-- **All recordings** combines your folders by date, newest first. A **NEW** badge before the title marks recordings you haven't opened.
+- **All recordings** groups clips from all your folders by file creation date, newest first. A **NEW** badge before the title marks recordings you haven't opened.
 - **New recordings** groups unopened files by creation date. New arrivals appear automatically. When the editor shows the first frame, the badge disappears and the clip stays in the list until you leave **New recordings** and select it again. Hover previews don't count. Existing catalog entries count as opened.
 - **Rated** lets you sort scored clips by rating, date or name. Open a clip to give it a score from 1 to 10 and add tags like `comeback` or `duo`.
 - **Sessions** groups recordings of the same game with gaps of up to 30 minutes. When the game is unknown, Studio groups by folder.
@@ -217,7 +217,7 @@ You can also drag a video into the window or choose **Open video**.
 
 On Windows, drag a recording or saved export to move the file. The **Move to** list appears across the window from the video. The Recycle Bin takes a separate corner. Both stay in place while you drag. Slide the card over a folder until its row lights up, check the path just above or below the list, then release. Scroll with the mouse wheel or hold the pointer over a paging control. Press **Esc** or release outside both targets to cancel.
 
-The recording keeps its saved edits, rating, tags and viewing history. Studio leaves existing files untouched if the name is taken. Choose **Undo** in the confirmation to move the video back.
+The recording keeps its saved edits, rating, tags and viewing history. Studio also preserves the file's creation date when moving it between drives that support it. Studio leaves existing files untouched if the name is taken. Choose **Undo** in the confirmation to move the video back.
 
 Pam Punk Studio stores opened clips, ratings, tags and [edits](#save-and-reopen-an-edit) in `%LOCALAPPDATA%\Pam Punk Studio\catalog.sqlite`. An entry in `clips` identifies an opened file by its path, size and modification time. The [catalog schema](lib/src/catalog/catalog_database.dart) is at version 9. Multiple projects can share a recording. Older versions cannot open an upgraded catalog. Each [autosave](lib/src/editor/text/caption_store.dart) updates the project and replaces its layers in one SQLite transaction. If the write fails, the last saved edit stays intact. Undo history lasts only for the current editing session.
 

@@ -181,7 +181,7 @@ class _GroupedRecordingGridState extends State<GroupedRecordingGrid> {
   }
 
   String _title(List<GameplayRecordingClip> group) {
-    final byCreation = widget.section == LibrarySection.unseen;
+    final byCreation = widget.section.usesCreationDate;
     final l10n = context.l10n;
     final last = (byCreation ? group.first.created : group.first.modified)
         .toLocal();

@@ -261,7 +261,8 @@ void main() {
       );
       addTearDown(() => folder.deleteSync(recursive: true));
       final modified = DateTime.now().subtract(const Duration(minutes: 1));
-      for (var index = 0; index < 12; index++) {
+      // Create the oldest first. Names keep the same order on timestamp ties.
+      for (var index = 11; index >= 0; index--) {
         final number = index.toString().padLeft(2, '0');
         File.fromUri(folder.uri.resolve('Clip $number.mp4'))
           ..writeAsBytesSync([1])
@@ -636,9 +637,12 @@ Future<void> _testGalleryRecycle(
         ..writeAsBytesSync([1])
         ..setLastModifiedSync(now.subtract(Duration(minutes: ageInMinutes)));
 
-  final previousClip = addClip('Previous clip.mp4', 1);
-  final clip = addClip('Clip.mp4', 2);
-  final replacement = hasNextClip ? addClip('Next clip.mp4', 3) : previousClip;
+  // Creation order and the path tiebreaker agree, even on a coarse clock.
+  // Write times run the other way to check the gallery's replacement order.
+  final nextClip = hasNextClip ? addClip('3 Next clip.mp4', 1) : null;
+  final clip = addClip('2 Clip.mp4', 2);
+  final previousClip = addClip('1 Previous clip.mp4', 3);
+  final replacement = nextClip ?? previousClip;
   final preview = _FakeGalleryHoverPlayback();
   final cover = Completer<File?>();
   final controller = HighlightsGalleryController(

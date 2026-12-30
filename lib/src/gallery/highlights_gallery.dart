@@ -511,7 +511,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     _unseenCount = arrivals.length;
     _newVisit.addAll(arrivals);
     _unseen = _recordings.byCreation(_newVisit);
-    _newDates = groupRecordingDates(_unseen, byCreation: true);
+    _newDates = groupRecordingDates(_unseen);
   }
 
   void _selectSection(LibrarySection section) {
@@ -1890,9 +1890,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
         localizations.formatShortDate(edited),
       );
     }
-    final stamp = _section == LibrarySection.unseen
-        ? clip.created
-        : clip.modified;
+    final stamp = (_section.usesCreationDate ? clip.created : clip.modified)
+        .toLocal();
     final date = localizations.formatShortDate(stamp);
     final time = TimeOfDay.fromDateTime(stamp).format(context);
     final recordedAt = l10n.highlightsRecordedAt(date, time);
