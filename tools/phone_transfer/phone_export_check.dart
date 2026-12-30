@@ -65,9 +65,12 @@ Future<void> main() async {
     if (!phone.isPhone ||
         !phone.fitsSize(bytes) ||
         discord.fitsSize(bytes) ||
-        bytes <= 20000000 ||
-        bytes > 48 * 1024 * 1024) {
-      throw StateError('Expected a phone-only output size, got $bytes bytes.');
+        bytes <= DiscordUploadLimit.defaultLimit.bytes ||
+        bytes > phoneMaxBytes) {
+      throw StateError(
+        'Expected a file above the default Discord limit and within the '
+        'phone limit, got $bytes bytes.',
+      );
     }
     await _verify(ffprobe, result, height: 640, seconds: 8, audio: true);
 
@@ -95,7 +98,7 @@ Future<void> main() async {
 }
 
 // The moving test chart on a seeded, high-detail background makes the
-// encoded media exceed the Discord limit without padding the MP4.
+// encoded media exceed the default Discord limit without padding the MP4.
 Future<void> _makeSource(File ffmpeg, File output) async {
   final noise = File.fromUri(output.uri.resolve('noise.gray'));
   final tone = File.fromUri(output.uri.resolve('tone.pcm'));

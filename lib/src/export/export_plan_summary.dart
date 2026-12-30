@@ -59,7 +59,7 @@ class ExportPlanSummary extends StatelessWidget {
     );
     final sizeLimit = switch (plan.destination) {
       ExportProfile.discord => l10n.exportSizeLimit(
-        numbers.format(plan.sizeLimitBytes / 1000000),
+        plan.discordUploadLimit!.label,
       ),
       ExportProfile.phone => l10n.phoneExportMaxSize(
         numbers.format(plan.sizeLimitBytes / (1 << 20)),

@@ -298,6 +298,8 @@ Future<void> _showDrawer(
                     start: Duration.zero,
                     end: duration,
                     profile: profile,
+                    discordUploadLimit: settings.discordUploadLimit.value,
+                    onDiscordUploadLimitChanged: null,
                     tikTokAvailable: true,
                     onProfileChanged: (value) =>
                         setState(() => profile = value),
@@ -731,7 +733,7 @@ void main() {
     await _tap(tester, 'Promote a brand, product or service', toggle: true);
     await _tap(tester, 'Your brand', toggle: true);
     await _tap(tester, 'Branded content', toggle: true);
-    await _tap(tester, 'Discord · 20 MB');
+    await _tap(tester, 'Discord');
     client.privacy = ['SELF_ONLY'];
     await _tap(tester, 'TikTok');
     expect(_audienceField('Choose an audience'), findsOneWidget);
@@ -1041,7 +1043,7 @@ void main() {
     final profiles = find.widgetWithText(ExportToggle, 'TikTok');
     expect(tester.getSize(audience).width, tester.getSize(profiles).width);
     await _audience(tester);
-    await _tap(tester, 'Discord · 20 MB');
+    await _tap(tester, 'Discord');
     expect(find.text('Export clip'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     await _tap(tester, 'Send to Phone');

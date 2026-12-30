@@ -6,7 +6,7 @@ const root = new URL('../', import.meta.url);
 const output = new URL('build/site/', root);
 const repo = 'https://github.com/dealnotedev/pam_punk_studio';
 const pages = [
-  ['overview', 'Overview', 'Edit gameplay clips on Windows with animated captions, stickers, effects, speed ramps and sound. Export an MP4 under 20 MB for Discord or send a TikTok draft.'],
+  ['overview', 'Overview', 'Edit gameplay clips on Windows with animated captions, stickers, effects, speed ramps and sound. Fit an MP4 to your Discord upload limit or send a TikTok draft.'],
   ['guide', 'Guide', 'Find a recording by tag, trim and crop it, add a replay and mix sounds. Reopen saved edits and export your highlight for Discord or TikTok.'],
   ['tiktok', 'TikTok', 'Frame a gameplay highlight in Pam Punk Studio, send a draft to your TikTok Inbox or publish a private post from Windows.', 'Share to TikTok'],
   ['support', 'Support', 'Recover saved edits, reconnect missing clips and troubleshoot playback, MP4 exports and TikTok uploads.'],

@@ -5,6 +5,12 @@ import 'package:pam_punk_phone_transfer/pam_punk_phone_transfer.dart'
 
 import '../media/frame_grid.dart';
 import '../tiktok/video_limits.dart';
+import 'discord_upload_limit.dart';
+
+export 'package:pam_punk_phone_transfer/pam_punk_phone_transfer.dart'
+    show phoneMaxBytes;
+
+export 'discord_upload_limit.dart';
 
 const _fullHd = (shortEdge: 1080, longEdge: 1920);
 
@@ -115,18 +121,7 @@ enum AudioFormat {
   }
 }
 
-enum ExportProfile {
-  discord(ExportPlan.maxOutputBytes),
-  tiktok(TikTokVideoLimits.maxBytes),
-  phone(phoneMaxBytes),
-  audio(0);
-
-  const ExportProfile(this.limitBytes);
-
-  /// The limit applies to the finished MP4. Local audio has no size cap.
-  final int limitBytes;
-  int get targetBytes => limitBytes * 95 ~/ 100;
-}
+enum ExportProfile { discord, tiktok, phone, audio }
 
 final class ExportPlan {
   const ExportPlan({
@@ -139,11 +134,16 @@ final class ExportPlan {
     this.encoder = HevcEncoder.x265,
     this.crop,
     this.destination = ExportProfile.discord,
+    DiscordUploadLimit? discordUploadLimit,
   }) : assert(destination != ExportProfile.audio),
+       discordUploadLimit = destination == ExportProfile.discord
+           ? discordUploadLimit ?? DiscordUploadLimit.defaultLimit
+           : null,
        audioFormat = null;
 
   ExportPlan._audio(AudioFormat format)
     : destination = ExportProfile.audio,
+      discordUploadLimit = null,
       audioFormat = format,
       audioBitRate = format.bitRate,
       width = 0,
@@ -163,18 +163,17 @@ final class ExportPlan {
     required this.encoder,
     required this.crop,
   }) : destination = ExportProfile.tiktok,
+       discordUploadLimit = null,
        audioFormat = null,
        crf = encoder == HevcEncoder.x265 ? 14 : null;
 
-  static const maxOutputBytes = 20_000_000;
   static const containerBitRate = 24000;
   static const minimumVideoBitRate = 16000;
-  static const targetOutputBytes = maxOutputBytes * 95 ~/ 100;
+  static int _targetBytes(int limitBytes) => limitBytes * 95 ~/ 100;
 
   /// HEVC Level 5.1 Main tier ceiling. Only higher-rate TikTok plans use
   /// High tier. Discord and phone exports stay within Main tier.
   static const maximumVideoBitRate = 40000000;
-  static const _maximumPlanningBytes = 19600000;
   static const _maximumHardwareTargetBitRate = 30000000;
 
   /// At the density gate below, CRF 18 filled about half of the size limit on
@@ -191,6 +190,7 @@ final class ExportPlan {
   final int height;
   final double frameRate;
   final ExportProfile destination;
+  final DiscordUploadLimit? discordUploadLimit;
   final VideoCrop? crop;
   final AudioFormat? audioFormat;
 
@@ -200,7 +200,12 @@ final class ExportPlan {
   bool get canSendToPhone => destination == ExportProfile.discord || isPhone;
   String get extension => audioFormat?.name ?? 'mp4';
 
-  int get sizeLimitBytes => destination.limitBytes;
+  int get sizeLimitBytes => switch (destination) {
+    ExportProfile.discord => discordUploadLimit!.bytes,
+    ExportProfile.phone => phoneMaxBytes,
+    ExportProfile.tiktok => TikTokVideoLimits.maxBytes,
+    ExportProfile.audio => 0,
+  };
 
   bool fitsSize(int bytes) =>
       bytes > 0 &&
@@ -268,7 +273,7 @@ final class ExportPlan {
     // video for the hardware encoder's VBV buffer.
     final bufferedUs = duration.inMicroseconds + Duration.microsecondsPerSecond;
     final budget =
-        ExportProfile.tiktok.targetBytes * 8000000 ~/ bufferedUs -
+        _targetBytes(TikTokVideoLimits.maxBytes) * 8000000 ~/ bufferedUs -
         audio -
         containerBitRate;
     // Keep the same peak budget when switching between Quality and Fast.
@@ -288,6 +293,7 @@ final class ExportPlan {
 
   static ExportPlan? forClip({
     required Duration duration,
+    DiscordUploadLimit discordUploadLimit = DiscordUploadLimit.defaultLimit,
     ({int width, int height})? frameSize,
     double? frameRate,
     int? sourceBitRate,
@@ -295,7 +301,7 @@ final class ExportPlan {
     HevcEncoder encoder = HevcEncoder.x265,
     VideoCrop? crop,
   }) => _local(
-    ExportProfile.discord,
+    discordUploadLimit: discordUploadLimit,
     duration: duration,
     frameSize: frameSize,
     frameRate: frameRate,
@@ -316,7 +322,7 @@ final class ExportPlan {
     HevcEncoder encoder = HevcEncoder.x265,
     VideoCrop? crop,
   }) => _local(
-    ExportProfile.phone,
+    discordUploadLimit: null,
     duration: duration,
     frameSize: frameSize,
     frameRate: frameRate,
@@ -326,8 +332,8 @@ final class ExportPlan {
     crop: crop,
   );
 
-  static ExportPlan? _local(
-    ExportProfile destination, {
+  static ExportPlan? _local({
+    required DiscordUploadLimit? discordUploadLimit,
     required Duration duration,
     required ({int width, int height})? frameSize,
     required double? frameRate,
@@ -347,9 +353,12 @@ final class ExportPlan {
     final fps = _outputFrameRate(sourceFps);
     // Discord allows a little less headroom near its duration limit. Phone
     // exports always reserve 5% for rate control and container variance.
-    final planningBytes = destination == ExportProfile.discord
-        ? _maximumPlanningBytes
-        : destination.targetBytes;
+    final targetBytes = _targetBytes(
+      discordUploadLimit?.bytes ?? phoneMaxBytes,
+    );
+    final planningBytes = discordUploadLimit == null
+        ? targetBytes
+        : discordUploadLimit.bytes * 98 ~/ 100;
     final maximumBitRate =
         planningBytes * 8000000 ~/ microseconds - containerBitRate;
     final audioBitRate = hasAudio
@@ -361,9 +370,7 @@ final class ExportPlan {
     // duration limit can use the minimum supported video bitrate.
     final videoBudget = math.max(
       minimumVideoBitRate,
-      destination.targetBytes * 8000000 ~/ microseconds -
-          containerBitRate -
-          audioBitRate,
+      targetBytes * 8000000 ~/ microseconds - containerBitRate - audioBitRate,
     );
 
     final high = _fit(region, _fullHd);
@@ -388,7 +395,10 @@ final class ExportPlan {
     final outputFps = reduceFrameRate ? fps / 2 : fps;
 
     return ExportPlan(
-      destination: destination,
+      destination: discordUploadLimit == null
+          ? ExportProfile.phone
+          : ExportProfile.discord,
+      discordUploadLimit: discordUploadLimit,
       crop: crop,
       width: frame.width,
       height: frame.height,
@@ -403,16 +413,14 @@ final class ExportPlan {
   }
 
   /// Retarget an oversized file using the rate the encoder actually received.
-  /// Local exports first switch from CRF to two passes. For very short
-  /// phone clips the byte budget can far exceed the HEVC Main tier ceiling.
+  /// Local exports first switch from CRF to two passes. For short clips
+  /// the byte budget can far exceed the HEVC Main tier ceiling.
   ExportPlan? retryForSize(int actualBytes, Duration duration) {
     if (isAudioOnly) return null;
     if (!isTikTok && crf != null) {
-      return withVideoBitRate(
-        isPhone ? math.min(videoBitRate, maximumVideoBitRate) : videoBitRate,
-      );
+      return withVideoBitRate(math.min(videoBitRate, maximumVideoBitRate));
     }
-    final target = destination.targetBytes;
+    final target = _targetBytes(sizeLimitBytes);
     final nonVideoBytes =
         (audioBitRate + containerBitRate) * duration.inMicroseconds ~/ 8000000;
     final current = encoder.isHardware
@@ -436,6 +444,7 @@ final class ExportPlan {
     if (isTikTok) return _copyTikTok(encoder, bitRate);
     return ExportPlan(
       destination: destination,
+      discordUploadLimit: discordUploadLimit,
       crop: crop,
       width: width,
       height: height,
@@ -452,6 +461,7 @@ final class ExportPlan {
     if (isTikTok) return _copyTikTok(encoder, videoBitRate);
     return ExportPlan(
       destination: destination,
+      discordUploadLimit: discordUploadLimit,
       crop: crop,
       width: width,
       height: height,

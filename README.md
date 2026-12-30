@@ -2,7 +2,7 @@
 
 **Pam Punk Studio is a gameplay clip editor and recording gallery for Windows.** Find a play across your NVIDIA, OBS Studio and Xbox Game Bar folders. Trim it frame by frame, slow down the action and time a caption or sound to the replay.
 
-Your edits save on your PC and your recordings stay in their original folders. [Send a clip to your phone](#send-to-phone) with a QR code, export an **MP4 under 20 MB** for Discord or send a **TikTok draft**.
+Your edits save on your PC and your recordings stay in their original folders. [Send a clip to your phone](#send-to-phone) with a QR code, export an **MP4 under your Discord upload limit** or send a **TikTok draft**.
 
 [Download for Windows x64](https://github.com/dealnotedev/pam_punk_studio/releases/latest/download/Release.zip) · [Website](https://dealnotedev.github.io/pam_punk_studio/) · [Quick start](https://dealnotedev.github.io/pam_punk_studio/guide/) · [Build from source](#build)
 
@@ -56,7 +56,19 @@ To remove the recording’s audio, click the speaker beside the crop controls or
 
 Choose **Export** above the preview. If you’re editing layers, choose **Done** in the title bar first. The panel shows the source range and **Edited length** including speed changes, freezes and repeats. Press **Esc** to dismiss it.
 
-With **Discord · 20 MB**, the panel updates the planned resolution and frame rate as you trim. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
+### Export for Discord
+
+Choose **Export → Discord** and set **Upload limit** to match your [Discord account](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ) or the [server you're posting to](https://support.discord.com/hc/en-us/articles/360028038352-Server-Boosting-FAQ). Studio starts at **20 MB** and remembers your choice.
+
+| Upload limit | When to use it |
+| --- | --- |
+| 20 MB | Free account |
+| 50 MB | Nitro Basic or a Level 2 server |
+| 100 MB | Level 3 server |
+| 250 MB | A server with the experimental Larger File Uploads perk |
+| 1 GB | Nitro |
+
+The panel updates the planned resolution and frame rate as you trim or change the limit. Choose **Fast** for hardware encoding or **Quality** for CPU encoding, then **Export clip**. Watch the preview fill in as the video encodes. Play the finished MP4 or choose **Show in File Explorer** to attach it to a message. The default export folder is `%USERPROFILE%\Videos\Pam Punk Studio`.
 
 ### Export audio only
 
@@ -74,7 +86,7 @@ Choose **Export → Send to Phone**. Review the resolution and frame rate, then 
 
 If the direct transfer stops, choose **Try again** and scan the new code to use the relay. If Studio cannot confirm receipt, check the phone before sending again.
 
-The phone profile encodes HEVC with optional AAC up to 1080p and 60 fps, with a 48 MiB limit. Longer edits can reduce the bitrate, resolution or frame rate. Check that your phone and target app can play HEVC. To resend the same file, choose **Send again** or close the QR dialog and use **Send to Phone** beside **Show in File Explorer**. The latter also works for a finished Discord export.
+The phone profile encodes HEVC with optional AAC up to 1080p and 60 fps, with a 48 MiB limit. Longer edits can reduce the bitrate, resolution or frame rate. Check that your phone and target app can play HEVC. To resend the same file, choose **Send again** or close the QR dialog and use **Send to Phone** beside **Show in File Explorer**. **Send to Phone** is also available for a finished Discord MP4 if the file is 48 MiB or smaller.
 
 ### Crop the video
 
@@ -251,20 +263,20 @@ The gallery caches JPEG thumbnails up to 480 pixels tall in `highlights-thumbnai
 <details>
 <summary>Export modes and file size</summary>
 
-Pam Punk Studio remembers your export speed across profiles. For **Discord · 20 MB**, choose one of these modes.
+Pam Punk Studio remembers your export speed across profiles. For **Discord**, choose one of these modes.
 
 - **Fast** uses NVIDIA NVENC, Intel Quick Sync or AMD AMF. A short test at startup checks for a working GPU encoder. If none passes, the panel explains why. If hardware encoding fails during export, Pam Punk Studio switches to x265.
 - **Quality** uses the x265 `slow` preset on the CPU. At 0.15 bits per pixel or higher it uses CRF with a bitrate ceiling. Tighter budgets use two passes with a fast first pass. Size retries repeat only the second pass.
 
 Both modes can use GPU decoding for compatible footage, including 4K AV1. Video exports use H.265 (HEVC Main) in MP4 and preserve the aspect ratio selected in the editor. The Discord profile keeps up to 60 fps and lowers the resolution cap from 1080p to 720p as the bitrate budget tightens. If the budget is still too low, it reduces 60 fps to 30 fps or 59.94 fps to 29.97 fps. The export panel shows the planned resolution and frame rate as you trim. The editor rounds recorder averages such as 59.9998 fps to a standard rate. [Frame rate research](docs/discord-frame-rate-research.md)
 
-The app normally budgets 19 MB for video, audio and container overhead. It checks the file size before saving and retries if the result reaches 20,000,000 bytes. The progress dialog shows the current pass, speed and retries. Choose **Cancel** to stop, or play the finished export in the dialog.
+For Discord, Studio normally budgets 95% of the selected upload limit for video, audio and container overhead. It checks the finished MP4 before saving and retries if the file reaches or exceeds the limit. The progress dialog shows the current pass, speed and retries. Choose **Cancel** to stop, or play the finished export in the dialog.
 
 </details>
 
 ### Post to TikTok
 
-Open **Export → TikTok** and choose **Connect TikTok**. Check the account shown in the editor. You can still edit clips and export locally with **Discord · 20 MB** without signing in.
+Open **Export → TikTok** and choose **Connect TikTok**. Check the account shown in the editor. You can still edit clips and export locally with **Discord** without signing in.
 
 Windows releases support [Direct Post](https://dealnotedev.github.io/pam_punk_studio/tiktok/) from 1.5.1 and [Draft](https://github.com/dealnotedev/pam_punk_studio/releases/tag/v1.6.0) from 1.6.0. If you connected before draft support, choose **Disconnect** and sign in again to grant upload access.
 

@@ -62,8 +62,7 @@ Future<void> showSavedExportSheet(
     context,
     _ExportSheet.saved(
       file: (output: output, sizeBytes: sizeBytes, audioFormat: audioFormat),
-      sendToPhone:
-          audioFormat == null && sizeBytes <= ExportProfile.phone.limitBytes
+      sendToPhone: audioFormat == null && sizeBytes <= phoneMaxBytes
           ? sendToPhone
           : null,
     ),
@@ -654,7 +653,10 @@ class _ExportSheetState extends State<_ExportSheet> {
         final narrow = box.maxWidth < ExportPreview.minOverlayWidth;
         final textSize = MediaQuery.textScalerOf(context)
             .scale(CustomButton.labelSize);
-        if (_audioOnly || widget.sendToPhone != null) {
+        final canSend =
+            widget.sendToPhone != null &&
+            (widget.session?.canSendToPhone ?? true);
+        if (_audioOnly || canSend) {
           const gap = 8.0;
           final buttonWidth =
               CustomButton.beveledMinWidth * textSize / CustomButton.labelSize;

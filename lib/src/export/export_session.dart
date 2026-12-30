@@ -126,6 +126,8 @@ final class ExportSession extends ChangeNotifier {
 
   File? _output;
   File? get output => _output;
+  bool _canSendToPhone = false;
+  bool get canSendToPhone => _canSendToPhone;
   Object? _error;
   Object? get error => _error;
 
@@ -164,7 +166,13 @@ final class ExportSession extends ChangeNotifier {
       final output = await task.result;
       // Cancellation during encoder cleanup must still prevent publication.
       _checkCancelled();
+      final canSend =
+          plan.canSendToPhone &&
+          (plan.sizeLimitBytes <= phoneMaxBytes ||
+              await _fitsPhoneLimit(output));
+      _checkCancelled();
       _output = output;
+      _canSendToPhone = canSend;
       outcome = ExportStatus.succeeded;
     } on EncodeCancelled {
       outcome = ExportStatus.cancelled;
@@ -178,6 +186,17 @@ final class ExportSession extends ChangeNotifier {
     }
     _task = null;
     _finish(outcome);
+  }
+
+  // A larger Discord preset can still produce a small enough file to send.
+  static Future<bool> _fitsPhoneLimit(File output) async {
+    try {
+      final bytes = await output.length();
+      return bytes > 0 && bytes <= phoneMaxBytes;
+    } on FileSystemException {
+      // Keep the successful local export available if its size is unknown.
+      return false;
+    }
   }
 
   void _checkCancelled() {

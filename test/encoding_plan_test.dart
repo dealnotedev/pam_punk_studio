@@ -23,6 +23,60 @@ void main() {
     }
   });
 
+  group('Discord upload limit', () {
+    for (final limit in DiscordUploadLimit.values) {
+      test('${limit.label} scales the budget and survives retries', () {
+        // Proportional durations give the same video budget at every size.
+        final duration = Duration(seconds: limit.megabytes * 3);
+        final plan = ExportPlan.forClip(
+          duration: duration,
+          frameSize: (width: 1920, height: 1080),
+          frameRate: 60,
+          hasAudio: true,
+          discordUploadLimit: limit,
+        )!;
+        expect(plan.videoBitRate, 2381333);
+        expect(plan.crf, isNull);
+        final gpu = plan.withEncoder(HevcEncoder.nvenc);
+        final retry = gpu.retryForSize(limit.bytes, duration)!;
+        expect(
+          retry.videoBitRate,
+          inExclusiveRange(2200000, plan.videoBitRate),
+        );
+        for (final next in [
+          plan,
+          gpu,
+          retry,
+          retry.withEncoder(HevcEncoder.x265),
+        ]) {
+          expect(next.discordUploadLimit, limit);
+          expect(next.sizeLimitBytes, limit.bytes);
+          expect(next.fitsSize(limit.bytes - 1), isTrue);
+          expect(next.fitsSize(limit.bytes), isFalse);
+          expect(next.fitsSize(limit.bytes + 1), isFalse);
+        }
+      });
+    }
+
+    test('the largest limit still respects Main tier on short trims', () {
+      const duration = Duration(seconds: 3);
+      final plan = ExportPlan.forClip(
+        duration: duration,
+        hasAudio: true,
+        discordUploadLimit: DiscordUploadLimit.gb1,
+      )!;
+      expect(plan.sizeLimitBytes, 1000000000);
+      expect(
+        plan.qualityRateControl(duration)!.maxBitRate,
+        ExportPlan.maximumVideoBitRate,
+      );
+      final retry = plan.retryForSize(plan.sizeLimitBytes, duration)!;
+      expect(retry.crf, isNull);
+      expect(retry.videoBitRate, ExportPlan.maximumVideoBitRate);
+      expect(retry.discordUploadLimit, DiscordUploadLimit.gb1);
+    });
+  });
+
   group('Send to Phone', () {
     const limit = 48 << 20;
     const target = limit * 95 ~/ 100;

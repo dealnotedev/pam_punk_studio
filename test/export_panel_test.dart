@@ -154,7 +154,7 @@ void main() {
 
     expect(find.text('Slow motion'), findsNothing);
     expect(
-      find.text('Shorten the selection to fit the 20 MB limit.'),
+      find.text('This clip is too long for the selected upload limit.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Export clip'));

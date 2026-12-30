@@ -279,6 +279,7 @@ class _ClipEditorState extends State<ClipEditor> {
     _plannedEncoder,
     crop: _framing.applied,
     audioFormat: _audioFormat,
+    discordUploadLimit: _settings.discordUploadLimit.value,
     sourceMuted:
         _captions.sourceMuted ||
         (_profile == ExportProfile.audio &&
@@ -332,6 +333,7 @@ class _ClipEditorState extends State<ClipEditor> {
     super.initState();
     _framing.addListener(_cropChanged);
     _settings.exportSpeed.addListener(_onExportSettingChanged);
+    _settings.discordUploadLimit.addListener(_onExportSettingChanged);
     _settings.frameInterpolation.addListener(_onExportSettingChanged);
     _player = SourcePlayer(
       loadEngine: _loadEngine,
@@ -447,6 +449,7 @@ class _ClipEditorState extends State<ClipEditor> {
   @override
   void dispose() {
     _settings.exportSpeed.removeListener(_onExportSettingChanged);
+    _settings.discordUploadLimit.removeListener(_onExportSettingChanged);
     _settings.frameInterpolation.removeListener(_onExportSettingChanged);
     _phoneTransfer?.dispose();
     _phoneTransfer = null;
@@ -615,6 +618,14 @@ class _ClipEditorState extends State<ClipEditor> {
       await _settings.setExportSpeed(speed);
     } catch (_) {
       // The choice still applies to this session if it cannot be saved.
+    }
+  }
+
+  Future<void> _setDiscordUploadLimit(DiscordUploadLimit value) async {
+    try {
+      await _settings.setDiscordUploadLimit(value);
+    } catch (_) {
+      // Like export speed, the choice still applies to this session.
     }
   }
 
@@ -2614,7 +2625,7 @@ class _ClipEditorState extends State<ClipEditor> {
         _exiting ||
         _phoneTransfer != null ||
         export == null ||
-        !export.plan.canSendToPhone ||
+        !export.canSendToPhone ||
         export.status != ExportStatus.succeeded ||
         export.output != output) {
       return null;
@@ -2648,7 +2659,7 @@ class _ClipEditorState extends State<ClipEditor> {
             ? TransferFailure.fileMissing
             : TransferFailure.fileChanged;
       }
-      if (clip.size > ExportProfile.phone.limitBytes) {
+      if (clip.size > phoneMaxBytes) {
         return TransferFailure.tooLarge;
       }
       await _viewModel.prepareForExport();
@@ -3883,6 +3894,8 @@ class _ClipEditorState extends State<ClipEditor> {
       outputDuration: duration,
       outsideCount: recovery ? 0 : _outsideCount(state),
       profile: _profile,
+      discordUploadLimit: _settings.discordUploadLimit.value,
+      onDiscordUploadLimitChanged: _canEdit ? _setDiscordUploadLimit : null,
       phoneAvailable: phoneTransferEnabled && !recovery,
       audioAvailable: !recovery,
       tikTokAvailable: client != null && !recovery,

@@ -117,7 +117,7 @@ The first test cancels during the QR countdown and checks that the worker exits 
 
 ## Stage I phone profile
 
-Build the Windows release first. From the repository root run `dart run tools/phone_transfer/phone_export_check.dart`. This creates a synthetic motion chart and tone with the bundled tools, requests hardware encoding on a CPU-only configuration, and checks the resulting HEVC/AAC MP4 with ffprobe. The output must exceed the Discord limit and fit within 48 MiB. A second encode checks a muted square crop.
+Build the Windows release first. From the repository root run `dart run tools/phone_transfer/phone_export_check.dart`. This creates a synthetic motion chart and tone with the bundled tools, requests hardware encoding on a CPU-only configuration, and checks the resulting HEVC/AAC MP4 with ffprobe. The output must exceed the default Discord limit and fit within 48 MiB. A second encode checks a muted square crop.
 
 Use the printed path to the synthetic MP4 in the opt-in Chrome test above. Replace `<fixture>` with the generated file path.
 

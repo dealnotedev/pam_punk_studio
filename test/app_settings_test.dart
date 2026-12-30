@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:pam_punk_studio/src/app/app_settings.dart';
 import 'package:pam_punk_studio/src/app/preview_quality.dart';
+import 'package:pam_punk_studio/src/export/discord_upload_limit.dart';
 import 'package:pam_punk_studio/src/export/export_speed.dart';
 import 'package:pam_punk_studio/src/export/frame_interpolation.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -57,6 +58,27 @@ void main() {
       );
     },
   );
+
+  test('Discord upload limits persist independently of export speed', () async {
+    _usePreferences(InMemorySharedPreferencesAsync.empty());
+    final settings = await AppSettings.load();
+    expect(settings.discordUploadLimit.value, DiscordUploadLimit.mb20);
+    await settings.setExportSpeed(ExportSpeed.quality);
+    for (final limit in DiscordUploadLimit.values) {
+      final saved = settings.setDiscordUploadLimit(limit);
+      expect(settings.discordUploadLimit.value, limit);
+      await saved;
+      final restored = await AppSettings.load();
+      expect(restored.discordUploadLimit.value, limit);
+      expect(restored.exportSpeed.value, ExportSpeed.quality);
+    }
+  });
+
+  test('an unknown Discord upload limit falls back to 20 MB', () async {
+    _usePreferences(_Preferences({'discord_upload_limit': 'unknown'}));
+    final settings = await AppSettings.load();
+    expect(settings.discordUploadLimit.value, DiscordUploadLimit.mb20);
+  });
 
   test(
     'frame generation is opt-in and persists independently of speed',

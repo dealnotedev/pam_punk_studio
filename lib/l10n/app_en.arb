@@ -878,7 +878,7 @@
   "exportSpeedNoGpu": "No supported GPU encoder was found. Exports use the CPU.",
   "exportSpeedDriverOutdated": "GPU encoding needs NVIDIA driver 610 or newer, which supports GeForce GTX 16 and RTX 20 series cards and later. Update the driver and restart the app.",
   "exportCpuFallback": "The GPU encoder failed, so this export uses the CPU.",
-  "exportSizeLimit": "< {size} MB",
+  "exportSizeLimit": "< {size}",
   "@exportSizeLimit": {
     "placeholders": {
       "size": { "type": "String" }
@@ -892,7 +892,14 @@
   "exportWavProfile": "WAV · 16-bit PCM · 48 kHz · Stereo",
   "exportAudio": "Export audio",
   "exportAudioMissing": "This selection has no audio. Unmute the original audio or add a sound inside the selection.",
-  "exportDiscord": "Discord · 20 MB",
+  "exportDiscord": "Discord",
+  "discordUploadLimit": "Upload limit",
+  "discordUploadLimitHint": "Choose the file size allowed by your Discord account or the server you’re posting to.",
+  "discordFree": "Free",
+  "discordBasic": "Nitro Basic or Level 2",
+  "discordLevelThree": "Level 3 server",
+  "discordLargerUploads": "Select servers only",
+  "discordNitro": "Nitro",
   "exportTikTok": "TikTok",
   "exportTikTokUnavailable": "TikTok export is unavailable in this build.",
   "phoneExportAction": "Export and send",
@@ -1373,9 +1380,9 @@
   "errorInvalidTrimRange": "Select a valid range on the timeline.",
   "errorUnsupportedColorComposition": "Text, stickers and effects can change colors in HDR or wide-gamut video. Use an SDR (BT.709) recording or remove the visible layers to export.",
   "errorOutputAlreadyExists": "That file already exists. Choose a different name.",
-  "errorSegmentTooLong": "Shorten the selection to fit the 20 MB limit.",
+  "errorSegmentTooLong": "This clip is too long for the selected upload limit.",
   "errorEmptyEncode": "FFmpeg created an empty file.",
-  "errorEncodeSizeLimit": "Could not create a file smaller than 20 MB.",
+  "errorEncodeSizeLimit": "Could not fit the clip within the selected upload limit.",
   "errorFfmpegExitCode": "FFmpeg exited with code {exitCode}.",
   "@errorFfmpegExitCode": {
     "placeholders": {

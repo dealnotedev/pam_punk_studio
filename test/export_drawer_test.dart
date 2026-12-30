@@ -53,6 +53,7 @@ void main() {
     var open = false;
     var end = _video.duration;
     var profile = initialProfile;
+    var uploadLimit = DiscordUploadLimit.mb20;
     var audioFormat = AudioFormat.mp3;
     var speed = ExportSpeed.quality;
     await tester.pumpWidget(
@@ -81,6 +82,7 @@ void main() {
                 crop: crop,
                 sourceMuted: sourceMuted,
                 audioFormat: audioFormat,
+                discordUploadLimit: uploadLimit,
               );
               return ClipWorkspace(
                 gallery: const Column(
@@ -122,6 +124,10 @@ void main() {
                   outputDuration: outputDuration,
                   outsideCount: outsideCount,
                   profile: profile,
+                  discordUploadLimit: uploadLimit,
+                  onDiscordUploadLimitChanged: locked
+                      ? null
+                      : (choice) => setState(() => uploadLimit = choice),
                   tikTokAvailable: configured,
                   phoneAvailable: phoneAvailable,
                   onProfileChanged: locked
@@ -344,6 +350,65 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Discord upload limits replan the trim and survive profile changes',
+    (tester) async {
+      await load(tester, const Size(1280, 760));
+      await openDrawer(tester);
+      expect(find.text('Upload limit'), findsOneWidget);
+      expect(find.textContaining('1280 × 720 · 30 fps'), findsOneWidget);
+      await tester.tap(find.text('20 MB · Free'));
+      await tester.pumpAndSettle();
+      expect(find.text('50 MB · Nitro Basic or Level 2'), findsOneWidget);
+      expect(find.text('100 MB · Level 3 server'), findsOneWidget);
+      expect(find.text('250 MB · Select servers only'), findsOneWidget);
+      await tester.tap(find.text('1 GB · Nitro'));
+      await tester.pumpAndSettle();
+      expect(find.text('< 1 GB'), findsOneWidget);
+      expect(find.textContaining('1920 × 1080 · 60 fps'), findsOneWidget);
+      await tester.tap(find.text('Fast'));
+      await tester.pumpAndSettle();
+      expect(find.text('< 1 GB'), findsOneWidget);
+      for (final profile in ['Send to Phone', 'TikTok', 'Audio only']) {
+        await tester.tap(find.text(profile));
+        await tester.pumpAndSettle();
+        expect(find.text('Upload limit'), findsNothing);
+        expect(find.textContaining('1 GB'), findsNothing);
+      }
+      await tester.tap(find.text('Discord'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 GB · Nitro'), findsOneWidget);
+      expect(find.text('< 1 GB'), findsOneWidget);
+      await closeDrawer(tester);
+      await openDrawer(tester);
+      expect(find.text('< 1 GB'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a larger Discord limit can make a long edit exportable', (
+    tester,
+  ) async {
+    var exports = 0;
+    await load(
+      tester,
+      const Size(1280, 760),
+      outputDuration: const Duration(hours: 1),
+      onExport: () => exports++,
+    );
+    await openDrawer(tester);
+    expect(find.textContaining('too long'), findsOneWidget);
+    await tester.tap(find.text('Export clip'));
+    expect(exports, 0);
+    await tester.tap(find.text('20 MB · Free'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('50 MB · Nitro Basic or Level 2'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('too long'), findsNothing);
+    expect(find.text('< 50 MB'), findsOneWidget);
+    await tester.tap(find.text('Export clip'));
+    expect(exports, 1);
+  });
+
   testWidgets('the open drawer keeps its width across workspace layouts', (
     tester,
   ) async {
@@ -433,7 +498,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Post to TikTok'), findsNothing);
       expect(
-        tester.getSemantics(find.text('Discord · 20 MB')),
+        tester.getSemantics(find.text('Discord')),
         isSemantics(isSelected: true, isEnabled: true),
       );
       await tester.tap(find.text('Export clip'));
@@ -454,7 +519,7 @@ void main() {
     for (final target in [
       find.text(_video.path),
       closeButton(),
-      find.text('Discord · 20 MB'),
+      find.text('Discord'),
       find.text('TikTok'),
     ]) {
       expect(target, findsOneWidget);
@@ -515,7 +580,7 @@ void main() {
     await tester.tap(find.text('Export audio'));
     expect(exports, 2);
 
-    await tester.tap(find.text('Discord · 20 MB'));
+    await tester.tap(find.text('Discord'));
     await tester.pumpAndSettle();
     expect(find.textContaining('NVENC'), findsOneWidget);
     expect(find.text('Smooth (balanced)'), findsOneWidget);
@@ -614,7 +679,7 @@ void main() {
       await tester.tap(find.text('Export and send'));
       await tester.pumpAndSettle();
       expect(exports, 1);
-      await tester.tap(find.text('Discord · 20 MB'));
+      await tester.tap(find.text('Discord'));
       await tester.pumpAndSettle();
       expect(find.text('< 20 MB'), findsOneWidget);
       expect(find.text('Up to 48 MiB'), findsNothing);
@@ -639,7 +704,7 @@ void main() {
     for (final (profile, action) in [
       ('TikTok', 'Post to TikTok'),
       ('Send to Phone', 'Export and send'),
-      ('Discord · 20 MB', 'Export clip'),
+      ('Discord', 'Export clip'),
     ]) {
       await tester.tap(find.text(profile));
       await tester.pumpAndSettle();
@@ -712,7 +777,7 @@ void main() {
       expect(find.text('Up to 48 MiB'), findsOneWidget);
       expect(find.text('Post to TikTok'), findsNothing);
       expectEditorFraming();
-      await tester.tap(find.text('Discord · 20 MB'));
+      await tester.tap(find.text('Discord'));
       await tester.pumpAndSettle();
       expect(find.textContaining('< 20 MB'), findsOneWidget);
       expectEditorFraming();
@@ -763,7 +828,7 @@ void main() {
         return image;
       }
 
-      const discord = 'Discord · 20 MB';
+      const discord = 'Discord';
       await expectLater(fill(discord), matchesReferenceImage(fill('Quality')));
       await tester.tap(find.text('TikTok'), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
@@ -784,7 +849,7 @@ void main() {
     expect(find.byType(WorkspaceToolbar), findsNWidgets(2));
     expect(tester.getSize(find.byType(WorkspaceToolbar).last).height, 86);
     expect(tester.getRect(editor).right, tester.getRect(drawer).left);
-    final discord = find.text('Discord · 20 MB');
+    final discord = find.text('Discord');
     final tikTok = find.text('TikTok');
     expect(find.byType(ExportToggle), findsNWidgets(2));
     final profileRect = tester.getRect(find.byType(ExportToggle).first);
@@ -844,7 +909,7 @@ void main() {
     (tester) async {
       await load(tester, const Size(480, 640), locked: true, scale: 2);
       await openDrawer(tester);
-      final discord = find.text('Discord · 20 MB');
+      final discord = find.text('Discord');
       final tikTok = find.text('TikTok');
       expect(
         tester.getSemantics(discord),
@@ -865,6 +930,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Export clip'), findsOneWidget);
       expect(find.text('Export and send'), findsNothing);
+      final limit = find.text('20 MB · Free');
+      await tester.ensureVisible(limit);
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(limit), isSemantics(isEnabled: false));
+      await tester.tap(limit);
+      await tester.pumpAndSettle();
+      expect(find.text('1 GB · Nitro'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -874,7 +946,7 @@ void main() {
     (tester) async {
       await load(tester, const Size(1280, 760));
       await openDrawer(tester);
-      final discord = find.text('Discord · 20 MB');
+      final discord = find.text('Discord');
       final tikTok = find.text('TikTok');
       for (var i = 0; i < 8; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -925,7 +997,7 @@ void main() {
       find.byType(ExportToggle).first,
     );
     expect(profiles.axis, Axis.vertical);
-    for (final text in ['Discord · 20 MB', 'TikTok', 'Send to Phone']) {
+    for (final text in ['Discord', 'TikTok', 'Send to Phone']) {
       final label = find.text(text);
       await tester.ensureVisible(label);
       await tester.pumpAndSettle();
@@ -953,7 +1025,7 @@ void main() {
     final original = tester.getRect(editor);
     await openDrawer(tester);
     expect(tester.getRect(editor), original);
-    expect(find.text('Discord · 20 MB'), findsOneWidget);
+    expect(find.text('Discord'), findsOneWidget);
     expect(find.text('Export profile'), findsOneWidget);
     expect(find.text('TikTok'), findsOneWidget);
     expect(find.text('Send to Phone'), findsOneWidget);

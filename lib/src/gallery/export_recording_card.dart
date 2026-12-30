@@ -302,7 +302,7 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
   Widget _actions(bool wide) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final tooLarge = widget.clip.size > ExportProfile.phone.limitBytes;
+    final tooLarge = widget.clip.size > phoneMaxBytes;
     final send = widget.enabled && !_sending && !tooLarge ? _send : null;
     return Row(
       mainAxisSize: MainAxisSize.min,

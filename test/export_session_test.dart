@@ -184,6 +184,70 @@ void main() {
     expect(outputDirectory.listSync(), isEmpty);
   });
 
+  test('a short Nitro export reserves space for the encoder peak', () async {
+    final session = ExportSession.forClip(
+      engine: VideoEngine.withTools(
+        ffmpeg: 'unused',
+        ffprobe: 'unused',
+        hardware: HardwareSupport.none,
+        availableBytes: (_) => 64 << 20,
+        startEncodeProcess: (_, arguments, {workingDirectory}) async {
+          _writeOutput(arguments, workingDirectory!, bytes: 24_000_000);
+          return _EncodeProcess()..finish();
+        },
+      ),
+      video: _gpuVideo,
+      start: Duration.zero,
+      end: _clipDuration,
+      plan: VideoEngine.planExport(
+        _gpuVideo,
+        _clipDuration,
+        encoder: HevcEncoder.nvenc,
+        discordUploadLimit: DiscordUploadLimit.gb1,
+      )!,
+      outputDirectory: outputDirectory,
+    );
+    addTearDown(session.dispose);
+    await session.start();
+    expect(session.status, ExportStatus.succeeded);
+    expect(session.progress!.plan!.encoder, HevcEncoder.x265);
+    expect(session.progress!.plan!.sizeLimitBytes, 1_000_000_000);
+  });
+
+  test(
+    'Discord retries at exactly 50 MB and publishes below that limit',
+    () async {
+      final plan = VideoEngine.planExport(
+        _gpuVideo,
+        _clipDuration,
+        encoder: HevcEncoder.nvenc,
+        discordUploadLimit: DiscordUploadLimit.mb50,
+      )!;
+      var attempts = 0;
+      final session = _session(
+        outputDirectory,
+        (_, arguments, {workingDirectory}) async {
+          attempts++;
+          _writeOutput(
+            arguments,
+            workingDirectory!,
+            bytes: attempts == 1 ? 50_000_000 : 49_999_999,
+          );
+          return _EncodeProcess()..finish();
+        },
+        video: _gpuVideo,
+        plan: plan,
+        hardware: _nvidia,
+      );
+      addTearDown(session.dispose);
+      await session.start();
+      expect(session.status, ExportStatus.succeeded);
+      expect(attempts, 2);
+      expect(session.progress!.plan!.sizeLimitBytes, 50_000_000);
+      expect(await session.output!.length(), 49_999_999);
+    },
+  );
+
   for (final encoder in [HevcEncoder.x265, HevcEncoder.nvenc]) {
     test(
       'phone ${encoder.name} retries above 48 MiB and accepts the exact limit',
@@ -354,7 +418,7 @@ void main() {
           expect(session.status, ExportStatus.succeeded);
           expect(
             session.output!.lengthSync(),
-            greaterThan(ExportPlan.maxOutputBytes),
+            greaterThan(DiscordUploadLimit.mb20.bytes),
           );
           final arguments = invocations.single;
           expect(_argument(arguments, '-c:v'), encoder.codec);
@@ -1715,7 +1779,8 @@ void _writeOutput(
     return;
   }
   final candidate = File.fromUri(work.uri.resolve(arguments.last));
-  final size = bytes ?? (oversized ? ExportPlan.maxOutputBytes + 4096 : null);
+  final size =
+      bytes ?? (oversized ? DiscordUploadLimit.mb20.bytes + 4096 : null);
   if (size == null) {
     candidate.writeAsStringSync('final encode');
     return;

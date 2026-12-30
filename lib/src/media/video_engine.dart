@@ -448,11 +448,13 @@ final class VideoEngine {
   static ExportPlan? planExport(
     VideoInfo video,
     Duration duration, {
+    DiscordUploadLimit discordUploadLimit = DiscordUploadLimit.defaultLimit,
     HevcEncoder encoder = HevcEncoder.x265,
     VideoCrop? crop,
     bool addedSound = false,
     bool sourceMuted = false,
   }) => ExportPlan.forClip(
+    discordUploadLimit: discordUploadLimit,
     crop: crop,
     duration: duration,
     frameSize: video.frameSize,
@@ -1162,20 +1164,24 @@ final class VideoEngine {
         sourceFps: sourceFps,
         pixels: plan.width * plan.height,
       );
-      // Reserve a bitrate-based estimate for the candidate. A hard ceiling
-      // alone would demand 4 GB even for a very short TikTok clip.
+      // A short clip can use only a fraction of a large upload allowance.
+      // Allow a second of buffering at the Main tier peak on local exports.
       int bytesAt(int rate) =>
           (rate * (last - first).inMicroseconds / 8000000).ceil();
+      final videoBytes = plan.isTikTok
+          ? bytesAt(plan.videoBitRate)
+          : math.min(
+              bytesAt(plan.videoBitRate),
+              bytesAt(ExportPlan.maximumVideoBitRate) +
+                  ExportPlan.maximumVideoBitRate ~/ 8,
+            );
       final candidateBytes = plan.isAudioOnly
           // Allow for the header and final MP3 frame, with no upload limit.
           ? bytesAt(plan.audioBitRate) + 4096
           : math.min(
               plan.sizeLimitBytes,
-              bytesAt(
-                plan.videoBitRate +
-                    plan.audioBitRate +
-                    ExportPlan.containerBitRate,
-              ),
+              videoBytes +
+                  bytesAt(plan.audioBitRate + ExportPlan.containerBitRate),
             );
       void checkSpace() {
         final available = _availableBytes(work);

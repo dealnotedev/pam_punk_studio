@@ -143,7 +143,7 @@ void main() {
     }
     final discord = VideoEngine.planExport(_source, _source.duration)!;
     expect(discord.isTikTok, isFalse);
-    expect(discord.sizeLimitBytes, ExportPlan.maxOutputBytes);
+    expect(discord.sizeLimitBytes, DiscordUploadLimit.mb20.bytes);
     expect((discord.width, discord.height), (1280, 720));
     expect(discord.frameRateArgument, '30000/1001');
     expect(discord.crf, isNull);

@@ -535,12 +535,45 @@ void main() {
     expect(find.byType(SnackBar), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    await open(ExportProfile.phone.limitBytes + 1);
+    await open(phoneMaxBytes + 1);
     expect(find.text('Send to Phone'), findsNothing);
     expect(transfers, [output]);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('Discord offers phone transfer only for files that fit', (
+    tester,
+  ) async {
+    for (final (preset, bytes, canSend, reads) in const [
+      (DiscordUploadLimit.mb50, 49_000_000, true, 0),
+      (DiscordUploadLimit.mb100, phoneMaxBytes, true, 1),
+      (DiscordUploadLimit.mb100, phoneMaxBytes + 1, false, 1),
+      (DiscordUploadLimit.mb100, null, false, 1),
+    ]) {
+      final output = _SizedOutput(bytes);
+      final plan = ExportPlan.forClip(
+        duration: const Duration(seconds: 30),
+        hasAudio: true,
+        discordUploadLimit: preset,
+      )!;
+      await _openPhoneExport(
+        tester,
+        plan,
+        (_, _) async => fail('Discord should never send automatically'),
+        output: output,
+      );
+      expect(find.text('Export complete'), findsOneWidget);
+      expect(find.text('Show in File Explorer'), findsOneWidget);
+      expect(
+        find.text('Send to Phone'),
+        canSend ? findsOneWidget : findsNothing,
+      );
+      expect(output.reads, reads);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
   });
 
   final phonePlan = ExportPlan.forPhone(
@@ -936,8 +969,9 @@ Future<TransferFailure?> _runPhoneDialog(
 Future<void> _openPhoneExport(
   WidgetTester tester,
   ExportPlan plan,
-  SendToPhone send,
-) async {
+  SendToPhone send, {
+  File? output,
+}) async {
   final task = _TestEncodeTask();
   final session = ExportSession(
     sourceName: 'clip.mp4',
@@ -955,7 +989,7 @@ Future<void> _openPhoneExport(
   );
   final encoding = session.start();
   await tester.pump();
-  task.completion.complete(File('finished.mp4'));
+  task.completion.complete(output ?? File('finished.mp4'));
   await encoding;
   await IOOverrides.runZoned(() async {
     await tester.pump();
@@ -1070,6 +1104,25 @@ void _gpuProgressTest() {
     await session.cancel();
     await tester.pumpAndSettle();
   });
+}
+
+final class _SizedOutput extends Fake implements File {
+  _SizedOutput(this.bytes);
+
+  final int? bytes;
+  int reads = 0;
+
+  @override
+  String get path => 'finished.mp4';
+
+  @override
+  Uri get uri => Uri.file(path);
+
+  @override
+  Future<int> length() async {
+    reads++;
+    return bytes ?? (throw FileSystemException('Unavailable', path));
+  }
 }
 
 final class _TestEncodeTask implements EncodeTask {

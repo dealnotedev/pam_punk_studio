@@ -7,6 +7,7 @@ import 'package:pam_punk_icons/pam_punk_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../app/ui/buttons.dart';
+import '../app/ui/menu.dart';
 import '../app/ui/ripple_icon.dart';
 import '../app/ui/themes.dart';
 import '../app/ui/timecode.dart';
@@ -27,10 +28,12 @@ extension ExportProfilePlanning on ExportProfile {
     bool addedSound = false,
     bool sourceMuted = false,
     AudioFormat audioFormat = AudioFormat.mp3,
+    DiscordUploadLimit discordUploadLimit = DiscordUploadLimit.defaultLimit,
   }) => switch (this) {
     ExportProfile.discord => VideoEngine.planExport(
       video,
       duration,
+      discordUploadLimit: discordUploadLimit,
       encoder: encoder,
       crop: crop,
       addedSound: addedSound,
@@ -93,6 +96,8 @@ class ExportDrawer extends StatelessWidget {
     this.outputDuration,
     this.outsideCount = 0,
     required this.profile,
+    required this.discordUploadLimit,
+    required this.onDiscordUploadLimitChanged,
     required this.tikTokAvailable,
     this.phoneAvailable = true,
     this.audioAvailable = true,
@@ -108,6 +113,8 @@ class ExportDrawer extends StatelessWidget {
   final Duration? outputDuration;
   final int outsideCount;
   final ExportProfile profile;
+  final DiscordUploadLimit discordUploadLimit;
+  final ValueChanged<DiscordUploadLimit>? onDiscordUploadLimitChanged;
   final bool tikTokAvailable;
   final bool phoneAvailable;
   final bool audioAvailable;
@@ -233,8 +240,47 @@ class ExportDrawer extends StatelessWidget {
           Text(l10n.exportProfile, style: theme.textTheme.labelLarge),
           const Gap(8),
           LayoutBuilder(builder: _profileToggle),
+          if (profile == ExportProfile.discord) ...[
+            const Gap(12),
+            _uploadLimitChoice(context),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _uploadLimitChoice(BuildContext context) {
+    final l10n = context.l10n;
+    String description(DiscordUploadLimit limit) => switch (limit) {
+      DiscordUploadLimit.mb20 => l10n.discordFree,
+      DiscordUploadLimit.mb50 => l10n.discordBasic,
+      DiscordUploadLimit.mb100 => l10n.discordLevelThree,
+      DiscordUploadLimit.mb250 => l10n.discordLargerUploads,
+      DiscordUploadLimit.gb1 => l10n.discordNitro,
+    };
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 6,
+      children: [
+        Text(
+          l10n.discordUploadLimit,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        PunkMenu<DiscordUploadLimit>.choice(
+          value: discordUploadLimit,
+          onSelected: onDiscordUploadLimitChanged,
+          tooltip: l10n.discordUploadLimitHint,
+          items: [
+            for (final limit in DiscordUploadLimit.values)
+              PunkMenuItem(
+                value: limit,
+                label: '${limit.label} · ${description(limit)}',
+              ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -298,8 +344,7 @@ class ExportDrawer extends StatelessWidget {
   Widget _profileToggle(BuildContext context, BoxConstraints constraints) {
     final l10n = context.l10n;
     final changeProfile = onProfileChanged;
-    // Four profiles share two rows. With three, place icons above the
-    // labels to leave enough room for the Discord size limit.
+    // Four profiles share two rows. With three, place icons above the labels.
     final profileCount =
         2 + (phoneAvailable ? 1 : 0) + (audioAvailable ? 1 : 0);
     final vertical =
