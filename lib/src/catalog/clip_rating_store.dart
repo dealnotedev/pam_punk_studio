@@ -58,7 +58,7 @@ class ClipRatingSource {
   }
 }
 
-/// Stores opened clips and their optional ratings and tags.
+/// Stores recording history, ratings and tags.
 class ClipRatingStore {
   ClipRatingStore({DatabaseFactory? factory, String? databasePath})
     : database = CatalogDatabase(factory: factory, databasePath: databasePath);
@@ -157,7 +157,7 @@ class ClipRatingStore {
     );
     // Publish inside the catalog queue so a newer local write always wins.
     _snapshotVersion = version;
-    _viewed = snapshot.clips.keys.toSet();
+    _viewed = snapshot.clips.keys.toSet()..removeAll(snapshot.unviewed);
     _tagNamesByKey = Map.of(snapshot.tagNamesByKey);
     _annotationsLoaded = true;
     _clipsByKey.removeWhere((key, _) => !snapshot.clips.containsKey(key));
@@ -174,7 +174,7 @@ class ClipRatingStore {
   });
 
   // Keep candidates on the outside of the join. Each one has a direct
-  // lookup in the covering (path_key, size_bytes, modified_at_us) index.
+  // lookup in the unique (path_key, size_bytes, modified_at_us) index.
   static String _candidateKeys(int count) =>
       '''
     WITH candidates(path_key, size_bytes, modified_at_us) AS (
@@ -199,6 +199,7 @@ class ClipRatingStore {
     SELECT path_key, size_bytes, modified_at_us
     FROM candidates CROSS JOIN clips
     USING (path_key, size_bytes, modified_at_us)
+    WHERE clips.viewed = 1
   ''';
 
   Future<Set<ClipFileKey>> readViewed(List<ClipFileKey> keys) async {
@@ -231,15 +232,32 @@ class ClipRatingStore {
   /// Missing clips manage their own Recycle Bin markers.
   Future<void> markViewed(ClipRatingSource source) => database.use((db) async {
     final values = _videoProperties(source);
-    await db.rawInsert('''
-      INSERT INTO clips (${values.keys.join(', ')})
-      VALUES (${List.filled(values.length, '?').join(', ')})
-      ON CONFLICT(path_key, size_bytes, modified_at_us) DO UPDATE
-      SET absent_since_us = NULL, recycled_at_us = NULL
-      WHERE (absent_since_us IS NOT NULL OR recycled_at_us IS NOT NULL)
-        AND $_historyOnlySql
-    ''', values.values.toList());
+    await db.transaction((txn) async {
+      await txn.rawInsert('''
+        INSERT INTO clips (${values.keys.join(', ')})
+        VALUES (${List.filled(values.length, '?').join(', ')})
+        ON CONFLICT(path_key, size_bytes, modified_at_us) DO UPDATE
+        SET viewed = 1 WHERE viewed = 0
+      ''', values.values.toList());
+      await txn.rawUpdate('''
+        UPDATE clips SET absent_since_us = NULL, recycled_at_us = NULL
+        WHERE $_keyMatch
+          AND (absent_since_us IS NOT NULL OR recycled_at_us IS NOT NULL)
+          AND $_historyOnlySql
+      ''', _keyArguments(source.fileKey));
+    });
     _updateViewed({source.fileKey: true});
+  });
+
+  /// Clips without a catalog entry are already new. Keep any saved details.
+  Future<void> markNew(ClipFileKey key) => database.use((db) async {
+    await db.update(
+      'clips',
+      {'viewed': 0},
+      where: '$_keyMatch AND viewed = 1',
+      whereArgs: _keyArguments(key),
+    );
+    _updateViewed({key: false});
   });
 
   Future<ClipCatalogMetadata> readMetadata(ClipRatingSource source) =>
@@ -301,7 +319,7 @@ class ClipRatingStore {
   Future<int?> toggleRating(ClipRatingSource source, int stars) async {
     RangeError.checkValueInInterval(stars, 1, 10, 'stars');
     return _useDatabase((db) async {
-      final clip = await db.transaction((txn) async {
+      final (viewed, clip) = await db.transaction((txn) async {
         final row = await _findClip(txn, source.fileKey);
         final rating = row?['rating'] == stars ? null : stars;
         final values = _videoProperties(source)..['rating'] = rating;
@@ -309,24 +327,32 @@ class ClipRatingStore {
         if (row != null) {
           await txn.update('clips', values, where: 'id = ?', whereArgs: [id]);
         }
-        return _readAnnotation(txn, id);
+        return (row?['viewed'] != 0, await _readAnnotation(txn, id));
       });
-      _updateViewed({source.fileKey: true});
+      _updateViewed({source.fileKey: viewed});
       _replaceAnnotation(source.fileKey, clip);
       return clip?.rating;
     });
   }
 
   /// Replaces only the tags and returns the names saved in display order.
-  Future<List<String>> saveTags(ClipRatingSource source, List<String> tags) {
+  /// [markViewed] applies only when creating a new catalog entry.
+  Future<List<String>> saveTags(
+    ClipRatingSource source,
+    List<String> tags, {
+    bool markViewed = true,
+  }) {
     final names = normalizeClipTags(tags);
     return _useDatabase((db) async {
-      final clip = await db.transaction((txn) async {
+      final (viewed, clip) = await db.transaction((txn) async {
         final row = await _findClip(txn, source.fileKey);
-        if (row == null && names.isEmpty) return null;
+        if (row == null && names.isEmpty) return (false, null);
         final clipId =
             row?['id'] as int? ??
-            await txn.insert('clips', _videoProperties(source));
+            await txn.insert('clips', {
+              ..._videoProperties(source),
+              'viewed': markViewed ? 1 : 0,
+            });
         final createdAtUs = source.createdAt.microsecondsSinceEpoch;
         if (row != null && row['created_at_us'] != createdAtUs) {
           await txn.update(
@@ -360,9 +386,12 @@ class ClipRatingStore {
           );
         }
         await batch.commit(noResult: true);
-        return _readAnnotation(txn, clipId);
+        return (
+          row == null ? markViewed : row['viewed'] == 1,
+          await _readAnnotation(txn, clipId),
+        );
       });
-      if (clip != null) _updateViewed({source.fileKey: true});
+      _updateViewed({source.fileKey: viewed});
       _replaceAnnotation(source.fileKey, clip);
       return clip?.tags ?? const [];
     });
@@ -494,7 +523,7 @@ class ClipRatingStore {
         where: 'id = ?',
         whereArgs: [id],
       );
-      return (true, await _readAnnotation(txn, id));
+      return (row['viewed'] == 1, await _readAnnotation(txn, id));
     });
     _updateViewed({from: false, to: viewed});
     final removed = _updateAnnotation(from, null);
@@ -526,7 +555,9 @@ class ClipRatingStore {
       }
       // A project can exist without either recording having been viewed.
       if (id == null) return (false, null);
+      final viewed = original?['viewed'] == 1 || destination?['viewed'] == 1;
       final values = _videoProperties(source)
+        ..['viewed'] = viewed ? 1 : 0
         ..['recycled_at_us'] = null
         ..['absent_since_us'] = null;
       if (destinationId != null && destinationId != id) {
@@ -545,7 +576,7 @@ class ClipRatingStore {
         whereArgs: clip.id == null ? [id] : _clipArguments(clip),
       );
       if (count == 0) throw StateError('The catalog entry has changed.');
-      return (true, await _readAnnotation(txn, id));
+      return (viewed, await _readAnnotation(txn, id));
     });
     _updateViewed({clip.key: false, source.fileKey: viewed});
     final removed =
@@ -834,7 +865,7 @@ class ClipRatingStore {
   ) async {
     final rows = await database.query(
       'clips',
-      columns: ['id', 'rating', 'created_at_us'],
+      columns: ['id', 'rating', 'created_at_us', 'viewed'],
       where: _keyMatch,
       whereArgs: _keyArguments(key),
     );

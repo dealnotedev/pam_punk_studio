@@ -36,6 +36,11 @@ final class LibraryHistory extends ChangeNotifier {
   /// while its first lookup is still in flight.
   bool isUnseen(ClipFileKey key) => _opened[key] == false;
 
+  /// Explicit gallery commands report failures and update the badge only
+  /// after the catalog publishes the committed change.
+  Future<void> setViewed(ClipRatingSource source, bool viewed) =>
+      viewed ? _catalog.markViewed(source) : _catalog.markNew(source.fileKey);
+
   Future<void> markViewed(ClipRatingSource source) async {
     final key = source.fileKey;
     if (_disposed) return;

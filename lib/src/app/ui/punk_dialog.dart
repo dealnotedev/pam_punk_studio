@@ -101,6 +101,7 @@ class PunkDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    const contentPadding = EdgeInsets.fromLTRB(22, 18, 22, 10);
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -121,6 +122,44 @@ class PunkDialog extends StatelessWidget {
         if (scrollable) child else Flexible(child: child),
       ],
     );
+    return PunkDialogSurface(
+      maxWidth: maxWidth,
+      reservedHeight: reservedHeight,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: scrollable
+                ? SingleChildScrollView(padding: contentPadding, child: content)
+                : Padding(padding: contentPadding, child: content),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
+            child: _DialogActions(actions),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The shared dialog frame, including for lists that reach the side edges.
+class PunkDialogSurface extends StatelessWidget {
+  const PunkDialogSurface({
+    super.key,
+    required this.maxWidth,
+    required this.child,
+    this.reservedHeight,
+  });
+
+  final double maxWidth;
+  final Widget child;
+  final double? reservedHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     const inset = EdgeInsets.all(16);
     final dialog = Dialog(
       alignment: reservedHeight == null
@@ -128,6 +167,7 @@ class PunkDialog extends StatelessWidget {
           : Alignment.topCenter,
       insetPadding: inset,
       constraints: BoxConstraints(maxWidth: maxWidth),
+      clipBehavior: Clip.antiAlias,
       elevation: 8,
       shadowColor: theme.dark
           ? Colors.black
@@ -140,22 +180,7 @@ class PunkDialog extends StatelessWidget {
         ),
         side: BorderSide(color: theme.border),
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: scrollable
-                  ? SingleChildScrollView(child: content)
-                  : content,
-            ),
-            const Gap(20),
-            _DialogActions(actions),
-          ],
-        ),
-      ),
+      child: child,
     );
     if (reservedHeight == null) return dialog;
     return Center(

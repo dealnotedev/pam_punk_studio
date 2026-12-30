@@ -208,6 +208,82 @@ void main() {
     },
   );
 
+  test(
+    'adding and clearing tags in the gallery preserve New after reopening',
+    () async {
+      final catalog = openCatalog();
+      final history = openHistory(catalog);
+      final cleared = source('cleared.mp4');
+      final tagged = source('tagged.mp4');
+      final keys = {cleared.fileKey, tagged.fileKey};
+      await history.loadInitial(keys, DateTime.utc(2026, 4, 1));
+      await catalog.saveTags(cleared, ['Duo'], markViewed: false);
+      await catalog.saveTags(cleared, [], markViewed: false);
+      await catalog.saveTags(tagged, ['Solo'], markViewed: false);
+      expect(keys.where(history.isUnseen), orderedEquals(keys));
+      expect(catalog.tags.value[cleared.fileKey], isNull);
+      expect(await catalog.readViewed(keys.toList()), isEmpty);
+      await catalog.close();
+
+      final reopened = openCatalog();
+      final second = openHistory(reopened);
+      await second.loadInitial(keys, DateTime.utc(2026, 4, 1));
+      expect(keys.where(second.isUnseen), orderedEquals(keys));
+      expect(reopened.tags.value[tagged.fileKey], ['Solo']);
+      await second.setViewed(cleared, true);
+      await second.markViewed(tagged);
+      expect(keys.where(second.isUnseen), isEmpty);
+      expect(await reopened.readViewed(keys.toList()), unorderedEquals(keys));
+    },
+  );
+
+  test(
+    'marking a clip new preserves edits, rating and tags across windows',
+    () async {
+      final catalog = openCatalog();
+      final history = openHistory(catalog);
+      final clip = source('project.mp4');
+      final key = clip.fileKey;
+      await history.loadInitial({key}, DateTime.utc(2026, 4, 1));
+      await history.setViewed(clip, true);
+      await catalog.toggleRating(clip, 9);
+      await catalog.saveTags(clip, ['Duo'], markViewed: false);
+      expect(history.isUnseen(key), isFalse);
+      await CaptionStore(
+        database: catalog.database,
+      ).writeProject(key, CaptionProject(layers: const [], sourceMuted: true));
+      final other = openCatalog();
+      final second = openHistory(other);
+      await second.loadInitial({key}, DateTime.utc(2026, 4, 1));
+      expect(second.isUnseen(key), isFalse);
+      await history.setViewed(clip, false);
+      expect(history.isUnseen(key), isTrue);
+      await second.refresh();
+      expect(second.isUnseen(key), isTrue);
+      expect(other.ratings.value[key], 9);
+      expect(other.tags.value[key], ['Duo']);
+      final project = await CaptionStore(database: other.database)
+          .readProject(key);
+      expect(project!.sourceMuted, isTrue);
+      await second.markViewed(clip);
+      await history.refresh();
+      expect(history.isUnseen(key), isFalse);
+    },
+  );
+
+  test(
+    'failed gallery history writes report the error and leave the badge alone',
+    () async {
+      final catalog = openCatalog();
+      final history = openHistory(catalog);
+      final clip = source('unchanged.mp4');
+      await history.loadViewed([clip.fileKey]);
+      await catalog.close();
+      await expectLater(history.setViewed(clip, true), throwsStateError);
+      expect(history.isUnseen(clip.fileKey), isTrue);
+    },
+  );
+
   test('manual refresh recovers after the first snapshot read fails', () async {
     final catalog = openCatalog();
     final clip = source('recovered.mp4');
@@ -376,7 +452,7 @@ void main() {
       final steps = plan.map((row) => row['detail'] as String).join('\n');
       expect(
         steps,
-        contains('SEARCH clips USING COVERING INDEX sqlite_autoindex_clips_'),
+        contains('SEARCH clips USING INDEX sqlite_autoindex_clips_'),
       );
       expect(
         steps,

@@ -21,6 +21,7 @@ import '../phone_transfer/phone_transfer_snapshot.dart' show TransferFailure;
 import '../platform/windows/windows_explorer.dart';
 import 'gameplay_recording_library.dart';
 import 'recording_card_frame.dart';
+import 'recording_card_menu.dart';
 
 typedef SendSavedExport = Future<TransferFailure?> Function(
   BuildContext context,
@@ -41,6 +42,7 @@ class ExportRecordingCard extends StatefulWidget {
     this.onMove,
     this.onSendToPhone,
     this.video,
+    this.probe,
     this.reveal = WindowsExplorer.revealFile,
   });
 
@@ -53,6 +55,7 @@ class ExportRecordingCard extends StatefulWidget {
   final Future<void> Function(VideoMoveDestination)? onMove;
   final SendSavedExport? onSendToPhone;
   final VideoInfo? video;
+  final Future<VideoInfo> Function(String path)? probe;
   final Future<void> Function(String path) reveal;
 
   @override
@@ -119,14 +122,23 @@ class _ExportRecordingCardState extends State<ExportRecordingCard> {
   Widget build(BuildContext context) {
     final card = RecordingCardFrame(child: LayoutBuilder(builder: _layout));
     final recycle = widget.onRecycle;
-    if (!widget.enabled || recycle == null) return card;
-    return VideoRecycleSource(
-      name: widget.clip.name,
-      preview: widget.cover,
+    final video = widget.video;
+    return RecordingCardMenu(
+      clip: widget.clip,
+      onOpen: widget.enabled ? _preview : null,
+      probe: video == null ? widget.probe : (_) async => video,
+      reveal: widget.reveal,
       onRecycle: recycle,
-      destinations: widget.destinations,
-      onMove: widget.onMove,
-      child: card,
+      child: !widget.enabled || recycle == null
+          ? card
+          : VideoRecycleSource(
+              name: widget.clip.name,
+              preview: widget.cover,
+              onRecycle: recycle,
+              destinations: widget.destinations,
+              onMove: widget.onMove,
+              child: card,
+            ),
     );
   }
 

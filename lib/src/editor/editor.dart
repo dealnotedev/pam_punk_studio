@@ -234,6 +234,7 @@ class _ClipEditorState extends State<ClipEditor> {
   bool _exiting = false;
   bool _dragging = false;
   Future<void>? _pendingFileOperation;
+  bool _savingRecordingDetails = false;
   String? _movingFileName;
   List<CatalogClip> _busyMissingClips = const [];
   _MissingBatchStage? _missingBatchStage;
@@ -251,6 +252,7 @@ class _ClipEditorState extends State<ClipEditor> {
       _exporting ||
       _sendingSavedExport ||
       _startingExport ||
+      _savingRecordingDetails ||
       _busyMissingClips.isNotEmpty ||
       _exiting;
   bool get _canEdit =>
@@ -496,6 +498,67 @@ class _ClipEditorState extends State<ClipEditor> {
       loadSuggestions: _catalogStore.readTagSuggestions,
       onSave: (tags) => _catalog.saveTags(video, tags),
     );
+  }
+
+  Future<VideoInfo> _probeRecording(String path) async =>
+      (await _loadEngine()).probe(path);
+
+  /// A card can be a different file from the one in the editor. Resolve its
+  /// version at save time, including after a long-lived tag dialog.
+  Future<void> _saveRecordingDetails(
+    GameplayRecordingClip clip,
+    Future<void> Function(ClipRatingSource source) save, {
+    bool reloadEditor = true,
+  }) async {
+    if (_busy) throw StateError('The editor is busy.');
+    setState(() => _savingRecordingDetails = true);
+    try {
+      await _withPendingFileOperation(() async {
+        await _catalog.pendingWrite;
+        final current = _viewModel.state.current.video;
+        final video = current != null && _captions.sourceKey == clip.fileKey
+            ? current
+            : await _probeRecording(clip.path);
+        final source = await ClipRatingSource.fromVideo(video);
+        if (source.fileKey != clip.fileKey) throw const RecordingChanged();
+        await save(source);
+        if (mounted && reloadEditor) {
+          await _reloadSelectedCatalog({source.pathKey});
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _savingRecordingDetails = false);
+    }
+  }
+
+  Future<void> _editRecordingTags(GameplayRecordingClip clip) =>
+      showClipTagsDialog(
+        context,
+        tags: _catalogStore.tags.value[clip.fileKey] ?? const [],
+        loadSuggestions: _catalogStore.readTagSuggestions,
+        onSave: (tags) => _saveRecordingDetails(clip, (source) async {
+          await _catalogStore.saveTags(source, tags, markViewed: false);
+        }),
+      );
+
+  Future<void> _setRecordingViewed(
+    GameplayRecordingClip clip,
+    bool viewed,
+  ) async {
+    try {
+      await _saveRecordingDetails(
+        clip,
+        (source) => _libraryHistory.setViewed(source, viewed),
+        reloadEditor: false,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _notify(
+        error is RecordingChanged
+            ? context.l10n.videoMoveChanged
+            : context.l10n.videoHistoryFailed,
+      );
+    }
   }
 
   Future<VideoEngine> _loadEngine() async {
@@ -2625,6 +2688,9 @@ class _ClipEditorState extends State<ClipEditor> {
                     selectedPath: state.selectedPath,
                     loadCover: _engine?.highlightCover,
                     ratings: _catalogStore.ratings,
+                    onEditClipTags: _editRecordingTags,
+                    onSetViewed: _setRecordingViewed,
+                    probe: _probeRecording,
                     projects: _projectStore.projects,
                     catalogClipPaths: _catalogStore.catalogClipPaths,
                     tags: _catalogStore.tags,

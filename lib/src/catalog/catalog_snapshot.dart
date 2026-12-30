@@ -10,12 +10,14 @@ import 'project_summary.dart';
 final class CatalogSnapshot {
   CatalogSnapshot._(
     this.clips,
+    this.unviewed,
     this.absentSinceUs,
     this.projects,
     this.tagNamesByKey,
   );
 
   final Map<ClipFileKey, CatalogClip> clips;
+  final Set<ClipFileKey> unviewed;
   final Map<ClipFileKey, int> absentSinceUs;
 
   /// Reusable tag names in their original casing, including unused tags.
@@ -59,10 +61,11 @@ final class CatalogSnapshot {
     }
 
     final clips = <ClipFileKey, CatalogClip>{};
+    final unviewed = <ClipFileKey>{};
     final absent = <ClipFileKey, int>{};
     final recordings = await db.rawQuery('''
       SELECT id, path, path_key, size_bytes, modified_at_us, created_at_us,
-             rating, recycled_at_us, absent_since_us
+             rating, recycled_at_us, absent_since_us, viewed
       FROM clips ORDER BY id
     ''');
     for (final row in recordings) {
@@ -72,6 +75,7 @@ final class CatalogSnapshot {
         tags: names == null ? const [] : UnmodifiableListView(names),
       );
       clips[clip.key] = clip;
+      if (row['viewed'] == 0) unviewed.add(clip.key);
       if (row['absent_since_us'] case final int since) {
         absent[clip.key] = since;
       }
@@ -81,6 +85,7 @@ final class CatalogSnapshot {
 
     return CatalogSnapshot._(
       UnmodifiableMapView(clips),
+      UnmodifiableSetView(unviewed),
       UnmodifiableMapView(absent),
       UnmodifiableMapView(projects),
       UnmodifiableMapView(tagNamesByKey),

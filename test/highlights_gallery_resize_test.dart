@@ -60,6 +60,7 @@ void main() {
           hasUnreadableFolders: false,
         );
       final selection = ValueNotifier<String?>(first.path);
+      final edited = <GameplayRecordingClip>[];
       addTearDown(scan.dispose);
       addTearDown(selection.dispose);
       final preview = _FakeGalleryHoverPlayback();
@@ -74,6 +75,7 @@ void main() {
               gallery: HighlightsGallery(
                 controller: scan,
                 selectedPath: selection.value,
+                onEditClipTags: edited.add,
                 onOpen: (path) => selection.value = path,
                 createHoverPlayback: () => preview,
               ),
@@ -117,6 +119,18 @@ void main() {
       expect(find.byType(PreviewVolumeControl), findsNothing);
       expect(_findPreviewSeek(), findsNothing);
       expect(selection.value, first.path);
+      if (width == 1200) {
+        await tester.tap(
+          card,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit tags…'));
+        await tester.pumpAndSettle();
+        expect(edited, [second]);
+        expect(selection.value, first.path);
+      }
       expect(tester.takeException(), isNull);
       await mouse.removePointer();
     });
@@ -514,9 +528,7 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('drag to an empty source and undo use the current file version', (
-    tester,
-  ) async {
+  Future<void> moveClip(WidgetTester tester, {bool menu = false}) async {
     final home = Directory('Recordings').absolute;
     final archive = Directory('Archive').absolute;
     final date = DateTime(2026, 1, 2);
@@ -559,7 +571,7 @@ void main() {
           child: Scaffold(
             body: HighlightsGallery(
               controller: controller,
-              onOpen: (_) => fail('A drag must not open the video'),
+              onOpen: (_) => fail('Moving must not open the video'),
               loadCover: (_, {required includeMetadata}) async => null,
               onRecycleClip: (_, _, {replacementPath}) async =>
                   fail('Unexpected recycle'),
@@ -585,14 +597,40 @@ void main() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: center);
     await tester.pump();
-    await mouse.down(center);
-    await mouse.moveBy(const Offset(42, 10));
-    await tester.pump();
-    expect(find.text('Recycle Bin'), findsOneWidget);
-    expect(find.text('Recordings'), findsNothing);
-    await mouse.moveTo(tester.getCenter(find.text('Archive')));
-    await tester.pump();
-    await mouse.up();
+    if (menu) {
+      expect(preview.visiblePath.value, original);
+      await tester.tapAt(
+        center,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      expect(preview.held, original);
+      expect(find.text('NEW'), findsOneWidget);
+      expect(find.text('Move to…'), findsNothing);
+      await mouse.moveTo(tester.getCenter(find.text('Copy path')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(preview.visiblePath.value, original);
+      expect(find.text('Archive'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(preview.held, isNull);
+      expect(find.text('Copy path'), findsNothing);
+      expect(calls, isEmpty);
+      expect(preview.recycleReleases, 0);
+      await mouse.removePointer();
+      return;
+    } else {
+      await mouse.down(center);
+      await mouse.moveBy(const Offset(42, 10));
+      await tester.pump();
+      expect(find.text('Recycle Bin'), findsOneWidget);
+      expect(find.text('Recordings'), findsNothing);
+      await mouse.moveTo(tester.getCenter(find.text('Archive')));
+      await tester.pump();
+      await mouse.up();
+    }
     await mouse.removePointer();
     await tester.pumpAndSettle();
     expect(calls, [(original, archive.path)]);
@@ -604,7 +642,16 @@ void main() {
     expect(calls, [(original, archive.path), (moved, home.path)]);
     expect(card, findsOneWidget);
     expect(find.text('Undo'), findsNothing);
-  });
+  }
+
+  testWidgets(
+    'drag to an empty source and undo use the current file version',
+    (tester) => moveClip(tester),
+  );
+  testWidgets(
+    'the card menu holds hover playback and leaves moving to drag and drop',
+    (tester) => moveClip(tester, menu: true),
+  );
 
   for (final (width, hasNextClip) in [(800.0, true), (300.0, false)]) {
     final neighbor = hasNextClip ? 'next' : 'previous';
@@ -1190,19 +1237,29 @@ class _FakeGalleryHoverPlayback implements GalleryHoverPlayback {
 
   final seeks = <Duration>[];
   int recycleReleases = 0;
+  String? held;
 
   @override
   void enter(String path) {
-    if (showOnEnter) visiblePath.value = path;
+    if (held == null && showOnEnter) visiblePath.value = path;
   }
 
   @override
   void leave(String path) {
-    if (visiblePath.value == path) clear();
+    if (held == null && visiblePath.value == path) clear();
   }
 
   @override
   void clear() => visiblePath.value = null;
+
+  @override
+  void pauseForMenu(String path) => held = path;
+
+  @override
+  void menuClosed() {
+    held = null;
+    clear();
+  }
 
   @override
   Future<void> releaseForRecycle() async {

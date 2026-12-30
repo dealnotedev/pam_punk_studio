@@ -12,6 +12,110 @@ import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'punk_glyph_finder.dart';
 
 void main() {
+  testWidgets('context menu skips dividers and closes before selecting', (
+    tester,
+  ) async {
+    final controller = PunkContextMenuController();
+    final events = <String>[];
+    await tester.pumpWidget(
+      _app(
+        PunkContextMenu<String>(
+          controller: controller,
+          onOpen: () => events.add('open'),
+          onClose: () => events.add('close'),
+          onSelected: events.add,
+          items: const [
+            PunkMenuItem(value: 'play', label: 'Play'),
+            PunkMenuItem(
+              value: 'tags',
+              label: 'Edit tags…',
+              dividerBefore: true,
+            ),
+          ],
+          child: const Text('Clip'),
+        ),
+      ),
+    );
+    controller.open(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(find.byType(Divider), findsOneWidget);
+    expect(events, ['open']);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(events, ['open', 'close', 'tags']);
+    expect(controller.isOpen, isFalse);
+    controller.open(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.escape);
+    expect(events, ['open', 'close', 'tags', 'open', 'close']);
+  });
+
+  testWidgets('context menu placement uses the actual width up to the edge', (
+    tester,
+  ) async {
+    final controller = PunkContextMenuController();
+    await tester.pumpWidget(
+      _app(
+        PunkContextMenu<String>(
+          controller: controller,
+          title: 'Clip',
+          onSelected: (_) {},
+          items: const [PunkMenuItem(value: 'play', label: 'Play')],
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    final panel = find
+        .ancestor(of: find.text('Clip'), matching: find.byType(Material))
+        .first;
+    // The short menu fits to the right even though its maximum width does not.
+    const nearRight = Offset(600, 50);
+    controller.open(nearRight);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(panel), nearRight);
+    controller.close();
+    await tester.pumpAndSettle();
+
+    const corner = Offset(798, 598);
+    controller.open(corner);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(panel), corner);
+  });
+
+  testWidgets('a clipped context menu title stays ellipsized on hover', (
+    tester,
+  ) async {
+    final controller = PunkContextMenuController();
+    final file = 'video' * 20;
+    await tester.pumpWidget(
+      _app(
+        PunkContextMenu<String>(
+          controller: controller,
+          title: file,
+          onSelected: (_) {},
+          items: const [PunkMenuItem(value: 'play', label: 'Play')],
+          child: const Text('Clip'),
+        ),
+      ),
+    );
+    controller.open(const Offset(795, 580));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.text(file)).overflow,
+      TextOverflow.ellipsis,
+    );
+    expect(tester.getSize(find.text(file)).width, lessThan(320));
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(find.text(file)));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(file), findsNothing);
+    expect(find.text(file, findRichText: true), findsOneWidget);
+    expect(find.text('Play').hitTestable(), findsOneWidget);
+    await mouse.removePointer();
+  });
+
   testWidgets('choice menus keep the arrow at the right edge', (tester) async {
     const items = [
       PunkMenuItem(value: 1, label: 'None'),

@@ -50,7 +50,7 @@ void main() {
       ];
       final legacy = open();
       await legacy.use((db) async {
-        // Only the empty projects table differs from the version eight schema.
+        await db.execute('ALTER TABLE clips DROP COLUMN viewed');
         await db.execute('DROP TABLE projects');
         await db.execute('''
         CREATE TABLE projects (
@@ -88,7 +88,7 @@ void main() {
         layer.copyWith(text: 'New title'),
       );
       await upgraded.use((db) async {
-        expect(await db.getVersion(), 9);
+        expect(await db.getVersion(), 10);
         expect(await db.query('projects', orderBy: 'project_id'), [
           project,
           other,
@@ -100,7 +100,7 @@ void main() {
       await upgraded.close();
 
       await open().use((db) async {
-        expect(await db.getVersion(), 9);
+        expect(await db.getVersion(), 10);
         expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
         expect(await db.query('projects', orderBy: 'project_id'), [
           project,

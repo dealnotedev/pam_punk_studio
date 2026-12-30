@@ -54,6 +54,7 @@ class GalleryHoverPlayback {
   ({int request, Duration position})? _queuedSeek;
   int _request = 0;
   bool _hasMedia = false;
+  bool _menuOpen = false;
   bool _volumeChangeQueued = false;
   bool _disposed = false;
 
@@ -63,14 +64,39 @@ class GalleryHoverPlayback {
       _progress;
 
   void enter(String path) {
-    if (_disposed || _requestedPath == path) return;
+    if (_disposed || _menuOpen || _requestedPath == path) return;
     _changeRequest(path);
     final request = _request;
     _delay = Timer(_hoverDelay, () => _enqueue(() => _open(path, request)));
   }
 
   void leave(String path) {
-    if (_requestedPath == path) clear();
+    if (!_menuOpen && _requestedPath == path) clear();
+  }
+
+  /// Hold the current frame while the pointer moves from a card into its
+  /// menu. A pending preview must not start playing underneath the menu.
+  void pauseForMenu(String path) {
+    if (_disposed) return;
+    _menuOpen = true;
+    if (_visiblePath.value != path) {
+      clear();
+      return;
+    }
+    final request = _request;
+    _enqueue(() async {
+      if (!_isCurrent(request)) return;
+      try {
+        await _session?.pause();
+      } catch (_) {
+        if (_isCurrent(request)) clear();
+      }
+    });
+  }
+
+  void menuClosed() {
+    _menuOpen = false;
+    clear();
   }
 
   void clear() {
@@ -268,6 +294,7 @@ abstract interface class GalleryHoverSession {
   Future<void> open(String path);
   Future<void> setVolume(double volume);
   Future<void> play();
+  Future<void> pause();
   Future<void> seek(Duration position);
   Future<void> stop();
   Future<void> dispose();
@@ -301,6 +328,9 @@ class _GalleryPlayer implements GalleryHoverSession {
 
   @override
   Future<void> play() => _player.play();
+
+  @override
+  Future<void> pause() => _player.pause();
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);

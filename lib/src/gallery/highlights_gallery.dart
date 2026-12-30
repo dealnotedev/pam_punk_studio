@@ -45,6 +45,7 @@ import 'library_sidebar.dart';
 import 'missing_clips_section.dart';
 import 'rated_clip_sort_toggle.dart';
 import 'recording_card_frame.dart';
+import 'recording_card_menu.dart';
 import 'recording_groups.dart';
 import 'recording_move.dart';
 
@@ -52,6 +53,9 @@ class HighlightsGallery extends StatefulWidget {
   const HighlightsGallery({
     super.key,
     required this.onOpen,
+    this.onEditClipTags,
+    this.onSetViewed,
+    this.probe,
     this.onRecycleClip,
     this.onMoveClip,
     this.selectedPath,
@@ -81,6 +85,9 @@ class HighlightsGallery extends StatefulWidget {
   });
 
   final ValueChanged<String> onOpen;
+  final ValueChanged<GameplayRecordingClip>? onEditClipTags;
+  final void Function(GameplayRecordingClip clip, bool viewed)? onSetViewed;
+  final Future<VideoInfo> Function(String path)? probe;
   final Future<void> Function(
     String path,
     Future<void> Function() releasePreview, {
@@ -1296,6 +1303,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
           clip: clip,
           cover: _coverImage(context, snapshot.data?.image),
           video: snapshot.data?.video,
+          probe: widget.probe,
           enabled: widget.enabled,
           onPreviewStart: widget.onExportPreviewStart,
           onRecycle: canRecycle ? () => _recycleClip(clip.path) : null,
@@ -1924,9 +1932,8 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     final key = clip.fileKey;
     final project = _section == LibrarySection.projects ? _projects[key] : null;
     final subtitle = _clipSubtitle(context, clip, project);
-    final isNew =
-        _recordings.byFile.containsKey(key) &&
-        (widget.history?.isUnseen(key) ?? true);
+    final inLibrary = _recordings.byFile.containsKey(key);
+    final isNew = inLibrary && (widget.history?.isUnseen(key) ?? true);
     final caption = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -1985,6 +1992,7 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
     );
     final tags = widget.tags?.value[key] ?? const <String>[];
     final coverOverlay = _buildCoverOverlay(clip, widget.ratings?.value[key]);
+    final recycle = canRecycle ? () => _recycleClip(clip.path) : null;
     final thumbnail = Stack(
       fit: StackFit.expand,
       children: [
@@ -2039,14 +2047,14 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
             children: [
               content,
               Positioned.fill(
-                child: canRecycle
+                child: recycle != null
                     ? VideoRecycleSource(
                         key: ValueKey(clip.path),
                         name: clip.name,
                         thumbnailBottomInset: captionHeight,
                         preview: cover,
                         onDragStart: _clearHover,
-                        onRecycle: () => _recycleClip(clip.path),
+                        onRecycle: recycle,
                         destinations: _destinations(clip.path),
                         onMove: widget.onMoveClip == null
                             ? null
@@ -2119,8 +2127,20 @@ class _HighlightsGalleryState extends State<HighlightsGallery>
       return true;
     }
 
-    return KeyedSubtree(
+    return RecordingCardMenu(
       key: ValueKey(clip.path),
+      clip: clip,
+      onOpen: open,
+      playback: hover,
+      onEditTags: widget.onEditClipTags == null
+          ? null
+          : () => widget.onEditClipTags!(clip),
+      isNew: inLibrary ? isNew : null,
+      onSetViewed: widget.onSetViewed == null
+          ? null
+          : (viewed) => widget.onSetViewed!(clip, viewed),
+      onRecycle: recycle,
+      probe: widget.probe,
       child: _HoverHighlightCard(
         enabled: allowHover,
         scale: hoverScale,

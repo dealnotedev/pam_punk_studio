@@ -51,7 +51,7 @@ final class CatalogDatabase {
     return (_factory ?? _defaultFactory).openDatabase(
       await path,
       options: OpenDatabaseOptions(
-        version: 9,
+        version: 10,
         singleInstance: false,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
@@ -86,6 +86,9 @@ final class CatalogDatabase {
           if (oldVersion < 9) {
             await _createProjectSchema(db, copyLegacy: oldVersion >= 5);
           }
+          if (oldVersion < 10) {
+            await db.execute('ALTER TABLE clips ADD COLUMN $_viewedColumn');
+          }
         },
         onCreate: (db, _) async {
           await db.execute('''
@@ -111,6 +114,7 @@ final class CatalogDatabase {
             recycled_at_us INTEGER,
             created_at_us INTEGER,
             absent_since_us INTEGER,
+            $_viewedColumn,
             UNIQUE (path_key, size_bytes, modified_at_us)
           )
           ''');
@@ -120,6 +124,9 @@ final class CatalogDatabase {
       ),
     );
   }
+
+  static const _viewedColumn =
+      'viewed INTEGER NOT NULL DEFAULT 1 CHECK (viewed IN (0, 1))';
 
   static Future<void> _createTagsSchema(Database db) async {
     await db.execute('''

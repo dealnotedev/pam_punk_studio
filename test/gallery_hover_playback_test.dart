@@ -5,6 +5,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pam_punk_studio/src/gallery/gallery_hover_playback.dart';
 
 void main() {
+  testWidgets('the card menu holds the frame and blocks other previews', (
+    tester,
+  ) async {
+    final session = _FakeHoverSession();
+    final preview = GalleryHoverPlayback.withSession(() => session);
+    preview.enter('first.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    preview.pauseForMenu('first.mp4');
+    preview.leave('first.mp4');
+    preview.enter('second.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.calls, ['open first.mp4', 'play', 'pause']);
+    expect(preview.visiblePath.value, 'first.mp4');
+    preview.menuClosed();
+    preview.enter('second.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(preview.visiblePath.value, 'second.mp4');
+    preview.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('opening the menu cancels a pending hover', (tester) async {
+    final session = _FakeHoverSession();
+    final preview = GalleryHoverPlayback.withSession(() => session);
+    preview.enter('first.mp4');
+    preview.pauseForMenu('first.mp4');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.calls, isEmpty);
+    preview.menuClosed();
+    preview.dispose();
+  });
+
   testWidgets('a quick hover does not create a player', (tester) async {
     var sessions = 0;
     final preview = GalleryHoverPlayback.withSession(() {
@@ -373,6 +405,9 @@ class _FakeHoverSession implements GalleryHoverSession {
     calls.add('play');
     playVolumes.add(volume);
   }
+
+  @override
+  Future<void> pause() async => calls.add('pause');
 
   @override
   Future<void> seek(Duration position) async {

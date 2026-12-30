@@ -27,7 +27,10 @@ void main() {
 
   Future<void> restoreLegacySchema(ClipRatingStore store, int version) async {
     await store.database.use((db) async {
-      await db.execute('ALTER TABLE clips DROP COLUMN absent_since_us');
+      await db.execute('ALTER TABLE clips DROP COLUMN viewed');
+      if (version < 8) {
+        await db.execute('ALTER TABLE clips DROP COLUMN absent_since_us');
+      }
       if (version < 6) {
         await db.execute('ALTER TABLE projects DROP COLUMN source_muted');
       }
@@ -85,7 +88,7 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(database.close);
-      expect(await database.getVersion(), 9);
+      expect(await database.getVersion(), 10);
       await expectCatalogTables(database);
       final row = (await database.query('clips')).single;
       expect(row, {
@@ -108,6 +111,7 @@ void main() {
         'rotation_degrees': 90,
         'recycled_at_us': null,
         'absent_since_us': null,
+        'viewed': 1,
       });
     },
   );
@@ -359,13 +363,14 @@ void main() {
         options: OpenDatabaseOptions(readOnly: true),
       );
       addTearDown(upgraded.close);
-      expect(await upgraded.getVersion(), 9);
+      expect(await upgraded.getVersion(), 10);
       final saved = (await upgraded.query('clips')).single;
       expect(saved['id'], 12);
       expect(saved['rating'], 7);
       expect(saved['duration_us'], 26000025);
       expect(saved['video_codec'], 'h264');
       expect(saved['recycled_at_us'], isNull);
+      expect(saved['viewed'], 1);
       expect((await upgraded.query('clip_tags')).single['clip_id'], 12);
     },
   );
@@ -435,7 +440,7 @@ void main() {
       );
       addTearDown(upgraded.close);
       // Release 1.7.0 opens catalogs up to version 6 and would misread these.
-      expect(await upgraded.getVersion(), 9);
+      expect(await upgraded.getVersion(), 10);
     },
   );
 
@@ -460,12 +465,59 @@ void main() {
 
       final upgraded = openStore();
       await upgraded.database.use((db) async {
-        expect(await db.getVersion(), 9);
+        expect(await db.getVersion(), 10);
         expect(await db.query('clips', orderBy: 'id'), before);
         await expectCatalogTables(db);
       });
     },
   );
+
+  test('version nine recordings stay viewed until marked new', () async {
+    final viewed = await ClipRatingSource.fromVideo(
+      await createVideo('viewed.mp4'),
+    );
+    final fresh = await ClipRatingSource.fromVideo(
+      await createVideo('fresh.mp4'),
+    );
+    final original = openStore();
+    await original.markViewed(viewed);
+    await original.toggleRating(fresh, 8);
+    await original.saveTags(fresh, ['Favorite']);
+    final edit = CaptionProject(layers: const [], sourceMuted: true);
+    await CaptionStore(database: original.database)
+        .writeProject(fresh.fileKey, edit);
+    await restoreLegacySchema(original, 9);
+
+    final upgraded = openStore();
+    await upgraded.loadSnapshot();
+    expect(upgraded.wasViewed(viewed.fileKey), isTrue);
+    expect(upgraded.wasViewed(fresh.fileKey), isTrue);
+    await upgraded.markNew(fresh.fileKey);
+    await upgraded.database.use((db) async {
+      expect(await db.getVersion(), 10);
+      await expectCatalogTables(db);
+      expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+      final rows = await db.query('clips', columns: ['path_key', 'viewed']);
+      expect(
+        {for (final row in rows) row['path_key']: row['viewed']},
+        {viewed.pathKey: 1, fresh.pathKey: 0},
+      );
+    });
+    await upgraded.close();
+
+    final reopened = openStore();
+    final snapshot = await reopened.loadSnapshot();
+    expect(snapshot.unviewed, {fresh.fileKey});
+    expect(await reopened.readViewed([viewed.fileKey, fresh.fileKey]), {
+      viewed.fileKey,
+    });
+    expect(reopened.ratings.value[fresh.fileKey], 8);
+    expect(reopened.tags.value[fresh.fileKey], ['Favorite']);
+    final restored = await CaptionStore(database: reopened.database)
+        .readProject(fresh.fileKey);
+    expect(restored!.projectId, edit.projectId);
+    expect(restored.sourceMuted, isTrue);
+  });
 
   for (final version in [2, 3, 4]) {
     test(
@@ -669,6 +721,37 @@ void main() {
     expect(restored.layers, [layer]);
     expect(restored.sourceMuted, isTrue);
   });
+
+  test(
+    'moving a rated new clip keeps it new until linked to a viewed file',
+    () async {
+      final original = await ClipRatingSource.fromVideo(
+        await createVideo('original.mp4'),
+      );
+      final moved = await ClipRatingSource.fromVideo(
+        await createVideo('moved.mp4'),
+      );
+      final viewed = await ClipRatingSource.fromVideo(
+        await createVideo('viewed.mp4'),
+      );
+      final store = openStore();
+      await store.loadSnapshot();
+      await store.toggleRating(original, 8);
+      await store.markNew(original.fileKey);
+      await store.moveRecording(
+        original.fileKey,
+        moved.path,
+        await File(moved.path).stat(),
+      );
+      expect(store.wasViewed(moved.fileKey), isFalse);
+      expect((await store.loadSnapshot()).unviewed, {moved.fileKey});
+      await store.markViewed(viewed);
+      await store.relink(store.annotatedClips.value.single, viewed);
+      expect(store.wasViewed(viewed.fileKey), isTrue);
+      expect((await store.loadSnapshot()).unviewed, isEmpty);
+      expect(store.ratings.value, {viewed.fileKey: 8});
+    },
+  );
 
   test('a moved cut without a clip row stays unseen', () async {
     final original = await ClipRatingSource.fromVideo(

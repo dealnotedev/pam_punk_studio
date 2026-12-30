@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -74,8 +76,15 @@ void main() {
     await tester.pump();
   }
 
-  Future<void> preview(WidgetTester tester, Offset point) async {
+  Future<void> preview(
+    WidgetTester tester,
+    Offset point, {
+    bool fromMenu = false,
+  }) async {
     await tester.tapAt(point);
+    // Menu actions create the file handle after the menu closes. Only
+    // override player initialization, just as for a direct click.
+    if (fromMenu) await tester.pump();
     await IOOverrides.runZoned(
       () => tester.pumpAndSettle(),
       createFile: (path) => throw FileSystemException('Unavailable', path),
@@ -85,6 +94,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
   }
+
+  testWidgets('the export menu offers file actions and keeps Open as preview', (
+    tester,
+  ) async {
+    var previews = 0;
+    await mount(tester, onPreviewStart: () => previews++);
+    await tester.tapAt(
+      tester.getCenter(find.byKey(cover)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(previews, 0);
+    expect(find.text('Edit tags…'), findsNothing);
+    expect(find.text('Mark as new'), findsNothing);
+    expect(find.text('Move to…'), findsNothing);
+    expect(find.text('Copy path'), findsOneWidget);
+    expect(find.text('Properties'), findsOneWidget);
+    await preview(tester, tester.getCenter(find.text('Open')), fromMenu: true);
+    expect(previews, 1);
+  });
 
   for (final width in [790.0, 440.0, 216.0]) {
     final send = width >= 760

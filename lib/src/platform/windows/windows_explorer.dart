@@ -1,5 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
+import 'package:win32/win32.dart';
 
 final class ExportedVideoMissing implements Exception {
   const ExportedVideoMissing(this.path);
@@ -13,6 +17,39 @@ final class WindowsExplorerUnavailable implements Exception {
 
 class WindowsExplorer {
   WindowsExplorer._();
+
+  /// Let Windows choose the associated app. Pass the path as a single file,
+  /// including when its name contains quotes or shell metacharacters.
+  static Future<void> openVideo(String path) async {
+    if (!Platform.isWindows) throw const WindowsExplorerUnavailable();
+    final file = File(path).absolute;
+    if (path.contains('\u0000') || !await file.exists()) {
+      throw FileSystemException('Video file unavailable', path);
+    }
+    await Isolate.run(() => _openFile(file.path));
+  }
+
+  static void _openFile(String path) {
+    final initialized = CoInitializeEx(COINIT_APARTMENTTHREADED);
+    if (initialized.isError) throw WindowsException(initialized);
+    try {
+      using((arena) {
+        final result = ShellExecute(
+          null,
+          arena.pcwstr('open'),
+          arena.pcwstr(path),
+          null,
+          null,
+          SW_SHOWNORMAL,
+        );
+        if (result.address <= 32) {
+          throw FileSystemException('Could not open video', path);
+        }
+      });
+    } finally {
+      CoUninitialize();
+    }
+  }
 
   static Future<void> openDirectory(
     Directory directory, {
