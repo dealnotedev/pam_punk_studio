@@ -3079,7 +3079,8 @@ class _ClipEditorState extends State<ClipEditor> {
               : LayoutBuilder(
                   builder: (context, constraints) {
                     final inlineRating =
-                        constraints.maxWidth >= 380 &&
+                        constraints.maxWidth >=
+                            (state.loadFailed ? 380 : 250) &&
                         MediaQuery.textScalerOf(context).scale(14) <= 19;
                     final tags = ClipTagBar(
                       key: ValueKey(video),
@@ -3095,7 +3096,6 @@ class _ClipEditorState extends State<ClipEditor> {
                     );
                     if (inlineRating) {
                       return Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Expanded(child: details),
                           const Gap(12),

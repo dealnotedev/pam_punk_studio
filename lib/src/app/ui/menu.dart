@@ -127,14 +127,9 @@ class PunkMenu<T extends Object> extends StatefulWidget {
   final BoxConstraints menuConstraints;
   final Offset offset;
 
-  @override
-  State<PunkMenu<T>> createState() => _PunkMenuState<T>();
-}
-
-class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
-  // The first matching activator wins. Consume repeats so holding the key
-  // that opened the menu can't select an item or start playback.
-  static final _activationShortcuts = <ShortcutActivator, Intent>{
+  /// Consume repeats so holding the key that opened a menu can't select
+  /// an item or start playback. Shared with custom menu panels.
+  static final activationShortcuts = <ShortcutActivator, Intent>{
     for (final key in [
       LogicalKeyboardKey.space,
       LogicalKeyboardKey.enter,
@@ -145,6 +140,11 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
     },
   };
 
+  @override
+  State<PunkMenu<T>> createState() => _PunkMenuState<T>();
+}
+
+class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
   final _controller = MenuController();
   final _states = WidgetStatesController();
 
@@ -188,7 +188,7 @@ class _PunkMenuState<T extends Object> extends State<PunkMenu<T>> {
         if (!focused && _controller.isOpen) _controller.close();
       },
       child: Shortcuts(
-        shortcuts: _activationShortcuts,
+        shortcuts: PunkMenu.activationShortcuts,
         // Let the menu restore the previous focus. A childFocusNode would
         // focus the trigger even when the menu was opened with the mouse.
         child: MenuAnchor(
@@ -499,7 +499,7 @@ class _PunkContextMenuState<T extends Object>
   @override
   Widget build(BuildContext context) {
     return Shortcuts(
-      shortcuts: _PunkMenuState._activationShortcuts,
+      shortcuts: PunkMenu.activationShortcuts,
       child: Stack(
         fit: StackFit.passthrough,
         children: [

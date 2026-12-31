@@ -654,6 +654,8 @@
     }
   },
   "previewUnavailable": "Preview unavailable. You can still trim and export the video.",
+  "clipRating": "Clip rating",
+  "clipRatingTitle": "Rating",
   "clipRatingSet": "Rate {stars} out of 10",
   "@clipRatingSet": {
     "placeholders": {
@@ -661,6 +663,12 @@
     }
   },
   "clipRatingClear": "Clear rating",
+  "clipRatingClearValue": "Clear rating of {stars}",
+  "@clipRatingClearValue": {
+    "placeholders": {
+      "stars": { "type": "int" }
+    }
+  },
   "clipRatingValueLabel": "Rated {stars} out of 10",
   "@clipRatingValueLabel": {
     "placeholders": {

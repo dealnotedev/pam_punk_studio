@@ -3,17 +3,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pam_punk_studio/l10n/app_localizations.dart';
+import 'package:pam_punk_studio/src/app/ui/clip_rating_star.dart';
 import 'package:pam_punk_studio/src/app/ui/themes.dart';
 import 'package:pam_punk_studio/src/editor/clip_rating_control.dart';
 
 void main() {
   testWidgets(
-    'Shows only tightly spaced stars when setting and clearing ratings',
+    'One star opens a row of ten numbers and shows the saved rating',
     (tester) async {
       final rating = ValueNotifier<int?>(null);
       addTearDown(rating.dispose);
-      final enteredStars = <int>[];
-
+      final changes = <int>[];
       await tester.pumpWidget(
         _EditorHarness(
           child: ValueListenableBuilder<int?>(
@@ -21,7 +21,7 @@ void main() {
             builder: (context, value, child) => ClipRatingControl(
               rating: value,
               onRate: (stars) {
-                enteredStars.add(stars);
+                changes.add(stars);
                 rating.value = rating.value == stars ? null : stars;
               },
             ),
@@ -29,117 +29,222 @@ void main() {
         ),
       );
 
-      final labels = _ratingDescendant(Text);
-      expect(labels, findsNothing);
-      expect(_ratingDescendant(Tooltip), findsNothing);
-      for (var stars = 1; stars <= 10; stars++) {
-        expect(_star('Rate $stars out of 10'), findsOneWidget);
+      final trigger = find.bySemanticsLabel('Clip rating');
+      final star = find.byType(ClipRatingStar);
+      expect(star, findsOneWidget);
+      expect(tester.widget<ClipRatingStar>(star).filled, isFalse);
+      expect(tester.getSize(trigger).width, lessThan(100));
+      expect(find.text('1'), findsNothing);
+
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      expect(find.text('Clear rating'), findsNothing);
+      final top = tester.getCenter(find.text('1')).dy;
+      for (var n = 1; n <= 10; n++) {
+        expect(find.bySemanticsLabel('Rate $n out of 10'), findsOneWidget);
+        expect(tester.getCenter(find.text('$n')).dy, closeTo(top, 1));
       }
-      final seven = _star('Rate 7 out of 10');
-      final starCenter = tester.getCenter(seven);
-      final eighthCenter = tester.getCenter(_star('Rate 8 out of 10'));
-      expect(eighthCenter.dx - starCenter.dx, closeTo(16, 0.01));
-      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await pointer.addPointer(location: starCenter);
-      await tester.pump();
-      expect(labels, findsNothing);
-      expect(enteredStars, isEmpty);
+      await tester.tap(find.text('10'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rating'), findsNothing);
+      expect(find.text('10'), findsOneWidget);
+      expect(tester.widget<ClipRatingStar>(star).filled, isTrue);
+      expect(
+        tester.widget<ClipRatingStar>(star).color,
+        Themes.dark.positiveColor,
+      );
+      expect(changes, [10]);
 
-      await pointer.down(starCenter);
-      await pointer.up();
-      await tester.pump();
-      expect(labels, findsNothing);
-      expect(tester.getCenter(_star('Clear rating')), starCenter);
-
-      await pointer.moveTo(eighthCenter);
-      await tester.pump();
-      expect(labels, findsNothing);
-      await pointer.moveTo(starCenter);
-
-      await pointer.down(starCenter);
-      await pointer.up();
-      await tester.pump();
-      expect(labels, findsNothing);
-      expect(tester.getCenter(seven), starCenter);
-      expect(enteredStars, [7, 7]);
-      await pointer.removePointer();
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Clear rating of 10'));
+      await tester.pumpAndSettle();
+      expect(changes, [10, 10]);
+      expect(find.text('10'), findsNothing);
+      expect(tester.widget<ClipRatingStar>(star).filled, isFalse);
     },
   );
 
-  testWidgets('Filled stars preview the hovered rating color', (tester) async {
-    const lowColor = Color(0xFFFF8088);
-    const middleColor = Color(0xFFFFCC66);
-    final highColor = Themes.dark.positiveColor;
-    final outlineColor = Themes.dark.textColorSecondary;
-    final enteredStars = <int>[];
-
-    await tester.pumpWidget(
-      _EditorHarness(
-        child: ClipRatingControl(rating: 5, onRate: enteredStars.add),
-      ),
-    );
-
-    final first = _paintedStar('Rate 1 out of 10');
-    final fifth = _paintedStar('Clear rating');
-    final tenth = _paintedStar('Rate 10 out of 10');
-    expect(first, paints..path(color: middleColor, style: PaintingStyle.fill));
-    expect(fifth, paints..path(color: middleColor, style: PaintingStyle.fill));
-    expect(
-      tenth,
-      paints..path(color: outlineColor, style: PaintingStyle.stroke),
-    );
-
-    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await pointer.addPointer(location: tester.getCenter(first));
-    await tester.pump();
-    expect(first, paints..path(color: lowColor, style: PaintingStyle.fill));
-    expect(
-      fifth,
-      paints..path(color: outlineColor, style: PaintingStyle.stroke),
-    );
-
-    await pointer.moveTo(tester.getCenter(tenth));
-    await tester.pump();
-    expect(first, paints..path(color: highColor, style: PaintingStyle.fill));
-    expect(tenth, paints..path(color: highColor, style: PaintingStyle.fill));
-
-    await pointer.removePointer();
-    await tester.pump();
-    expect(first, paints..path(color: middleColor, style: PaintingStyle.fill));
-    expect(
-      tenth,
-      paints..path(color: outlineColor, style: PaintingStyle.stroke),
-    );
-    expect(enteredStars, isEmpty);
-  });
-
-  testWidgets('Shows only disabled stars while the rating loads', (
+  testWidgets('Hover previews a number and leaving cancels the preview', (
     tester,
   ) async {
-    final enteredStars = <int>[];
+    final changes = <int>[];
+    await tester.pumpWidget(
+      _EditorHarness(child: ClipRatingControl(rating: 5, onRate: changes.add)),
+    );
+    final trigger = find.bySemanticsLabel('Clip rating');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(trigger));
+    await tester.pump();
+    expect(find.text('Rating'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(find.text('5/10'), findsOneWidget);
+
+    await mouse.moveTo(
+      tester.getRect(trigger).bottomCenter + const Offset(0, 3),
+    );
+    await tester.pump(const Duration(milliseconds: 60));
+    await mouse.moveTo(tester.getCenter(find.text('8')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('8/10'), findsOneWidget);
+    expect(
+      tester.widget<ClipRatingStar>(find.byType(ClipRatingStar)).color,
+      clipRatingColor(Themes.dark, 5),
+    );
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsNothing);
+    expect(find.text('5'), findsOneWidget);
+    expect(changes, isEmpty);
+    await mouse.removePointer();
+  });
+
+  testWidgets('An outside tap dismisses and Clear rating toggles the score', (
+    tester,
+  ) async {
+    final changes = <int>[];
+    await tester.pumpWidget(
+      _EditorHarness(child: ClipRatingControl(rating: 7, onRate: changes.add)),
+    );
+    final trigger = find.bySemanticsLabel('Clip rating');
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(find.text('Clear rating'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsNothing);
+    expect(changes, isEmpty);
+
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear rating'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsNothing);
+    expect(changes, [7]);
+  });
+
+  testWidgets('Hover keeps focus in the editor and never blocks Export', (
+    tester,
+  ) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    var exports = 0;
+    final changes = <int>[];
     await tester.pumpWidget(
       _EditorHarness(
-        child: ClipRatingControl(
-          rating: null,
-          loading: true,
-          onRate: enteredStars.add,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRatingControl(rating: 4, onRate: changes.add),
+            TextButton(
+              focusNode: focus,
+              autofocus: true,
+              onPressed: () => exports++,
+              child: const Text('Export'),
+            ),
+          ],
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    final trigger = tester.getCenter(find.bySemanticsLabel('Clip rating'));
+    final export = tester.getCenter(find.text('Export'));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: trigger);
+    await tester.pump(const Duration(milliseconds: 60));
+    await mouse.moveTo(export);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Rating'), findsNothing);
 
-    expect(_ratingDescendant(Text), findsNothing);
-    expect(_ratingDescendant(CircularProgressIndicator), findsNothing);
-    final first = _star('Rate 1 out of 10');
-    expect(tester.widget<Semantics>(first).properties.enabled, isFalse);
-    await tester.tapAt(tester.getCenter(first));
-    expect(enteredStars, isEmpty);
+    await mouse.moveTo(trigger);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Rating'), findsOneWidget);
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsNothing);
+    expect(focus.hasPrimaryFocus, isTrue);
+
+    await mouse.moveTo(export);
+    await mouse.moveTo(trigger);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Rating'), findsOneWidget);
+    await mouse.moveTo(export);
+    await mouse.down(export);
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(exports, 1);
+    expect(find.text('Rating'), findsNothing);
+    expect(changes, isEmpty);
+    await mouse.removePointer();
   });
 
-  testWidgets('Space activates a focused star inside the editor shortcut', (
+  testWidgets('The number row fits at the window edge with large text', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(480, 420));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final changes = <int>[];
+    await tester.pumpWidget(
+      _EditorHarness(
+        child: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(480, 420),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: ClipRatingControl(rating: 9, onRate: changes.add),
+        ),
+      ),
+    );
+    await tester.tap(find.bySemanticsLabel('Clip rating'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('1')).left, greaterThan(0));
+    expect(tester.getRect(find.text('10')).right, lessThan(480));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('10'));
+    await tester.pumpAndSettle();
+    expect(changes, [10]);
+  });
+
+  testWidgets('Loading disables the trigger and closes an open picker', (
+    tester,
+  ) async {
+    final changes = <int>[];
+    Widget editor({required bool loading}) => _EditorHarness(
+      child: ClipRatingControl(
+        rating: null,
+        loading: loading,
+        onRate: changes.add,
+      ),
+    );
+    await tester.pumpWidget(editor(loading: false));
+    final trigger = find.byType(ClipRatingStar);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsOneWidget);
+
+    await tester.pumpWidget(editor(loading: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsNothing);
+    expect(
+      tester.getSemantics(trigger),
+      isSemantics(isEnabled: false, hasTapAction: false),
+    );
+    await tester.tapAt(tester.getCenter(trigger));
+    await tester.pumpAndSettle();
+    expect(find.text('Rating'), findsNothing);
+    expect(changes, isEmpty);
+  });
+
+  testWidgets('Space and arrows rate a clip without toggling playback', (
     tester,
   ) async {
     var playbackShortcuts = 0;
-    final enteredStars = <int>[];
+    final changes = <int>[];
     await tester.pumpWidget(
       _EditorHarness(
         child: CallbackShortcuts(
@@ -147,36 +252,33 @@ void main() {
             const SingleActivator(LogicalKeyboardKey.space): () =>
                 playbackShortcuts++,
           },
-          child: ClipRatingControl(rating: null, onRate: enteredStars.add),
+          child: ClipRatingControl(rating: 7, onRate: changes.add),
         ),
       ),
     );
 
-    final eight = _star('Rate 8 out of 10');
-    final icon = find.descendant(of: eight, matching: find.byType(CustomPaint));
-    Focus.of(tester.element(icon)).requestFocus();
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
 
-    expect(enteredStars, [8]);
+    await press(LogicalKeyboardKey.tab);
+    await press(LogicalKeyboardKey.enter);
+    await press(LogicalKeyboardKey.arrowLeft);
+    expect(find.text('6/10'), findsOneWidget);
+    await press(LogicalKeyboardKey.escape);
+    expect(find.text('Rating'), findsNothing);
+    expect(changes, isEmpty);
+
+    await press(LogicalKeyboardKey.space);
+    await press(LogicalKeyboardKey.arrowRight);
+    expect(find.text('8/10'), findsOneWidget);
+    await press(LogicalKeyboardKey.space);
+    expect(changes, [8]);
     expect(playbackShortcuts, 0);
+    expect(find.text('Rating'), findsNothing);
   });
 }
-
-Finder _ratingDescendant(Type type) => find.descendant(
-  of: find.byType(ClipRatingControl),
-  matching: find.byType(type),
-);
-
-Finder _star(String label) => find.byWidgetPredicate(
-  (widget) =>
-      widget is Semantics &&
-      widget.properties.button == true &&
-      widget.properties.label == label,
-);
-
-Finder _paintedStar(String label) =>
-    find.descendant(of: _star(label), matching: find.byType(CustomPaint));
 
 class _EditorHarness extends StatelessWidget {
   const _EditorHarness({required this.child});
