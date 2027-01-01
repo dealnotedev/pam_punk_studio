@@ -2,7 +2,7 @@
 
 **Pam Punk Studio is a gameplay clip editor and recording gallery for Windows.** Find a play across your NVIDIA, OBS Studio and Xbox Game Bar folders. Trim it frame by frame, slow down the action and time a caption or sound to the replay.
 
-Your edits save on your PC and your recordings stay in their original folders. [Send a clip to your phone](#send-to-phone) with a QR code, export an **MP4 under your Discord upload limit** or send a **TikTok draft**.
+Your edits save on your PC and your recordings stay in their original folders. [Send a clip to your phone](#send-to-phone) with a QR code, export an **MP4 under your Discord upload limit**, send a draft or [post directly to TikTok](#post-to-tiktok).
 
 [Download for Windows x64](https://github.com/dealnotedev/pam_punk_studio/releases/latest/download/Release.zip) · [Website](https://dealnotedev.github.io/pam_punk_studio/) · [Quick start](https://dealnotedev.github.io/pam_punk_studio/guide/) · [Build from source](#build)
 
@@ -278,10 +278,10 @@ For Discord, Studio normally budgets 95% of the selected upload limit for video,
 
 Open **Export → TikTok** and choose **Connect TikTok**. Check the account shown in the editor. You can still edit clips and export locally with **Discord** without signing in.
 
-Windows releases support [Direct Post](https://dealnotedev.github.io/pam_punk_studio/tiktok/) from 1.5.1 and [Draft](https://github.com/dealnotedev/pam_punk_studio/releases/tag/v1.6.0) from 1.6.0. If you connected before draft support, choose **Disconnect** and sign in again to grant upload access.
+Both options work with public and private accounts. Windows releases support [Direct Post](https://dealnotedev.github.io/pam_punk_studio/tiktok/) from 1.5.1 and [Draft](https://github.com/dealnotedev/pam_punk_studio/releases/tag/v1.6.0) from 1.6.0. If you need to grant a missing permission, choose **Disconnect** and sign in again.
 
-- **Draft** works with public and private accounts. Click **Send as Draft** to upload up to 10 minutes of video. Open the notification in your TikTok **Inbox** on your phone. Finish editing, add a caption, choose an audience and publish when ready. The desktop app sends no caption or post settings with a draft. [TikTok allows up to five pending drafts per account in any 24-hour period](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content).
-- **Direct Post** publishes from Windows. While the Direct Post audit is pending, **Post to TikTok** requires a private TikTok account and **Only me** visibility. [TikTok limits direct posting](https://developers.tiktok.com/docs/en/content-sharing-guidelines) through the entire app to **five distinct accounts in any 24-hour period**.
+- **Direct Post** publishes from Windows. Choose an audience for each post under **Who can watch this video?** [TikTok’s audience options](https://developers.tiktok.com/docs/en/content-posting-api-reference-query-creator-info) may include **Everyone** on public accounts, **Followers** on private accounts, and **Friends** or **Only me** on either.
+- **Draft** lets you finish on your phone. Click **Send as Draft** to upload up to 10 minutes of video. Open the notification in your TikTok **Inbox** to edit, add a caption, choose an audience and publish when ready. The desktop app sends no caption or post settings with a draft. [TikTok allows up to five pending drafts per account in any 24-hour period](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content).
 
 To change the framing, [crop the video](#crop-the-video) on the timeline. Switching profiles keeps the same crop. For both **Draft** and **Direct Post**, Pam Punk Studio preserves the selected aspect ratio and limits the shorter side to 1080 pixels and the longer side to 1920. That gives up to 1080 × 1920 for portrait, 1920 × 1080 for landscape and 1080 × 1080 for square clips.
 
@@ -289,7 +289,7 @@ All aspect ratios support **Fast** hardware HEVC encoding and **Quality** CPU en
 
 Pam Punk Studio saves your session in Windows Credential Manager so you can reopen the app during the 24-hour session. If Windows cannot save the session, sign in again after restarting. Choose **Disconnect** to revoke access and remove the saved session.
 
-Preview the selection in the editor. For **Direct Post**, enter an optional caption, choose an audience, set interactions and add any AI or brand disclosures. Third-party promotions require **Everyone** or **Friends** and are unavailable with **Only me**. Review the linked policies above **Post to TikTok**.
+Preview the selection in the editor. For **Direct Post**, enter an optional caption, set interactions and add any AI or brand disclosures. Third-party promotions require **Everyone** or **Friends**. Review the linked policies and click **Post to TikTok** to publish to your chosen audience.
 
 Both **Send as Draft** and **Post to TikTok** save the MP4 in your export folder and upload it directly to TikTok after conversion. Keep the app open during upload. You can close the progress window and reopen **Export → TikTok** to follow the transfer.
 

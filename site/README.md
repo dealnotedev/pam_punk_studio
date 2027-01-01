@@ -20,16 +20,16 @@ Capture `gallery-light.png` and `gallery-dark.png` together with the same window
 
 ## TikTok integration
 
-The [TikTok walkthrough](https://dealnotedev.github.io/pam_punk_studio/tiktok/) covers Direct Post starting with Windows version 1.5.1. While the Direct Post audit is pending, direct posting requires a private TikTok account and **Only me** visibility. TikTok limits the entire app to five distinct direct posting accounts in any 24-hour period.
+The [TikTok walkthrough](https://dealnotedev.github.io/pam_punk_studio/tiktok/) covers Direct Post starting with Windows version 1.5.1. Public and private accounts can publish from Windows. Users choose an audience for each post from the [options TikTok returns for their account](https://developers.tiktok.com/docs/en/content-posting-api-reference-query-creator-info). Keep the [24-hour limits](https://developers.tiktok.com/docs/en/content-sharing-guidelines) for active creators and posts per account separate from the limit on pending drafts.
 
 Windows [version 1.6.0](https://github.com/dealnotedev/pam_punk_studio/releases/tag/v1.6.0) added **Send as Draft** for public and private accounts. Users finish editing and publish from a TikTok Inbox notification. Connections made before this update need a new sign-in to grant upload access.
 
-The overview includes a CSS crop preview using the gameplay area of `editor.png`. Check that framing when replacing the editor screenshot. Use a fictional account for the export panel screenshots in `docs/images/`.
+The overview includes a CSS crop preview using the gameplay area of `editor.png`. Check that framing when replacing the editor screenshot. Use a fictional account for the export panel screenshots in `docs/images/`. For the Direct Post example, show a public profile with **Everyone** selected manually.
 
 Before releasing a connected build, check the download version and availability statements on the overview, guide, TikTok and support pages. Keep the [Privacy Policy](https://dealnotedev.github.io/pam_punk_studio/privacy/) and [Terms of Service](https://dealnotedev.github.io/pam_punk_studio/terms/) consistent with account permissions, posting, retention and deletion. Update the effective dates when these policies change.
 
 Preserve the verified project URL prefix `https://dealnotedev.github.io/pam_punk_studio/` and the public TikTok verification file in `site/`. The build copies `tiktok*.txt` files to the output root. If the site moves, verify the new prefix and update the website and policy links in the Developer Portal. [TikTok URL verification](https://developers.tiktok.com/docs/en/getting-started-create-an-app)
 
-Every build runs [the TikTok review checks](check-review.mjs) before GitHub Pages uploads the site. They cover the registered verification file, links from the homepage, walkthrough steps and screenshots, posting limits, support and data requests. When the public Windows build changes its TikTok availability, update the notices and their checks together. Keep the verification file in place after review.
+Every build runs [the TikTok review checks](check-review.mjs) before GitHub Pages uploads the site. They cover the registered verification file, links from the homepage, walkthrough steps and screenshots, audience choices, posting limits, support and data requests. When TikTok availability changes, update the pages and their checks together. Keep the verification file in place after review.
 
 Keep OAuth secrets, access tokens and refresh tokens off this static site. See the [TikTok integration plan](../docs/tiktok-direct-post.md) for the separate server responsibilities.

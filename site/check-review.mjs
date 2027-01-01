@@ -14,26 +14,26 @@ export async function checkTikTokReview(output, built) {
     throw new Error('The TikTok verification file differs from the registered signature.');
   }
 
-  // Keep the current posting limits visible until TikTok approves the Direct Post audit.
-  const audience = ['private TikTok account', 'Only me'];
-  const limits = [...audience, 'Direct Post audit', 'five distinct accounts in any 24-hour period'];
-  const draft = ['Send as Draft', 'Inbox'];
+  const sharing = ['Direct Post', 'audience', 'Send as Draft', 'Inbox'];
+  const post = ['Who can watch this video?', 'Post to TikTok'];
+  const accounts = 'public and private accounts';
   const contact = 'href="mailto:dealnote.dev@gmail.com"';
   const screenshots = ['assets/tiktok-export.png', 'assets/tiktok-draft.png', 'assets/tiktok-post.png'];
   const pages = {
     'index.html': [
-      ...limits, ...draft, 'Export → TikTok', 'href="./tiktok/index.html"', 'href="./support/index.html"',
+      ...sharing, accounts, 'Export → TikTok', 'href="./tiktok/index.html"', 'href="./support/index.html"',
       'href="./privacy/index.html"', 'href="./terms/index.html"', 'href="tiktok/index.html"',
     ],
-    'guide/index.html': [...limits, ...draft, 'id="tiktok"'],
+    'guide/index.html': [...sharing, ...post, 'id="tiktok"'],
     'tiktok/index.html': [
-      ...limits, ...draft, 'id="connect"', 'id="draft"', 'id="settings"', 'id="publish"', 'Connect TikTok',
+      ...sharing, ...post, accounts, 'Everyone', 'Followers', 'Friends', 'Only me', 'No audience is selected by default',
+      'id="connect"', 'id="draft"', 'id="settings"', 'id="publish"', 'Connect TikTok',
       'href="../support/index.html#tiktok"', 'href="../privacy/index.html#tiktok"',
       ...screenshots.map(path => `src="../${path}"`),
     ],
-    'support/index.html': [...limits, ...draft, 'id="tiktok"', contact],
-    'privacy/index.html': [...audience, ...draft, 'id="tiktok"', 'id="requests"', contact],
-    'terms/index.html': [...audience, ...draft, 'id="tiktok"', contact],
+    'support/index.html': [...sharing, accounts, 'pending drafts', 'creators', '24 hours', 'id="tiktok"', contact],
+    'privacy/index.html': [...sharing, accounts, 'Post to TikTok', 'id="tiktok"', 'id="requests"', contact],
+    'terms/index.html': [...sharing, accounts, 'Post to TikTok', 'id="tiktok"', contact],
   };
 
   for (const path of screenshots) required(path);

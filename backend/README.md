@@ -6,15 +6,16 @@ The [Send to Phone signaling process and browser receiver](signaling.md) run ind
 
 ## Production test
 
-1. Verify the [hosted service](#hosted-production) uses the client key from **Production → Live** and the Desktop redirect URI is `http://127.0.0.1:*/callback/`. Keep `PAM_TIKTOK_AUDITED=false` until TikTok separately approves the Direct Post audit.
-2. From the repository root, run `flutter build windows --profile --no-pub` and start the profile build. It uses the [Production origin](../lib/src/tiktok/client.dart) by default. Keep OAuth secrets on the server.
+1. Verify the [hosted service](#hosted-production) uses the approved client key from **Production → Live** and the Desktop redirect URI is `http://127.0.0.1:*/callback/`. Confirm [audited mode](#direct-post-configuration) is enabled.
+2. Start the current Windows release or run `flutter build windows --profile --no-pub` from the repository root and start the profile build. Both use the [Production origin](../lib/src/tiktok/client.dart) by default. Keep OAuth secrets on the server.
 3. Open an original clip and choose **Export → TikTok → Connect TikTok**. Sign in and grant `user.info.basic`, `video.upload` and `video.publish` to test both actions. Check the account shown in the editor. A browser redirect alone does not confirm that the server exchanged the authorization code.
-4. With a public profile, choose **Draft → Send as Draft**. Confirm delivery in the editor, then open the notification in the TikTok inbox on the phone. Editing and publishing happen in TikTok. While the audit is pending, confirm that **Direct Post** still opens and its **Post to TikTok** button is disabled.
-5. For a real private post, use a private profile and select **Direct Post → Only me**. Check the preview and disclosures, then click **Post to TikTok** once. Confirm completion in the app and check the result in TikTok. If interrupted, check the status while the app is still running. After a restart, check the inbox or profile before attempting another upload.
+4. With a public profile, select **Direct Post**. Verify the audience starts blank and **Post to TikTok** is disabled. Open **Who can watch this video?** and check that **Everyone** is available when TikTok returns `PUBLIC_TO_EVERYONE`. Select an audience and check that the button becomes available for a valid clip. Stop here to verify the form without posting.
+5. For an authorized publication test, review the preview, audience, interactions and disclosures. **Everyone** publishes publicly. Choose **Only me** for a private test. Click **Post to TikTok** once and confirm `PUBLISH_COMPLETE` and the actual audience in TikTok. If interrupted, check the status while the app is still running. After a restart, check the profile before attempting another upload.
+6. To test drafts separately, choose **Draft → Send as Draft**. Confirm delivery in the editor, then open the notification in the TikTok Inbox on the phone. Editing and publishing happen in TikTok.
 
 ## Local Sandbox reference
 
-For an isolated local test, use a developer workstation and a TikTok account listed under **Target Users**. Use a private account for Direct Post. Only use a Client key and Client secret from **Windows Direct Post** in Sandbox. The public Windows release connects to Production.
+For an isolated local test, use a developer workstation and a TikTok account listed under **Target Users**. The Sandbox launcher sets `PAM_TIKTOK_AUDITED=false`, so Direct Post requires a private account and **Only me**. Only use a Client key and Client secret from **Windows Direct Post** in Sandbox. The public Windows release connects to Production.
 
 From the repository root with Go 1.26 or later and the [Windows build prerequisites](../README.md#build):
 
@@ -36,9 +37,9 @@ flutter build windows --profile --no-pub --dart-define=PAM_TIKTOK_API=http://127
 
 The launcher uses Windows DPAPI for a random database encryption key in `%LOCALAPPDATA%\Pam Punk Studio\TikTok Sandbox`. Never ship the local service, credentials, keys or database with the desktop release. Use an HTTPS service for all distributed builds.
 
-### Drafts and direct posts
+## Drafts and direct posts
 
-A session requires `user.info.basic` and at least one of the two sharing permissions. The service records both grants in encrypted credentials at login and refresh. A session created before draft support can still post directly. Disconnect and sign in again to authorize drafts.
+A session requires `user.info.basic` and at least one of the two sharing permissions. The service records both grants in encrypted credentials at login and refresh. Existing sessions with `video.publish` can use the expanded audiences without reconnecting. To grant a missing permission, disconnect and sign in again.
 
 | Action | Required scope | Behavior |
 | --- | --- | --- |
@@ -90,10 +91,6 @@ The authenticated [`POST /v1/posts/{attempt}/progress`](internal/service/diagnos
 
 The events omit tokens, raw account, attempt and publication IDs, signed URLs, video and captions. Keep request paths out of proxy logs because they contain raw attempt IDs. Diagnostic events follow the host's system journal retention policy, separate from the 48-hour SQLite attempt lifetime.
 
-### If TikTok requires a private account
-
-Until the Direct Post audit is complete, direct posts require a private profile and **Only me** visibility. Public profiles can still use **Send as Draft**. After a privacy change, select **Check account again** to refresh Direct Post settings.
-
 ## Service configuration
 
 | Setting | Purpose |
@@ -102,10 +99,6 @@ Until the Direct Post audit is complete, direct posts require a private profile 
 | `TIKTOK_CLIENT_SECRET` | Server-side OAuth secret |
 | `PAM_STORAGE_KEY` | Independent, persistent 32-byte random encryption key encoded with standard base64 |
 | `PAM_TIKTOK_AUDITED` | Unset, empty or `false` restricts direct posts to `SELF_ONLY` on private accounts. Drafts are unaffected. Use the exact value `true` only for a production client that has passed the Direct Post audit. Other values stop startup. |
-
-The operator sets the audit flag for the approved client. TikTok does not grant approval through this setting. Leave it off in Sandbox. After approval, set it in the production service's `backend.env` and restart `pam-tiktok.service`. Reopen the TikTok export panel to reload permissions. To restore private-only posting, set it to `false` and restart the API.
-
-`GET /v1/creator` returns the server's `audited` boolean alongside the original `privacy_level_options`. Older services without this field keep the desktop in private-only mode. `POST /v1/posts` rejects client-supplied audit flags, rechecks the selected audience and interaction settings against TikTok, and never substitutes a different audience. Third-party promotions require `PUBLIC_TO_EVERYONE` or `MUTUAL_FOLLOW_FRIENDS`. Both commercial flags can be set together.
 
 Use different keys, directories and databases for each environment. Run one process per database. The service listens exclusively on IPv4 loopback, by default on port 18080. It expects the exact loopback Host header. `-check` uses temporary state and a disabled provider to exercise startup and shutdown. It never calls TikTok.
 
@@ -121,6 +114,22 @@ The [Windows release script](../tools/build_release.ps1) and ordinary Flutter bu
 
 Point the Cloudflare A record for `dealnote.dev` directly at the server's public IPv4 address using **DNS only**. The Go server runs as `pamdeploy` on loopback. [Caddy](deploy/Caddyfile) terminates TLS on TCP 443 and uses TLS-ALPN-01 for both the domain certificate and the [short-lived IP certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) for older builds. Keep TCP 443 reachable directly for renewals and preserve the private TLS state. Only the domain serves the receiver and WSS. Keep ports 18080 and 18081 private.
 
+### Direct Post configuration
+
+TikTok approved the Pam Punk Studio production client for Direct Post. As `pamdeploy`, set `PAM_TIKTOK_AUDITED=true` in `~/pam-tiktok/backend.env` for that client. Preserve the existing `PAM_STORAGE_KEY` and OAuth credentials. Leave the flag off in Sandbox. To apply a change, restart only the API and check its latest startup entry.
+
+```sh
+systemctl --user restart pam-tiktok.service
+systemctl --user is-active pam-tiktok.service
+journalctl --user -u pam-tiktok.service _PID="$(systemctl --user show pam-tiktok.service --value -p MainPID)" -o cat --no-pager | grep -F 'audited='
+```
+
+Expect `active`, a fresh `audited=true` entry and HTTP 200 from `https://dealnote.dev/readyz`. Reopen **Export → TikTok** to reload permissions. To restore private-only posting, set the flag to `false` and repeat the restart and checks, expecting `audited=false`.
+
+For a session with `video.publish`, `GET /v1/creator` returns the server's `audited` boolean alongside TikTok's `privacy_level_options`. If the private-account warning persists, verify the production client key and check that the API returns `"audited": true`. Older services missing this field keep the desktop in private-only mode. An individual account can still have limited [audience options](https://developers.tiktok.com/docs/en/content-posting-api-reference-query-creator-info).
+
+`POST /v1/posts` rejects client-supplied audit flags, rechecks the selected audience and interaction settings against TikTok, and never substitutes a different audience. Third-party promotions require `PUBLIC_TO_EVERYONE` or `MUTUAL_FOLLOW_FRIENDS`. Both commercial flags can be set together.
+
 ### First installation
 
 1. From `backend/`, build with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o pam-tiktok ./cmd/pam-tiktok` in a POSIX shell. Copy the executable, [Caddyfile](deploy/Caddyfile) and [configure-oauth.sh](deploy/configure-oauth.sh) to `~/pam-tiktok/`. Verify checksums. Use mode 0700 on the directory and executables and 0600 on configuration files. Run `./pam-tiktok -check` before starting the service.
@@ -129,7 +138,7 @@ Point the Cloudflare A record for `dealnote.dev` directly at the server's public
 4. Inside the private service directory, write only `PAM_PUBLIC_IP=<public IPv4>` in `proxy.env`. Generate the storage key once for a fresh installation with `(umask 077 && set -C && printf 'PAM_STORAGE_KEY=%s\n' "$(openssl rand -base64 32)" > backend.env)`. Keep this file separate from the database backup. Do not overwrite the key when updating the service.
 5. Run `systemd-analyze --user verify ~/.config/systemd/user/pam-tiktok*.service`, `systemctl --user daemon-reload` and `systemctl --user enable --now pam-tiktok.service`. Until credentials are installed, `-wait-config` allows liveness checks but keeps the API unavailable.
 6. As `pamdeploy`, run `~/pam-tiktok/configure-oauth.sh` on a private terminal, or run [the Windows helper](../tools/configure_tiktok_host.ps1) with `-Server` and `-HostPublicKey` (the independently verified base64 portion of the host's Ed25519 public key). Its `-Check` mode only checks the SSH connection and service. The helper passes two lines over SSH stdin. The server creates a private `oauth.env` once and restarts only the API service. It refuses to overwrite existing credentials. For rotation, update the two TikTok values using a private editor, preserve permissions and restart the API. Never include credentials in history, logs, the repository or the app.
-7. Run `systemctl --user enable --now pam-tiktok-https.service`. Verify `https://dealnote.dev/readyz` externally before using `flutter build windows --profile --no-pub`. This build works without a local launcher. The registered OAuth redirect URI remains on loopback.
+7. Run `systemctl --user enable --now pam-tiktok-https.service`. Apply the [Direct Post configuration](#direct-post-configuration) for the approved client and run the [Production test](#production-test). The registered OAuth redirect URI remains on loopback.
 
 ### Operations
 
@@ -152,4 +161,4 @@ go test -count=1 -timeout 3m -run TestDesktopContract ./internal/service
 Remove-Item Env:PAM_TEST_DESKTOP
 ```
 
-Run `flutter test --no-pub test/upload_chunk_test.dart test/tiktok_client_test.dart test/tiktok_post_panel_test.dart test/export_result_sheet_test.dart` from the project root. To test Windows Credential Manager, run `flutter test --no-pub --dart-define=PAM_TEST_WINDOWS_VAULT=true test/windows_tiktok_session_store_test.dart`. This opt-in test creates and deletes a synthetic entry for a unique `.invalid` origin. See the [review checklist](../docs/tiktok-direct-post.md) before submitting anything for approval.
+Run `flutter test --no-pub test/upload_chunk_test.dart test/tiktok_client_test.dart test/tiktok_post_panel_test.dart test/export_result_sheet_test.dart` from the project root. To test Windows Credential Manager, run `flutter test --no-pub --dart-define=PAM_TEST_WINDOWS_VAULT=true test/windows_tiktok_session_store_test.dart`. This opt-in test creates and deletes a synthetic entry for a unique `.invalid` origin. See the [release checklist](../docs/tiktok-direct-post.md#5-verify-and-release) for production checks.
